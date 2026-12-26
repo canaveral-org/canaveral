@@ -365,7 +365,7 @@ pub(in crate::apply) fn project_status(
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
-    project_attachment_wait(reader, object, value)?;
+    project_volume_wait(reader, object, value)?;
     if let Some((replica, reason)) =
         value
             .replica_steps
@@ -384,36 +384,59 @@ pub(in crate::apply) fn project_status(
     Ok(())
 }
 
-/// A reservation explains where a replica belongs, but a pending volume
-/// grant still prevents launch. Report that wait on reads without changing
-/// the reservation or inferring host failure from the log stream.
-fn project_attachment_wait(
+/// A volume pins a placed replica to its host even between offers and
+/// after launch. Derive contact from that reservation, not the log stream
+/// or the presence of a permit. Never change the stored service or writer.
+fn project_volume_wait(
     reader: &impl Reader,
     object: Object,
     value: &mut PermanentResource,
 ) -> Decision<()> {
-    // A service with writable volumes has exactly one desired replica.
+    // Writable volumes require a single desired replica. Placed means the
+    // reservation is current, but its original node incarnation matters too.
     let [ReplicaSteps {
         replica,
-        remote_placement: RemotePlacementStep::Placed { node_id },
+        remote_placement: RemotePlacementStep::Placed { .. },
     }] = value.replica_steps.as_slice()
     else {
         return Ok(());
     };
+    let replica = *replica;
     let volumes = value.spec.volume_ids();
     if volumes.is_empty() {
         return Ok(());
     }
-    let Some(permit) = permanent::report_permit(reader, object, *replica)? else {
+    let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
+        return Ok(());
+    };
+    let host = match mutation::cluster_view::node_at(reader, held.node) {
+        Ok(host) => host,
+        Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // A local reconciler maintains its own conditions.
+    if host.cluster.roles.control || !eligible(&host, value.project) {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
+        set_volume_wait(
+            value,
+            replica,
+            Some("is waiting for contact with the node that holds its volume."),
+        );
+        return Ok(());
+    }
+    let Some(permit) = permanent::report_permit(reader, object, replica)? else {
         return Ok(());
     };
     let work = PermanentWork {
         object,
-        replica: *replica,
+        replica,
         permit,
     };
     if permit.generation != value.generation
-        || permit.node.node_id != *node_id
+        || permit.node != held.node
         || !storage::has_grants(reader, permit)?
         || storage::consumer_stopped(reader, work)?
     {
@@ -424,37 +447,34 @@ fn project_attachment_wait(
         object,
         value.project,
         &volumes,
-        *replica,
+        replica,
         Some(permit),
     )?;
     if matches!(requirements.access, VolumeAccess::Blocked(_)) {
         return Ok(());
     }
-    // The local reconciler maintains its own conditions. Only a dedicated
-    // enrolled worker waits for the remote volume exchange.
-    let host = mutation::cluster_view::node_at(reader, permit.node)?;
-    if host.cluster.roles.control || !eligible(&host, value.project) {
-        return Ok(());
-    }
-    // A previous refresh can already have recorded a generic wait. Replace
-    // it in this view and clear it here as soon as the host confirms.
+    let pending = requirements.access == VolumeAccess::RequiresAttachment
+        && progress(reader, work)?.is_none();
+    set_volume_wait(
+        value,
+        replica,
+        pending.then_some("is waiting for its assigned node to confirm volume attachment."),
+    );
+    Ok(())
+}
+
+// Replace a generic wait from the last refresh in this view only, and
+// remove it when the host confirms attachment.
+fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&str>) {
     let label = format!("Replica {replica}");
     value.conditions.retain(|c| {
         c.kind != PermanentConditionType::VolumeNotReady || c.message.as_ref() != Some(&label)
     });
-    if requirements.access == VolumeAccess::Ready || progress(reader, work)?.is_some() {
-        return Ok(());
+    if let Some(wait) = wait {
+        let mut condition = PermanentConditionType::VolumeNotReady.condition();
+        condition.message = Some(format!("{label} {wait}"));
+        value.conditions.push(condition);
     }
-    let clock = maintenance::clock(reader)?.at;
-    let wait = if network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
-        "is waiting for its assigned node to confirm volume attachment."
-    } else {
-        "is waiting for contact with the node that holds its volume."
-    };
-    let mut condition = PermanentConditionType::VolumeNotReady.condition();
-    condition.message = Some(format!("{label} {wait}"));
-    value.conditions.push(condition);
-    Ok(())
 }
 
 /// Count the service's other replica slots that hold a committed assignment
