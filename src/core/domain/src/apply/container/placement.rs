@@ -384,31 +384,39 @@ pub(in crate::apply) fn project_status(
     Ok(())
 }
 
-/// A volume pins a placed replica to its host even between offers and
-/// after launch. Derive contact from that reservation, not the log stream
-/// or the presence of a permit. Never change the stored service or writer.
+/// Derive contact from the volume host's reservation. An edit can leave
+/// the new generation pending while the previous writer still has to stop.
 fn project_volume_wait(
     reader: &impl Reader,
     object: Object,
     value: &mut PermanentResource,
 ) -> Decision<()> {
-    // Writable volumes require a single desired replica. Placed means the
-    // reservation is current, but its original node incarnation matters too.
-    let [ReplicaSteps {
-        replica,
-        remote_placement: RemotePlacementStep::Placed { .. },
-    }] = value.replica_steps.as_slice()
-    else {
+    // Writable volumes require a single desired replica.
+    let [step] = value.replica_steps.as_slice() else {
         return Ok(());
     };
-    let replica = *replica;
+    let replica = step.replica;
     let volumes = value.spec.volume_ids();
-    if volumes.is_empty() {
+    if volumes.is_empty() && step.remote_placement != RemotePlacementStep::Pending {
         return Ok(());
     }
     let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
         return Ok(());
     };
+    let permit = permanent::report_permit(reader, object, replica)?;
+    if held.generation != value.generation {
+        // The edit may also change the volumes. Attribute this wait only to
+        // an outstanding writer or a volume still pinned to the same host.
+        let writer = match permit {
+            Some(p) if p.node == held.node && p.generation == held.generation => {
+                storage::has_grants(reader, p)?
+            }
+            _ => false,
+        };
+        if !writer && volume_target(reader, value, replica)?.required != Some(held.node) {
+            return Ok(());
+        }
+    }
     let host = match mutation::cluster_view::node_at(reader, held.node) {
         Ok(host) => host,
         Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => return Ok(()),
@@ -427,7 +435,7 @@ fn project_volume_wait(
         );
         return Ok(());
     }
-    let Some(permit) = permanent::report_permit(reader, object, replica)? else {
+    let Some(permit) = permit else {
         return Ok(());
     };
     let work = PermanentWork {
