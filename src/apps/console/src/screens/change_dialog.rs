@@ -60,9 +60,11 @@ pub struct CheckSpec {
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
 /// What a form has besides its text fields: choices, and boxes to tick under
-/// a name.
+/// a name. A note under the introduction says what the change is of, such as a
+/// name, or what is lost with it.
 #[derive(Default)]
 pub struct Form {
+    pub note: Vec<String>,
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
@@ -149,6 +151,7 @@ pub struct ChangeDialog {
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
     checks: (&'static str, Vec<CheckSpec>),
+    note: Vec<String>,
     stage: Stage,
     mutation: Option<MutationId>,
     /// Runs once the change is done and the dialog has closed.
@@ -270,6 +273,7 @@ impl ChangeDialog {
             choices: form.choices,
             choice_help: form.choice_help,
             checks: form.checks,
+            note: form.note,
             stage: Stage::Editing(None),
             mutation: None,
             on_done,
@@ -519,6 +523,9 @@ impl Render for ChangeDialog {
             .gap_4()
             .px_4()
             .child(kit::paragraphs("intro", vec![self.intro.into()], cx))
+            .when(!self.note.is_empty(), |this| {
+                this.child(kit::note("note", self.note.clone(), cx))
+            })
             .children(self.fields.iter().map(|field| field.render(cx)))
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))
