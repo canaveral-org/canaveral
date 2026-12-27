@@ -328,17 +328,17 @@ fn two_routes_cannot_share_an_address() {
 }
 
 #[test]
-fn a_file_full_of_routes_is_refused_quickly() {
-    let mut text = shop();
-    for port in 10_000..14_000 {
-        text += &format!("  r{port}: {{ tcp: {port}, to: web/http, audience: public }}\n");
-    }
-    let started = std::time::Instant::now();
-    let found = problems(&text);
-    let took = started.elapsed();
-    // It took seconds when every route searched the whole file.
-    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
-    assert_eq!(found, ["30: a stack can have at most 256 routes"]);
+fn too_many_routes_are_refused_without_checking_each() {
+    let routes = |count: u16| {
+        let row = |port| format!("  r{port}: {{ tcp: {port}, to: web/none, audience: public }}\n");
+        shop() + &(1..count).map(row).collect::<String>()
+    };
+    assert_eq!(
+        problems(&routes(4000)),
+        ["30: a stack can have at most 256 routes"]
+    );
+    // One less than too many, so each is checked.
+    assert_eq!(problems(&routes(256)).len(), 255);
 }
 
 #[test]

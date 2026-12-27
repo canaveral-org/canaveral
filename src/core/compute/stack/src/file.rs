@@ -334,8 +334,10 @@ impl Check {
     ) -> BTreeMap<String, Route> {
         let entries = self.named(fields, "routes");
         if entries.len() > MAX_ROUTES {
+            // Checking each of them would only bury this under more problems.
             let message = format!("a stack can have at most {MAX_ROUTES} routes");
             self.problem(fields.nodes["routes"].line, message);
+            return BTreeMap::new();
         }
         let ports = self.written_ports();
         let mut addresses = BTreeMap::new();

@@ -432,6 +432,7 @@ fn nothing_of_another_owner_is_taken_over_silently() {
 fn an_adopted_resource_that_was_changed_by_hand_needs_both_choices() {
     let file = shop();
     let mut live = applied(&file);
+    live.services[0].id = Uuid::from_u128(9);
     live.services[0].manager = Manager::Direct;
     live.services[0].drift = Some(Manager::Other);
     live.services[0].spec.as_mut().unwrap().replicas = 3;

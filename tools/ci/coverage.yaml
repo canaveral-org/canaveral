@@ -7245,7 +7245,7 @@ coverage:
           - stack_file::a_tag_alone_is_refused_with_the_line_to_write
           - stack_file::limits_of_the_api_are_checked_before_anything_is_sent
           - stack_file::two_routes_cannot_share_an_address
-          - stack_file::a_file_full_of_routes_is_refused_quickly
+          - stack_file::too_many_routes_are_refused_without_checking_each
           - stack_file::a_value_that_can_be_secret_is_never_repeated
           - stack_file::yaml_that_hides_what_a_file_says_is_refused
   - capabilities:
