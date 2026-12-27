@@ -2,7 +2,7 @@
 //! each of its copies does and what stands in the way of one that waits.
 
 use canaveral_sdk::types::{
-    Id, Node, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
+    Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
     PermanentResourceAmounts, PermanentRestartPolicy, PermanentServiceConfigArchitecture,
     PermanentState, PlacementBlockReason, ServiceResource,
 };
@@ -30,6 +30,7 @@ pub const PORTS: &str = "Ports";
 pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
 pub const RESTARTS: &str = "Restarts";
+pub const VOLUMES: &str = "Volumes";
 pub const ARCHITECTURE: &str = "Architecture";
 pub const NONE: &str = "None";
 
@@ -54,7 +55,12 @@ fn copies_word(count: usize) -> &'static str {
 
 /// How a service does, such as "2 of 3 copies healthy, 1 broken".
 pub fn status(service: &ServiceResource) -> String {
-    let copies = services::copies(service);
+    status_of(service, &services::copies(service))
+}
+
+/// How a service does whose `copies` are known better than from its own
+/// answer.
+fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
     if service.state == PermanentState::Deleting {
         return match copies.len() {
             0 => "Being removed".into(),
@@ -64,18 +70,22 @@ pub fn status(service: &ServiceResource) -> String {
     let wanted = service.spec.workload.config.replicas as usize;
     let mut text = format!(
         "{} of {wanted} {} healthy",
-        services::count(&copies, HEALTHY),
+        services::count(copies, HEALTHY),
         copies_word(wanted)
     );
     for (count, word) in [
-        (services::count(&copies, BROKEN), "broken"),
+        (services::count(copies, BROKEN), "broken"),
         (
-            services::count(&copies, |state| matches!(state, CopyState::Blocked(_))),
+            services::count(copies, |state| *state == CopyState::Unhealthy),
+            "not healthy yet",
+        ),
+        (
+            services::count(copies, |state| matches!(state, CopyState::Blocked(_))),
             "without a node",
         ),
         (
-            services::count(&copies, |state| *state == CopyState::Uncertain),
-            "on a node that does not answer",
+            services::count(copies, |state| *state == CopyState::Uncertain),
+            "not confirmed by its node",
         ),
     ] {
         if count > 0 {
@@ -147,23 +157,30 @@ pub fn copy_detail(copy: &Copy, nodes: &[Node]) -> String {
         CopyState::Healthy if copy.exits > 0 => {
             parts.push(format!("It stopped {} before.", times(copy.exits)));
         }
+        CopyState::Healthy if copy.stopped => parts.push("It stopped before.".into()),
         CopyState::Healthy | CopyState::Unreported | CopyState::Other(_) => {}
+        CopyState::Starting if copy.stopped => {
+            parts.push("It stopped, and its node is starting it again.".into());
+        }
         CopyState::Starting => parts.push("Its node is starting it.".into()),
         CopyState::Unhealthy => parts.push(
             "It runs, but does not pass its health check. Just after a start that is normal."
                 .into(),
         ),
-        CopyState::Broken => parts.push(format!(
+        CopyState::Broken if copy.exits > 0 && copy.restarts > 0 => parts.push(format!(
             "It stopped {} and was started again {}.",
             times(copy.exits),
-            match copy.restarts {
-                0 => "never".into(),
-                restarts => times(restarts),
-            }
+            times(copy.restarts)
         )),
+        CopyState::Broken => parts
+            .push("It stopped and was started again, and does not pass its health check.".into()),
+        // A copy that its restart policy leaves as it is loses its place.
+        CopyState::Stopped if copy.node.is_some() => {
+            parts.push("It stopped, and will be started again.".into());
+        }
         CopyState::Stopped => parts.push("It is not started again.".into()),
         CopyState::Uncertain => {
-            parts.push("Its node does not answer, so nobody knows whether it runs.".into());
+            parts.push("Its node does not confirm whether it runs.".into());
         }
         CopyState::Waiting => parts.push("A node is being chosen.".into()),
         CopyState::Replacing => {
@@ -312,31 +329,68 @@ fn restart_policy(policy: &PermanentRestartPolicy) -> String {
     }
 }
 
+/// A condition of a node that is not sure of a copy, in a sentence.
+fn uncertain(condition: &PermanentCondition) -> String {
+    let refused = matches!(
+        condition.reason.as_str(),
+        "no_executor" | "remote_executor_refused"
+    );
+    match services::subject(condition) {
+        Some((replica, _)) if refused => format!("A node refused to start copy {replica}."),
+        _ => permanent::condition(condition),
+    }
+}
+
 /// The conditions that the copies and the state do not say already.
-fn other_conditions(service: &ServiceResource) -> Option<String> {
+fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String> {
     use PermanentConditionType::*;
+    // The copy says it, unless none does.
+    let said = |condition: &PermanentCondition| {
+        let subject = services::subject(condition);
+        copies.iter().any(|copy| {
+            copy.state == CopyState::Uncertain
+                && subject.is_none_or(|(replica, _)| replica == copy.replica)
+        })
+    };
     let others: Vec<_> = service
         .conditions
         .iter()
         .filter(|condition| {
             !matches!(
                 condition.r#type,
-                PlacementBlocked | ReadinessPending | NotReady | HostUncertain | DeletionPending
-            )
+                PlacementBlocked | ReadinessPending | NotReady | DeletionPending
+            ) && !(condition.r#type == HostUncertain && said(condition))
         })
-        .map(permanent::condition)
+        .map(|condition| match condition.r#type {
+            HostUncertain => uncertain(condition),
+            _ => permanent::condition(condition),
+        })
         .collect();
     (!others.is_empty()).then(|| others.join(" "))
 }
 
-/// Every part of a service, under a plain label.
-pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
+/// The volumes of a container, by ID, and where it finds them.
+fn volumes(container: &PermanentContainer) -> String {
+    container
+        .volumes
+        .iter()
+        .map(|volume| match &volume.destination {
+            Some(destination) => format!("{} at {destination}", volume.id),
+            None => format!("{}, not mounted", volume.id),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Every part of a service, under a plain label: first how its `copies` do.
+/// Its name is the title of its screen.
+pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str, String)> {
     let config = &service.spec.workload.config;
-    let mut details = vec![
-        (super::NAME, service.spec.name.clone()),
-        (COPIES, status(service)),
-        (ARCHITECTURE, architecture(&config.architecture)),
-    ];
+    let mut details = vec![(COPIES, status_of(service, copies))];
+    if let Some(conditions) = other_conditions(service, copies) {
+        details.push((permanent::CONDITIONS, conditions));
+    }
+    details.push((ARCHITECTURE, architecture(&config.architecture)));
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
         details.push((IMAGE, container.image.id.to_string()));
@@ -352,9 +406,9 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
         ));
         details.push((RESOURCES, amounts(&container.resources)));
         details.push((RESTARTS, restart_policy(&container.restart_policy)));
-    }
-    if let Some(conditions) = other_conditions(service) {
-        details.push((permanent::CONDITIONS, conditions));
+        if !container.volumes.is_empty() {
+            details.push((VOLUMES, volumes(container)));
+        }
     }
     details.extend([
         (
