@@ -652,8 +652,9 @@ impl Worker {
             None => network::Linux::new(network_config),
         }
         .map_err(|_| local("host_executor_network_engine_unavailable"))?;
-        let network = network::ProjectNetworks::open(
+        let network = network::ProjectNetworks::open_with_live(
             &settings.network_root,
+            queue.live_network().as_deref(),
             settings.range,
             &network_floors,
             engine,

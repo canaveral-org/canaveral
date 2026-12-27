@@ -15029,6 +15029,13 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::executor::tests::lease_renewals_leave_the_disk_alone
   - capabilities:
+      - feature:project-network-renewals-write-nothing-durable
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::renewals_leave_both_databases_alone_and_survive_a_restart
+          - canaveral_network::tests::renewals_stay_durable_without_a_directory_in_memory
+  - capabilities:
       - feature:host-executor-natural-exit-is-not-lease-expiry
     checks:
       - job: core/foundation
