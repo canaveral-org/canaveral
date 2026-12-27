@@ -734,6 +734,37 @@ fn renewals_stay_durable_without_a_directory_in_memory() {
     );
 }
 
+/// The previous version knows only the durable deadlines. It trusts no
+/// installed port that was renewed since, and cleanup clears each of them.
+#[test]
+fn a_version_without_renewals_in_memory_recovers_by_fencing() {
+    let floors = AuthorityFloors::empty();
+    let (dir, memory) = (directory(), directory());
+    let live = memory.path().join("network");
+    let engine = Fake::default();
+    let root = dir.path().canonicalize().unwrap();
+    let mut driver =
+        ProjectNetworks::open_with_live(&root, Some(&live), RANGE, &floors, engine.clone())
+            .unwrap();
+    let id = network(1);
+    run(&mut driver, 1, Command::Ensure(id));
+    let mut requested = spec(id, 12);
+    requested.deadline = Some(now(8_000));
+    let (handle, _) = attach(&mut driver, 2, requested.clone());
+    run(&mut driver, 3, Command::Ready(handle, true));
+    driver
+        .renew_deadline(handle, now(8_000), now(9_000), &floors)
+        .unwrap();
+    drop(driver);
+
+    let mut previous = opened(&dir, &engine, &floors);
+    assert!(previous.state.projects[&id.project].held);
+    run(&mut previous, 4, Command::Fence(id, requested.assignment));
+    assert!(!previous.state.projects[&id.project].held);
+    let next = spec(id, 13);
+    attach(&mut previous, 5, next);
+}
+
 #[test]
 fn committed_floors_survive_restoring_both_databases() {
     let dir = directory();
