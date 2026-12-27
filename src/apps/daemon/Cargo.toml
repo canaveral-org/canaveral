@@ -75,7 +75,7 @@ canaveral-network = { path = "../../core/networking/workloads" }
 nix = { version = "0.31", features = ["fs", "socket", "user"] }
 rustix = { version = "1", features = ["mount", "thread"] }
 socket2 = { version = "0.6", features = ["all"] }
-zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+zbus = { version = "6.9", default-features = false, features = ["tokio"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 canaverald = { path = ".", default-features = false, features = ["testing"] }

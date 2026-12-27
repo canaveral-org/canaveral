@@ -16,11 +16,24 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+#[cfg(any(target_os = "linux", test))]
+pub mod service;
+#[cfg(target_os = "linux")]
+pub(super) use service::{unpin, ServiceMount, ServiceVolume};
+
 pub struct LocalVolumeDriver {
     root: PathBuf,
     limits: Limits,
     engine: Option<LocalVolumes>,
 }
+
+// Engine journal bounds and the domain's per-volume ceiling. The project
+// quota and the node's committed ledger still decide every reservation.
+pub(crate) const LIMITS: canaveral_volume::Limits = canaveral_volume::Limits {
+    max_volumes: 4096,
+    max_receipts: 32768,
+    max_logical_bytes: 1 << 40,
+};
 
 impl LocalVolumeDriver {
     /// The engine opens at the first [`VolumeDriver::open`], with committed

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -287,7 +287,7 @@ test('main validation calls the full workflow unless enforce mode has a positive
   for (const event of ['workflow_call', 'workflow_dispatch', 'pull_request', 'merge_group']) {
     assert.ok(Object.hasOwn(validate.on, event), event);
   }
-  assert.deepEqual(Object.keys(main.jobs), ['verify', 'full', 'refresh-caches', 'refresh-console-cache']);
+  assert.deepEqual(Object.keys(main.jobs), ['verify', 'full', 'refresh-caches']);
   const { verify, full } = main.jobs;
   assert.equal(verify.if, "github.ref == 'refs/heads/main'");
   assert.equal(full.needs, 'verify');
@@ -303,7 +303,7 @@ test('main validation calls the full workflow unless enforce mode has a positive
     cwd: new URL('../../', import.meta.url), env: { GITHUB_OUTPUT: output, MAIN_VALIDATION_MODE: step.env.MAIN_VALIDATION_MODE },
   });
   const outputs = readFileSync(output, 'utf8').trimEnd().split('\n').map(line => line.split('=')[0]);
-  assert.deepEqual([...outputs, 'refresh-caches', 'refresh-console-cache'].sort(), Object.keys(verify.outputs).sort());
+  assert.deepEqual(outputs.sort(), Object.keys(verify.outputs).sort());
   for (const name of outputs) {
     const source = `steps.${step.id}.outputs.${name}`;
     const expression = name === 'reason' ? source + " || 'The verification job did not report a decision.'" : source;
@@ -325,72 +325,38 @@ test('main validation calls the full workflow unless enforce mode has a positive
   }
 });
 
-// Only main can save a cache that every branch may restore, and a verified push
-// builds nothing there. These tests keep each refresh equal to the jobs that save.
-// The Console has a refresh of its own, because it has a lockfile of its own.
-test('a verified main push refreshes the shared caches when one of their keys changed', t => {
+test('only a manual dispatch can rebuild shared caches after exact main verification', () => {
   const load = file => parse(readFileSync(new URL(file, directory), 'utf8'));
-  const { verify, ...callers } = load('main.yaml').jobs;
-  const core = load('core.yaml');
-  const refreshes = { 'refresh-caches': 'refresh', 'refresh-console-cache': 'refresh-console' };
-  for (const [id, output] of Object.entries(refreshes)) {
-    assert.equal(callers[id].needs, 'verify');
-    assert.equal(callers[id].uses, './.github/workflows/core.yaml');
-    assert.equal(callers[id].if, ['mode == \'enforce\'', 'verified == \'true\'', id + ' == \'true\'']
-      .map(test => 'needs.verify.outputs.' + test).join(' && '));
-    assert.equal(verify.outputs[id], expression(`steps.caches.outputs.${output}`));
+  const { verify, 'refresh-caches': refresh } = load('main.yaml').jobs;
+  assert.equal(verify.steps.some(step => step.id === 'caches'), false);
+  assert.equal(refresh.needs, 'verify');
+  assert.equal(refresh.uses, './.github/workflows/core.yaml');
+  assert.equal(refresh.if, "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'"
+    + " && needs.verify.result == 'success' && needs.verify.outputs.mode == 'enforce' && needs.verify.outputs.verified == 'true'");
+
+  // Test the literal condition above against both workflow entry points.
+  const scheduled = new Function('github', 'needs', 'return ' + refresh.if);
+  for (const event_name of ['push', 'workflow_dispatch']) {
+    for (const ref of ['refs/heads/main', 'refs/heads/topic']) {
+      const manual = event_name === 'workflow_dispatch' && ref === 'refs/heads/main';
+      for (const [result, mode, verified] of [
+        ['success', 'enforce', 'true'], ['success', 'shadow', 'true'], ['success', 'enforce', 'false'],
+        ['failure', 'enforce', 'true'], ['cancelled', 'enforce', 'true'], ['skipped', '', ''],
+      ]) {
+        const needs = { verify: { result, outputs: { mode, verified } } };
+        assert.equal(scheduled({ event_name, ref }, needs),
+          manual && result === 'success' && mode === 'enforce' && verified === 'true',
+          JSON.stringify({ event_name, ref, result, mode, verified }));
+      }
+    }
   }
+
+  const core = load('core.yaml');
   const saves = job => job.steps.some(({ uses, with: inputs }) => uses === 'actions/cache/save@' + cacheCommit
     || uses === cargoCache && inputs?.mode === 'save');
   const writers = Object.keys(core.jobs).filter(id => saves(core.jobs[id]));
-  assert.ok(writers.length > 1);
-  const selected = id => JSON.parse(callers[id].with.jobs);
-  assert.deepEqual(selected('refresh-console-cache'), { console: true });
-  assert.deepEqual({ ...selected('refresh-caches'), console: true }, Object.fromEntries(writers.map(id => [id, true])));
-  assert.equal(Object.hasOwn(selected('refresh-caches'), 'console'), false);
-
-  const step = verify.steps.find(step => step.id === 'caches');
-  assert.deepEqual(step.env, { BEFORE: expression('github.event.before') });
-  assert.equal(verify.steps[0].with['fetch-depth'], 0, 'the comparison needs the previous main commit');
-  const { console: consoleJob, ...others } = core.jobs;
-  const hashed = (...texts) => [...new Set(texts.flatMap(text => [...text.matchAll(/hashFiles\(([^)]*)\)/g)].flatMap(match => [...match[1].matchAll(/'([^']+)'/g)].map(match => match[1]))))];
-  const keyFiles = hashed(JSON.stringify(others), readFileSync(new URL('../actions/cargo-cache/action.yaml', directory), 'utf8'));
-  const consoleFiles = hashed(JSON.stringify(consoleJob));
-  assert.deepEqual(consoleFiles.sort(), ['Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml'].map(file => 'src/apps/console/' + file));
-  assert.ok(keyFiles.includes('Cargo.lock') && keyFiles.includes('src/core/cluster/models/lease/check.sh'));
-
-  const cwd = mkdtempSync(join(tmpdir(), 'canaveral-cache-keys-'));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', ['-c', 'user.name=CI', '-c', 'user.email=ci@example.test', '-c', 'commit.gpgsign=false',
-    '-c', 'core.hooksPath=/dev/null', ...args], { cwd, encoding: 'utf8' }).trim();
-  const commit = path => {
-    mkdirSync(join(cwd, path, '..'), { recursive: true });
-    writeFileSync(join(cwd, path), String(Math.random()));
-    git('add', '--all');
-    git('commit', '--quiet', '--message', path);
-    return git('rev-parse', 'HEAD');
-  };
-  const decision = (before, head) => {
-    const output = join(cwd, '.git', 'output');
-    writeFileSync(output, '');
-    const { status, stderr } = spawnSync('bash', ['-e', '-o', 'pipefail', '-c', step.run],
-      { cwd, env: { ...process.env, BEFORE: before, GITHUB_SHA: head, GITHUB_OUTPUT: output }, encoding: 'utf8' });
-    assert.equal(status, 0, stderr);
-    return readFileSync(output, 'utf8').trim();
-  };
-  git('init', '--quiet');
-  let before = commit('README.md');
-  const decided = (shared, app) => `refresh=${shared}\nrefresh-console=${app}`;
-  for (const [path, shared, app] of [['docs/note.md', false, false], ['crates/example/src/lib.rs', false, false],
-    ['src/apps/console/src/main.rs', false, false], ['.github/workflows/main.yaml', true, true],
-    ...[...keyFiles, '.github/actions/cargo-cache/action.yaml'].map(path => [path.replace('**', 'example'), true, false]),
-    ...consoleFiles.map(path => [path, false, true])]) {
-    const head = commit(path);
-    assert.equal(decision(before, head), decided(shared, app), path);
-    before = head;
-  }
-  assert.equal(decision('', before), decided(true, true), 'a dispatch has no earlier revision');
-  assert.equal(decision('0'.repeat(40), before), decided(true, true), 'an unknown revision counts as a change');
+  assert.ok(writers.includes('foundation') && writers.includes('console'));
+  assert.deepEqual(JSON.parse(refresh.with.jobs), Object.fromEntries(writers.map(id => [id, true])));
 });
 
 // A called workflow may request only permissions its caller grants; GitHub
@@ -464,7 +430,7 @@ test('every caller grants each permission its called workflows request', () => {
   // The dispatched soak and the main fallback call the full validation workflow.
   const callers = Object.entries(workflows).flatMap(([file, workflow]) => Object.entries(workflow.jobs ?? {})
     .filter(([, job]) => job.uses === './.github/workflows/validate.yaml').map(([id]) => `${file}/${id}`));
-  assert.deepEqual(callers.sort(), ['core-soak.yaml/validation', 'main.yaml/full']);
+  assert.deepEqual(callers.sort(), ['main.yaml/full']);
 });
 
 test('the permission check rejects a callee that exceeds any caller, at any depth', () => {
@@ -494,23 +460,15 @@ test('the permission check rejects a callee that exceeds any caller, at any dept
 test('a change to a boundary input always runs boundary enforcement', () => {
   const validate = parse(readFileSync(new URL('validate.yaml', directory), 'utf8')).jobs.validate;
   assert.ok(validationTests.split(' ').includes('tools/ci/check-boundaries.test.mjs'));
-  const checks = 'npm run check:boundaries && node tools/ci/dependency-graph.mjs --check';
-  const expected = ['(' + checks + ') &', 'checks=$!', validationTests, 'wait "$checks"'].join('\n');
-  const steps = validate.steps.filter(step => step.run === expected);
-  assert.equal(steps.length, 1);
-  const [step] = steps;
-  assert.deepEqual(validate.steps[validate.steps.indexOf(step) - 1], { run: 'cargo --version' });
-  assert.equal(step.shell, 'bash');
-  assert.equal(step.if, undefined);
-  assert.equal(step['continue-on-error'], undefined);
-  // Exercise the hosted shell with each command failing in isolation.
-  for (const failed of [null, ...checks.split(' && '), validationTests]) {
-    let script = step.run;
-    for (const command of [...checks.split(' && '), validationTests]) {
-      script = script.replace(command, command === failed ? 'false' : 'true');
-    }
-    assert.equal(spawnSync('bash', ['-eo', 'pipefail', '-c', script]).status, failed ? 1 : 0, failed);
+  for (const run of ['npm run check:boundaries', 'node tools/ci/dependency-graph.mjs --check',
+    'npm run check:no-python', 'node tools/ci/check-evidence.mjs']) {
+    const steps = validate.steps.filter(step => step.run === run);
+    assert.deepEqual(steps.map(({ name, ...step }) => step), [{ run }]);
   }
+  const proof = validate.steps.find(step => step.id === 'core-coverage');
+  assert.equal(proof.if, undefined);
+  assert.equal(proof['continue-on-error'], undefined);
+  assert.match(proof.run, /\nnode tools\/ci\/check-coverage\.mjs --sources\necho 'inventory=sources' >> "\$GITHUB_OUTPUT"\necho 'checked=true' >> "\$GITHUB_OUTPUT"\n?$/);
   // The job follows the event alone: no plan output, no detector and no area
   // decide whether it runs.
   assert.doesNotMatch(validate.if ?? '', /needs\.|plan|fromJSON/);
@@ -518,6 +476,33 @@ test('a change to a boundary input always runs boundary enforcement', () => {
   const areas = JSON.parse(readFileSync(new URL('./ci-areas.json', import.meta.url), 'utf8'));
   assert.equal(areas.jobs.validate, undefined);
   assert.ok(areas.paths.tooling.includes('tools/ci/boundaries.json'));
+});
+
+test('hosted validation, image builds and dispatches never execute development suites', () => {
+  const { jobs } = parse(readFileSync(new URL('core.yaml', directory), 'utf8'));
+  for (const [id, run] of [
+    ['foundation', 'npm run check:generated'],
+    ['foundation-store', 'cargo deny --locked check advisories licenses sources bans'],
+    ['console', 'cargo deny --locked check'],
+    ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --locked'],
+    ['installer-windows', 'cargo check -p canaverald --bin canaverald --test install_commands --no-default-features --locked'],
+    ['tools', 'node tools/release/goldens.mjs check --against-tag v0.10.0-rc.1'],
+  ]) {
+    assert.ok(jobs[id].steps.some(step => step.run === run && !step.if && !step['continue-on-error']), id);
+  }
+  const suites = /\b(?:cargo (?:test|nextest)|swift test|node --test|npm (?:run )?test|npm run check:stack|repeat-tests\.sh|check\.sh (?:proofs|joint-|loss-|projection|mutations|witnesses|soak)|image-trial\/|host-executor-fixture|check-protected-vm-lifecycle|check-supervisor-systemd|test-(?:linux|macos)\.sh)/;
+  for (const file of readdirSync(directory).filter(name => /\.ya?ml$/.test(name))) {
+    const workflow = parse(readFileSync(new URL(file, directory), 'utf8'));
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      for (const step of job.steps ?? []) {
+        const command = step.run ?? '';
+        assert.doesNotMatch(command, suites, file + '/' + id);
+        for (const line of command.split('\n').filter(line => line.includes('check-coverage.mjs'))) {
+          assert.equal(line.trim(), 'node tools/ci/check-coverage.mjs --sources', file + '/' + id);
+        }
+      }
+    }
+  }
 });
 
 test('release workflows keep write access in the publish job', () => {

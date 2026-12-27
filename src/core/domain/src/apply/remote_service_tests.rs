@@ -241,6 +241,341 @@ fn dispatch(
 }
 
 #[test]
+fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
+    let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
+    let project = service.collection.project().unwrap();
+    let tenant = project.organisation_id;
+    let mut node = fixture_node(&tx, HOST);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.cluster.budgets.volume_bytes = 8192;
+    node.inventory.disk = Some(DiskInventory {
+        total_bytes: 16384,
+        available_bytes: 16384,
+    });
+    put_node(&mut tx, node.clone());
+    let object = volume_object(project, id(1403));
+    let create = Mutation::CreateVolume {
+        object,
+        spec: VolumeSpec {
+            size_bytes: 4096,
+            placement: VolumePlacement::Local {
+                node_id: HOST.node_id,
+            },
+        },
+    };
+    assert!(matches!(
+        run(&mut tx, command(owner, 23, None, create)),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    let actor = Actor::Node(CONTROL);
+    let cursor = Some(LocalVolumeCursor::Volumes {
+        project,
+        after: None,
+    });
+    let scan = |host, enrolment_key: &str, organisation_id, time, cursor| {
+        QueryKind::EnrolledVolumeCandidate {
+            host,
+            enrolment_key: enrolment_key.into(),
+            organisation_id,
+            time,
+            cursor,
+        }
+    };
+    let page = |tx: &MemoryTransaction, cursor| {
+        read_as(tx, actor, scan(HOST, HOST_KEY, tenant, SAMPLE, cursor))
+    };
+    let local = QueryKind::LocalVolumeCandidate { cursor };
+    assert!(matches!(
+        read_as(&tx, actor, local.clone()),
+        Ok(View::LocalVolumeCandidate { object: None, .. })
+    ));
+    assert_eq!(
+        read_as(&tx, Actor::Node(HOST), local),
+        Err(ErrorCode::Forbidden)
+    );
+    assert_eq!(page(&tx, cursor), Err(ErrorCode::VolumeNotReady));
+    attest(&mut tx, HOST);
+    assert_eq!(
+        page(&tx, None),
+        Ok(View::LocalVolumeCandidate {
+            object: None,
+            next: cursor
+        })
+    );
+    let candidate = page(&tx, cursor).unwrap();
+    assert!(matches!(
+        candidate,
+        View::LocalVolumeCandidate { object: Some(pin), .. } if pin == object
+    ));
+    let plan = read_as(&tx, actor, QueryKind::PlanVolume { object }).unwrap();
+    assert!(matches!(plan, View::VolumeAllocation(Some(plan)) if plan.node == HOST));
+    let end = Some(LocalVolumeCursor::Projects {
+        organisation_id: tenant,
+        after: Some(project.project_id),
+    });
+    assert_eq!(
+        page(&tx, end),
+        Ok(View::LocalVolumeCandidate {
+            object: None,
+            next: None
+        })
+    );
+
+    let previous = NodeActor {
+        incarnation: HOST.incarnation + 1,
+        ..HOST
+    };
+    let expired = PlacementTime {
+        elapsed_nanos: SAMPLE.elapsed_nanos + 5_000_000_000,
+        ..SAMPLE
+    };
+    let reboot = PlacementTime {
+        boot: id(222),
+        ..SAMPLE
+    };
+    let foreign = Some(LocalVolumeCursor::Projects {
+        organisation_id: id(777),
+        after: None,
+    });
+    for query in [
+        scan(HOST, HOST_KEY, tenant, SAMPLE, foreign),
+        scan(previous, HOST_KEY, tenant, SAMPLE, cursor),
+        scan(HOST, "different", tenant, SAMPLE, cursor),
+        scan(HOST, HOST_KEY, id(777), SAMPLE, cursor),
+        scan(HOST, HOST_KEY, tenant, expired, cursor),
+        scan(HOST, HOST_KEY, tenant, reboot, cursor),
+    ] {
+        assert!(read_as(&tx, actor, query).is_err());
+    }
+    let query = scan(HOST, HOST_KEY, tenant, SAMPLE, cursor);
+    assert!(read_as(&tx, Actor::Node(HOST), query).is_err());
+    for disable in [
+        |n: &mut Node| n.cluster.roles.control = true,
+        |n: &mut Node| {
+            n.cluster.roles.host.remove(&HostRole::Container);
+        },
+        |n: &mut Node| {
+            n.cluster.roles.host.remove(&HostRole::Volume);
+        },
+        |n: &mut Node| n.cluster.budgets.volume_bytes = 0,
+        |n: &mut Node| n.cluster.placement.draining = true,
+        |n: &mut Node| n.cluster.placement.fenced = true,
+    ] {
+        let mut bad = node.clone();
+        disable(&mut bad);
+        put_node(&mut tx, bad);
+        assert!(page(&tx, cursor).is_err());
+    }
+}
+
+#[path = "remote_service_tests/volume_cleanup.rs"]
+mod volume_cleanup;
+
+struct ServiceWithVolume {
+    tx: MemoryTransaction,
+    owner: Actor,
+    other_service: Object,
+    service: Object,
+    volume: Object,
+}
+
+fn service_with_volume() -> ServiceWithVolume {
+    service_with_destinations(&[Some("/data")])
+}
+
+fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume {
+    let (mut tx, other_service, owner, mut desired) = fixture_with_hosts(&[HOST, SECOND], 1, None);
+    let project = other_service.collection.project().unwrap();
+    let service = object(project, PermanentKind::Service, 1_402);
+    let volume = volume_object(project, id(1_403));
+    let bytes = 4096 * destinations.len() as u64;
+    let mut node = fixture_node(&tx, SECOND);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.cluster.budgets.volume_bytes = bytes;
+    node.inventory.disk = Some(DiskInventory {
+        total_bytes: bytes * 2,
+        available_bytes: bytes * 2,
+    });
+    put_node(&mut tx, node);
+
+    let PermanentConfig::Service(spec) = &mut desired.workload else {
+        unreachable!()
+    };
+    let mut seq = 2;
+    for (index, destination) in destinations.iter().enumerate() {
+        let n = 1_403 + 2 * index as u128;
+        let object = volume_object(project, id(n));
+        provision_service_volume(&mut tx, owner, object, id(n + 1), seq);
+        seq += 4;
+        spec.containers[0].volumes.push(ServiceVolumeRef {
+            id: object.id,
+            destination: destination.map(str::to_owned),
+        });
+    }
+    desired.name = "with-volume".into();
+    resource_reply(run(
+        &mut tx,
+        command(
+            owner,
+            seq,
+            None,
+            create(service, desired, PermanentManager::Direct),
+        ),
+    ));
+    attest(&mut tx, HOST);
+    attest(&mut tx, SECOND);
+    ServiceWithVolume {
+        tx,
+        owner,
+        other_service,
+        service,
+        volume,
+    }
+}
+
+fn provision_service_volume(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    volume: Object,
+    copy_id: Uuid,
+    seq: u64,
+) {
+    assert!(matches!(
+        run(
+            tx,
+            command(
+                owner,
+                seq,
+                None,
+                Mutation::CreateVolume {
+                    object: volume,
+                    spec: VolumeSpec {
+                        size_bytes: 4096,
+                        placement: VolumePlacement::Local {
+                            node_id: SECOND.node_id
+                        }
+                    },
+                }
+            )
+        ),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    let VolumeAllocation {
+        ledger_revision,
+        volume_version,
+        ..
+    } = match read_as(
+        tx,
+        Actor::Node(CONTROL),
+        QueryKind::PlanVolume { object: volume },
+    )
+    .unwrap()
+    {
+        View::VolumeAllocation(Some(plan)) => plan,
+        other => panic!("expected volume allocation, got {other:?}"),
+    };
+    assert!(matches!(
+        run(
+            tx,
+            command(
+                Actor::Node(CONTROL),
+                seq + 1,
+                Some(volume_version),
+                Mutation::AllocateVolume {
+                    object: volume,
+                    copy_id,
+                    node: SECOND,
+                    expected_ledger: ledger_revision,
+                }
+            )
+        ),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    let Applied::VolumeDispatch(provision) = run(
+        tx,
+        command(
+            Actor::Node(SECOND),
+            seq + 2,
+            None,
+            Mutation::BeginVolumeOperation {
+                object: volume,
+                copy_id,
+                generation: 1,
+                epoch: 1,
+                operation: VolumeOperation::Provision,
+            },
+        ),
+    ) else {
+        panic!("expected provision dispatch");
+    };
+    assert!(matches!(
+        run(
+            tx,
+            command(
+                Actor::Node(SECOND),
+                seq + 3,
+                None,
+                Mutation::ReportVolume {
+                    object: volume,
+                    report: VolumeReport {
+                        operation_id: provision.operation_id,
+                        copy_id,
+                        generation: provision.generation,
+                        epoch: provision.epoch,
+                        sequence: 1,
+                        consumer: None,
+                        event: VolumeEvent::Provisioned { size_bytes: 4096 },
+                    },
+                }
+            )
+        ),
+        Applied::Resource(Resource::Volume(_))
+    ));
+}
+
+#[test]
+fn a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer() {
+    let ServiceWithVolume {
+        mut tx,
+        other_service,
+        service,
+        ..
+    } = service_with_volume();
+    let planned = placement(&tx, service, 0);
+    assert!(
+        matches!(
+            planned,
+            View::ServicePlacement {
+                decision: PlacementDecision::Place { node: SECOND, .. },
+                ..
+            }
+        ),
+        "{planned:?}"
+    );
+
+    let mut unavailable = fixture_node(&tx, SECOND);
+    unavailable.cluster.placement.fenced = true;
+    put_node(&mut tx, unavailable);
+    assert!(matches!(
+        placement(&tx, other_service, 0),
+        View::ServicePlacement {
+            decision: PlacementDecision::Place { node: HOST, .. },
+            ..
+        }
+    ));
+    assert!(matches!(
+        placement(&tx, service, 0),
+        View::ServicePlacement {
+            decision: PlacementDecision::Blocked {
+                reason: ErrorCode::VolumeNotReady,
+                ..
+            },
+            ..
+        }
+    ));
+}
+
+#[test]
 fn controller_can_host_only_with_fresh_admission_and_normal_eligibility() {
     let (mut tx, object, _, _) = fixture_with_hosts(&[CONTROL], 1, None);
     resource_reply(remote(
@@ -3343,7 +3678,10 @@ fn every_placement_block_reason_is_reachable_and_shown() {
     // A volume that cannot be attached blocks the replica before any host.
     let mut stored = value.clone();
     if let PermanentConfig::Service(service) = &mut stored.spec.workload {
-        service.containers[0].volumes = vec![VolumeRef { id: id(4_042) }];
+        service.containers[0].volumes = vec![ServiceVolumeRef {
+            id: id(4_042),
+            destination: None,
+        }];
     }
     put_resource(
         &mut tx,

@@ -22,9 +22,17 @@ actionlint, so the shell in `run:` steps is checked as in CI. Missing optional
 parsers or linters produce a local warning. CI requires the tools and checks
 the committed diff without rewriting it.
 
-Before you push, run the checks for what you changed. CI runs the rest, so a full local run is
-rarely worth its time. Pull requests get only the fast checks: a crate's tests
-first run in the merge queue, so run them yourself.
+Run focused tests as you work. Keep related commits on one integration branch
+and check the whole stack locally before pushing. Fetch the base and integrate it
+first. Run `npm run check:stack -- --plan` to see the selected commands, then
+`npm run check:stack` to execute them. Both default to `origin/main`. For a
+different base, append it after `--plan` or run `npm run check:stack -- <base>`.
+Use a clean checkout with checker dependencies installed and Cargo dependencies
+cached. The command pins both revisions, combines checks across commits and
+reports additional [local suites](../tools/ci/local-suites.yaml) for review.
+Run the relevant suites on the target platforms. For each tested revision,
+record commands, platform, results, skips and outstanding acceptance checks.
+The list is advisory. Only the commands printed with a result were executed.
 
 | You changed | Run |
 | --- | --- |
@@ -32,12 +40,21 @@ first run in the merge queue, so run them yourself.
 | `src/core/compute/backends/vm/providers/apple/helper/` | `swift test --package-path src/core/compute/backends/vm/providers/apple/helper` |
 | `tools/build/*.mjs`, the hook or boundary tools, or `tools/release/` | `npm run test:tools` |
 | `tools/lab/` | `node --test tools/lab/lab.test.mjs` |
-| `tools/ci/` or `.github/workflows/` | `npm --prefix tools/ci ci`, `node --test tools/ci/*.test.mjs`, `node tools/ci/check-coverage.mjs` and `actionlint -shellcheck=shellcheck` |
+| `tools/ci/` or `.github/workflows/` | `npm --prefix tools/ci ci`, `node --test tools/ci/*.test.mjs`, `node tools/ci/check-coverage.mjs --sources` and `actionlint -shellcheck=shellcheck` |
 | `tools/build/linux-guest-builder/` | `node --test tools/build/linux-guest-builder/*.test.mjs` |
 | Other shell tooling under `tools/` | No automated check exists; `bash -n` and `shellcheck` on the changed scripts are optional |
 | `src/apps/console/` | In that directory: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --locked`, `cargo deny check` |
 | `src/core/cluster/models/lease/` | `src/core/cluster/models/lease/check.sh fast` (needs Java) |
 | A Markdown file | `node tools/ci/check-links.mjs` |
+
+For broader coverage run `node tools/ci/check-coverage.mjs` locally. Use
+`node tools/ci/check-coverage.mjs --job core/<suite>` where the map lists it.
+This verifies the compiled inventory or runs the listed Node fixtures.
+Run the suite's other commands too. For repeat runs use
+`CANAVERAL_TEST_SEED=1729 bash tools/ci/repeat-tests.sh` (4099 on macOS).
+Run `src/core/cluster/models/lease/check.sh soak` for the extended lease check.
+Use disposable guests for privileged fixtures and installed-VM acceptance.
+If a fixture requires a hosted runner, record the gap. Never spoof its guard.
 
 These checks do not prove that a guest boots, native input works or owned resources are reclaimed.
 Native experiments, signing, installation and deployment need explicit operator
@@ -67,18 +84,23 @@ subcommands, and that the daemon serves no static assets.
 - **Never rewrite pushed history.** To update a branch, merge its base with a
   conventional message: `git merge origin/main -m "chore: merge main into <branch>"`.
   Git's default `Merge branch …` message fails the PR message check.
-- **Push when the focused checks pass, not after every commit.** Work in a
-  draft pull request. Each push runs fast checks and reports `ci-draft`.
-  Marking it ready or pushing again while ready adds smoke tests of affected
-  builds. The merge queue requires full validation on its candidate. Editing
-  the title or body of a ready pull request reruns the two metadata checks
-  without rebuilding or retesting. Adding a label other than `ci:full` also
-  carries forward the last validation result for a ready pull request. Drafts
-  rerun fast validation on edits. Read a failed job's log before pushing a fix
-  or rerunning it; a flaky test is a bug to report, not a retry. Do not use
-  `[skip ci]`: `ci-required` would never report and the pull request could
-  not merge.
-- A push to `main` verifies the full queue result for the landed SHA.
+- **Push the verified stack once.** Open a single reviewable PR. Include the
+  tested range, results and remaining checks. Use a draft to save unfinished
+  work when necessary. Draft pushes run fast checks under `ci-draft`. Ready
+  PRs add a CLI build when Foundation is affected. Each queue candidate
+  needs its own build, integrity and security results. Ordinary tests run
+  locally. The source coverage check validates the map without running tests.
+- Title, body and ordinary label edits skip builds. The draft gate
+  reports `ci-unchanged`. The ready gate carries forward the existing result
+  for the same head and base. A base change triggers fresh checks. Adding
+  `ci:full` explicitly requests full validation. Read a failed job's log
+  before pushing a fix or rerunning it. Report flaky tests. Do not use
+  `[skip ci]` because the required check would never report.
+- A push to `main` verifies the full queue result for the landed SHA. A
+  missing or unverified result triggers full validation. A verified push
+  stops after verification, even when a Cargo manifest or lockfile changed.
+  If a cold cache slows builds, manually dispatch **Verify main validation**
+  on `main` to rebuild the shared caches.
 - **Description.** The required `pr-description` check enforces the template
   sections when a pull request is opened, edited, reopened, updated or marked
   ready.

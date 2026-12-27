@@ -574,15 +574,15 @@ test('a full run requires every fixed job and core job', () => {
 });
 
 test('the full gate requires every core job in the area map', () => {
-  for (const id of ['foundation', 'vm-driver', 'linux-mesh-wire', 'apple-helper', 'lease-proofs', 'lease-loss-composition', 'lease-joint-composition', 'lease-joint-signing', 'container', 'project-network', 'storage-local', 'storage-image', 'boot-bundle', 'apple-native', 'mobile-native', 'swift-package', 'linux-agent', 'tools']) {
+  for (const id of ['foundation', 'vm-driver', 'mesh-control', 'apple-helper', 'installer', 'installer-no-default', 'installer-windows', 'capability-windows', 'container', 'project-network', 'storage-local', 'storage-image', 'boot-bundle', 'apple-native', 'mobile-native', 'swift-package', 'linux-agent', 'tools']) {
     assert.ok(requiredCoreJobs.includes(id), id);
   }
   for (const result of ['failure', 'cancelled', 'skipped']) {
     const results = fullRun();
     const reported = JSON.parse(results.core.outputs.results);
-    reported['linux-mesh-wire'] = { result };
+    reported['mesh-control'] = { result };
     results.core.outputs.results = JSON.stringify(reported);
-    assert.deepEqual(gateErrors(results, false, { full: true }), [`core/linux-mesh-wire did not succeed (${result}).`], result);
+    assert.deepEqual(gateErrors(results, false, { full: true }), [`core/mesh-control did not succeed (${result}).`], result);
   }
 });
 
@@ -642,6 +642,7 @@ test('a carried run reads only the newest full run for its head', () => {
     ['older ci-unchanged run', candidate(1), [job('detect'), job('validate', 'skipped'), job('ci-unchanged')], 'skip'],
     ['full run cancelled before any job', candidate(1, { conclusion: 'cancelled' }), [], 'fail'],
     ['carried run replaced while pending', candidate(1, { conclusion: 'cancelled', display_title: carryTitle }), [], 'skip'],
+    ['previous carry title', candidate(1, { conclusion: 'cancelled', display_title: 'Carry forward ci-required (unchanged input)' }), [], 'skip'],
   ]) assert.equal(carryVerdict(verdictRun, jobs).state, state, label);
   assert.equal(carryVerdict(candidate(1), full(job('ci-required', 'failure'))).passed, false);
 });

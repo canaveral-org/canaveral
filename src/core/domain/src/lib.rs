@@ -20,7 +20,7 @@ mod store;
 mod wire;
 
 pub use apply::{
-    apply, apply_under, ingress_limits, read_view, scan_changes, validate_setup_note,
+    apply, apply_under, ingress_limits, read_view, scan_changes, validate_setup_note, CommandRules,
     LeaseCredential, Maintenance, ReceiptQueue, PRUNE_LIMIT, RECEIPT_QUOTA, RECEIPT_REPLAY_WINDOW,
 };
 // The record layout is public only as `canaveral_domain::persistence::*`.
@@ -84,10 +84,11 @@ pub use canaveral_domain_network::{
     MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, volume_engine_id, volume_object, Database, DatabaseEngine, DatabaseSpec,
-    Volume, VolumeAccess, VolumeCondition, VolumeDispatch, VolumeEngineFloor, VolumeEngineState,
-    VolumeEvent, VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement,
-    VolumeRecoveryAction, VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
+    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -97,11 +98,12 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, plan_visit, process_arguments_valid,
-    process_items_valid, slot_withdrawing, HealthCheck, RegistryBlob, RegistryImageDescriptor,
-    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
-    ServiceEndpointCursor, ServiceEndpointPage, ServiceImages, ServicePort, ServiceProbeReport,
-    ServiceSpec, VisitAction, VisitPlacement, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_OBSERVATION_STALE_SECONDS,
+    process_items_valid, service_volume_destination_valid, slot_withdrawing, HealthCheck,
+    RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RestartPolicy,
+    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImages,
+    ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
+    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
@@ -130,11 +132,14 @@ pub use recovery_key::{
 };
 pub use remote_service::{
     PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal, RemoteResult,
+    RemoteVolumeWork, ServiceVolumeCopy,
 };
+pub use store::LocalVolumeCursor;
 pub use store::{
-    Batch, Change, ChangeRecord, Cursor, GrantCandidate, Me, MemoryStore, Query, QueryKind,
-    ReadResult, Scope, StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant,
-    WatchScope, DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
+    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
+    StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
+    DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]

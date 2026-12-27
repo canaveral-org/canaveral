@@ -20,9 +20,10 @@ export const coveragePath = 'tools/ci/coverage.yaml';
 export const platforms = ['linux-x86_64', 'linux-arm64', 'macos-arm64'];
 export const trialTerm = 'trial record';
 // A record outside the tree is a file in this repository's history, pinned to a
-// full commit, or a Linear issue or one of its comments. No check here can read
-// Linear, so an issue alone never meets a mandatory proof.
-const pinnedUrl = /^https:\/\/github\.com\/seventwo-studio\/canaveral\/blob\/([\da-f]{40})\/([^)\s#]+)(?:#([^)\s]+))?$/;
+// full commit under either name of the transferred repository, or a Linear
+// issue or one of its comments. An issue alone never meets a mandatory proof
+// because this check cannot read Linear.
+const pinnedUrl = /^https:\/\/github\.com\/(?:canaveralorg|seventwo-studio)\/canaveral\/blob\/([\da-f]{40})\/([^)\s#]+)(?:#([^)\s]+))?$/;
 const linearUrl = /^https:\/\/linear\.app\/seventwo\/issue\/CVRL-[1-9]\d*(?:\/[\w-]+)?(?:#comment-[\da-f]{8})?$/;
 
 // The inline link destinations of a text, each matched whole.
@@ -183,7 +184,7 @@ export function coverageCapabilities(map) {
   return found;
 }
 
-// `jobs`, when given, lists the hosted jobs: each must have one owning family.
+// `jobs`, when given, lists the build and suite identifiers: each must have one owning family.
 // Unmet mandatory proofs go to `blockers` when it is given, else to the issues.
 export function checkEvidence(markdown, map, { exists = () => true, pinned = () => null, jobs, blockers } = {}) {
   const issues = [];
@@ -225,8 +226,8 @@ export function checkEvidence(markdown, map, { exists = () => true, pinned = () 
     }
   }
   if (jobs) {
-    for (const job of owners.keys()) if (!jobs.includes(job)) issues.push(`Family ${owners.get(job)} owns ${job}, which is not a hosted job`);
-    for (const job of jobs) if (!owners.has(job)) issues.push(`Hosted job ${job} has no owning family`);
+    for (const job of owners.keys()) if (!jobs.includes(job)) issues.push(`Family ${owners.get(job)} owns ${job}, which is not a build or local suite`);
+    for (const job of jobs) if (!owners.has(job)) issues.push(`Build or local suite ${job} has no owning family`);
   }
   prefixes.sort((a, b) => b[0].length - a[0].length);
   const listed = new Map();
@@ -363,7 +364,8 @@ function main(parse) {
   const tracked = new Set(execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean));
   const read = path => readFileSync(root + path, 'utf8');
   const core = parse(read('.github/workflows/core.yaml'));
-  const jobs = ['validate', ...Object.keys(core.jobs).map(id => 'core/' + id)];
+  const local = parse(read('tools/ci/local-suites.yaml'));
+  const jobs = [...new Set([...Object.keys(local), ...Object.keys(core.jobs).map(id => 'core/' + id)])];
   const { issues, blockers } = evaluate(read(evidencePath), parse(read(coveragePath)), { exists: path => tracked.has(path), pinned: pinnedProblem, jobs }, release);
   for (const issue of issues) console.error(issue);
   const report = blockerReport(blockers, release);

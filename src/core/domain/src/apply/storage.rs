@@ -484,6 +484,85 @@ fn candidate(cluster: &impl CapacityReservations, node: &Node, volume: &Volume) 
     cluster.volume_host(node, volume.project.organisation_id)
 }
 
+/// Read at most one index key. Descend into each project in turn without
+/// scanning a whole tenant in one transaction. This is a discovery hint:
+/// PlanVolume and AllocateVolume still decide admission at the current revision.
+pub(super) fn local_candidate(
+    reader: &impl Reader,
+    identity: Identity,
+    cursor: Option<LocalVolumeCursor>,
+) -> Decision<View> {
+    let Identity::Node(actor) = identity else {
+        return Err(ErrorCode::Unauthenticated.into());
+    };
+    scheduler_control(reader, identity)?;
+    pinned_candidate(
+        reader,
+        actor,
+        cursor.unwrap_or(LocalVolumeCursor::Organisations { after: None }),
+    )
+}
+
+pub(in crate::apply) fn pinned_candidate(
+    reader: &impl Reader,
+    actor: NodeActor,
+    cursor: LocalVolumeCursor,
+) -> Decision<View> {
+    use LocalVolumeCursor::{Organisations, Projects, Volumes};
+    let mut object = None;
+    let next = match cursor {
+        Organisations { after } => reader
+            .next_object_id(Collection::Organisations, after)?
+            .map(|organisation_id| Projects {
+                organisation_id,
+                after: None,
+            }),
+        Projects {
+            organisation_id,
+            after,
+        } => Some(
+            match reader.next_object_id(Collection::Projects { organisation_id }, after)? {
+                Some(project_id) => Volumes {
+                    project: ProjectScope {
+                        organisation_id,
+                        project_id,
+                    },
+                    after: None,
+                },
+                None => Organisations {
+                    after: Some(organisation_id),
+                },
+            },
+        ),
+        Volumes { project, after } => Some(
+            match reader.next_object_id(Collection::LiveVolumes { project }, after)? {
+                Some(id) => {
+                    let key = volume_object(project, id);
+                    let volume = row(reader, key)?;
+                    if volume.project != project || volume.id != id {
+                        return Err(StoreError::Corrupt.into());
+                    }
+                    if volume.state == VolumeState::Desired
+                        && matches!(volume.spec.placement, VolumePlacement::Local { node_id } if node_id == actor.node_id)
+                        && copy(reader, key)?.is_none()
+                    {
+                        object = Some(key);
+                    }
+                    Volumes {
+                        project,
+                        after: Some(id),
+                    }
+                }
+                None => Projects {
+                    organisation_id: project.organisation_id,
+                    after: Some(project.project_id),
+                },
+            },
+        ),
+    };
+    Ok(View::LocalVolumeCandidate { object, next })
+}
+
 pub(super) fn plan_volume(
     reader: &impl Reader,
     identity: Identity,
@@ -554,11 +633,50 @@ pub(super) fn update_references(
     }
 }
 
-fn execution_volumes(reader: &impl Reader, work: PermanentWork) -> StorageResult<Vec<Object>> {
+pub(super) fn execution_volumes(
+    reader: &impl Reader,
+    work: PermanentWork,
+) -> StorageResult<Vec<Object>> {
     Ok(view(reader)
         .get(&ExecutionVolumesKey::new(work.permit.id))?
         .flatten()
         .unwrap_or_default())
+}
+
+/// Resolve the committed grant set as a unit. Never hand a host a partial
+/// list if a copy is stale or no longer belongs to this execution.
+pub(super) fn service_copies(
+    reader: &impl Reader,
+    work: PermanentWork,
+    grants: &[Object],
+) -> Decision<Option<Vec<ServiceVolumeCopy>>> {
+    let project = work
+        .object
+        .collection
+        .project()
+        .ok_or(StoreError::Corrupt)?;
+    let mut copies = Vec::with_capacity(grants.len());
+    for &object in grants {
+        if object != volume_object(project, object.id) {
+            return Err(StoreError::Corrupt.into());
+        }
+        let Some(copy) = copy(reader, object)? else {
+            return Ok(None);
+        };
+        if copy.stale
+            || copy.node != work.node()
+            || !copy.attachment.is_some_and(|grant| grant.work == work)
+        {
+            return Ok(None);
+        }
+        copies.push(ServiceVolumeCopy {
+            object,
+            copy_id: copy.id,
+            generation: row(reader, object)?.generation,
+            epoch: copy.epoch,
+        });
+    }
+    Ok(Some(copies))
 }
 
 pub(super) fn mark_stopped(
@@ -576,8 +694,12 @@ pub(super) fn mark_stopped(
     Ok(())
 }
 
+pub(super) fn has_grants(reader: &impl Reader, permit: ReportPermit) -> StorageResult<bool> {
+    view(reader).contains(&ExecutionVolumesKey::new(permit.id))
+}
+
 pub(super) fn ensure_detached(reader: &impl Reader, permit: ReportPermit) -> Decision<()> {
-    if view(reader).contains(&ExecutionVolumesKey::new(permit.id))? {
+    if has_grants(reader, permit)? {
         return Err(ErrorCode::VolumeWriterBusy.into());
     }
     Ok(())
@@ -1232,7 +1354,7 @@ fn attach_authority(reader: &impl Reader, copy: &VolumeCopy) -> Decision<Permane
     Ok(work)
 }
 
-fn consumer_stopped(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
+pub(super) fn consumer_stopped(reader: &impl Reader, work: PermanentWork) -> StorageResult<bool> {
     // Compared as stored, so a row of another shape reads as not stopped.
     let key = ConsumerStoppedKey::new(work.permit.id).record_key();
     Ok(view(reader).committed().get(&key)? == Some(Record::ExecutionRevision(work.permit.id)))

@@ -9,7 +9,7 @@ put the question to the owner. Its sibling pages cover the cluster, containers,
 databases and storage, virtual machines and agent sandboxes, device simulators,
 Canaveral OS, access and the API, testing, and releases. If you cannot open
 Linear, say so and ask; the [last version published
-here](https://github.com/seventwo-studio/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs) is a snapshot that no
+here](https://github.com/canaveralorg/canaveral/tree/c38dc0e812fe1df83f0e2f04edaff94e77fd3d6e/docs) is a snapshot that no
 longer changes.
 
 Do not write documentation in this repository (the owner, 23 December 2026).
@@ -28,11 +28,42 @@ Before your first commit in a clone, run `npm run setup` (or `npm run hooks` for
 Every core functional change extends the tests and the coverage map. See
 [Testing](https://linear.app/seventwo/document/testing-11247e2282e3).
 
-CI validates the new core only. A pull request gets fast checks and smoke
-tests; every core job runs once on the merge queue candidate, so run the
-focused checks for what you changed and state in the pull request what ran and
-what did not. A new or renamed job, crate or app also needs its rows in
-`tools/ci/`, and the coverage check must pass on every pull request.
+## Verify a project stack before pushing
+
+For one reviewable project outcome, build a local stack of small conventional
+commits on a single integration branch. Give independent parts to agents in
+separate worktrees with exclusive files. Use different providers and models
+when they can work in parallel. Keep one owner for each issue and serialize
+edits to shared contracts, schemas and generated clients. Integrate in
+dependency order. Split unrelated, independently releasable or approval-bound
+changes into separate pull requests.
+
+1. Run focused tests while developing. Fetch the current base, integrate it
+   and inspect the combined diff. From a clean committed checkout, preview
+   `npm run check:stack -- --plan` and run `npm run check:stack` against
+   `origin/main`. Pass a different base explicitly when needed.
+2. Resolve failures locally. Review the additional suites in
+   [the developer test map](tools/ci/local-suites.yaml). Run the relevant
+   broader tests and compiled inventories on the target platforms. Verify
+   installed behavior in disposable VMs before claiming readiness. Record
+   the base and head SHAs, commands, platforms, results, skips and remaining
+   acceptance work in the PR and Linear. Repeat verification if either
+   revision moves. Keep unavailable or approval-bound checks open.
+3. Push the verified branch once and open one pull request for the stack.
+   Review its complete diff. Use a draft if unfinished work must be saved.
+   Keep issue status, evidence and remaining acceptance checks in Linear.
+
+Run ordinary test suites during development only. Hosted PR checks enforce
+source coverage, policy and workflow integrity. A ready PR also builds the
+CLI when Foundation is affected. The protected queue requires every hosted
+build and security check for the candidate. A push to `main` verifies that
+result for the exact commit and repeats those checks if verification fails.
+Use `ci:full` only for an early run of those hosted checks. To rebuild evicted
+caches, manually dispatch **Verify main validation** on `main`.
+Keep release verification, signing and publication gates separate.
+Local results never replace required checks or independent review. A new or
+renamed job, crate or app also needs its rows in `tools/ci/`, and the coverage
+check must pass on every pull request.
 
 On 17 December 2026 the owner gave agents ongoing permission to merge pull
 requests for work related to the planned phases, including future work. An

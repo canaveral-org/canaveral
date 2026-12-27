@@ -4,25 +4,25 @@ import { dirname, posix, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { mergeInputReaders, packageRoot, repositoryInputs, treeInputs, undeclaredInputs } from './ci-discovery.mjs';
-import { carryTitle, readyScoped, matrices, smokeTargets } from './ci-gate.mjs';
+import { carryTitle, readyScoped, matrices } from './ci-gate.mjs';
 import { archivedMetadata, changedCoverageJobs, changedLockPackages, changedMembers, coverageCheckerInput, inventoryJobs, packageKey, workflowJobs } from './ci-inputs.mjs';
 
 
 export const config = JSON.parse(readFileSync(new URL('./ci-areas.json', import.meta.url), 'utf8'));
 export const draftFeedback = "github.event_name == 'pull_request' && github.event.pull_request.draft == true";
-// On a ready pull request, a label other than `ci:full` or a title or body
+// On any pull request, a label other than `ci:full` or a title or body
 // edit changes no validation input. That run must not cancel or repeat the
 // full run for the same head and base: it has its own concurrency group and
-// skips every job. Its check suite is still the newest for the head, and
+// skips validation. A draft reports only ci-unchanged. For a ready PR
 // GitHub reads the required check from that suite only, so its gate reports
 // `ci-required` with the conclusion of the newest full run for the head (see
 // carryForward in ci-gate.mjs), waiting up to carryTimeout minutes for it.
 // A base change (`changes.base`) is an input change and runs in full.
 // Adding `ci:full` asks for a full run: on a ready pull request it restarts
 // the full run for the head, and on a draft the planner selects every job.
-export const activeEvent = "github.event_name != 'pull_request' || github.event.pull_request.draft == true || (github.event.action != 'labeled' || github.event.label.name == 'ci:full') && (github.event.action != 'edited' || github.event.changes.base)";
+export const activeEvent = "github.event_name != 'pull_request' || (github.event.action != 'labeled' || github.event.label.name == 'ci:full') && (github.event.action != 'edited' || github.event.changes.base)";
 export const concurrencyGroup = "validate-${{ github.event_name == 'pull_request' && format('{0}-{1}', github.event.pull_request.number, (" + activeEvent + ") && 'run' || 'unchanged') || github.run_id }}";
-export const gateName = "${{ github.event_name == 'pull_request' && github.event.pull_request.draft == true && 'ci-draft' || 'ci-required' }}";
+export const gateName = "${{ " + draftFeedback + " && ((" + activeEvent + ") && 'ci-draft' || 'ci-unchanged') || 'ci-required' }}";
 export const unchangedInput = '${{ !(' + activeEvent + ') }}';
 // Carried runs carry this title so people can tell them apart. Every other
 // run keeps GitHub's default title, which a blank run-name selects.
@@ -54,9 +54,9 @@ export const coreJobsInput = "${{ github.event_name == 'pull_request' && toJSON(
 export const coreResultsOutput = '${{ toJSON(jobs) }}';
 // The core wrapper follows the nested selection on both kinds of pull request.
 // The gate accounts for its omission via the nested jobs.
-export const matrixJobs = ['smoke'];
-export const smokeCondition = "(!cancelled() && !failure() && needs.detect.outputs.smoke != '' && (github.event_name != 'pull_request' || (needs.validate.result == 'success' && needs.workflow-lint.result == 'success')))";
-export const condition = id => id === 'smoke' ? smokeCondition : id.startsWith('core/')
+export const matrixJobs = ['builds'];
+export const buildCondition = "(!cancelled() && !failure() && needs.detect.outputs.builds != '' && (github.event_name != 'pull_request' || (needs.validate.result == 'success' && needs.workflow-lint.result == 'success')))";
+export const condition = id => id === 'builds' ? buildCondition : id.startsWith('core/')
   ? `inputs.jobs == '' || fromJSON(inputs.jobs)['${id.slice(5)}'] == true`
   : ['validate', 'workflow-lint'].includes(id) ? activeEvent
       : `(${activeEvent}) && (github.event_name != 'pull_request' || fromJSON(needs.detect.outputs.plan).validate['${id}'] == true)`;
@@ -1276,7 +1276,7 @@ export function commandScopeIssues(commands, { scopes = config, always = [], tra
 }
 
 // A broad impact runs every check in the current stage. Only an explicit
-// full run or the queue can substitute the entire release suite for PR checks.
+// full run or the queue runs the complete hosted build and policy matrix.
 export function pullRequestPlan(impact, sha, draft) {
   const stage = draft ? 'draft' : 'ready';
   const validate = Object.fromEntries(Object.keys(impact.validate).map(id => [id, ['validate', 'workflow-lint'].includes(id)]));
@@ -1302,7 +1302,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const impact = planReady(root, event, validate, core, { sha, attempt: Number(process.env.GITHUB_RUN_ATTEMPT ?? 1) });
     plan = pullRequestPlan(impact, sha, pr.draft);
   } else {
-    plan = { ...planJobs(classify(null, new Map()), validate, core), stage: 'full', smoke: smokeTargets };
+    plan = { ...planJobs(classify(null, new Map()), validate, core), stage: 'full', builds: [] };
   }
   delete plan.documentReaders;
   const result = JSON.stringify(plan);
@@ -1310,12 +1310,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const output = (key, value) => appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
     output('plan', result);
     output('stage', plan.stage);
-    if (plan.smoke?.length) output('smoke', JSON.stringify(plan.smoke));
+    if (plan.builds?.length) output('builds', JSON.stringify(plan.builds));
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, [
       '## Validation stage: ' + plan.stage,
-      '- Smoke tests: ' + (plan.smoke?.join(', ') || (pr?.draft ? 'deferred until ready' : 'unaffected')),
+      '- CLI build: ' + (plan.stage === 'full' ? 'included in Foundation' :
+        plan.builds?.join(', ') || (pr?.draft ? 'deferred until ready' : 'unaffected')),
       '- Full validation: ' + (plan.stage === 'full' ? 'required' : 'deferred to the merge queue'), '',
     ].join('\n'));
   }

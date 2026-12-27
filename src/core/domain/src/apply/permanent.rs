@@ -808,13 +808,18 @@ pub(super) fn clean_retired_remote_run(
             return Ok(());
         }
     }
-    let change = if receipt.is_some() {
-        RunChange::Update(PermanentRunUpdate::Cleaned)
-    } else {
-        RunChange::CleanUnstarted
+    let waiting_for_detach = storage::has_grants(reader, work.permit)?;
+    if waiting_for_detach && storage::consumer_stopped(reader, work)? {
+        return Ok(());
+    }
+    let change = RunChange::CleanRemote {
+        unstarted: receipt.is_none(),
+        waiting_for_detach,
     };
     change_run(plan, reader, &mut value, work, change)?;
-    storage::ensure_detached(reader, work.permit)?;
+    if waiting_for_detach {
+        return Ok(());
+    }
     plan.put(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
@@ -1394,7 +1399,10 @@ pub(super) fn retire_absent_remote_run(
 enum RunChange {
     Update(PermanentRunUpdate),
     RemoteExit(PermanentObservation),
-    CleanUnstarted,
+    CleanRemote {
+        unstarted: bool,
+        waiting_for_detach: bool,
+    },
     RetireAbsent {
         sequence: Version,
         promote_committed_exit: bool,
@@ -1561,11 +1569,13 @@ fn apply_run_update(
             }
             PermanentRunUpdate::Observe(sample)
         }
-        RunChange::CleanUnstarted => {
-            if !unobserved || run.hold.is_some() {
-                return Err(ErrorCode::PermanentBusy.into());
+        RunChange::CleanRemote { unstarted, .. } => {
+            if unstarted {
+                if !unobserved || run.hold.is_some() {
+                    return Err(ErrorCode::PermanentBusy.into());
+                }
+                run.retiring = true;
             }
-            run.retiring = true;
             PermanentRunUpdate::Cleaned
         }
         RunChange::RetireAbsent { sequence, .. } => {
@@ -1693,6 +1703,18 @@ fn apply_run_update(
                 && crate::cluster_records::live_vm_admission(&plan.view(reader), work)?.is_some()
             {
                 return Err(ErrorCode::PermanentBusy.into());
+            }
+            if matches!(
+                change,
+                RunChange::CleanRemote {
+                    waiting_for_detach: true,
+                    ..
+                }
+            ) {
+                // Detach needs committed stop evidence. Keep this permit and
+                // its retired run until the host confirms every release.
+                storage::mark_stopped(plan, reader, work)?;
+                return Ok((Some(run), false, false));
             }
             if value.is_some()
                 && unobserved
@@ -2030,6 +2052,21 @@ pub(super) fn execution(
     };
     Ok(PermanentExecution {
         restart_due,
+        granted_volumes: match permit {
+            Some(permit)
+                if permit.node == actor && resource.spec.kind() == PermanentKind::Service =>
+            {
+                storage::execution_volumes(
+                    reader,
+                    PermanentWork {
+                        object,
+                        replica,
+                        permit,
+                    },
+                )?
+            }
+            _ => Vec::new(),
+        },
         volumes: storage::requirements(
             reader,
             resource_object(&resource),
@@ -2348,6 +2385,22 @@ pub(super) fn prepare(
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
+    prepare_under(
+        reader,
+        quota,
+        identity,
+        command,
+        CommandRules::for_mutation(command),
+    )
+}
+
+pub(super) fn prepare_under(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    identity: Identity,
+    command: &CommandV2,
+    rules: CommandRules,
+) -> Decision<Plan> {
     use Mutation::*;
     let object = match command.mutation {
         CreatePermanent { object, .. }
@@ -2557,6 +2610,15 @@ pub(super) fn prepare(
             let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
             crate::permanent::merge_patch(&mut merged, patch);
             let spec = PermanentSpec::decode_write(merged)?;
+            // Before schema 59, a destination was an unknown write field.
+            // Replay that rejection even if its original receipt was lost.
+            if rules != CommandRules::ServiceEdit
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.volumes)
+                        .any(|volume| volume.destination.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;

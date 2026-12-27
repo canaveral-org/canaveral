@@ -166,7 +166,7 @@ impl ImagePreparer {
 }
 
 pub(crate) trait Engine: Send {
-    #[cfg(all(target_os = "linux", feature = "native-fixture"))]
+    #[cfg(target_os = "linux")]
     fn directory_bindings(&mut self) -> Option<&mut crate::attached_volumes::DirectoryBindings> {
         None
     }
@@ -413,7 +413,7 @@ impl Runtime {
     /// runc through confirmed destruction. Call this after opening the
     /// runtime and before creating or recovering a replica with these mounts.
     /// A recovered execution accepts only its original attachment identity.
-    #[cfg(all(target_os = "linux", feature = "native-fixture"))]
+    #[cfg(target_os = "linux")]
     pub fn bind_directory(
         &mut self,
         project: RegistryProject,
@@ -422,6 +422,45 @@ impl Runtime {
         destination: &str,
         source: &Path,
         read_only: bool,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            destination,
+            (source, read_only, None),
+        )
+    }
+
+    /// Pin a mounted service writer. Only the storage host knows the volume
+    /// ID. An ordinary directory binding cannot stand in for one.
+    #[cfg(target_os = "linux")]
+    pub fn bind_service_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        destination: &str,
+        source: &Path,
+        volume: Uuid,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            destination,
+            (source, false, Some(volume)),
+        )
+    }
+
+    #[cfg(target_os = "linux")]
+    fn pin_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        destination: &str,
+        (source, read_only, volume): (&Path, bool, Option<Uuid>),
     ) -> Result<VolumeMount, Error> {
         if project.organisation != self.state.organisation
             || execution.organisation != project.organisation
@@ -458,12 +497,28 @@ impl Runtime {
                 member,
                 (destination, source, read_only),
                 recorded,
+                volume,
             )
     }
 
-    /// Release the fixture's directory pins for one execution with no live
+    /// Take a snapshot of the attachment IDs, never the source paths or
+    /// directory handles. Creation rechecks the live pins after image pull.
+    #[cfg(target_os = "linux")]
+    pub fn service_volume_mounts(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        service: &canaveral_domain::ServiceSpec,
+    ) -> Result<BTreeMap<Uuid, VolumeMount>, Error> {
+        self.engine
+            .directory_bindings()
+            .ok_or(Error::PrivateDirectory)?
+            .service_mounts(project, execution, service)
+    }
+
+    /// Release the directory pins for one execution with no live
     /// or pending journal entry. Returns whether any bindings were removed.
-    #[cfg(all(target_os = "linux", feature = "native-fixture"))]
+    #[cfg(target_os = "linux")]
     pub fn discard_unused_directory_bindings(
         &mut self,
         execution: Execution,
@@ -950,7 +1005,7 @@ impl Runtime {
         {
             return Err(Error::Journal);
         }
-        #[cfg(all(target_os = "linux", feature = "native-fixture"))]
+        #[cfg(target_os = "linux")]
         if pending.effect == Effect::Destroy {
             if let Some(bindings) = self.engine.directory_bindings() {
                 bindings.remove(self.state.replicas[index].execution);
@@ -1316,7 +1371,7 @@ impl Runtime {
         project: Option<RegistryProject>,
         spec: &ReplicaSpec,
     ) -> bool {
-        #[cfg(all(target_os = "linux", feature = "native-fixture"))]
+        #[cfg(target_os = "linux")]
         if let Some(bindings) = self.engine.directory_bindings() {
             return bindings.admits(execution, project, spec);
         }

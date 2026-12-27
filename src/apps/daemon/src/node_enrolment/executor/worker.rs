@@ -18,6 +18,7 @@ use std::{
 mod driver;
 mod ingress;
 mod routed;
+mod volumes;
 use driver::{ContainerDriver, Phase};
 use recovery::{ArmedDeadline, NaturalExit};
 
@@ -73,6 +74,9 @@ impl LaunchClock {
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
     organisation: Uuid,
+    // Absent on workers without a separately provisioned private root.
+    volume_root: Option<PathBuf>,
+    volume_mount: Option<volumes::Mount>,
     runtime_root: PathBuf,
     network_root: PathBuf,
     registry_staging: PathBuf,
@@ -241,6 +245,7 @@ struct Host {
     state_dir: PathBuf,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
+    writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     output: Arc<super::output::HostOutput>,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
@@ -664,6 +669,11 @@ impl Worker {
         let host = Host {
             state_dir: self.state_dir,
             queue,
+            writers: settings
+                .volume_mount
+                .as_ref()
+                .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
+                .transpose()?,
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
             runtime: Arc::new(Mutex::new(runtime)),
@@ -695,6 +705,7 @@ struct Reaper {
     recovery_after: u64,
     recovery: Option<std::thread::JoinHandle<()>>,
     network_sweep: routed::Sweep,
+    volumes: volumes::Sweep,
     namespace: NamespaceRetirement,
 }
 
@@ -760,11 +771,13 @@ impl Host {
                 next_scan = std::time::Instant::now() + Duration::from_millis(250);
             }
             reaper.network_sweep.poll(self, stopping)?;
+            reaper.volumes.poll(self, stopping)?;
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
                 && reaper.recovery.is_none()
                 && reaper.network_sweep.idle()
+                && reaper.volumes.idle()
             {
                 // A host that stops idle, such as one drained before its
                 // removal, does not wait out the settle period.
@@ -1483,7 +1496,9 @@ impl Host {
         binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
-        let (spec, images) = self.io.block_on(self.pull(intent, scope))?;
+        let (spec, images) = self
+            .io
+            .block_on(self.pull(intent, scope, driver.execution))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
@@ -1504,6 +1519,7 @@ impl Host {
         launch.reached("images_ready");
         let work = intent.dispatch.work;
         let op = |offset| driver.operation(offset).operation;
+        let attachment = intent.generation.try_into().map_err(engine_unavailable)?;
         let subnet = {
             let mut managed = self.networks()?;
             let Networks {
@@ -1515,10 +1531,14 @@ impl Host {
             {
                 subnet
             } else {
-                let command = network_binding
-                    .map_or(network::Command::Ensure(network_id), |binding| {
-                        network::Command::EnsureRouted(network_id, binding.subnet)
-                    });
+                // Only new work reaches this path, after routed_binding
+                // confirmed the assignment and slice for this permit.
+                let command = network::Command::EnsureAssigned {
+                    network: network_id,
+                    routed: network_binding.map(|binding| binding.subnet),
+                    assignment,
+                    attachment,
+                };
                 let network::Outcome::Ensured(subnet) = managed.execute(op(6), command, None)?
                 else {
                     return Err(local("host_executor_network_unavailable"));
@@ -1575,7 +1595,7 @@ impl Host {
         let attachment_spec = network::AttachmentSpec {
             network: network_id,
             assignment,
-            attachment: intent.generation.try_into().map_err(engine_unavailable)?,
+            attachment,
             service: format!("svc-{}", work.object.id)
                 .try_into()
                 .map_err(engine_unavailable)?,
@@ -2047,9 +2067,31 @@ impl Host {
         &self,
         intent: &Intent,
         scope: registry::RegistryProject,
+        execution: containers::Execution,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
             return Err(local("host_executor_workload_unsupported"));
+        };
+        // Only the local storage host can supply these pins. Release the
+        // shared runtime before registry I/O and keep the IDs across retries.
+        let mounted = if service
+            .containers
+            .iter()
+            .any(|member| !member.volumes.is_empty())
+        {
+            let refused = |_| launch_refused(containers::launch::LaunchRefusal::AttachedInputs);
+            self.writers
+                .as_ref()
+                .ok_or_else(|| refused(ErrorCode::VolumeNotReady))?
+                .bind(&self.runtime, intent.dispatch.work, service)
+                .map_err(refused)?;
+            self.runtime
+                .lock()
+                .map_err(engine_unavailable)?
+                .service_volume_mounts(scope, execution, service)
+                .map_err(|_| launch_refused(containers::launch::LaunchRefusal::AttachedInputs))?
+        } else {
+            BTreeMap::new()
         };
         let client = self.registry_client(scope)?;
         let mut pulled = BTreeMap::new();
@@ -2057,7 +2099,12 @@ impl Host {
         // not yet pulled, so each image is pulled only once every earlier
         // member has been checked.
         let replica = loop {
-            match containers::launch::replica_spec(service, &pulled, self.settings.process_limit) {
+            match containers::launch::replica_spec_with_volumes(
+                service,
+                &pulled,
+                self.settings.process_limit,
+                mounted.clone(),
+            ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
                     let pin = intent

@@ -1,4 +1,5 @@
-# Stable capability IDs and exact test names.
+# Stable capability IDs and exact test names. commands require a hosted build
+# step. localCommands require a developer step. Neither proves a test passed.
 coverage:
   - capabilities:
       - daemon:status
@@ -84,10 +85,10 @@ coverage:
           - canaveral_domain_environment::tests::capacity_releases_the_exact_charge_and_refuses_underflow
           - canaveral_domain_storage::tests::engine_identity_is_scoped_to_the_project
           - canaveral_domain_storage::tests::consumer_identity_changes_with_the_execution_permit
-        commands:
+        localCommands:
           - cargo test -p canaveral-domain -p canaveral-domain-cluster -p canaveral-domain-compute -p canaveral-domain-container -p canaveral-domain-environment -p canaveral-domain-foundation -p canaveral-domain-identity -p canaveral-domain-network -p canaveral-domain-storage -p canaveral-store --all-features --locked
       - job: core/foundation
-        commands:
+        localCommands:
           - cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked
   - capabilities:
       - feature:api-operation-metadata
@@ -148,10 +149,10 @@ coverage:
           - single_source::changing_the_fragment_changes_the_bindings_and_the_bundle
           - single_source::deleting_the_fragment_removes_the_operation_from_both
           - single_source::a_second_fragment_with_the_same_operation_id_names_both_files
-        commands:
+        localCommands:
           - cargo test -p canaveral-api-gen -p canaveral-api -p canaveral-contract-probe --all-features --locked
       - job: core/tools
-        commands:
+        localCommands:
           - npm run test:tools
   - capabilities:
       - feature:generated-outputs-single-source
@@ -160,13 +161,18 @@ coverage:
         commands:
           - npm run check:generated
       - job: core/tools
-        commands:
+        localCommands:
           - npm run test:tools
   - capabilities:
       - feature:container-runtime-pins
     checks:
       - job: core/container
-        tests: [runtime_pins::pins_name_containerd_then_runc_with_verifiable_release_assets]
+        tests:
+          - runtime_pins::pins_name_containerd_then_runc_with_verifiable_release_assets
+          - runtime_pins::offline_receipt_matches_the_four_binaries_on_both_targets
+          - runtime_pins::offline_receipt_requires_both_pins_and_regular_files
+          - runtime_pins::offline_receipt_checks_the_end_of_the_pinned_archive
+          - runtime_pins::offline_receipt_refuses_incomplete_ambiguous_or_foreign_executables
   - capabilities:
       - feature:capability-api-contract-parity
     checks:
@@ -1381,15 +1387,6 @@ coverage:
           - "lab::storage service requires idle consumers and both exports gone before cleanup on any guest"
           - "lab::storage service embeds the exact guest guards, limits formatting to the first mount and refuses other guests"
   - capabilities:
-      - feature:lab_os_slot_artifact_publication
-    checks:
-      - job: core/lab-linux
-        tests:
-          - "lab::OS lab publishes both slot artifacts even beside a stale memory image"
-      - job: core/lab-macos
-        tests:
-          - "lab::OS lab publishes both slot artifacts even beside a stale memory image"
-  - capabilities:
       - feature:lab_replicated_volume_export
     checks:
       - job: core/lab-linux
@@ -2192,6 +2189,8 @@ coverage:
       - job: core/foundation
         tests:
           - http::cli_end_to_end
+          - canaveral-bin::cli::resources::tests::project_creation_names_the_first_admin
+          - exchanges::the_cli_replays_the_first_release_corpus
   - capabilities:
       - cli:logout
       - cli:whoami
@@ -2212,6 +2211,8 @@ coverage:
       - job: core/foundation
         tests:
           - http::cli_edits_and_reads_resources
+          - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
+          - exchanges::project_admin_and_member_commands_keep_the_existing_wire_roles
   - capabilities:
       - config-limit:max_connections
       - config-limit:max_connections_per_prefix
@@ -3721,7 +3722,10 @@ coverage:
           - coverage-checker::nonexistent hosted job fails
           - coverage-checker::job missing from ci-required fails
           - coverage-checker::job skipped on pull requests fails
-          - coverage-checker::test command removed from the workflow fails
+          - coverage-checker::test command removed from the local plan fails even when a build is present
+          - coverage-checker::a local test plan cannot cover a missing build or opt a hosted job out of the gate
+          - coverage-checker::hosted validation, image builds and dispatches never execute development suites
+          - coverage-checker::a source check gives no test credit and the local command must exist
           - coverage-checker::lease inventory rejects a missing suite or duplicate check
           - coverage-checker::lease inventory rejects a missing configuration before starting TLC
           - coverage-checker::lease inventory rejects a configuration that drops a pinned property
@@ -3962,6 +3966,13 @@ coverage:
         tests:
           - linux_driver::process group cleanup
           - canaveral_vm::qemu::process::tests::only_independent_members_are_excluded_after_leader_exit
+  - capabilities:
+      - feature:vm-linux-kvm-api-probe
+    checks:
+      - job: core/vm-linux
+        tests:
+          - canaveral_vm::qemu::kvm_probe_tests::kvm_probe_refuses_an_openable_non_kvm_file
+          - canaveral_vm::qemu::kvm_probe_tests::kvm_probe_requires_exact_api_version_after_open
   - capabilities:
       - feature:vm-linux-qemu-args
     checks:
@@ -4448,6 +4459,19 @@ coverage:
       - job: core/mesh-control
         tests:
           - mesh::random_plans_and_fault_schedules_never_admit_a_partial_plan_or_absent_peer
+  - capabilities:
+      - feature:typed-settings-definitions
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_cluster::settings::tests::all_settings_have_valid_definitions
+          - canaveral_domain_cluster::settings::tests::invalid_definitions_are_refused
+  - capabilities:
+      - feature:machine-join-registry-defaults
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::joining_machines_keep_shipped_defaults_overrides_and_bound_values
   - capabilities:
       - command:ConfigureNode
       - command:SetNodeDefaults
@@ -6573,7 +6597,7 @@ coverage:
       - daemon:install
       - daemon:uninstall
     checks:
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
           - canaverald-bin::install_cli::tests::dispatch_preserves_the_explicit_install_and_removal_choices
@@ -6587,7 +6611,7 @@ coverage:
       - installer-cli:install --network-config
       - installer-cli:install --stage
     checks:
-      - job: core/installer
+      - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
   - capabilities:
@@ -6716,7 +6740,7 @@ coverage:
   - capabilities:
       - installer-cli:install --allow-state-format-change
     checks:
-      - job: core/installer
+      - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::dispatch_preserves_the_explicit_install_and_removal_choices
           - canaverald-bin::install_cli::tests::install_state_format_opt_in_is_explicit
@@ -6727,7 +6751,7 @@ coverage:
       - installer-cli:uninstall --purge
       - installer-cli:uninstall --purge-all-state-without-confirmation
     checks:
-      - job: core/installer
+      - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::dispatch_preserves_the_explicit_install_and_removal_choices
           - canaverald-bin::install_cli::tests::uninstall_modes_are_mutually_exclusive_and_default_to_keep_state
@@ -6749,7 +6773,7 @@ coverage:
         tests:
           - durable::state_format_version_is_a_standalone_probe
           - durable::system_install_contract
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -6827,7 +6851,7 @@ coverage:
       - job: core/installer
         tests:
           - canaveral_install::tests::purge_requires_confirmation
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -6862,9 +6886,9 @@ coverage:
         tests:
           - canaveral_install::tests::lab_settings_validate_only_on_replicated_control
           - canaveral_install::tests::only_a_linux_lab_build_installs_lab_settings_into_the_exact_unit
-          - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
       - job: core/foundation
         tests:
+          - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
           - canaverald-bin::config::compose::tests::lab_settings_come_only_from_the_file_of_a_linux_lab_control_replica
   - capabilities:
       - installer-error:Io
@@ -6897,7 +6921,7 @@ coverage:
           - canaveral_install::tests::fresh_install
           - canaveral_install::tests::setup_credential_not_logged
           - canaveral_install::host::native::tests::native_setup_file_rejects_hardlinks_and_symlinks
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
           - canaverald-bin::install_cli::tests::reports_each_install_result_without_serializing_credential_contents
@@ -6937,7 +6961,7 @@ coverage:
           - canaveral_install::tests::dedicated_group_is_retained_with_state_and_purged_after_account
           - canaveral_install::tests::interrupted_upgrade_and_purge_retry
           - canaveral_install::tests::keep_state_uninstall_refuses_after_upgrade_definition_is_published
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -6956,7 +6980,7 @@ coverage:
           - canaveral_install::tests::fresh_install
           - canaveral_install::tests::service_definitions_lint_when_available
           - canaveral_install::tests::systemd_allows_global_drop_ins_and_refuses_unit_and_alias_drop_ins
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -7021,6 +7045,8 @@ coverage:
       - job: core/installer
         tests:
           - canaveral_install::host::native::tests::native_source_image_is_the_verified_running_executable
+      - job: core/foundation
+        tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
       - feature:installer-boot-consistency
@@ -7049,7 +7075,7 @@ coverage:
         tests:
           - canaveral_install::host::native::probe_tests::state_format_command_caps_both_output_streams_and_times_out
           - canaveral_install::host::native::tests::native_setup_file_rejects_hardlinks_and_symlinks
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -7063,7 +7089,7 @@ coverage:
           - canaveral_install::host::native::probe_tests::api_probe_honors_deadline_when_peer_never_replies
           - canaveral_install::host::native::probe_tests::api_probe_requires_a_complete_status_line_within_the_byte_limit
           - canaveral_install::tests::upgrade_rolls_back_on_failed_health_check
-      - job: core/installer
+      - job: core/foundation
         tests:
           - installer::installer_commands_use_the_real_daemon_in_a_fake_root
   - capabilities:
@@ -7072,6 +7098,11 @@ coverage:
       - job: validate
         tests:
           - ci-scoping::Cargo selection follows transitive, target-specific and development dependencies
+          - ci-scoping::plans checks once for the full multi-commit stack
+          - ci-scoping::checks crate features, source coverage, dependency graphs and policies
+          - ci-scoping::rejects dirty and empty stacks and requires an integrated base for verification
+          - ci-scoping::reports command failure and refuses stale validation when HEAD changes
+          - ci-scoping::selects portable crate, CLI, Node, generated and Console checks
           - ci-scoping::documents, one crate and shared inputs select their own checks
           - ci-scoping::a lockfile change selects the crates that use the changed package and the workspace checks
           - ci-scoping::every workspace member belongs to an area that a job covers
@@ -7086,7 +7117,7 @@ coverage:
           - coverage-checker::a registered area flag is a sanctioned hosted job condition
           - coverage-checker::scoped jobs must have at least one known area
           - coverage-checker::the lab jobs run each Node suite once and check native ACLs on macOS
-          - ci-scoping::checker helpers and tests select inventory jobs and no product-only jobs
+          - ci-scoping::checker helpers select source validation and local inventories without scheduling product builds
           - ci-scoping::coverage checker changes run the full suite
           - ci-scoping::member manifests select the workspace graph jobs
           - ci-scoping::a job running a workspace-wide or globbed command must have an area that covers what it reads
@@ -7109,8 +7140,9 @@ coverage:
           - ci-scoping::a workflow reading a changed input maps to its caller jobs
           - ci-scoping::every job in the checked-in workflows has inputs in the area map
           - coverage-checker::a workflow job missing from the area map fails the check
-          - ci-scoping::core jobs from main run only when their own inputs change
-          - ci-scoping::lease models and lab harness select their own core jobs when present
+          - ci-scoping::developer suites follow their own inputs including fixture-only groups
+          - ci-scoping::lease models and lab harness select local suites only
+          - ci-scoping::the manual soak script schedules no hosted builds
           - ci-scoping::a generated output selects every check its generator selects
           - ci-scoping::a contract change selects the contract, Rust, SDK and documentation checks
           - coverage-checker::a change to a boundary input always runs boundary enforcement
@@ -7163,7 +7195,7 @@ coverage:
     checks:
       - job: validate
         tests:
-          - coverage-checker::a verified main push refreshes the shared caches when one of their keys changed
+          - coverage-checker::only a manual dispatch can rebuild shared caches after exact main verification
           - coverage-checker::one core job fetches the complete lockfile before saving a main download miss
           - coverage-checker::the local Cargo cache action follows the required workflow policy
   - capabilities:
@@ -7196,6 +7228,8 @@ coverage:
           - coverage-checker::the repository holds only allowed documents and every relative link resolves
           - coverage-checker::a document outside the allowed list is refused, whatever its folder or format
           - coverage-checker::every allowed document exists
+          - coverage-checker::(c) a record outside the tree is a pinned file of this repository or a Linear issue
+          - coverage-checker::(c) a pinned file must exist, with its heading, in the history of the checkout
   # Native helpers and tools without a derived capability surface. Each job must
   # run these commands unconditionally.
   # The Rust SDK, the one client of the API.
@@ -7496,6 +7530,7 @@ coverage:
       - job: core/boot-bundle
         commands:
           - cargo clippy -p canaveral-boot-bundle --all-targets --locked -- -D warnings
+        localCommands:
           - cargo test -p canaveral-boot-bundle --locked
   - capabilities:
       - feature:apple-native-crate
@@ -7503,6 +7538,7 @@ coverage:
       - job: core/apple-native
         commands:
           - cargo clippy -p canaveral-apple-native --all-targets --locked -- -D warnings
+        localCommands:
           - cargo test -p canaveral-apple-native --locked
   # The test that macOS ACL entries with generic or unknown rights are refused
   # exists only on macOS, and core/mobile-native lists its tests on Linux too,
@@ -7513,9 +7549,12 @@ coverage:
       - job: core/mobile-native
         commands:
           - cargo clippy -p 'canaveral-mobile*' --all-targets --locked -- -D warnings
+        localCommands:
           - cargo test -p 'canaveral-mobile*' --locked
         tests:
           - canaveral_mobile::store::tests::records_go_to_the_checked_directory_when_another_takes_its_name
+          - canaveral_mobile::store::tests::forgetting_never_touches_what_the_next_holder_made
+          - canaveral_mobile::store::tests::forgetting_stays_safe_over_many_rounds
           - canaveral_mobile::store::tests::roots_need_ancestors_that_nobody_else_can_change
           - canaveral_mobile::store::tests::making_storage_private_changes_the_opened_directory_only
           - canaveral_mobile::store::tests::a_tree_is_removed_only_through_the_directory_that_was_checked
@@ -7540,6 +7579,8 @@ coverage:
           - ios::a_lease_needs_a_mac_and_the_operators_opt_in
           - ios::unavailable_selection_lists_usable_pairs_before_provisioning
           - ios::memory_admission_waits_before_provisioning_but_never_blocks_cleanup
+          - ios::workers_take_a_new_memory_sample_only_after_the_previous_boot_is_ready
+          - ios::an_uncertain_boot_holds_off_new_starts_until_stop_is_proven
           - ios::a_foreign_simulator_in_the_set_is_never_deleted
   - capabilities:
       - feature:swift-package-build
@@ -7548,23 +7589,19 @@ coverage:
       - job: core/swift-package
         commands:
           - swift build --package-path src/core/compute/backends/vm/providers/apple/helper --jobs 2
-          - swift test --package-path src/core/compute/backends/vm/providers/apple/helper --jobs 2 --filter 'GuestAssignmentTests|GuestBootstrapTests|GuestTLSTests'
           - bash tools/build/macos-image/build-guest-app.sh --adhoc "$RUNNER_TEMP/macos-guest"
+        localCommands:
+          - swift test --package-path src/core/compute/backends/vm/providers/apple/helper --jobs 2 --filter 'GuestAssignmentTests|GuestBootstrapTests|GuestTLSTests'
   - capabilities:
       - feature:repository-hook-tests
       - feature:linux-guest-builder-tests
     checks:
       - job: core/tools
-        commands:
+        localCommands:
           - npm run test:tools
           - node --test tools/build/linux-guest-builder/*.test.mjs
-  # The image trial's agent check, without an image or a guest. It proves that
-  # the shipped binary starts as an unprivileged user on its own mount and
-  # writes its generation, not that a built image boots.
-  # The one guest agent (#282). core/capability-agent lists these wherever the
-  # central check runs, and core/linux-agent on ARM64 Linux, where the guests
-  # run. The listener test that a started command inherits no connection exists
-  # only on Linux, so only the Linux job names it.
+  # The native Linux agent suite needs a disposable ARM64 guest. The listener
+  # check for inherited connections runs only on Linux.
   - capabilities:
       - feature:guest-boot-manifest
     checks:
@@ -7623,8 +7660,8 @@ coverage:
       - job: core/linux-agent
         commands:
           - bash tools/build/linux-agent/build.sh "$RUNNER_TEMP/canaveral-agent" "$RUNNER_TEMP/session-probe"
-          - sudo env PATH="$RUNNER_TEMP/trial:$PATH" bash tools/lab/image-trial/guest.sh
-          - sudo grep -qx passed /root/trial/result
+        localCommands:
+          - sudo bash tools/lab/image-trial/boot.sh "$RUNNER_TEMP/$KIND.qcow2" "$KIND" "$RUNNER_TEMP/session-probe"
         tests:
           - agent_conformance::session_probe::session_probe_completes_a_files_stat_round_trip
   # The musl build that the Linux guest builder ships, which its operator-run
@@ -7691,6 +7728,7 @@ coverage:
           - session::a_session_for_another_installation_is_not_used
           - session::an_expired_session_can_be_tried_again
           - session::a_list_refused_for_an_expired_session_ends_it
+          - nodes::revocation::a_real_session_revocation_clears_the_nodes_screen
           - session::an_unreachable_installation_loses_the_connection
           - canaveral_console::model::text::tests::every_session_says_where_it_stands
           - canaveral_console::model::text::tests::a_signed_out_person_learns_how_to_sign_in
@@ -7760,6 +7798,7 @@ coverage:
         tests:
           - profiles::the_profiles_are_listed_with_their_sessions
           - profiles::choosing_a_profile_switches_to_it_and_its_session
+          - profiles::installed::switches_real_installations_and_signs_out
           - profiles::adding_a_profile_checks_it_saves_it_and_switches_to_it
           - profiles::removing_a_signed_in_profile_signs_it_out_first
           - profiles::a_refused_sign_out_keeps_the_profile
@@ -7831,6 +7870,7 @@ coverage:
       - job: core/console
         tests:
           - invitations::accepting_sends_only_the_credential_and_shows_the_new_organisation
+          - invitations::installed::accepting_a_real_invitation_updates_account_membership
           - invitations::a_refused_credential_says_so_and_is_cleared
           - invitations::text_that_is_not_a_credential_is_not_sent
           - invitations::a_rate_limit_says_how_long_to_wait
@@ -7841,7 +7881,7 @@ coverage:
       - job: core/console
         tests:
           - installation::an_operator_sees_the_settings_and_the_diagnostics
-          - installation::installed::loads_installation_from_local_daemon
+          - installation::installed::loads_installation_and_recovers_after_daemon_restart
           - installation::only_an_operator_reads_the_installation
           - installation::a_refused_read_says_why_and_reads_again
           - installation::an_operator_renames_the_installation
@@ -7956,6 +7996,8 @@ coverage:
         tests:
           - projects::access_is_granted_to_a_candidate
           - projects::a_role_is_changed_and_access_removed
+          - projects::existing_viewer_and_unknown_roles_require_an_explicit_choice
+          - projects::last_admin_refusals_name_the_project_role
           - canaveral_console::model::text::projects::tests::roles_and_actions_read_well
   - capabilities:
       - feature:console-project-keys
@@ -7968,6 +8010,12 @@ coverage:
           - keys::a_key_is_revoked
           - keys::a_project_without_keys_says_so
           - keys::a_key_shows_its_details
+  - capabilities:
+      - feature:console-windows-install-media-guidance
+    checks:
+      - job: core/console
+        tests:
+          - vms::windows_install_media_guidance_follows_the_vm_form
   - capabilities:
       - feature:console-virtual-machines
     checks:
@@ -8049,6 +8097,8 @@ coverage:
       - job: core/tools
         tests:
           - release::verify accepts a complete directory and checks the expected identity
+          - release::the verify section names the release tag
+          - release::the release notes keep the commit sections and add support and verification
           - release::hosted smoke results do not establish Linux arm64 support
           - release::a recorded installer trial establishes Linux arm64 support
           - release::verify fails on a missing, extra or altered asset
@@ -8142,6 +8192,9 @@ coverage:
           - release::the install script sets its modes under a strict umask in every POSIX shell here
           - release::the release workflow publishes a resolved candidate on its tag and dispatches only a pinned dry run
           - release::the install script checks the signature as the release workflow at the tag before installing
+          - release::the install script installs the version asked for after checking it
+          - release::the install script defaults to the current release URL and keeps to POSIX sh
+          - release::the install script refuses a bad signature and another signing identity
       - job: core/lab-macos
         tests:
           - release::the install script keeps access control lists off its macOS staging directory
@@ -8199,7 +8252,7 @@ coverage:
     checks:
       - job: validate
         tests:
-          - ci-scoping::PR stages select affected builds and defer every expensive suite to the queue
+          - ci-scoping::PR stages select affected builds and leave the full build matrix to the queue
           - ci-scoping::queue rejects incomplete results and cannot use a PR stage or a stale plan
           - ci-scoping::a shared include selects both consuming areas
           - ci-scoping::ready and merge-group events read no draft proof
@@ -8538,16 +8591,16 @@ coverage:
           - canaveral_agent::processes::tests::no_raw_group_signal_or_blocking_wait_remains
   # Native Linux coverage gaps in the agent:
   # - Refusal of a same-device bind mount by openat2 needs mount privileges.
-  #   The hosted test refuses /proc at the leaf through openat2 itself.
+  #   The Linux test refuses /proc at the leaf through openat2 itself.
   #   Selecting the component walk when openat2 is unavailable (the walk
   #   itself runs in the unit test above), and procfs unavailable.
   # - A directory renamed out of the root inside one mutation: the startup
   #   check enforces the precondition that rules it out (the root is a mount
-  #   root), but the hosted suites serve temporary directories through the
+  #   root), but the local suites serve temporary directories through the
   #   test-only opt-out. Accepting a real bind-mount root, the pre-5.8
   #   fallback, and a mount installed at the leaf between check and
-  #   mutation need mount privileges; the hosted tests use the existing
-  #   mount roots / and /dev, and /proc at the leaf, instead.
+  #   mutation need mount privileges. The tests use the existing mount
+  #   roots / and /dev, and /proc at the leaf.
   # - Another reaper of the agent's children in production; the tests
   #   inject the wait error and reap a fixture externally.
   # - Filesystem without O_TMPFILE support, and PR_SET_DUMPABLE refusal.
@@ -8998,12 +9051,15 @@ coverage:
   - capabilities:
       - feature:ephemeral-daemon-admission-step
       - feature:ephemeral-daemon-expiry-step
+      - query:ScanEphemeralExpiry
+      - trait:Reader.ephemeral_assignment_ids
     checks:
       - job: core/foundation
         tests:
           - canaverald::ephemeral_scheduler::tests::one_admission_per_step_follows_the_committed_fair_order
           - canaverald::ephemeral_scheduler::tests::changed_candidate_is_replanned_on_the_next_step
           - canaverald::ephemeral_scheduler::tests::expiry_is_bounded_and_capacity_waits_for_confirmed_cleanup
+          - canaverald::ephemeral_scheduler::tests::expiry_pages_resume_and_rescan_committed_leases_after_restart
           - canaverald::ephemeral_scheduler::tests::expires_a_waiting_generation_beyond_clock_maintenance_batch
           - canaverald::ephemeral_scheduler::tests::unavailable_clock_or_stale_control_refuses_scheduler_writes
 
@@ -11381,6 +11437,13 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_tests::vm_placement_tests::four_voters_move_a_drained_vm_across_an_election_and_catch_up_the_old_leader
 
   - capabilities:
+      - feature:supervisor-vm-scope-from-systemd
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope
+
+  - capabilities:
       - feature:compute-protected-vm-launch
     checks:
       - job: core/foundation
@@ -11811,6 +11874,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::volume_cli_uses_project_versions_and_watch
+          - http::service_cli_keeps_the_local_volume_reference_across_edits
   - capabilities:
       - command:CreateVolume
       - command:GrowVolume
@@ -11844,12 +11908,16 @@ coverage:
           - command_roundtrip::command_roundtrip
   - capabilities:
       - command:AllocateVolume
+      - query:LocalVolumeCandidate
+      - query:EnrolledVolumeCandidate
       - query:PlanVolume
       - error:volume_contribution
       - feature:volume-copy-occupancy
     checks:
       - job: core/foundation-store
         tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::local_volume_discovery_requires_current_control_and_skips_assigned_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_host_only_member
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes
           - canaveral_domain::apply::cluster_tests::storage_tests::a_stale_expected_ledger_changes_nothing
   - capabilities:
@@ -12005,6 +12073,10 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::storage_host::tests::the_host_never_chooses_attachment_work_and_holds_final_refusals
+          - canaverald::storage_compose::substitution::control_host_provisions_its_pin_and_recovers_the_same_copy_to_grow
+          - canaverald::storage_compose::substitution::control_host_requires_its_current_role_and_a_private_root_before_allocating
+          - canaverald::storage_compose::substitution::fake::discover_local_intent_then_provision_after_restart
+          - canaverald::storage_compose::substitution::local::discover_local_intent_then_provision_after_restart
           - canaverald::storage_compose::substitution::fake::provision_grow_restart_and_delete
           - canaverald::storage_compose::substitution::local::provision_grow_restart_and_delete
           - canaverald::storage_compose::substitution::fake::restart_discovers_the_copy_and_replays_its_dispatch
@@ -12122,7 +12194,9 @@ coverage:
       - feature:local-volume-disk-full-headroom
     checks:
       - job: core/storage-local
-        tests: [canaveral_volume::local::tests::disk_full_allows_detach_and_delete_and_restores_headroom]
+        tests:
+          - canaveral_volume::local::tests::disk_full_allows_detach_and_delete_and_restores_headroom
+          - canaveral_volume::local::tests::disk_full_during_grow_preserves_data_and_recovers_the_same_request
   - capabilities:
       - feature:local-volume-writeback-failure
     checks:
@@ -12485,6 +12559,8 @@ coverage:
 
   - capabilities:
       - container-operation:Runtime.bind_directory
+      - container-operation:Runtime.bind_service_directory
+      - container-operation:Runtime.service_volume_mounts
       - container-operation:Runtime.discard_unused_directory_bindings
       - feature:container-directory-binding-loss-containment
       - feature:container-directory-binding-authority-and-reopen
@@ -12496,10 +12572,12 @@ coverage:
           - canaveral_container::runtime::tests::a_lost_create_reply_allows_only_containment_after_directory_loss
           - canaveral_container::attached_volumes::tests::attachment_identity_changes_with_backing_and_authority
           - canaveral_container::attached_volumes::tests::task_mount_must_have_exact_identity_destination_and_flags
+          - canaveral_container::launch::tests::service_mounts_survive_image_lookup_and_require_the_exact_writer_set
           - canaveral_container::oci::tests::oci_directory_binds_require_exact_mounts_and_keep_the_sandbox
       - job: core/container-native
         tests:
           - canaveral_container::attached_volumes::linux::tests::source_path_rejects_noncanonical_paths_and_missing_backing
+          - canaveral_container::attached_volumes::linux::tests::service_pin_lookup_is_scoped_to_the_live_permit_and_project
           - containerd_native::containerd_directory_bindings_survive_reopen_and_gate_task_release
           - containerd_native::containerd_directory_loss_allows_only_owned_containment
           - canaveral_container::native::only_cleanup_may_use_an_exact_recorded_directory_spec
@@ -12519,7 +12597,7 @@ coverage:
         tests:
           - directory-replica::pilot::containment_runs_after_failure_and_preserves_both_errors
           - directory-replica::pilot::uncertain_create_requires_containment_and_never_authorises_start
-        commands: [source tools/ci/container-fixture.sh]
+        localCommands: [source tools/ci/container-fixture.sh]
 
   - capabilities:
       - container-outcome:Failed
@@ -12942,6 +13020,16 @@ coverage:
           - canaveral_image_cache::tests::unsafe_ancestor_refuses_create_and_open
           - canaveral_image_cache::tests::origin_must_return_eof_after_the_last_byte
   - capabilities:
+      - feature:local-install-media-import
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::cache::install_media::tests::local_install_media_requires_a_regular_file_with_exact_nonempty_bytes
+          - canaveral_image_cache::cache::install_media::tests::local_install_media_checks_the_cache_limit_and_cancellation_before_import
+          - canaveral_image_cache::cache::install_media::tests::local_install_media_rechecks_each_source_on_deduplication_and_replay
+          - canaveral_image_cache::cache::install_media::tests::local_install_media_replay_requires_a_current_verified_install_revision
+
+  - capabilities:
       - image-error:RecoveryRequired
       - image-error:DiskFull
       - feature:image-recovery-space-reserve
@@ -12974,7 +13062,9 @@ coverage:
       - job: core/storage-image
         tests:
           - canaveral_image_cache::catalog::tests::selects_pinned_ubuntu_versions_and_architectures
+          - canaveral_image_cache::catalog::tests::selects_pinned_debian_and_fedora_versions_and_architectures
           - canaveral_image_cache::catalog::tests::publisher_response_must_match_the_selected_pin_before_publication
+          - canaveral_image_cache::catalog::tests::publisher_cache_rejects_tampering_and_other_architecture_media
 
   - capabilities:
       - network-command:Ensure
@@ -13170,6 +13260,7 @@ coverage:
       - job: core/project-network
         tests: [canaveral_network::policy::tests::routed_egress_configuration_requires_an_isolated_uplink_and_dns_path]
   - capabilities:
+      - network-command:EnsureAssigned
       - feature:project-network-recovery-after-kernel-loss
     checks:
       - job: core/project-network
@@ -13177,6 +13268,9 @@ coverage:
           - canaveral_network::tests::recover_retires_lost_inventory_with_a_newer_authority_floor
           - canaveral_network::tests::recovery_can_retire_a_stale_undispatched_generation
           - canaveral_network::tests::fresh_boot_and_absence_retire_both_installed_and_pending_generations
+          - canaveral_network::tests::renewed_reservation_after_reboot_restores_only_the_empty_bridge
+          - canaveral_network::tests::reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup
+          - canaveral_network::tests::same_boot_loss_and_newer_authority_never_restore_a_generation
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
   - capabilities:
@@ -13323,7 +13417,26 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_limits_and_duplicate_ports_are_pinned
+          - canaveral_domain::apply::cluster_tests::permanent_tests::service_rejects_repeated_writable_volume_ids_on_create_and_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::writable_volume_prevents_service_create_and_scale_above_one_replica
+  - capabilities:
+      - feature:service-volume-guest-destination
+    checks:
+      - job: core/sdk
+        tests:
+          - types::service_volume_paths_round_trip_alongside_id_only_references
+      - job: core/foundation
+        tests:
+          - http::service_cli_keeps_the_local_volume_reference_across_edits
+          - http::service_cli_preserves_an_explicit_volume_destination_across_edits
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::tests::old_readers::service_volume_edits_replay_the_rule_of_the_original_entry
+          - canaveral_domain::apply::cluster_tests::permanent_tests::service_volume_destinations_are_scoped_to_each_member_on_create_and_edit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::service_volume_destination_changes_launch_identity_and_keeps_id_only_writes
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_binding_must_match_the_declared_guest_destination
   - capabilities:
       - feature:service-replica-snapshot-restoration
     checks:
@@ -13628,6 +13741,7 @@ coverage:
       - job: core/foundation
         tests:
           - durable::three_daemons_grow_and_fence_lost_quorum
+          - durable::voter_ports::replication_bindings_stay_reserved_across_daemon_restarts
           - durable::voter_ports::reservations_skip_busy_ports
           - durable::store_rolls_back_control_authority_removal
           - canaverald::control_membership::tests::membership_execution_requires_an_address_only_for_a_remote_leader
@@ -15174,6 +15288,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::endpoints_control::tests::aliases_are_carried_only_by_the_separate_opt_in_exchange
           - canaverald-bin::node_enrolment::control::endpoints_control::tests::a_full_alias_reply_fits_the_existing_project_frame_limit
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::authenticated_project_endpoint_aliases_match_ready_sqlite_rows
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_reads_run_as_the_authenticated_host
       - job: core/foundation-store
         tests:
@@ -15866,6 +15981,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::acme::worker::tests::leader_resumes_known_orders_and_reconciles_a_lost_finalise_reply
+          - canaverald::acme::worker::tests::worker_waits_for_the_same_renewal_certificate_to_become_valid
           - canaverald::acme::worker::tests::worker_rechecks_dns_and_reconciles_an_unknown_order_after_restart
           - canaverald::acme::worker::tests::worker_releases_a_withdrawing_claim_during_unknown_creation_hold
           - canaverald::acme::worker::tests::worker_skips_orders_for_nodes_without_port_80
@@ -16072,6 +16188,16 @@ coverage:
         tests:
           - canaveral_image_cache::models::tests::model_staging_refuses_insufficient_disk_space_and_can_retry
   - capabilities:
+      - feature:model-transfer-resume
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::models::tests::transfers::resumes_at_the_staged_offset_and_shares_progress
+          - canaveral_image_cache::models::tests::transfers::resumes_inside_the_gguf_header_after_short_eof
+          - canaveral_image_cache::models::tests::transfers::refuses_a_transfer_over_quota_before_opening_the_source
+          - canaveral_image_cache::models::tests::transfers::refuses_bad_ranges_and_unverified_bytes
+          - canaveral_image_cache::models::tests::transfers::reopen_obeys_cancellation_and_the_fetch_deadline
+  - capabilities:
       - feature:project-owners-build
       - query:ServiceOutput
     checks:
@@ -16113,6 +16239,87 @@ coverage:
           - canaveral_console::canvas::tests::changed_answers_take_effect_during_a_gesture_and_before_submission
           - canaveral_console::canvas::tests::missing_and_failing_providers_do_not_break_other_blocks
           - canaveral_console::canvas::tests::engine_sources_do_not_name_application_features
+          - canaveral_console::canvas::tests::collapsing_groups_projects_lines_and_preserves_original_endpoints
+          - canaveral_console::canvas::tests::group_projection_respects_live_member_visibility
+          - canaveral_console::canvas::tests::collapsed_group_preserves_crossing_line_without_calling_member_visual
+
+  - capabilities:
+      - query:RemoteVolumeWork
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::reserved_volume_explains_lost_contact_before_the_offer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::offered_volume_explains_lost_contact_before_the_grant
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::running_volume_explains_lost_contact_without_withdrawing_the_writer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::edited_service_explains_lost_contact_until_the_old_writer_can_retire
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::stopped_volume_explains_lost_contact_while_detach_is_pending
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::placed_service_explains_its_volume_wait_until_attachment_is_confirmed
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::service_volume_pages_require_the_enrolled_owner_and_fresh_admission
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::id_only_service_skips_new_grants_but_can_release_an_existing_one
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::volume_work_prepares_the_whole_set_and_releases_only_remaining_grants_after_edit
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::refused_launch_keeps_the_permit_until_its_volume_detaches
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
+
+  - capabilities:
+      - feature:enrolled-host-local-volume
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::member::disk::tests::recovery_restarts_at_the_first_page_when_the_floor_revision_changes
+          - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
+          - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+  - capabilities:
+      - feature:service-local-volume-writer-lifecycle
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::local::service::tests::writer_is_fenced_by_node_incarnation_permit_and_committed_epoch
+          - canaverald::storage_host::local::service::tests::stale_cleanup_cannot_unmount_a_new_writer
+          - canaverald::storage_host::local::service::tests::a_replayed_attach_cannot_mint_a_second_writer_handle
+          - canaverald::storage_host::local::service::tests::lost_handle_waits_for_exclusive_disk_and_runtime_stop_then_preserves_data
+          - canaverald::storage_host::local::service::tests::lost_handle_needs_a_matching_acknowledged_path_and_stop_proof
+          - canaverald::storage_host::local::service::tests::restarted_writer_requires_the_exact_prior_detach_receipt
+          - canaverald::storage_host::local::service::filesystem::tests::initialized_filesystem_is_reused_and_never_reformatted
+          - canaverald::storage_host::local::service::filesystem::tests::matching_ext2_is_neither_accepted_nor_reformatted
+          - canaverald::storage_host::local::service::filesystem::tests::failed_format_and_unmarked_data_are_held
+          - canaverald::storage_host::local::service::filesystem::tests::a_propagating_or_missing_mount_cannot_host_the_disk
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::refused_launch_keeps_the_permit_until_its_volume_detaches
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_replica_uses_exactly_one_writable_binding_per_declared_volume
+          - canaveral_container::launch::tests::service_mounts_survive_image_lookup_and_require_the_exact_writer_set
+
+  - capabilities:
+      - feature:service-volume-committed-writer-reconciliation
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_compose::substitution::writer::service_writer_changes_only_after_committed_stop_and_detach
+          - canaverald::storage_compose::substitution::writer::a_delayed_release_confirmation_leaves_the_replacement_writer_alone
+          - canaverald::storage_compose::substitution::writer::service_volume_set_binds_only_verified_writers_for_the_committed_permit
+          - canaverald::storage_compose::substitution::writer::discovery::discovery_keeps_live_writers_through_launch_and_lost_final_reports
+          - canaverald::storage_compose::substitution::writer::discovery::discovery_releases_the_next_writer_after_a_late_detach_commit
+          - canaverald::storage_compose::substitution::writer::discovery::discovery_resumes_only_remaining_unused_grants_after_a_lost_cancellation
+          - canaverald::storage_compose::substitution::writer::service_volume_release_keeps_busy_writers_and_skips_a_new_owner_on_retry
+          - canaverald::storage_compose::substitution::writer::stop_before_prepare_closes_only_the_complete_unused_set
+          - canaverald::storage_compose::substitution::writer::an_edit_before_prepare_releases_the_original_grants
+          - canaverald::storage_compose::substitution::writer::a_lost_unused_grant_reply_and_regrant_do_not_block_the_next_volume
+          - canaverald::storage_compose::substitution::writer::service_volume_set_checks_guest_paths_and_member_names_before_mounting
+          - canaverald::storage_host::service::tests::lost_attach_and_detach_reports_replay_without_repeating_mount_effects
+          - canaverald::storage_host::service::tests::a_new_epoch_confirms_only_a_locally_released_writer_of_the_same_copy
+          - canaverald::storage_host::service::tests::restart_after_lost_attach_report_cannot_remount_or_release_the_writer
+          - canaverald::storage_host::service::tests::a_volume_mount_error_keeps_the_writer_until_committed_stop
+          - canaverald::storage_host::service::tests::a_volume_copy_on_another_incarnation_has_no_mount_effect
+          - canaverald::storage_host::service::tests::discovery_must_still_match_the_copy_before_requesting_a_mount
+          - canaverald::storage_host::service::tests::replay_holds_an_unverifiable_mount_without_mounting_again
 
 unhosted:
   - capability: local-volume-native-writer-handoff
@@ -16190,7 +16397,7 @@ unhosted:
   - capability: installer-native-read-only-usr
     reason: The live read-only mount trial requires a disposable Linux host with mount privileges.
   - capability: firecracker-native-arm64
-    reason: The hosted job uses x86-64, and the same suite runs on ARM64 in the nested KVM lab
+    reason: The default fixture targets x86-64. ARM64 needs the nested KVM lab
   - capability: firecracker-physical-host-reboot
     reason: Requires an authorized reboot with persistent state on a physical Linux host
   - capability: container-shared-host-and-macos-native
