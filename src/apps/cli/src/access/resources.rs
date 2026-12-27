@@ -356,6 +356,13 @@ pub(super) enum Key {
         project_read: bool,
         #[arg(long)]
         permanent_write: bool,
+        /// Let the key create and change services that name secrets. Whoever
+        /// can change a service's image can read its secrets.
+        #[arg(long)]
+        secret_use: bool,
+        /// Let the key create, replace and delete secrets.
+        #[arg(long)]
+        secret_write: bool,
     },
     List(Page),
     Show {
@@ -377,12 +384,16 @@ impl Key {
                 id,
                 project_read,
                 permanent_write,
+                secret_use,
+                secret_write,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    secret_use.then_some(KeyAction::SecretUse),
+                    secret_write.then_some(KeyAction::SecretWrite),
                 ]
                 .into_iter()
                 .flatten()

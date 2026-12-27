@@ -35,6 +35,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "storage/secret.rs"]
+mod secret;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -195,6 +197,16 @@ enum Operation {
         project: Uuid,
         #[command(subcommand)]
         command: volume::Command,
+    },
+    /// Manage the passwords and keys a project keeps for its services.
+    /// Services cannot use them yet.
+    Secret {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: secret::Command,
     },
     Ingress {
         #[command(subcommand)]
@@ -799,6 +811,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command,
         } => command.run(&api, organisation, project).await?,
         Operation::Volume {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
+        Operation::Secret {
             organisation,
             project,
             command,

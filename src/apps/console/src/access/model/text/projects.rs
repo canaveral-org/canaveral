@@ -94,6 +94,8 @@ pub fn action(action: &KeyAction) -> &'static str {
         KeyAction::ProjectRead => "Read the project",
         KeyAction::EphemeralUse => "Request ephemeral machines",
         KeyAction::PermanentWrite => "Change permanent workloads",
+        KeyAction::SecretUse => "Use secrets in services",
+        KeyAction::SecretWrite => "Manage secrets",
         KeyAction::Unknown(_) => "Something this version does not know",
     }
 }
