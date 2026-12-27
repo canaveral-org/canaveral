@@ -88,7 +88,7 @@ impl Route {
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
-            Route::Nodes => "Nodes",
+            Route::Nodes => "Cluster",
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",

@@ -1,0 +1,111 @@
+//! The map of the cluster on the Nodes screen, with a fake API.
+
+mod common;
+
+use canaveral_console::{
+    model::{route::Route, text::map as words},
+    shell::Shell,
+};
+use canaveral_sdk::testing::FakeResponse;
+use common::{click, dialog_open, machine_id, open, operations, settle, spoken, visit, Fixture};
+use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use serde_json::json;
+
+async fn on_map(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    visit(cx, window, &shell, Route::Nodes);
+    (window, shell)
+}
+
+fn assert_spoken(tree: &str, expected: &[&str]) {
+    for expected in expected {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(5);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &[
+            "Birch. Runs the cluster · 8 CPUs · 16 GB. Healthy.",
+            "Maple. 4 CPUs · 4 GB. Away for 2 hours.",
+            "% reserved",
+            // More than its budget of nothing, and still not too full.
+            "Willow. 64 CPUs · 256 GB. Healthy. Processor ",
+            words::NO_ROOM_SET,
+            "orders data, 10 GB, healthy",
+            "render, 2 copies. No machine has enough room left.",
+            // The API does not say where a virtual machine is.
+            "Example Builder, virtual machine, healthy",
+            "1 machine is away · 1 app needs attention · 1 app waits for a machine",
+        ],
+    );
+    // A machine opens with the keyboard as well as with a click.
+    fixture.answer_node();
+    click(cx, window, format!("open-{}", machine_id(0)));
+    let id = machine_id(0).parse().unwrap();
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Node(id));
+}
+
+#[gpui_kit::test]
+async fn projects_without_access_are_said_and_not_guessed_at(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_machines();
+    fixture.answer_one_project();
+    fixture
+        .api
+        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert_spoken(
+        &tree,
+        &["Every machine is healthy", &words::hidden(6).unwrap()],
+    );
+    assert!(!tree.contains("Everything is healthy"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_machines();
+    fixture.answer_one_project();
+    let (window, _) = {
+        let failed = FakeResponse::problem(500, "internal");
+        fixture.api.reply("listServices", failed.clone());
+        fixture.api.reply("listServices", failed);
+        on_map(cx, &fixture).await
+    };
+    let tree = spoken(cx, window);
+    assert_spoken(&tree, &["Node One. Runs the cluster", words::WORK_FAILED]);
+    assert!(!tree.contains(words::NOTHING_HERE), "{tree}");
+
+    let empty = json!({ "items": [], "nextCursor": null });
+    fixture
+        .api
+        .reply("listOrganisations", FakeResponse::new(200, empty));
+    click(cx, window, "retry-work");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(words::WORK_FAILED), "{tree}");
+    assert_spoken(&tree, &[words::NOTHING_HERE, "Everything is healthy"]);
+}
+
+#[gpui_kit::test]
+async fn the_empty_place_adds_a_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(1);
+    let (window, _) = on_map(cx, &fixture).await;
+    let asked = operations(&fixture).len();
+    click(cx, window, "add-machine");
+    assert!(dialog_open(cx, window));
+    assert_eq!(operations(&fixture).len(), asked);
+}

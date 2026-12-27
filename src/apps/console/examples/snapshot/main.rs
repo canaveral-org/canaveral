@@ -19,6 +19,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          unreachable, from a fake API [signed-out]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
+  --machines <number>    So many made-up machines on the Nodes screen
   --keys <key,key>       Keys to press first, such as tab,down";
 
 fn main() -> ExitCode {
@@ -40,6 +41,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         size: (1280, 800),
         scale: 1.,
         keys: Vec::new(),
+        machines: None,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -82,6 +84,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
+            "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot.keys = value.split(',').map(Into::into).collect(),
             _ => return Err(format!("{argument} is not an option.").into()),
         }

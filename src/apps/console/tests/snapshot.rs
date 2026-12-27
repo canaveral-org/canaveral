@@ -29,6 +29,7 @@ fn main() {
             size: (800, 600),
             scale,
             keys: Vec::new(),
+            machines: None,
         })
         .unwrap();
         let pixels = scale as u32;

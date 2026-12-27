@@ -46,6 +46,8 @@ pub struct Snapshot {
     pub scale: f32,
     /// Keys to press on the screen first, to show the focus for example.
     pub keys: Vec<String>,
+    /// Shows a cluster of so many machines, for the Nodes screen.
+    pub machines: Option<usize>,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -85,9 +87,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         // An operator, so the Installation and Nodes screens have data too,
         // who owns Example Lab, so its screen and its projects have data as
         // well.
+        FakeSession::SignedIn if snapshot.machines.is_some() => {
+            fixture.answer_cluster(snapshot.machines.unwrap_or(1));
+        }
         FakeSession::SignedIn => {
             fixture.answer_operator();
-            fixture.answer_nodes();
             fixture.api.reply(
                 "getOrganisation",
                 FakeResponse::new(200, fixture::organisation()),
@@ -108,6 +112,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_queue(true);
             fixture.answer_routes();
             fixture.answer_databases();
+            // Last, because the map reads some of the above too.
+            fixture.answer_nodes();
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));

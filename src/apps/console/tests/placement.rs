@@ -24,8 +24,9 @@ async fn on_placement(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Nodes);
-    // The Nodes screen leads here.
-    click(cx, window, "explain-placement");
+    // The settings of the cluster lead here.
+    click(cx, window, "cluster-settings");
+    click_far(cx, window, "explain-placement");
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Placement);
     spoken(cx, window);
     (window, shell)

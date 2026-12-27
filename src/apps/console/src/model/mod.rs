@@ -10,6 +10,8 @@ pub mod format;
 pub mod forms;
 pub mod history;
 pub mod live;
+#[path = "../cluster/model/map.rs"]
+pub mod map;
 pub mod palette;
 pub mod route;
 #[path = "../compute/model/services.rs"]
@@ -17,3 +19,4 @@ pub mod services;
 pub mod session;
 pub mod specs;
 pub mod text;
+pub mod tone;
