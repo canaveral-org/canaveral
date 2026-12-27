@@ -5,8 +5,8 @@
 //! so a screen that is never opened reads nothing. Of the organisations it
 //! keeps only the last one visited, and so of the projects: the list and that
 //! one do not read again as the person goes back and forth, and one left for
-//! another reads nothing more. The same holds for the nodes, the virtual
-//! machines, the ephemeral requests and the routes. The Databases screen
+//! another reads nothing more. The same holds for the nodes, the services, the
+//! virtual machines, the ephemeral requests and the routes. The Databases screen
 //! has no screen of one database: its changes are made from the list.
 
 #[path = "../access/screens/account.rs"]
@@ -46,6 +46,10 @@ pub mod routes;
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]
 pub mod secret_dialog;
+#[path = "../compute/screens/service.rs"]
+pub mod service;
+#[path = "../compute/screens/services.rs"]
+pub mod services;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
@@ -67,7 +71,8 @@ use self::{
     ephemeral::EphemeralScreen, installation::InstallationScreen, node::NodeScreen,
     nodes::NodesScreen, organisation::OrganisationScreen, organisations::OrganisationsScreen,
     placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
-    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, vm::VmScreen, vms::VmsScreen,
+    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, service::ServiceScreen,
+    services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -89,6 +94,9 @@ pub struct Screens {
     projects: Option<Entity<ProjectsScreen>>,
     /// The last project visited, with its organisation.
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
+    services: Option<Entity<ServicesScreen>>,
+    /// The last service visited, with its organisation and project.
+    service: Option<((Id, Id, Id), Entity<ServiceScreen>)>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -116,6 +124,8 @@ impl Screens {
             placement: None,
             projects: None,
             project: None,
+            services: None,
+            service: None,
             vms: None,
             vm: None,
             queue: None,
@@ -197,6 +207,23 @@ impl Screens {
                     self.project = Some((key, screen));
                 }
                 let (_, screen) = self.project.as_ref().expect("just kept");
+                screen.clone().into_any_element()
+            }
+            Route::Services => {
+                let navigate = self.navigate.clone();
+                self.services
+                    .get_or_insert_with(|| cx.new(|cx| ServicesScreen::new(navigate, cx)))
+                    .clone()
+                    .into_any_element()
+            }
+            Route::Service(organisation, project, id) => {
+                // Another service replaces the one kept.
+                let key = (organisation, project, id);
+                if self.service.as_ref().is_none_or(|(kept, _)| *kept != key) {
+                    let screen = cx.new(|cx| ServiceScreen::new(organisation, project, id, cx));
+                    self.service = Some((key, screen));
+                }
+                let (_, screen) = self.service.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
             Route::VirtualMachines => {
@@ -338,6 +365,18 @@ impl Screens {
         self.project
             .as_ref()
             .filter(|(kept, _)| *kept == (organisation, project))
+            .map(|(_, screen)| screen)
+    }
+
+    pub fn services(&self) -> Option<&Entity<ServicesScreen>> {
+        self.services.as_ref()
+    }
+
+    /// The screen of a service, if it is the one kept.
+    pub fn service(&self, organisation: Id, project: Id, id: Id) -> Option<&Entity<ServiceScreen>> {
+        self.service
+            .as_ref()
+            .filter(|(kept, _)| *kept == (organisation, project, id))
             .map(|(_, screen)| screen)
     }
 

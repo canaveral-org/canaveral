@@ -277,6 +277,7 @@ fn icon(route: Route) -> Icon {
         Route::Organisations | Route::Organisation(_) => Icon::Building2,
         Route::Nodes | Route::Node(_) | Route::Placement => Icon::HardDrive,
         Route::Projects | Route::Project(..) => Icon::Folder,
+        Route::Services | Route::Service(..) => Icon::Frame,
         Route::VirtualMachines | Route::Vm(..) => Icon::Cpu,
         Route::Queue | Route::Ephemeral(..) => Icon::Inbox,
         Route::Routes | Route::RouteDetail(..) => Icon::Network,
