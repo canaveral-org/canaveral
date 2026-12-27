@@ -1710,6 +1710,33 @@ fn a_failed_check_at_startup_is_repeated_by_the_next_command() {
     assert!(matches!(run(&mut driver, 3, next), Outcome::Ensured(_)));
 }
 
+/// A host may serve only ingress, which never sends a command.
+#[test]
+fn ingress_repeats_a_failed_check_at_startup() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::EnsureRouted(net, subnet));
+    assert!(!driver.ingress_held(net.project, &floors).unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    engine.0.lock().unwrap().unavailable = true;
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(driver.ingress_held(net.project, &floors).unwrap());
+    engine.0.lock().unwrap().unavailable = false;
+    assert!(!driver.ingress_held(net.project, &floors).unwrap());
+    assert!(driver.state.projects[&net.project].removed);
+    driver.journal.set_healthy(false);
+    assert!(matches!(
+        driver.ingress_held(net.project, &floors),
+        Err(Error::Journal)
+    ));
+}
+
 #[test]
 fn a_held_network_can_be_swept_once_a_reboot_took_it() {
     let dir = directory();

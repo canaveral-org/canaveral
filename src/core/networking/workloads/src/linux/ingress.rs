@@ -495,11 +495,7 @@ impl ProjectNetworks<Linux> {
         assignment: AssignmentId,
         floors: &AuthorityFloors,
     ) -> Result<Option<Endpoint>, Error> {
-        self.refresh(floors)?;
-        if self.state.pending.contains_key(&network.project) {
-            self.recover_inventory(self.engine.now()?)?;
-        }
-        if self.authority_held || self.state.pending.contains_key(&network.project) {
+        if self.ingress_held(network.project, floors)? {
             return Err(Error::Engine);
         }
         let Some(project) = self.state.projects.get(&network.project) else {
@@ -687,13 +683,7 @@ impl ProjectNetworks<Linux> {
         target: Option<&NetNamespace>,
         floors: &AuthorityFloors,
     ) -> Result<Outcome, Error> {
-        self.refresh(floors)?;
-        let now = self.engine.now()?;
-        if self.state.pending.contains_key(&network.project) {
-            self.recover_inventory(now)?;
-        }
-        if self.authority_held
-            || self.state.pending.contains_key(&network.project)
+        if self.ingress_held(network.project, floors)?
             || self
                 .state
                 .fences
@@ -702,6 +692,7 @@ impl ProjectNetworks<Linux> {
         {
             return Err(Error::AuthorityFloor);
         }
+        let now = self.engine.now()?;
         let identity = target.map(NetNamespace::identity).transpose()?;
         let (effect, committed, success) = self
             .plan(command, identity, target, now)

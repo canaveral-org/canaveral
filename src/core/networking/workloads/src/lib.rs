@@ -1394,6 +1394,23 @@ impl<E: Engine> ProjectNetworks<E> {
         Ok(changed)
     }
 
+    /// Refresh the floors for ingress, which skips [`Self::execute`], and
+    /// settle what a reboot or an unfinished operation left. Says whether the
+    /// host or this project is still held.
+    #[cfg(any(target_os = "linux", test))]
+    fn ingress_held(
+        &mut self,
+        project: ProjectId,
+        floors: &AuthorityFloors,
+    ) -> Result<bool, Error> {
+        self.journal.healthy()?;
+        self.refresh(floors)?;
+        if !self.recheck_boot()? && self.state.pending.contains_key(&project) {
+            self.recover_inventory(self.engine.now()?)?;
+        }
+        Ok(self.authority_held || self.state.pending.contains_key(&project))
+    }
+
     fn recover_inventory(&mut self, now: Deadline) -> Result<(), Error> {
         let rebooted = self.state.boot != now.clock;
         let ids: BTreeSet<_> = self
