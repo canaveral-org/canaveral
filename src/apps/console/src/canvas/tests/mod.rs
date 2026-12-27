@@ -10,6 +10,10 @@ use std::{fs, path::Path};
 const COUNTER: BlockId = BlockId(1);
 const READOUT: BlockId = BlockId(2);
 const OTHER_COUNTER: BlockId = BlockId(3);
+const PLAIN: BlockColor = BlockColor {
+    light: Rgb(0x57534d),
+    dark: Rgb(0xd6d2cb),
+};
 
 fn endpoint(block: BlockId, port: &str) -> Endpoint {
     Endpoint {
@@ -57,6 +61,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
             BlockKind {
                 name: counter::KIND,
                 icon: "",
+                color: PLAIN,
                 ports: &[]
             },
             Unanswered
@@ -75,6 +80,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
             BlockKind {
                 name: readout::KIND,
                 icon: "",
+                color: PLAIN,
                 ports: &[PORT, PORT]
             },
             Unanswered
@@ -543,6 +549,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
             BlockKind {
                 name: "broken",
                 icon: "",
+                color: PLAIN,
                 ports: &[],
             },
             PanickingVisual,
@@ -553,6 +560,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
             BlockKind {
                 name: "unanswered",
                 icon: "",
+                color: PLAIN,
                 ports: &[],
             },
             Unanswered,
