@@ -1,0 +1,141 @@
+//! The services of a project: the containers that the cluster keeps running.
+//! The screen first offers the organisations and their projects, then lists
+//! the services of the project chosen with how their copies do.
+
+use canaveral_sdk::types::{Id, ServiceResource};
+use gpui_kit::{
+    div, AnyElement, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, Window,
+};
+
+use crate::{
+    api::{live, Live, Session},
+    kit::{self, ListRow},
+    model::{
+        route::Route,
+        text::{permanent as shared, services as words},
+    },
+};
+
+use super::{scope::ProjectChoice, Navigate};
+
+/// The project chosen, and its services.
+struct Chosen {
+    key: (Id, Id),
+    services: Entity<Live<Vec<ServiceResource>>>,
+    _observing: Subscription,
+}
+
+pub struct ServicesScreen {
+    session: Entity<Session>,
+    choice: Entity<ProjectChoice>,
+    chosen: Option<Chosen>,
+    navigate: Navigate,
+    _observing: [Subscription; 2],
+}
+
+impl ServicesScreen {
+    pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
+        let session = Session::global(cx);
+        let choice = cx.new(ProjectChoice::new);
+        let mut this = Self {
+            _observing: [
+                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&choice, |this, _, cx| this.follow(cx)),
+            ],
+            session,
+            choice,
+            chosen: None,
+            navigate,
+        };
+        this.follow(cx);
+        this
+    }
+
+    pub fn choice(&self) -> &Entity<ProjectChoice> {
+        &self.choice
+    }
+
+    /// The services of the project chosen.
+    pub fn services(&self) -> Option<&Entity<Live<Vec<ServiceResource>>>> {
+        self.chosen.as_ref().map(|chosen| &chosen.services)
+    }
+
+    /// Reads the services of the project chosen, once it changes.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let chosen = self.choice.read(cx).chosen();
+        if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
+            return;
+        }
+        self.chosen = chosen.map(|key @ (organisation, project)| {
+            let services = live::service_resources(organisation, project, cx);
+            Chosen {
+                key,
+                _observing: cx.observe(&services, |_, _, cx| cx.notify()),
+                services,
+            }
+        });
+        cx.notify();
+    }
+
+    fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let Chosen { key, services, .. } = self.chosen.as_ref()?;
+        let (organisation, project) = *key;
+        let reload = services.clone();
+        let navigate = self.navigate.clone();
+        Some(
+            kit::live(
+                "services-data",
+                services.read(cx).state(),
+                kit::LiveText {
+                    loading: words::LOADING,
+                    empty: vec![words::EMPTY.into(), words::EMPTY_THEN.into()],
+                },
+                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                |services| {
+                    let rows = services
+                        .iter()
+                        .map(|service| {
+                            let navigate = navigate.clone();
+                            let to = Route::Service(organisation, project, service.id);
+                            ListRow {
+                                main: service.spec.name.clone(),
+                                beside: words::status(service),
+                                name: words::row_name(service),
+                                current: false,
+                                actions: vec![kit::action(
+                                    ElementId::Name(format!("open-{}", service.id).into()),
+                                    shared::OPEN,
+                                    Some(words::open(service)),
+                                    true,
+                                    move |_, window, cx| navigate(to, window, cx),
+                                )
+                                .into_any_element()],
+                            }
+                        })
+                        .collect();
+                    kit::rows("services", words::LIST, rows, cx).into_any_element()
+                },
+                cx,
+            )
+            .into_any_element(),
+        )
+    }
+}
+
+impl Render for ServicesScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.session.read(cx).state().me().is_none() {
+            return super::signed_out(&self.session, cx);
+        }
+        let list = self.list(cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .max_w_128()
+            .child(self.choice.clone())
+            .children(list)
+            .into_any_element()
+    }
+}
