@@ -263,6 +263,7 @@ core/sdk:
   steps:
     - run: cargo test -p canaveral-sdk --locked
     - run: cargo test -p canaveral-sdk-codegen --locked
+    - run: cargo test -p canaveral-stack --locked
     - run: node tools/ci/check-coverage.mjs --job core/sdk
 
 core/boot-bundle:

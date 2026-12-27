@@ -818,3 +818,118 @@ impl Fixture {
             .reply("listServices", FakeResponse::new(200, services()));
     }
 }
+
+/// The ID of example-queue, a service of Example Website that no node can
+/// take.
+pub const QUEUE_SERVICE: &str = "2c000000-0000-4000-8000-000000000003";
+
+/// What a node reports of one copy of a service of generation 3.
+pub fn copy_report(replica: u64, state: &str, exits: u64, restarts: u64) -> Value {
+    json!({ "replica": replica, "state": state, "exits": exits, "restarts": restarts,
+            "generation": 3, "permitId": replica + 1, "sequence": 4, "stopEvidence": null })
+}
+
+/// Where one copy of a service is placed.
+pub fn placed(replica: u64, node: &str) -> Value {
+    json!({ "replica": replica, "remotePlacement": { "state": "placed", "nodeId": node } })
+}
+
+/// A copy of a service that no node can take.
+pub fn blocked(replica: u64, reason: &str) -> Value {
+    json!({ "replica": replica, "remotePlacement": { "state": "blocked", "reason": reason } })
+}
+
+/// A service of Example Website with one container, as `getService` answers.
+/// Without `steps` it is as `listServices` lists it.
+pub fn running_service(
+    id: &str,
+    name: &str,
+    replicas: u64,
+    observed: Vec<Value>,
+    steps: Option<Vec<Value>>,
+) -> Value {
+    let mut service = json!({
+        "id": id, "version": 6, "generation": 3, "state": "desired",
+        "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+        "observed": observed, "project": scope(),
+        "spec": {
+            "name": name, "schemaVersion": 1, "future": "kept",
+            "workload": { "kind": "service", "config": {
+                "architecture": "x86_64", "replicas": replicas,
+                "containers": [ {
+                    "name": "web", "image": { "id": IMAGE },
+                    "resources": { "cpuMillicores": 500, "memoryBytes": 536_870_912,
+                                   "diskBytes": 1_073_741_824, "gpuMemoryBytes": 0 },
+                    "ports": [ { "name": "http", "port": 8080 } ],
+                    "healthCheck": { "port": "http", "intervalSeconds": 10,
+                                     "timeoutSeconds": 2, "failureThreshold": 3 },
+                    "restartPolicy": "always", "volumes": [], "secrets": [],
+                } ],
+            } },
+        },
+    });
+    if let Some(steps) = steps {
+        service["replicaSteps"] = json!(steps);
+    }
+    service
+}
+
+/// example-api with four copies: a healthy one, one that starts, one that
+/// keeps stopping and one that no node can take.
+pub fn api_service() -> Value {
+    running_service(
+        SERVICE,
+        "example-api",
+        4,
+        vec![
+            copy_report(0, "ready", 0, 0),
+            // It keeps stopping. Each start is a new run, which counts anew.
+            copy_report(2, "not_ready", 0, 0),
+        ],
+        Some(vec![
+            placed(0, NODE_ONE),
+            placed(1, NODE_TWO),
+            placed(2, NODE_TWO),
+            blocked(3, "insufficient_budget"),
+        ]),
+    )
+}
+
+/// example-api with what its broken copy wrote before it stopped, as
+/// `getService` answers with `output=last_exit`.
+pub fn api_service_output() -> Value {
+    let mut service = api_service();
+    let tail = |text: &str| json!({ "text": text, "truncated": false });
+    service["replicaOutput"] = json!([
+        { "replica": 0, "state": "running",
+          "members": [ { "member": "web", "stdout": tail("ready"), "stderr": tail("") } ] },
+        { "replica": 1, "state": "tail_gone" },
+        { "replica": 2, "state": "exited",
+          "members": [ { "member": "web", "stdout": tail("starting"),
+                         "stderr": tail("error: DATABASE_URL is not set\n") } ] },
+        { "replica": 3, "state": "tail_gone" },
+    ]);
+    service
+}
+
+/// The services of Example Website with all that `listServices` says of
+/// them.
+pub fn service_resources() -> Value {
+    let mut listed = api_service();
+    listed.as_object_mut().unwrap().remove("replicaSteps");
+    let mut waiting = running_service(QUEUE_SERVICE, "example-queue", 1, Vec::new(), None);
+    waiting["conditions"] = json!([
+        { "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" },
+    ]);
+    json!({ "items": [listed, waiting], "nextCursor": null, "watchCursor": "s1" })
+}
+
+impl Fixture {
+    /// The projects of Example Lab and the services of Example Website, once
+    /// each.
+    pub fn answer_services(&self) {
+        self.answer_projects();
+        self.api
+            .reply("listServices", FakeResponse::new(200, service_resources()));
+    }
+}

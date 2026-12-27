@@ -256,7 +256,8 @@
     "sdk": {
       "packages": [
         "canaveral-sdk",
-        "canaveral-sdk-codegen"
+        "canaveral-sdk-codegen",
+        "canaveral-stack"
       ]
     },
     "mobile-native": {
