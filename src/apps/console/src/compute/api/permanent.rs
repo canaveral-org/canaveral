@@ -1,4 +1,4 @@
-//! The changes of permanent virtual machines and routes: create, edit, manage
+//! The changes of permanent virtual machines, services and routes: create, edit, manage
 //! and delete, as `canaveral permanent` makes them. A form builds the
 //! contract's types; an edit lays the form over the spec as it was read, so a
 //! field that this version does not know is never dropped. A spec typed as
@@ -12,7 +12,8 @@ use canaveral_sdk::{
         PermanentRouteConfigListenerHttps, PermanentRouteConfigListenerTcp, PermanentVmBoot,
         PermanentVmBootLinux, PermanentVmBootMacos, PermanentVmBootWindows, PermanentVmConfig,
         PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack, RouteSpec,
-        RouteSpecWorkload, RouteWrite, SecretRef, VmSpec, VmSpecWorkload, VmWrite, VolumeRef,
+        RouteSpecWorkload, RouteWrite, SecretRef, ServiceSpec, VmSpec, VmSpecWorkload, VmWrite,
+        VolumeRef,
     },
     Body, Call, CanaveralClient, Uuid,
 };
@@ -25,6 +26,7 @@ use super::{
 };
 use crate::model::{
     errors::{self, Wording},
+    service_forms::{ContainerEntry, DEFAULT_SUCCESSES},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
 
@@ -32,6 +34,7 @@ use crate::model::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Vm,
+    Service,
     Route,
 }
 
@@ -40,6 +43,7 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Kind::Vm => "vm",
+            Kind::Service => "service",
             Kind::Route => "route",
         }
     }
@@ -209,6 +213,7 @@ macro_rules! known {
 }
 
 known!(known_vm, VmSpec);
+known!(known_service, ServiceSpec);
 known!(known_route, RouteSpec);
 
 /// A spec typed as JSON: an object, or the refusal.
@@ -234,6 +239,7 @@ pub fn create_from_json(
     let spec = spec_object(text)?;
     let workload = match kind {
         Kind::Vm => known_vm(&spec).map(|spec| spec.workload.kind),
+        Kind::Service => known_service(&spec).map(|spec| spec.workload.kind),
         Kind::Route => known_route(&spec).map(|spec| spec.workload.kind),
     };
     if workload.as_deref() != Some(kind.name()) {
@@ -245,6 +251,9 @@ pub fn create_from_json(
     let call = match kind {
         Kind::Vm => client
             .create_vm(organisation, project, id, Body::raw(body))
+            .untyped(),
+        Kind::Service => client
+            .create_service(organisation, project, id, Body::raw(body))
             .untyped(),
         Kind::Route => client
             .create_route(organisation, project, id, Body::raw(body))
@@ -326,7 +335,55 @@ fn edited_route(read: &Value, entry: &RouteEntry) -> Value {
     spec
 }
 
-/// Sends an edit: `editVm` or `editRoute` with the whole spec, on `version`,
+/// The spec of the service `read` with container `index` as its form describes
+/// it. A port keeps what this version does not know of it by its name.
+fn edited_container(read: &Value, index: usize, entry: &ContainerEntry) -> Value {
+    let mut spec = read.clone();
+    let Some(container) = spec.pointer_mut(&format!("/workload/config/containers/{index}")) else {
+        return spec;
+    };
+    let resources = &entry.resources;
+    let amounts = json!({
+        "cpuMillicores": resources.cpu_millicores,
+        "memoryBytes": resources.memory_bytes,
+        "diskBytes": resources.disk_bytes,
+        "gpuMemoryBytes": resources.gpu_memory_bytes,
+    });
+    let known = container["ports"].as_array().cloned().unwrap_or_default();
+    let ports = entry.ports.iter().map(|(name, port)| {
+        let mut one = known
+            .iter()
+            .find(|known| known["name"] == name.as_str())
+            .cloned()
+            .unwrap_or(Value::Null);
+        overlay(&mut one, json!({ "name": name, "port": port }));
+        one
+    });
+    let ports = Value::Array(ports.collect());
+    overlay(container, json!({ "resources": amounts, "ports": ports }));
+    match &entry.check {
+        Some(check) => {
+            let mut typed = json!({
+                "port": check.port,
+                "intervalSeconds": check.interval_seconds,
+                "timeoutSeconds": check.timeout_seconds,
+                "failureThreshold": check.failure_threshold,
+            });
+            // Left out is the default, and stays left out.
+            if check.success_threshold != DEFAULT_SUCCESSES
+                || !container["healthCheck"]["successThreshold"].is_null()
+            {
+                typed["successThreshold"] = json!(check.success_threshold);
+            }
+            overlay(container, json!({ "healthCheck": typed }));
+        }
+        None if container["healthCheck"].is_null() => {}
+        None => container["healthCheck"] = Value::Null,
+    }
+    spec
+}
+
+/// Sends an edit: `editVm`, `editService` or `editRoute` with the whole spec, on `version`,
 /// as `canaveral permanent edit` sends it.
 fn edit(
     kind: Kind,
@@ -341,6 +398,9 @@ fn edit(
     let call = match kind {
         Kind::Vm => client
             .edit_vm(organisation, project, id, version, Body::raw(body))
+            .untyped(),
+        Kind::Service => client
+            .edit_service(organisation, project, id, version, Body::raw(body))
             .untyped(),
         Kind::Route => client
             .edit_route(organisation, project, id, version, Body::raw(body))
@@ -383,6 +443,48 @@ pub fn edit_route(
     edit(Kind::Route, place, version, spec, reload, cx)
 }
 
+/// Changes a service on the version that was read, unless `spec` is as `read`.
+fn edit_service(
+    place: Place,
+    version: u64,
+    read: &Value,
+    spec: Value,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    if spec == *read {
+        return Err(errors::SERVICE_NOT_CHANGED);
+    }
+    edit(Kind::Service, place, version, spec, reload, cx)
+}
+
+/// Changes how many copies a service has.
+pub fn edit_copies(
+    place: Place,
+    version: u64,
+    read: &Value,
+    copies: u64,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let mut spec = read.clone();
+    spec["workload"]["config"]["replicas"] = json!(copies);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
+/// Changes container `index` of a service from its form.
+pub fn edit_container(
+    place: Place,
+    version: u64,
+    read: &Value,
+    (index, entry): (usize, &ContainerEntry),
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<MutationId, Wording> {
+    let spec = edited_container(read, index, entry);
+    edit_service(place, version, read, spec, reload, cx)
+}
+
 /// Edits a resource of `kind` with a spec typed as JSON, sent as it is, as
 /// `canaveral permanent edit` sends a file.
 pub fn edit_from_json(
@@ -402,8 +504,8 @@ pub fn spec_text(spec: &Value) -> String {
     spec.to_string()
 }
 
-/// Changes who manages a resource: `manageVm` or `manageRoute`, on the
-/// version that was read, as `canaveral permanent adopt` and `release` do.
+/// Changes who manages a resource: `manageVm`, `manageService` or
+/// `manageRoute`, on the version that was read, as `canaveral permanent adopt` and `release` do.
 pub fn manage(
     kind: Kind,
     (organisation, project, id): Place,
@@ -427,6 +529,9 @@ pub fn manage(
         Kind::Vm => client
             .manage_vm(organisation, project, id, version, body)
             .untyped(),
+        Kind::Service => client
+            .manage_service(organisation, project, id, version, body)
+            .untyped(),
         Kind::Route => client
             .manage_route(organisation, project, id, version, body)
             .untyped(),
@@ -434,8 +539,8 @@ pub fn manage(
     Ok(send(call, true, reload, cx))
 }
 
-/// Marks a resource for deletion: `deleteVm` or `deleteRoute`, on the
-/// version that was read.
+/// Marks a resource for deletion: `deleteVm`, `deleteService` or
+/// `deleteRoute`, on the version that was read.
 pub fn delete(
     kind: Kind,
     (organisation, project, id): Place,
@@ -447,6 +552,9 @@ pub fn delete(
     let call = match kind {
         Kind::Vm => client
             .delete_vm(organisation, project, id, version)
+            .untyped(),
+        Kind::Service => client
+            .delete_service(organisation, project, id, version)
             .untyped(),
         Kind::Route => client
             .delete_route(organisation, project, id, version)
@@ -460,7 +568,7 @@ mod tests {
     use canaveral_sdk::types::{PermanentRouteConfigAudience, PermanentVmConfigArchitecture};
 
     use super::*;
-    use crate::model::forms;
+    use crate::model::{forms, service_forms::CheckEntry};
 
     const IMAGE: &str = "1a000000-0000-4000-8000-000000000001";
     const SECRET: &str = "2a000000-0000-4000-8000-000000000001";
@@ -514,6 +622,47 @@ mod tests {
         let mut same = entry(Platform::Linux);
         same.resources.cpu_millicores = 1000;
         assert_eq!(edited_vm(&read_vm(), &same), read_vm());
+    }
+
+    #[test]
+    fn a_change_of_a_container_keeps_what_the_form_does_not_cover() {
+        let read = json!({ "name": "web", "schemaVersion": 1, "future": 1, "workload": {
+            "kind": "service", "config": { "architecture": "x86_64", "replicas": 1, "containers": [
+                { "name": "proxy", "image": { "id": IMAGE }, "ports": [] },
+                { "name": "web", "image": { "id": IMAGE, "later": 1 }, "command": ["/bin/web"],
+                  "resources": { "cpuMillicores": 500, "memoryBytes": 1, "diskBytes": 0,
+                                 "gpuMemoryBytes": 0, "burst": 2 },
+                  "ports": [{ "name": "http", "port": 8080, "later": 2 }],
+                  "healthCheck": { "port": "http", "intervalSeconds": 10, "timeoutSeconds": 5,
+                                   "failureThreshold": 3, "later": 3 } } ] } } });
+        let mut entry = ContainerEntry {
+            resources: forms::amounts("500, 1 bytes, 0, 0").unwrap(),
+            ports: vec![("http".into(), 8080)],
+            check: Some(CheckEntry {
+                port: "http".into(),
+                interval_seconds: 10,
+                timeout_seconds: 5,
+                failure_threshold: 3,
+                success_threshold: DEFAULT_SUCCESSES,
+            }),
+        };
+        // The form as read changes nothing.
+        assert_eq!(edited_container(&read, 1, &entry), read);
+
+        entry.resources.cpu_millicores = 1000;
+        entry.ports = vec![("http".into(), 8081), ("metrics".into(), 9090)];
+        entry.check.as_mut().unwrap().interval_seconds = 30;
+        let mut expected = read.clone();
+        let container = &mut expected["workload"]["config"]["containers"][1];
+        container["resources"]["cpuMillicores"] = json!(1000);
+        container["ports"] = json!([{ "name": "http", "port": 8081, "later": 2 },
+                                    { "name": "metrics", "port": 9090 }]);
+        container["healthCheck"]["intervalSeconds"] = json!(30);
+        assert_eq!(edited_container(&read, 1, &entry), expected);
+
+        entry.check = None;
+        expected["workload"]["config"]["containers"][1]["healthCheck"] = Value::Null;
+        assert_eq!(edited_container(&read, 1, &entry), expected);
     }
 
     #[test]

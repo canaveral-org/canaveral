@@ -254,7 +254,8 @@
     "sdk": {
       "packages": [
         "canaveral-sdk",
-        "canaveral-sdk-codegen"
+        "canaveral-sdk-codegen",
+        "canaveral-stack"
       ]
     },
     "mobile-native": {
@@ -356,6 +357,9 @@
     "core/console": [
       "console",
       "sdk",
+      "foundation"
+    ],
+    "core/console-daemon": [
       "foundation"
     ],
     "core/sdk": [
