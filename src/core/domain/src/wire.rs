@@ -53,6 +53,19 @@ impl Resource {
                 body["role"] = project_role(value.role).into();
                 Ok(body)
             }
+            Self::ProjectRoleChange(value) => Ok(serde_json::json!({
+                "id": value.id,
+                "project": value.project,
+                "organisationMemberId": value.organisation_member_id,
+                "displayName": value.display_name,
+                "changedBy": {
+                    "organisationMemberId": value.changed_by.organisation_member_id,
+                    "displayName": value.changed_by.display_name,
+                },
+                "from": value.from.map(project_role),
+                "to": value.to.map(project_role),
+                "changedAt": value.changed_at,
+            })),
             Self::ProjectKey(value) => serde_json::to_value(value),
             Self::SetupAudit(value) => serde_json::to_value(value),
             Self::Account(value) => serde_json::to_value(value),
@@ -167,6 +180,10 @@ impl WatchMessage {
                 },
                 _ => return Ok(None),
             },
+            Subject::Object(Object {
+                collection: Collection::ProjectRoleChanges { .. },
+                ..
+            }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
         };
         let frame = match record.change {

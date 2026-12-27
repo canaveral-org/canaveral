@@ -352,6 +352,17 @@ fn a_role_change_counts_from_the_next_command_and_keeps_what_was_built() {
     assert!(matches!(built, Applied::Resource(Resource::Permanent(_))));
     assert_eq!(run(&mut f.tx, build.clone()), built);
 
+    let grant = obj(Collection::ProjectMembers { project: f.first }, f.ben_id);
+    let permit = f.send(
+        f.ada,
+        None,
+        Mutation::SetIngressPermission {
+            member: grant,
+            allowed: true,
+        },
+    );
+    assert!(!matches!(permit, Applied::Rejected(_)), "{permit:?}");
+
     f.set_ben(2, ProjectRole::Member);
     let before = f.tx.change_bounds().unwrap();
     // Not even the receipt of the earlier success answers a member.
@@ -360,6 +371,9 @@ fn a_role_change_counts_from_the_next_command_and_keeps_what_was_built() {
     assert_eq!(f.tx.change_bounds().unwrap(), before);
     let service = permanent(f.first, PermanentKind::Service, 700);
     assert!(read_as(&f.tx, f.ben, QueryKind::Get(Subject::Object(service))).is_ok());
+
+    f.set_ben(3, ProjectRole::Admin);
+    assert_eq!(f.tx.get(&RecordKey::IngressPermission(grant)), Ok(None));
 }
 
 /// A command logged before schema 58 gives what it was answered with then,
@@ -380,11 +394,37 @@ fn an_entry_logged_under_the_earlier_rule_keeps_its_result() {
         let outcome = logged(&mut f, actor, None, build.clone(), earlier);
         assert_eq!(outcome, Applied::Rejected(ErrorCode::NotFound));
     }
-    f.set_ben(1, ProjectRole::Viewer);
-    let ben = f.ben;
+    let (ada, ben, project, member_id) = (f.ada, f.ben, f.first, f.ben_id);
+    assert!(matches!(
+        logged(
+            &mut f,
+            ada,
+            Some(1),
+            Mutation::EditProjectMember {
+                project,
+                member_id,
+                role: ProjectRole::Viewer
+            },
+            earlier,
+        ),
+        Applied::Resource(Resource::ProjectMember(_))
+    ));
     let viewer = logged(&mut f, ben, None, build.clone(), earlier);
     assert_eq!(viewer, forbidden);
-    f.set_ben(2, ProjectRole::Member);
+    assert!(matches!(
+        logged(
+            &mut f,
+            ada,
+            Some(2),
+            Mutation::EditProjectMember {
+                project,
+                member_id,
+                role: ProjectRole::Member
+            },
+            earlier,
+        ),
+        Applied::Resource(Resource::ProjectMember(_))
+    ));
 
     let entry = Command::V2(command(ben, 15_000, None, build));
     let built = apply_under(&mut f.tx, entry.clone(), earlier).unwrap();

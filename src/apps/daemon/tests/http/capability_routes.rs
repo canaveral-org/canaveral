@@ -1145,7 +1145,7 @@ async fn inflight_revocations(host: bool, ends: &[End]) {
         };
         let mut server = start(f.s.clone(), f.node, connector, changes.clone()).await;
         let (base, lease, owner) = if matches!(end, End::RemoveMember) {
-            let member = f.auth("member");
+            let member = f.auth("viewer");
             server
                 .send(
                     Method::PUT,
@@ -1320,7 +1320,7 @@ async fn revoke(
         End::StopClock => server.stop_clock().await,
         End::RemoveMember | End::DeleteProjectKey => {
             let (method, path, body, status) = match end {
-                End::RemoveMember => (Method::DELETE, format!("members/{}", id(53)), None, 204),
+                End::RemoveMember => (Method::DELETE, format!("members/{}", id(54)), None, 204),
                 End::DeleteProjectKey => (Method::DELETE, format!("keys/{}", id(70)), None, 204),
                 _ => unreachable!(),
             };

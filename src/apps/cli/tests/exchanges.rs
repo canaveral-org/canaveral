@@ -170,7 +170,7 @@ async fn the_cli_replays_the_first_release_corpus() {
             "--id",
             &project,
             "--first-admin",
-            create["firstOwnerId"].as_str().unwrap(),
+            create["firstAdminId"].as_str().unwrap(),
         ])
         .await;
     assert_eq!(api.requests(), recorded(&["createProject"]));

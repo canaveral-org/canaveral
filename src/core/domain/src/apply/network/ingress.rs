@@ -939,10 +939,7 @@ pub(in crate::apply::network) fn prepare(
         }
         Mutation::SetIngressPermission { member, allowed } => {
             let role = ports::member_role(reader, *member)?;
-            let may_hold = match identity.rules() {
-                ProjectRules::OwnersBuild => role == ProjectRole::Admin,
-                ProjectRules::MembersBuild => role != ProjectRole::Viewer,
-            };
+            let may_hold = identity.rules().may_hold_publication(role);
             if *allowed && !may_hold {
                 return Err(ErrorCode::IngressInvalid.into());
             }

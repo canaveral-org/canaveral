@@ -110,6 +110,100 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822).unwrap().contains("owners_build"));
+        assert!(logged(&path, 822).unwrap().contains("admins_build"));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
+    use crate::format::before_admins_build;
+    use crate::tests::project_roles::{role_history, schema_59_entry, MEMBER};
+    use canaveral_domain::Mutation;
+
+    let mut group = Group::start(309, 3).await;
+    let project = seed_project(group.node(0)).await;
+    let person = seed_member(group.node(0), project, ProjectRole::Viewer).await;
+    let settled = group.node(0).health().await.unwrap().last_applied.unwrap();
+    group.applied(2, settled).await;
+
+    group.stop(2).await;
+    let before = group.directory.path().join("before-roles.db");
+    copy_closed(&group.path(2), &before);
+    group.restart(2).await;
+
+    let leader = group.leader(usize::MAX).await;
+    let history = role_history(group.node(leader), project).await;
+    let mutation = |role| Mutation::EditProjectMember {
+        project,
+        member_id: MEMBER,
+        role,
+    };
+    let mut last = settled;
+    for (offset, role, expected) in [
+        (0, ProjectRole::Member, false),
+        (1, ProjectRole::Admin, true),
+    ] {
+        let changed = group
+            .node(leader)
+            .raft
+            .client_write(schema_59_entry(command(
+                crate::tests::operator(),
+                8200 + offset * 2,
+                Some(1 + offset),
+                mutation(role),
+            )))
+            .await
+            .unwrap();
+        assert!(matches!(
+            changed.data,
+            Some(Outcome::V1(Applied::Resource(_)))
+        ));
+        let build = group
+            .node(leader)
+            .raft
+            .client_write(schema_59_entry(command(
+                person,
+                8201 + offset * 2,
+                None,
+                create_service(project, 840 + u128::from(offset)),
+            )))
+            .await
+            .unwrap();
+        if expected {
+            assert!(matches!(
+                build.data,
+                Some(Outcome::V1(Applied::Resource(_)))
+            ));
+        } else {
+            assert_eq!(
+                build.data,
+                Some(Applied::Rejected(ErrorCode::Forbidden).into())
+            );
+        }
+        last = build.log_id.index;
+    }
+    for index in 0..3 {
+        group.applied(index, last).await;
+    }
+    let expected = committed_rows(group.node(leader)).await;
+    for index in 0..3 {
+        group.stop(index).await;
+    }
+    keep_only_the_log(&before, &group.path(2));
+    copy_closed(&before, &group.path(2));
+    for index in 0..3 {
+        set_schema(&group.path(index), before_admins_build::SCHEMA_VERSION);
+        group.restart(index).await;
+    }
+    group.leader(usize::MAX).await;
+    for index in 0..3 {
+        group.applied(index, last).await;
+        assert_eq!(
+            committed_rows(group.node(index)).await,
+            expected,
+            "voter {index}"
+        );
+        assert_eq!(role_history(group.node(index), project).await, history);
+    }
+    group.close().await;
 }
