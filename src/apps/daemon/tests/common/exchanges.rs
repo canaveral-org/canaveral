@@ -561,6 +561,7 @@ pub fn service_spec() -> Value {
                 command: None,
                 args: None,
             }],
+            stopped: false,
         }),
     })
     .unwrap()

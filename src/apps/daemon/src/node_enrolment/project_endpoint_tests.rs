@@ -41,6 +41,7 @@ async fn offer_service(
                 command: None,
                 args: None,
             }],
+            stopped: false,
         }),
     };
     propose(

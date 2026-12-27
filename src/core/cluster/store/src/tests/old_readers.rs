@@ -1,10 +1,10 @@
-//! The old-reader gate for service volume destinations.
+//! The old-reader gate, and edits logged by the versions before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_volume_destinations as before_gate, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_service_stop as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
+    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -83,6 +83,33 @@ async fn an_earlier_binary_refuses_a_store_and_snapshot_of_a_new_epoch() {
 /// the applied rows must not turn it into a successful request on restart.
 #[tokio::test]
 async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
+    // Schema 58 stored a raw patch inside the owners_build envelope.
+    edits_replay_the_rule_of_the_original_entry(
+        "owners_build",
+        before_volume_destinations::SCHEMA_VERSION,
+        |service| service.containers[0].volumes[0].destination = Some("/data".into()),
+    )
+    .await;
+}
+
+/// The same for the stop that schema 60 added.
+#[tokio::test]
+async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
+    edits_replay_the_rule_of_the_original_entry(
+        "service_edit",
+        before_gate::SCHEMA_VERSION,
+        |service| service.stopped = true,
+    )
+    .await;
+}
+
+/// `envelope` is the log encoding of a raw patch at `schema`, the last
+/// format that refused what `change` writes.
+async fn edits_replay_the_rule_of_the_original_entry(
+    envelope: &str,
+    schema: u32,
+    change: impl FnOnce(&mut canaveral_domain::ServiceSpec),
+) {
     use super::project_roles::{
         copy_closed, create_service, keep_only_the_log, seed_project, set_schema,
     };
@@ -114,12 +141,12 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
         id: Uuid::from_u128(841),
         destination: None,
     });
-    let mut containers = service.containers.clone();
-    containers[0].volumes[0].destination = Some("/data".into());
+    let mut wanted = service.clone();
+    change(&mut wanted);
     let patch = Mutation::EditPermanent {
         object: *object,
         manager: *manager,
-        patch: serde_json::json!({"workload":{"config":{"containers":containers}}}),
+        patch: serde_json::json!({"workload":{"config":wanted}}),
     };
     let created = store
         .propose(command(operator(), 8100, None, create))
@@ -134,9 +161,8 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     copy_closed(&source, &lost);
     copy_closed(&source, &replay);
 
-    // Schema 58 stored a raw patch inside the owners_build envelope.
     let store = SqliteStore::open(&source, marker).await.unwrap();
-    let old = serde_json::json!({"owners_build":{"command":edit(8101)}});
+    let old = serde_json::json!({envelope:{"command":edit(8101)}});
     let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();
     assert_eq!(serde_json::to_value(&entry).unwrap(), old);
     let outcome = store.raft.client_write(entry).await.unwrap().data.unwrap();
@@ -145,7 +171,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    set_schema(&lost, schema);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);
@@ -153,11 +179,11 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     let Outcome::V1(Applied::Resource(Resource::Permanent(updated))) = changed else {
         panic!("new edit was refused")
     };
-    assert_eq!(updated.generation, original.generation + 1);
+    assert_eq!(updated.version, original.version + 1);
     let PermanentConfig::Service(service) = updated.spec.workload else {
         unreachable!()
     };
-    assert_eq!(service.containers, containers);
+    assert_eq!(service, wanted);
     let accepted = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 

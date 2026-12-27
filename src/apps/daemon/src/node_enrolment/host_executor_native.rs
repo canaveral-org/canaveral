@@ -711,6 +711,7 @@ async fn run(managed: bool) {
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| vec!["persist".into()]),
                         }],
+                        stopped: false,
                     }),
                 }),
             },
@@ -1259,6 +1260,7 @@ async fn run(managed: bool) {
                         STEADY_SECONDS.to_string(),
                     ]),
                 }],
+                stopped: false,
             }),
         }),
     };

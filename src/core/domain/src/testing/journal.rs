@@ -176,6 +176,7 @@ fn service_spec() -> PermanentSpec {
                 command: None,
                 args: None,
             }],
+            stopped: false,
         }),
     }
 }

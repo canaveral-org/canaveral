@@ -1572,6 +1572,10 @@ struct OwnersBuildCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 60 recognizes a stopped service in raw service patches.
+    ServiceStopEdit {
+        service_stop_edit: OwnersBuildCommand,
+    },
     // Schema 59 recognizes destinations in raw service patches. Keep their
     // encoding distinct from previously rejected edits in an older log.
     ServiceEdit {
@@ -1623,6 +1627,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceStopEdit { service_stop_edit } => Self::Command {
+                command: Box::new(service_stop_edit.command),
+                forwarded_by: service_stop_edit.forwarded_by,
+                rules: CommandRules::ServiceStopEdit,
+            },
             EncodedCommand::ServiceEdit { service_edit } => Self::Command {
                 command: Box::new(service_edit.command),
                 forwarded_by: service_edit.forwarded_by,
@@ -1686,6 +1695,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceStopEdit,
+            } => Self::ServiceStopEdit {
+                service_stop_edit: OwnersBuildCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

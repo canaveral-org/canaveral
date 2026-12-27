@@ -163,6 +163,7 @@ mod tests {
             architecture: "x86_64".into(),
             containers,
             replicas: 1,
+            stopped: false,
         }
     }
 

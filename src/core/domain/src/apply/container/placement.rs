@@ -366,6 +366,7 @@ pub(in crate::apply) fn project_status(
     permanent::strip_retired_conditions(value);
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
+    project_stopping(reader, object, value)?;
     if let Some((replica, reason)) =
         value
             .replica_steps
@@ -381,6 +382,65 @@ pub(in crate::apply) fn project_status(
             ..PermanentConditionType::PlacementBlocked.condition()
         });
     }
+    Ok(())
+}
+
+/// Say how many replicas of a stopped service are left, and which nodes have
+/// to come back before they can confirm that theirs are gone.
+fn project_stopping(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    if !value.spec.stopped() {
+        return Ok(());
+    }
+    let Some(last) = permanent::retiring_replica(reader, object, value)? else {
+        return Ok(());
+    };
+    let clock = maintenance::clock(reader)?.at;
+    let mut left = 0u16;
+    let mut away = std::collections::BTreeSet::new();
+    for replica in 0..=last {
+        let permit = permanent::report_permit(reader, object, replica)?;
+        let held = value_reservation(reader, permanent_assignment(object, replica))?;
+        if permit.is_none() && held.is_none() {
+            continue;
+        }
+        left += 1;
+        let Some(permit) = permit else { continue };
+        let contact = match mutation::cluster_view::node_at(reader, permit.node) {
+            Ok(host) => network::mesh_admitted(reader, &host, clock, Gate::Committed)?,
+            // A removed or replaced node cannot confirm anything any more.
+            Err(Failure::Rejected(_)) => true,
+            Err(error) => return Err(error),
+        };
+        if !contact {
+            away.insert(permit.node.node_id);
+        }
+    }
+    let Some(condition) = value
+        .conditions
+        .iter_mut()
+        .find(|condition| condition.kind == PermanentConditionType::Stopping)
+    else {
+        return Ok(());
+    };
+    let mut message = match left {
+        0 => "The last copy has stopped and is being cleaned up.".to_owned(),
+        1 => "1 copy still has to stop.".to_owned(),
+        left => format!("{left} copies still have to stop."),
+    };
+    if !away.is_empty() {
+        condition.reason = "host_unreachable".into();
+        let nodes: Vec<_> = away.iter().map(Uuid::to_string).collect();
+        message.push_str(&format!(
+            " Waiting for contact with {} {} to confirm it.",
+            if nodes.len() == 1 { "node" } else { "nodes" },
+            nodes.join(", ")
+        ));
+    }
+    condition.message = Some(message);
     Ok(())
 }
 
@@ -960,7 +1020,10 @@ pub(in crate::apply) fn prepare(
             ref images,
         } => {
             let (mut value, spec) = service(reader, object)?;
-            if value.generation != generation || value.state != PermanentState::Desired {
+            if value.generation != generation
+                || value.state != PermanentState::Desired
+                || value.spec.stopped()
+            {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
             let before = storage::pinned_images(reader, object, generation)?;
@@ -1120,7 +1183,8 @@ pub(in crate::apply) fn prepare(
             let workload_id = permanent_assignment(object, replica);
             let reservation = value_reservation(reader, workload_id)?;
             let deleting = value.state == PermanentState::Deleting;
-            let retiring = permanent::retiring_replica(reader, object, &value)? == Some(replica);
+            let retiring = permanent::retiring_replica(reader, object, &value)?
+                .is_some_and(|last| replica == last || (value.spec.stopped() && replica < last));
             let superseded = value.state == PermanentState::Desired
                 && reservation.is_some_and(|held| held.generation < value.generation);
             // The restart policy declined another execution at this
@@ -1129,8 +1193,7 @@ pub(in crate::apply) fn prepare(
                 && reservation.is_some_and(|held| held.generation == value.generation)
                 && permanent::restart_suppressed(reader, object, replica, value.generation)?;
             if !retiring
-                && (!(deleting || superseded || suppressed)
-                    || replica >= value.spec.replica_count())
+                && (!(deleting || superseded || suppressed) || replica >= value.visited_slots())
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
@@ -1168,7 +1231,7 @@ pub(in crate::apply) fn prepare(
                     ),
                 );
             }
-            if deleting && replica + 1 == value.spec.replica_count() {
+            if deleting && replica + 1 == value.visited_slots() {
                 return mutation::prepare(
                     reader,
                     identity,

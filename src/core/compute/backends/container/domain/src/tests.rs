@@ -31,6 +31,7 @@ fn service() -> ServiceSpec {
             command: None,
             args: None,
         }],
+        stopped: false,
     }
 }
 

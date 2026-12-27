@@ -3813,6 +3813,7 @@ mod tests {
                     command: None,
                     args: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4126,6 +4127,7 @@ mod tests {
                     command: None,
                     args: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4952,11 +4954,38 @@ mod tests {
         let scaled = execution(other, 0).await.unwrap();
         assert!(scaled.retiring_replica.is_none());
         assert!(scaled.permit.is_some());
-        change(
-            Some(scaled.resource.version),
-            Mutation::DeletePermanent { object: other },
-        )
-        .await;
+        // Stopped, started and stopped again through the same loop. Only the
+        // edits change what it does, however often it runs in between.
+        let mut version = scaled.resource.version;
+        for stopped in [true, false, true] {
+            change(
+                Some(version),
+                Mutation::EditPermanent {
+                    object: other,
+                    patch: serde_json::json!({"workload": {"config": {"stopped": stopped}}}),
+                    manager: PermanentManager::Direct,
+                },
+            )
+            .await;
+            for _ in 0..16 {
+                planner
+                    .step_with_resolver(store, false, None, &mut resolve)
+                    .await
+                    .unwrap();
+            }
+            let view = execution(other, 0).await.unwrap();
+            assert_eq!(view.permit.is_some(), !stopped);
+            assert_eq!(view.reservation.is_some(), !stopped);
+            assert_eq!(
+                view.resource
+                    .conditions
+                    .iter()
+                    .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                stopped
+            );
+            version = view.resource.version;
+        }
+        change(Some(version), Mutation::DeletePermanent { object: other }).await;
         for _ in 0..16 {
             if matches!(execution(other, 0).await, Err(ErrorCode::NotFound)) {
                 break;

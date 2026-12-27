@@ -83,6 +83,20 @@ pub(super) enum Command {
         #[arg(long)]
         version: u64,
     },
+    /// Stop every copy of a service. Its settings and volumes stay.
+    Stop {
+        id: Uuid,
+        /// Refuse if the service changed since this version.
+        #[arg(long)]
+        version: Option<u64>,
+    },
+    /// Start a stopped service again with the settings it has.
+    Start {
+        id: Uuid,
+        /// Refuse if the service changed since this version.
+        #[arg(long)]
+        version: Option<u64>,
+    },
     /// Read the next matching watch event or checkpoint.
     Watch {
         #[arg(long, allow_hyphen_values = true)]
@@ -129,6 +143,7 @@ impl Command {
             )
         };
         let list = matches!(&self, Self::List(_));
+        let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
             Self::Create { id, spec } => {
                 let value = read_spec(&spec)?;
@@ -207,6 +222,27 @@ impl Command {
                     kind: "direct".into(),
                 }),
             ),
+            Self::Stop { id, version } | Self::Start { id, version } => {
+                if !matches!(kind, Kind::Service) {
+                    return Err(crate::local("only services can be stopped and started"));
+                }
+                let version = match version {
+                    Some(version) => version,
+                    None => {
+                        let current = api.send(client.get_service(
+                            org,
+                            project,
+                            id,
+                            GetServiceOptions::default(),
+                        ));
+                        current.await?["version"].as_u64().ok_or(Failure::Network)?
+                    }
+                };
+                let body = json!({"spec": {"workload": {"config": {"stopped": stopping}}}});
+                client
+                    .edit_service(org, project, id, version, Body::raw(body))
+                    .untyped()
+            }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
         let response = api.send(call).await?;
@@ -700,6 +736,92 @@ mod tests {
         assert!(failure.to_string().ends_with(r#"Current ETag: "2""#));
         shutdown.send(()).unwrap();
         server.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+mod stop_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    fn service(version: u64, stopped: bool) -> Value {
+        let id = Uuid::from_u128(1);
+        let mut config = json!({"architecture": "aarch64", "replicas": 3, "containers": []});
+        let mut conditions = json!([]);
+        if stopped {
+            config["stopped"] = json!(true);
+            conditions = json!([{"type": "stopped", "reason": "stopped_on_request",
+                "message": "Stopped on request.", "choices": [], "since": 1_798_403_412}]);
+        }
+        json!({
+            "id": id, "project": {"organisationId": id, "projectId": id},
+            "version": version, "generation": 1, "state": "desired",
+            "managedBy": {"kind": "direct"}, "observed": [], "conditions": conditions,
+            "spec": {"schemaVersion": 1, "name": "web",
+                "workload": {"kind": "service", "config": config}},
+        })
+    }
+
+    #[tokio::test]
+    async fn stop_and_start_change_only_that_setting() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for (stopped, version, sent) in [(true, None, 7), (false, Some(4), 4)] {
+            if version.is_none() {
+                fake.reply("getService", FakeResponse::new(200, service(sent, false)));
+            }
+            fake.reply(
+                "editService",
+                FakeResponse::new(200, service(sent + 1, stopped)),
+            );
+            let command = if stopped {
+                Command::Stop { id, version }
+            } else {
+                Command::Start { id, version }
+            };
+            let before = fake.requests().len();
+            let shown = command.run(&api, id, id, Kind::Service).await.unwrap();
+            assert_eq!(shown, service(sent + 1, stopped));
+            let requests = fake.requests();
+            // A named version is not read first, so a change in between is refused.
+            assert_eq!(requests.len() - before, 1 + usize::from(version.is_none()));
+            let edit = requests.last().unwrap();
+            assert_eq!(
+                edit.body,
+                json!({"spec": {"workload": {"config": {"stopped": stopped}}}})
+            );
+            assert_eq!(edit.expected_version, Some(sent));
+        }
+    }
+
+    #[tokio::test]
+    async fn only_services_stop_and_a_newer_version_is_reported() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for kind in [Kind::Vm, Kind::Route] {
+            let failure = Command::Stop { id, version: None }
+                .run(&api, id, id, kind)
+                .await
+                .unwrap_err();
+            assert!(matches!(failure, Failure::Local(_)));
+        }
+        assert!(fake.requests().is_empty());
+        fake.reply(
+            "editService",
+            FakeResponse::problem(412, "version_conflict"),
+        );
+        let failure = Command::Stop {
+            id,
+            version: Some(1),
+        }
+        .run(&api, id, id, Kind::Service)
+        .await
+        .unwrap_err();
+        assert_eq!(failure.json()["code"], "version_conflict");
     }
 }
 

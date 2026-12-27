@@ -806,6 +806,8 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// An owner edit that also recognizes a stopped service.
+    ServiceStopEdit,
 }
 
 impl CommandRules {
@@ -825,7 +827,7 @@ impl CommandRules {
                     }
                 ) =>
             {
-                Self::ServiceEdit
+                Self::ServiceStopEdit
             }
             _ => Self::OwnersBuild,
         }
@@ -834,7 +836,9 @@ impl CommandRules {
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::ServiceStopEdit => {
+                ProjectRules::OwnersBuild
+            }
         }
     }
 }
@@ -1494,10 +1498,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     return Err(StoreError::Corrupt.into());
                 };
                 let value = permanent::row(reader, object)?;
+                let retiring = permanent::retiring_replica(reader, object, &value)?;
                 items.push(PermanentReconcileItem {
                     object,
-                    replicas: value.spec.replica_count(),
-                    retiring: permanent::retiring_replica(reader, object, &value)?,
+                    // Replicas of a stopped service retire together.
+                    replicas: match retiring {
+                        Some(last) if value.spec.stopped() => last,
+                        _ => value.visited_slots(),
+                    },
+                    retiring,
                 });
                 next_after = Some(index.id);
             }
