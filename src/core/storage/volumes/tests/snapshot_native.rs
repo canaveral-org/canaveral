@@ -1,0 +1,309 @@
+//! Snapshots of a mounted ext4 volume that is being written, on real
+//! filesystems. `tools/ci/volume-fixture.sh` prepares one private directory
+//! per filesystem and runs this as root in a disposable Linux guest.
+#![cfg(target_os = "linux")]
+
+use canaveral_volume::{
+    linux,
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots},
+    Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
+    Request, VolumeId,
+};
+use rustix::{
+    fs,
+    mount::{mount, unmount, MountFlags, UnmountFlags},
+};
+use std::{
+    fs::File,
+    io::{self, Write},
+    num::NonZeroU64,
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::fs::{DirBuilderExt, FileExt},
+    },
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        Mutex,
+    },
+    time::Duration,
+};
+use uuid::Uuid;
+
+const NO: &Floors = &Floors::unplaced();
+const SIZE: u64 = 48 << 20;
+const PAUSE: Duration = Duration::from_secs(30);
+const LIMITS: Limits = Limits {
+    max_volumes: 8,
+    max_receipts: 64,
+    max_logical_bytes: SIZE,
+};
+static RUN: AtomicBool = AtomicBool::new(false);
+
+fn fixture(filesystem: &str) -> PathBuf {
+    let base = std::env::var_os("CNV_VOLUME_FIXTURE")
+        .expect("run tools/ci/volume-fixture.sh in a disposable Linux guest");
+    let root = Path::new(&base).join(filesystem).join("volumes");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&root)
+        .unwrap();
+    root
+}
+
+fn number(value: u64) -> NonZeroU64 {
+    NonZeroU64::new(value).unwrap()
+}
+
+fn request(operation: u64, volume: u128, epoch: u64) -> Request {
+    Request {
+        operation: number(operation),
+        identity: Identity {
+            volume: VolumeId::try_from(Uuid::from_u128(volume)).unwrap(),
+            copy: CopyId::try_from(Uuid::from_u128(volume + 100)).unwrap(),
+            generation: number(1),
+            epoch: number(epoch),
+            consumer: ConsumerId::try_from(Uuid::from_u128(200 + u128::from(epoch))).unwrap(),
+        },
+    }
+}
+
+fn provision(engine: &LocalVolumes, operation: u64, volume: u128) {
+    let made = engine
+        .provision(request(operation, volume, 1), SIZE, NO)
+        .unwrap();
+    assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
+}
+
+/// The writer of a volume, mounted the way a service gets it.
+struct Mounted {
+    writer: Attachment,
+    path: PathBuf,
+    frozen: Mutex<Option<File>>,
+    before_pause: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Mounted {
+    fn new(engine: &LocalVolumes, operation: u64, volume: u128, format: bool) -> Self {
+        let writer = engine
+            .attach(request(operation, volume, 2), Exposure::Path, NO)
+            .unwrap()
+            .attachment
+            .unwrap();
+        let disk = writer.disk().unwrap();
+        if format {
+            let status = Command::new("mke2fs")
+                .args(["-t", "ext4", "-F", "-q", "/proc/self/fd/0"])
+                .stdin(Stdio::from(disk.try_clone_to_owned().unwrap()))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        let device = linux::loop_device(disk).unwrap();
+        let path = std::env::temp_dir().join(format!("volume-{}", Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        let source = format!("/proc/self/fd/{}", device.as_raw_fd());
+        mount(source, &path, "ext4", MountFlags::empty(), None).unwrap();
+        Self {
+            writer,
+            path,
+            frozen: Mutex::default(),
+            before_pause: Box::new(|| {}),
+        }
+    }
+
+    fn snapshot(
+        &self,
+        engine: &LocalVolumes,
+        snapshots: &Snapshots,
+        id: SnapshotId,
+    ) -> Result<canaveral_volume::snapshot::Snapshot, SnapshotError> {
+        let source = engine.snapshot_source(self.writer.identity(), NO)?;
+        snapshots.create(id, &source, 1, Some(self), PAUSE, &RUN)
+    }
+}
+
+impl Drop for Mounted {
+    fn drop(&mut self) {
+        let _ = unmount(&self.path, UnmountFlags::empty());
+        let _ = std::fs::remove_dir(&self.path);
+    }
+}
+
+impl Freeze for Mounted {
+    fn flush(&self) -> io::Result<()> {
+        (self.before_pause)();
+        Ok(fs::syncfs(File::open(&self.path)?)?)
+    }
+    fn freeze(&self) -> io::Result<()> {
+        let directory = File::open(&self.path)?;
+        linux::freeze(directory.as_fd())?;
+        *self.frozen.lock().unwrap() = Some(directory);
+        Ok(())
+    }
+    fn thaw(&self) -> io::Result<()> {
+        linux::thaw(self.frozen.lock().unwrap().take().unwrap().as_fd())
+    }
+}
+
+/// Append numbered records, each flushed in `first` before it goes to
+/// `second`, as a database does with its log and its tables.
+fn write_records(path: &Path, stop: &AtomicBool, flushed: &AtomicU64) {
+    let open = |name| File::create(path.join(name)).unwrap();
+    let (mut first, mut second) = (open("first"), open("second"));
+    for record in 1.. {
+        if stop.load(Ordering::Relaxed) {
+            return;
+        }
+        for file in [&mut first, &mut second] {
+            file.write_all(&u64::to_le_bytes(record)).unwrap();
+            file.sync_all().unwrap();
+        }
+        flushed.store(record, Ordering::Relaxed);
+    }
+}
+
+fn wait_for(flushed: &AtomicU64, record: u64) {
+    let until = std::time::Instant::now() + Duration::from_secs(30);
+    while flushed.load(Ordering::Relaxed) < record {
+        assert!(std::time::Instant::now() < until, "the writer is stuck");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The number of records, all of them whole and in order.
+fn records(path: &Path) -> u64 {
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.len().is_multiple_of(8), "a torn record");
+    for (index, record) in bytes.as_chunks().0.iter().enumerate() {
+        assert_eq!(*record, u64::to_le_bytes(index as u64 + 1));
+    }
+    bytes.len() as u64 / 8
+}
+
+fn snapshot_under_load(filesystem: &str, clones: bool) {
+    let root = fixture(filesystem);
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let volume = Mounted::new(&engine, 2, 1, true);
+    let fill: Vec<u8> = (0..12_u32 << 20).map(|byte| (byte >> 9) as u8).collect();
+    std::fs::write(volume.path.join("large"), &fill).unwrap();
+    let snapshots = Snapshots::open(&root, LIMITS).unwrap();
+    let id = SnapshotId::try_from(Uuid::from_u128(9)).unwrap();
+
+    let (stop, flushed) = (AtomicBool::new(false), AtomicU64::new(0));
+    let (before, after) = std::thread::scope(|scope| {
+        scope.spawn(|| write_records(&volume.path, &stop, &flushed));
+        wait_for(&flushed, 20);
+        let source = engine
+            .snapshot_source(volume.writer.identity(), NO)
+            .unwrap();
+        let plan = snapshots.plan(&source).unwrap();
+        assert!(plan.fits() && plan.cloned == clones && plan.pause.is_some());
+        let before = flushed.load(Ordering::Relaxed);
+        let snapshot = volume.snapshot(&engine, &snapshots, id).unwrap();
+        let after = flushed.load(Ordering::Relaxed) + 1;
+        println!(
+            "{filesystem}: {} bytes, cloned {}, paused {} ms of {} ms, records {before} to {after}",
+            snapshot.charged,
+            snapshot.cloned,
+            snapshot.pause_ms.unwrap(),
+            snapshot.elapsed_ms
+        );
+        assert_eq!(snapshot.cloned, clones);
+        // The service goes on after the pause.
+        wait_for(&flushed, after + 20);
+        stop.store(true, Ordering::Relaxed);
+        (before, after)
+    });
+    std::fs::remove_file(volume.path.join("large")).unwrap();
+
+    provision(&engine, 3, 2);
+    let target = engine
+        .restore_target(request(3, 2, 1).identity, NO)
+        .unwrap();
+    snapshots.restore(id, &target, &RUN).unwrap();
+    drop(target);
+    let (volume_id, copy_id) = (Uuid::from_u128(2), Uuid::from_u128(102));
+    let check = Command::new("e2fsck")
+        .args(["-f", "-n"])
+        .arg(root.join(format!("volume-{volume_id}-{copy_id}-1")))
+        .output()
+        .unwrap();
+    assert!(
+        check.status.success(),
+        "{}",
+        String::from_utf8_lossy(&check.stdout)
+    );
+    // The old volume is still in use beside the restored one.
+    let restored = Mounted::new(&engine, 4, 2, false);
+    let first = records(&restored.path.join("first"));
+    let second = records(&restored.path.join("second"));
+    assert!(first == second || first == second + 1, "{first} {second}");
+    assert!((before..=after).contains(&second), "{second}");
+    assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+}
+
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_busy_ext4_volume_is_copied_with_a_pause() {
+    snapshot_under_load("ext4", false);
+}
+
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_busy_volume_is_cloned_where_the_filesystem_can() {
+    snapshot_under_load("xfs", true);
+    snapshot_under_load("btrfs", true);
+}
+
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
+    let root = fixture("small");
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let mut volume = Mounted::new(&engine, 2, 1, true);
+    let data = volume.path.join("data");
+    std::fs::write(&data, vec![5; 8 << 20]).unwrap();
+    File::open(&data).unwrap().sync_all().unwrap();
+    let snapshots = Snapshots::open(&root, LIMITS).unwrap();
+    let id = SnapshotId::try_from(Uuid::from_u128(9)).unwrap();
+
+    // Another program takes the last block just before the pause, while the
+    // volume has new data that the snapshot must still write.
+    let other = root.parent().unwrap().join("other");
+    let fill = other.clone();
+    volume.before_pause = Box::new(move || {
+        let new = File::create(data.with_file_name("new")).unwrap();
+        new.write_all_at(&vec![7; 8 << 20], 0).unwrap();
+        new.sync_all().unwrap();
+        let mut fill = File::create(&fill).unwrap();
+        for size in [1 << 16, 4096] {
+            let block = vec![1; size];
+            while fill.write_all(&block).is_ok() {}
+        }
+        let _ = fill.sync_all();
+    });
+    let refused = volume.snapshot(&engine, &snapshots, id);
+    assert!(
+        matches!(refused, Err(SnapshotError::NoRoom { .. })),
+        "{refused:?}"
+    );
+    assert_eq!(snapshots.list().unwrap(), []);
+    let left = std::fs::read_dir(root.join(".snapshots")).unwrap();
+    assert_eq!(left.count(), 0);
+    // The next attempt is refused before it copies or pauses anything.
+    let source = engine
+        .snapshot_source(volume.writer.identity(), NO)
+        .unwrap();
+    assert!(!snapshots.plan(&source).unwrap().fits());
+
+    // With room again the volume still works, and so does a snapshot.
+    std::fs::remove_file(other).unwrap();
+    volume.before_pause = Box::new(|| {});
+    std::fs::write(volume.path.join("after"), b"still here").unwrap();
+    volume.snapshot(&engine, &snapshots, id).unwrap();
+    snapshots.verify(id, &RUN).unwrap();
+}

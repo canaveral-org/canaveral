@@ -12339,6 +12339,75 @@ coverage:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::directory_scan_is_bounded]
   - capabilities:
+      - snapshot-operation:open
+      - snapshot-operation:list
+      - snapshot-operation:read
+      - snapshot-operation:create
+      - snapshot-operation:restore
+      - snapshot-operation:delete
+      - snapshot-error:Missing
+      - volume-operation:snapshot_source
+      - volume-operation:restore_target
+      - feature:volume-snapshot-restores-into-a-new-volume
+    checks:
+      - job: core/storage-local
+        tests: [canaveral_volume::local::snapshot::tests::a_snapshot_restores_the_same_bytes_into_a_new_volume]
+  - capabilities:
+      - feature:volume-snapshot-manifest-format
+    checks:
+      - job: core/storage-local
+        tests: [canaveral_volume::local::snapshot::tests::manifest_golden]
+  - capabilities:
+      - snapshot-error:PauseTooLong
+      - snapshot-error:StillPaused
+      - snapshot-error:Refused
+      - snapshot-error:Changed
+      - feature:volume-snapshot-of-a-volume-in-use
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::snapshot::tests::writes_during_the_copy_are_in_the_snapshot_up_to_the_pause
+          - canaveral_volume::local::snapshot::tests::a_service_is_released_at_the_limit_and_the_snapshot_fails
+          - canaveral_volume::local::snapshot::tests::a_writer_that_arrives_during_the_copy_makes_it_fail
+      - job: core/storage-native
+        tests:
+          - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
+          - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
+  - capabilities:
+      - snapshot-error:Stopped
+      - snapshot-error:Busy
+      - feature:volume-snapshot-interruptions
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::snapshot::tests::an_interruption_at_any_step_leaves_no_partial_snapshot
+          - canaveral_volume::local::snapshot::tests::an_interrupted_restore_gets_no_writer_until_it_is_repeated
+          - canaveral_volume::local::snapshot::tests::an_interrupted_removal_is_finished_and_never_listed
+          - canaveral_volume::local::snapshot::tests::a_stopped_copy_leaves_nothing_and_a_busy_root_refuses_a_second
+  - capabilities:
+      - snapshot-operation:plan
+      - snapshot-error:NoRoom
+      - snapshot-error:Volume
+      - feature:volume-snapshot-room
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::snapshot::tests::room_promised_to_volumes_is_not_used_for_snapshots
+          - canaveral_volume::local::snapshot::tests::a_plan_uses_the_speed_the_last_snapshot_measured
+      - job: core/storage-native
+        tests:
+          - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume
+  - capabilities:
+      - snapshot-operation:verify
+      - snapshot-error:Damaged
+      - snapshot-error:Conflict
+      - feature:volume-snapshot-damage
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::snapshot::tests::damage_is_found_before_a_volume_can_use_it
+          - canaveral_volume::local::snapshot::tests::a_restore_never_overwrites_a_volume_that_holds_data
+  - capabilities:
       - feature:local-volume-directory-reservation
     checks:
       - job: core/storage-local

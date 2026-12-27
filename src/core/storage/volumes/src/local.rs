@@ -58,6 +58,8 @@ macro_rules! id {
     };
 }
 
+pub mod snapshot;
+
 id!(VolumeId);
 id!(CopyId);
 id!(ConsumerId);
@@ -1215,6 +1217,9 @@ impl LocalVolumes {
         }
         if usage(&file)?.logical != entry.logical {
             return refused(Refusal::Ownership);
+        }
+        if matches!(intent.action, Action::Attach(_)) && snapshot::unfinished(&file)? {
+            return refused(Refusal::Busy);
         }
         Ok(None)
     }

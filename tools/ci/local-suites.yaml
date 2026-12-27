@@ -207,6 +207,13 @@ core/storage-local:
     - run: cargo test -p canaveral-volume --locked
     - run: node tools/ci/check-coverage.mjs --job core/storage-local
 
+core/storage-native:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with loop devices, xfsprogs, btrfs-progs and jq.
+  steps:
+    - run: bash tools/ci/volume-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/storage-native
+
 core/storage-image:
   platforms: [ubuntu-24.04, macos-15]
   steps:

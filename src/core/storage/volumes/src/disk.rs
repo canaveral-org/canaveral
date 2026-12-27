@@ -1,10 +1,11 @@
-use crate::local::{Boundary, MarkerState};
+use crate::local::{snapshot, Boundary, MarkerState};
 use crate::{Error, Refusal, Usage};
 use rustix::fs::{self, FileType, FlockOperation, Mode, OFlags, XattrFlags};
 use rustix::io::Errno;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{Read, Write};
@@ -159,7 +160,7 @@ fn supported_filesystem(directory: &File) -> bool {
     }
 }
 
-fn private(metadata: &Metadata, mode: u32) -> bool {
+pub(super) fn private(metadata: &Metadata, mode: u32) -> bool {
     metadata.uid() == rustix::process::geteuid().as_raw() && metadata.mode() & 0o7777 == mode
 }
 
@@ -213,7 +214,10 @@ fn missing_attribute(error: Errno) -> bool {
 }
 
 /// Ok(None) when the attribute is absent, Err(Journal) when it is malformed.
-fn read_attribute<T: DeserializeOwned>(file: &File, name: &str) -> Result<Option<T>, Error> {
+pub(super) fn read_attribute<T: DeserializeOwned>(
+    file: &File,
+    name: &str,
+) -> Result<Option<T>, Error> {
     let mut buffer = [0; ATTRIBUTE_BYTES];
     match fs::fgetxattr(file, name, &mut buffer[..]) {
         Ok(length) => serde_json::from_slice(&buffer[..length])
@@ -225,7 +229,7 @@ fn read_attribute<T: DeserializeOwned>(file: &File, name: &str) -> Result<Option
     }
 }
 
-fn write_attribute(
+pub(super) fn write_attribute(
     file: &File,
     name: &str,
     value: &impl Serialize,
@@ -237,6 +241,32 @@ fn write_attribute(
     }
     fs::fsetxattr(file, name, &bytes, flags)?;
     Ok(())
+}
+
+/// The records that callers keep on a data file, without the engine's own
+/// and without those named in `except`.
+pub(super) fn read_attributes(
+    file: &File,
+    except: &[&str],
+) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+    let mut names = vec![0; 64 * 1024];
+    let length = fs::flistxattr(file, &mut names[..])?;
+    let mut found = BTreeMap::new();
+    for name in names[..length].split(|byte| *byte == 0) {
+        let Ok(name) = std::str::from_utf8(name) else {
+            continue;
+        };
+        if !name.starts_with("user.canaveral.")
+            || [MARKER, STAGE_MARKER].contains(&name)
+            || except.contains(&name)
+        {
+            continue;
+        }
+        let mut value = [0; ATTRIBUTE_BYTES];
+        let length = fs::fgetxattr(file, name, &mut value[..])?;
+        found.insert(name.into(), value[..length].to_vec());
+    }
+    Ok(found)
 }
 
 /// The root transaction lock. Dropping it unlocks the open file description
@@ -484,7 +514,7 @@ impl Root {
         self.sync_directory(FsEvent::DataDirectorySync)
     }
 
-    fn open_file(&self, name: &str, flags: OFlags) -> Result<File, Errno> {
+    pub(super) fn open_file(&self, name: &str, flags: OFlags) -> Result<File, Errno> {
         fs::openat(
             &self.directory,
             name,
@@ -613,7 +643,7 @@ impl Root {
         Ok((file, id))
     }
 
-    fn rename_new(&self, from: &str, to: &str) -> Result<(), Error> {
+    pub(super) fn rename_new(&self, from: &str, to: &str) -> Result<(), Error> {
         fs::renameat_with(
             &self.directory,
             from,
@@ -981,6 +1011,7 @@ impl Root {
                 || name == JOURNAL.as_bytes()
                 || name == LOCK.as_bytes()
                 || name == RESERVE.as_bytes()
+                || name == snapshot::DIRECTORY.as_bytes()
             {
                 continue;
             }
@@ -1004,7 +1035,7 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 
 /// The platform's full-durability flush. Every caller goes through the
 /// recording wrappers on `Root`.
-fn full_sync(file: &File) -> Result<(), Error> {
+pub(super) fn full_sync(file: &File) -> Result<(), Error> {
     #[cfg(target_os = "macos")]
     fs::fcntl_fullfsync(file)?;
     #[cfg(target_os = "linux")]
