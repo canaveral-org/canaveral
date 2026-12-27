@@ -9789,7 +9789,7 @@
     },
     "/installation/control-membership": {
       "put": {
-        "description": "Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader. Adding a control node to an installation with a single one returns services_need_one_control_node while any container service exists.",
+        "description": "Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader. While any container service exists, adding a control node beside a single one or replacing that one returns services_need_one_control_node.",
         "operationId": "manageControlMembership",
         "parameters": [
           {

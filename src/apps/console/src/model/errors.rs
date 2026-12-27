@@ -802,7 +802,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ServicesNeedOneControlNode => w(
             "Container services run with one control node only.",
-            "Remove the container services before you add another control node.",
+            "Remove the container services before you add or replace a control node.",
         ),
         LastControlNode => w(
             "An installation needs at least one control node.",

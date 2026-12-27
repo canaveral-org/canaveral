@@ -1954,6 +1954,7 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, prepared) = prepare(held, &learner).await;
     assert_eq!(status, 200, "{prepared}");
     let service = create_service().await;
+    assert_eq!(prepare(held, &learner).await, (200, prepared.clone()));
     refused(apply(held).await);
     let (status, withdrawn) = withdraw(held, &prepared).await;
     assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
@@ -2003,11 +2004,15 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
 
-    // A learner cannot become a voter beside a service, but it can leave.
+    // Beside a service, a learner can neither join nor replace the only
+    // voter, but it can leave.
     create_service().await;
-    let voters = [&own["node_id"], &identity["node_id"]];
-    let promote = json!({"Transition":{"voters":voters,"departing":{}}});
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
     refused(prepare(Uuid::new_v4(), &promote).await);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    refused(prepare(Uuid::new_v4(), &replace).await);
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");

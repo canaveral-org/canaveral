@@ -152,8 +152,15 @@ async fn execute_local(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_learner(store, &change).await?;
-            let view = store.view().await.map_err(membership_error)?;
-            keep_services_running(store, &view.committed, &change).await?;
+            // A repeated operation gets its stored answer.
+            if !store
+                .knows_membership_operation(id)
+                .await
+                .map_err(membership_error)?
+            {
+                let view = store.view().await.map_err(membership_error)?;
+                keep_services_running(store, &view.committed, &change).await?;
+            }
             let position = store
                 .prepare_membership(MembershipIntent {
                     operation_id: id,
@@ -213,14 +220,15 @@ fn ends_sole_control_node(committed: &Configuration, change: &MembershipChange) 
     matches!(committed.voter_sets.as_slice(), [voters] if voters.len() == 1)
         && match change {
             MembershipChange::AddLearner { .. } => true,
-            MembershipChange::Transition { voters, .. } => voters.len() > 1,
+            // Also one that replaces it by another single control node.
+            MembershipChange::Transition { voters, .. } => !committed.voter_sets.contains(voters),
             MembershipChange::RemoveLearner { .. }
             | MembershipChange::UpdateEndpoints { .. }
             | MembershipChange::RetireLeafPin { .. } => false,
         }
 }
 
-/// Refuses another control node while the installation has a container
+/// Refuses to add or replace a control node while the installation has a container
 /// service, which would stop within one lease and could not start again.
 async fn keep_services_running(
     store: &SqliteStore,
@@ -437,7 +445,7 @@ mod tests {
         let three = configuration(vec![voters(&[1, 2, 3])]);
         let joint = configuration(vec![voters(&[1]), voters(&[1, 2, 3])]);
         assert!(ends_sole_control_node(&sole, &transition(&[1, 2, 3])));
-        assert!(!ends_sole_control_node(&sole, &transition(&[1])));
+        assert!(ends_sole_control_node(&sole, &transition(&[2])));
         for running in [&three, &joint] {
             assert!(!ends_sole_control_node(running, &transition(&[1, 2, 3])));
             assert!(!ends_sole_control_node(running, &transition(&[1])));
