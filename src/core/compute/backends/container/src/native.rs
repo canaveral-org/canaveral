@@ -16,8 +16,8 @@ mod wire;
 pub use stop_watchdog::StopWatchdog;
 
 use crate::runtime::{
-    retain_member_exit, Engine, EngineMember, ExclusionInventory, PrepareImages, Probe,
-    PruneResult, Target,
+    retain_member_exit, without_task, Engine, EngineMember, ExclusionInventory, PrepareImages,
+    Probe, PruneResult, Target,
 };
 use crate::{
     spec, AttachedNetwork, AuthorityFloors, ContainerSpec, Effect, Error, Id, MemberName,
@@ -974,12 +974,13 @@ impl Native {
                             }
                             task if self.cgroup_empty(target, &id)? => {
                                 let waited = self.waited_exit(&id).await;
-                                let inventory = match (
-                                    &task,
-                                    container.labels.get(PHASE).map(String::as_str),
-                                ) {
-                                    (Ok(None), Some("prepared")) => Prepared,
-                                    (Ok(None), Some("stopped")) => Stopped,
+                                let inventory = match &task {
+                                    Ok(None) => without_task(
+                                        container.labels.get(PHASE).map(String::as_str),
+                                        target
+                                            .network
+                                            .is_some_and(AttachedNetwork::predates_this_boot),
+                                    ),
                                     _ => Unknown,
                                 };
                                 match (task, waited) {
