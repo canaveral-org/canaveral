@@ -94,13 +94,12 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
             Err(error) if concealed(&error) => {
                 let name = match name {
                     Some(name) => name,
-                    None => match api.send(client.get_organisation(organisation)).await {
-                        Ok(value) => value["name"]
-                            .as_str()
-                            .map_or_else(|| organisation.to_string(), str::to_owned),
-                        Err(error) if concealed(&error) => organisation.to_string(),
-                        Err(error) => return Err(error),
-                    },
+                    None => api
+                        .send(client.get_organisation(organisation))
+                        .await
+                        .ok()
+                        .and_then(|value| value["name"].as_str().map(str::to_owned))
+                        .unwrap_or_else(|| organisation.to_string()),
                 };
                 not_checked.push(json!({"organisationId": organisation, "name": name}));
                 continue;

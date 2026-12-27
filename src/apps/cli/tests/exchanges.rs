@@ -573,7 +573,11 @@ async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
                 (200, me)
             }
             "/organisations" => (200, preview_page(organisations.clone(), None)),
-            path if path == blocked_path => (200, organisations[0].clone()),
+            path if path == blocked_path && status == 403 => (200, organisations[0].clone()),
+            path if path == blocked_path => (
+                503,
+                json!({"code":"unavailable","status":503,"title":"Organisation name unavailable"}),
+            ),
             path if path == blocked_projects => (
                 status,
                 json!({"code":code,"status":status,"title":"Project list refused"}),
@@ -596,7 +600,7 @@ async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
             assert_eq!(
                 report["notChecked"],
                 json!([{
-                    "organisationId": blocked, "name": "Suspended organisation"
+                    "organisationId": blocked, "name": if scoped && status == 404 { &blocked } else { "Suspended organisation" }
                 }])
             );
             assert_eq!(
