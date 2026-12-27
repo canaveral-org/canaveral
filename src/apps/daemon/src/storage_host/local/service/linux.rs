@@ -465,9 +465,19 @@ fn io_fault(error: io::Error) -> VolumeFault {
 /// Needs root, loop devices, `mke2fs` and a mount namespace of its own.
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod native {
-    use super::*;
-    use crate::storage_host::local::service::tests::{attach_in, fixture};
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
+    use crate::storage_host::{
+        local::service::tests::{attach_in, fixture},
+        VolumeFault,
+    };
+    use canaveral_container::VerifiedTool;
+    use rustix::mount::{self, UnmountFlags};
+    use std::{
+        fs::File,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+        path::Path,
+    };
+    use uuid::Uuid;
 
     const MIB: u64 = 1 << 20;
 
