@@ -12,4 +12,10 @@ export const rustRuns = [{
   command: 'cargo test -p canaveral-sdk-codegen --locked',
   targets: ['repository'],
   platformJob: true,
+}, {
+  // Stack files, which the SDK's clients read and apply.
+  job: 'core/sdk',
+  command: 'cargo test -p canaveral-stack --locked',
+  targets: ['stack_file', 'stack_plan'],
+  platformJob: true,
 }];

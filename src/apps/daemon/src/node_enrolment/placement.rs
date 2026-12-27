@@ -40,6 +40,10 @@ pub(super) const POLL_WITHHELD: &str = "placement_poll_withheld";
 /// acknowledged. A second refusal before an accepted report drops the work
 /// until a poll delivers it again.
 pub(super) const REPORT_RESYNC: &str = "placement_report_resync";
+/// Control took a project endpoint read with readable names and closed the
+/// connection without a reply. A control that predates that read cannot
+/// decode it and does exactly this; an unreachable one fails to connect.
+pub(super) const NAMES_UNANSWERED: &str = "project_names_unanswered";
 /// Launch milestones on the member: a poll delivered work to start, the
 /// executor took the dispatch (its `result` is normally `unknown`, because
 /// the worker launches after the handoff), and control acknowledged the
@@ -243,6 +247,10 @@ pub(super) enum Reply {
         recipient: SubjectId,
         snapshot: ProjectEndpointSnapshot,
         aliases: ProjectEndpointAliases,
+        /// The project's own DNS label. Absent when its name is not a label
+        /// or another project of the organisation shares it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project_label: Option<String>,
     },
     Endpoints {
         nonce: Uuid,
