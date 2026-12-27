@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::database;
+use storage::{database, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -136,6 +136,12 @@ pub enum RecordKey {
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
     DatabaseService(Object),
+    /// The sealed value, apart from the resource that anybody can list.
+    SecretValue(Object),
+    SecretName(ProjectScope, String),
+    /// How many secrets the project keeps. Absent for none.
+    SecretCount(ProjectScope),
+    SecretsKey,
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -339,6 +345,15 @@ pub struct SetupRecord {
 pub enum Record {
     DatabaseName(Uuid),
     DatabaseServiceCount(u64),
+    /// The revision it was sealed for, beside it: whoever delivers a value
+    /// reads both in one snapshot.
+    SecretValue {
+        revision: Version,
+        sealed: SealedSecret,
+    },
+    SecretName(Uuid),
+    SecretCount(u64),
+    SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
     HostnameClaim(Box<HostnameClaim>),
@@ -623,6 +638,7 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. } => return Action::Internal,
@@ -653,6 +669,7 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
@@ -806,17 +823,18 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// A service write that also checks the secrets the service names.
+    ServiceSecrets,
 }
 
 impl CommandRules {
-    /// Only edits carry an untyped patch. Creates already have a typed spec.
     pub fn current(Command::V2(command): &Command) -> Self {
         Self::for_mutation(command)
     }
 
     fn for_mutation(command: &CommandV2) -> Self {
         match command.mutation {
-            Mutation::EditPermanent { object, .. }
+            Mutation::CreatePermanent { object, .. } | Mutation::EditPermanent { object, .. }
                 if matches!(
                     object.collection,
                     Collection::Permanent {
@@ -825,7 +843,7 @@ impl CommandRules {
                     }
                 ) =>
             {
-                Self::ServiceEdit
+                Self::ServiceSecrets
             }
             _ => Self::OwnersBuild,
         }
@@ -834,7 +852,9 @@ impl CommandRules {
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::ServiceSecrets => {
+                ProjectRules::OwnersBuild
+            }
         }
     }
 }
@@ -1615,6 +1635,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             }
             View::Clock(at)
         }
+        QueryKind::SecretsKey => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::SecretsKey(secrets::key(reader)?)
+        }
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
                 reader,
@@ -1890,6 +1914,7 @@ fn list(
         | Collection::VolumeEngineFloors { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
+        | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
@@ -1899,6 +1924,18 @@ fn list(
     }
     .map(|scope| check_watch(reader, identity, scope).map(|grant| (scope, grant)))
     .transpose()?;
+    // A key that only manages secrets may list them, but not watch the project.
+    let watch = match (collection, watch) {
+        (Collection::Secrets { project }, None) => {
+            let scope = WatchScope::Project { project };
+            match check_watch(reader, identity, scope) {
+                Ok(grant) => Some((scope, grant)),
+                Err(Failure::Rejected(_)) => None,
+                Err(error) => return Err(error),
+            }
+        }
+        (_, watch) => watch,
+    };
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {

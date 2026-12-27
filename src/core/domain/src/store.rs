@@ -186,6 +186,9 @@ pub enum QueryKind {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
@@ -359,6 +362,7 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,

@@ -151,6 +151,7 @@ components:
             - route
             - volume
             - database
+            - secret
         id: {$ref: '#/components/schemas/Id'}
         organisationId: {$ref: '#/components/schemas/Id'}
         projectId: {$ref: '#/components/schemas/Id'}
@@ -188,6 +189,7 @@ components:
             - {$ref: '#/components/schemas/RouteResource'}
             - {$ref: '#/components/schemas/VolumeResource'}
             - {$ref: '#/components/schemas/DatabaseResource'}
+            - {$ref: '#/components/schemas/SecretResource'}
         resourceVersion:
           $ref: '#/components/schemas/Version'
     WatchDelete:

@@ -142,6 +142,8 @@ pub(in crate::apply) fn authorize<'r>(
             read,
             ephemeral_use,
             permanent_write,
+            secret_use,
+            secret_write,
         } => {
             let in_project = project.is_some() && project == object.collection.project();
             visible |= in_project
@@ -159,6 +161,8 @@ pub(in crate::apply) fn authorize<'r>(
                 project_read: read,
                 ephemeral_use,
                 permanent_write,
+                secret_use,
+                secret_write,
             }
         }
         Identity::Person {
@@ -214,7 +218,8 @@ pub(in crate::apply) fn authorize<'r>(
                                     member.role == OrganisationRole::Owner
                                 }
                                 Collection::ProjectMembers { .. }
-                                | Collection::ProjectKeys { .. } => {
+                                | Collection::ProjectKeys { .. }
+                                | Collection::Secrets { .. } => {
                                     project_role == Some(ProjectRole::Owner)
                                 }
                                 Collection::Permanent { .. }

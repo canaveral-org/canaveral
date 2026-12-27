@@ -2100,6 +2100,8 @@ fn identity_answers_account_write_only_and_operator_queries() {
         read,
         ephemeral_use: false,
         permanent_write: true,
+        secret_use: true,
+        secret_write: true,
     };
     assert!(key(false).write_only());
     assert!(!key(true).write_only());

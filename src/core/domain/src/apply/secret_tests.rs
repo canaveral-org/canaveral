@@ -1,0 +1,506 @@
+//! Project secrets through real apply: who may do what, which sealed values
+//! are accepted, and which services may name a secret.
+
+use super::{database_tests::Fixture, *};
+
+const KEY: SecretsKeyId = SecretsKeyId([9; 32]);
+
+fn sealed(key: SecretsKeyId, fill: u8) -> SealedSecret {
+    let padded = SECRET_PADDING_BYTES;
+    let mut bytes = vec![fill; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+    bytes[0] = SealedSecret::FORMAT;
+    bytes[1..=SealedSecret::KEY_ID_BYTES].copy_from_slice(&key.0);
+    SealedSecret::new(bytes).unwrap()
+}
+
+fn create(object: Object, name: &str) -> Mutation {
+    Mutation::CreateSecret {
+        object,
+        name: name.into(),
+        sealed: sealed(KEY, 1),
+    }
+}
+
+fn replace(object: Object, revision: Version, fill: u8) -> Mutation {
+    Mutation::ReplaceSecret {
+        object,
+        revision,
+        sealed: sealed(KEY, fill),
+    }
+}
+
+fn register(f: &mut Fixture, key_id: SecretsKeyId) -> Applied {
+    run(
+        &mut f.tx,
+        CommandV2 {
+            actor: Actor::Internal,
+            at: AT,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::RegisterSecretsKey { key_id },
+        },
+    )
+}
+
+fn with_key() -> Fixture {
+    let mut f = Fixture::new();
+    assert_eq!(register(&mut f, KEY), Applied::Empty);
+    f
+}
+
+fn secret(reply: Applied) -> Secret {
+    let Applied::Resource(Resource::Secret(value)) = reply else {
+        panic!("expected a secret, got {reply:?}");
+    };
+    *value
+}
+
+fn stored(f: &Fixture, object: Object) -> Option<Record> {
+    f.tx.get(&RecordKey::SecretValue(object)).unwrap()
+}
+
+fn project_key(f: &mut Fixture, mark: u8, actions: &[KeyAction]) -> Actor {
+    let put = Mutation::CreateProjectKey {
+        project: f.project,
+        key_id: id(900 + u128::from(mark)),
+        name: "Test key".into(),
+        actions: actions.to_vec(),
+        verifier: verifier(mark),
+    };
+    assert!(matches!(
+        f.send(f.owner, None, put),
+        Applied::Resource(Resource::ProjectKey(_))
+    ));
+    Actor::ProjectKey(verifier(mark))
+}
+
+fn service(project: ProjectScope, number: u128) -> Object {
+    obj(
+        Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Service,
+        },
+        id(number),
+    )
+}
+
+fn create_service(object: Object, secrets: &[Uuid]) -> Mutation {
+    let mut spec = permanent_tests::spec(PermanentKind::Service, 1);
+    let PermanentConfig::Service(config) = &mut spec.workload else {
+        unreachable!()
+    };
+    config.containers[0].secrets = secrets.iter().map(|id| SecretRef { id: *id }).collect();
+    Mutation::CreatePermanent {
+        object,
+        manager: PermanentManager::Direct,
+        spec: Box::new(spec),
+    }
+}
+
+fn edit(object: Object, patch: serde_json::Value) -> Mutation {
+    Mutation::EditPermanent {
+        object,
+        patch,
+        manager: PermanentManager::Direct,
+    }
+}
+
+fn version(reply: &Applied) -> Version {
+    match reply {
+        Applied::Resource(value) => value.version(),
+        Applied::PermanentReceipt { version } => *version,
+        _ => panic!("expected a write, got {reply:?}"),
+    }
+}
+
+#[test]
+fn only_owners_and_secret_keys_manage_or_see_secrets() {
+    let mut f = with_key();
+    let builder = project_key(
+        &mut f,
+        40,
+        &[
+            KeyAction::ProjectRead,
+            KeyAction::EphemeralUse,
+            KeyAction::PermanentWrite,
+            KeyAction::SecretUse,
+        ],
+    );
+    let writer = project_key(&mut f, 41, &[KeyAction::SecretWrite]);
+    let object = secret_object(f.project, id(800));
+    let list = QueryKind::List {
+        collection: object.collection,
+        after: None,
+        limit: 10,
+    };
+    let get = QueryKind::Get(Subject::Object(object));
+    let watches = [f.owner, f.member, f.viewer, builder].map(|actor| {
+        let watch = WatchScope::Project { project: f.project };
+        let point = read_view(
+            &f.tx,
+            Query {
+                actor,
+                at: AT,
+                kind: QueryKind::WatchCheckpoint(watch),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let View::WatchCheckpoint(grant) = point.value else {
+            panic!("expected a watch checkpoint");
+        };
+        let scope = Scope {
+            actor,
+            watch,
+            grant,
+            at: AT,
+            limit: 10,
+        };
+        (scope, point.cursor)
+    });
+
+    let refused = [f.member, f.viewer, f.other, builder];
+    for actor in refused {
+        assert!(
+            matches!(
+                f.send(actor, None, create(object, "token")),
+                Applied::Rejected(ErrorCode::Forbidden | ErrorCode::NotFound)
+            ),
+            "{actor:?}"
+        );
+    }
+    let created = secret(f.send(writer, None, create(object, "token")));
+    assert_eq!((created.version, created.name.as_str()), (1, "token"));
+    for actor in refused {
+        // Not even the existence of the secret shows.
+        assert_eq!(
+            read_as(&f.tx, actor, get.clone()),
+            Err(ErrorCode::NotFound),
+            "{actor:?}"
+        );
+        assert!(read_as(&f.tx, actor, list.clone()).is_err(), "{actor:?}");
+        for change in [replace(object, 2, 2), Mutation::DeleteSecret { object }] {
+            assert_eq!(
+                f.send(actor, Some(1), change),
+                Applied::Rejected(ErrorCode::NotFound),
+                "{actor:?}"
+            );
+        }
+    }
+    for actor in [f.owner, writer] {
+        assert_eq!(
+            read_as(&f.tx, actor, get.clone()),
+            Ok(View::Resource(Resource::Secret(Box::new(created.clone()))))
+        );
+        let View::Page(page) = read_as(&f.tx, actor, list.clone()).unwrap() else {
+            panic!("expected a page");
+        };
+        assert_eq!(page.items, [Resource::Secret(Box::new(created.clone()))]);
+        assert_eq!(page.watch.is_some(), actor == f.owner);
+    }
+    for (scope, cursor) in watches {
+        let batch = scan_changes(&f.tx, scope, cursor).unwrap().unwrap();
+        let seen = batch
+            .records
+            .iter()
+            .filter(|record| record.subject == Subject::Object(object))
+            .count();
+        assert_eq!(seen, usize::from(scope.actor == f.owner));
+    }
+    assert_eq!(
+        read_as(&f.tx, f.owner, QueryKind::SecretsKey),
+        Err(ErrorCode::Forbidden)
+    );
+}
+
+#[test]
+fn the_first_key_stays_and_only_its_values_are_stored() {
+    let mut f = Fixture::new();
+    let object = secret_object(f.project, id(800));
+    let unavailable = Applied::Rejected(ErrorCode::SecretsKeyUnavailable);
+    assert_eq!(f.send(f.owner, None, create(object, "token")), unavailable);
+
+    let other = SecretsKeyId([8; 32]);
+    assert_eq!(register(&mut f, KEY), Applied::Empty);
+    assert_eq!(register(&mut f, KEY), Applied::Empty);
+    assert_eq!(register(&mut f, other), unavailable);
+    assert_eq!(
+        read_as(&f.tx, Actor::Internal, QueryKind::SecretsKey),
+        Ok(View::SecretsKey(Some(KEY)))
+    );
+    let register_key = Mutation::RegisterSecretsKey { key_id: other };
+    assert!(matches!(
+        f.send(f.owner, None, register_key),
+        Applied::Rejected(_)
+    ));
+
+    let foreign = |object| Mutation::CreateSecret {
+        object,
+        name: "token".into(),
+        sealed: sealed(other, 1),
+    };
+    assert_eq!(f.send(f.owner, None, foreign(object)), unavailable);
+    assert_eq!(stored(&f, object), None);
+    secret(f.send(f.owner, None, create(object, "token")));
+    let replacement = Mutation::ReplaceSecret {
+        object,
+        revision: 2,
+        sealed: sealed(other, 2),
+    };
+    assert_eq!(f.send(f.owner, Some(1), replacement), unavailable);
+    assert_eq!(
+        stored(&f, object),
+        Some(Record::SecretValue {
+            revision: 1,
+            sealed: sealed(KEY, 1)
+        })
+    );
+}
+
+/// The value is bound to the revision the control node expected. If another
+/// replace won, storing it would leave a value that never opens.
+#[test]
+fn a_replace_stores_only_a_value_sealed_for_the_next_revision() {
+    let mut f = with_key();
+    let object = secret_object(f.project, id(800));
+    secret(f.send(f.owner, None, create(object, "token")));
+    assert_eq!(
+        f.send(f.owner, None, replace(object, 2, 2)),
+        Applied::Rejected(ErrorCode::PreconditionRequired)
+    );
+    for revision in [0, 1, 3] {
+        assert_eq!(
+            f.send(f.owner, Some(1), replace(object, revision, 2)),
+            Applied::Rejected(ErrorCode::InvalidRequest),
+            "{revision}"
+        );
+    }
+    // Two replaces that both read version 1.
+    assert_eq!(
+        secret(f.send(f.owner, Some(1), replace(object, 2, 2))).version,
+        2
+    );
+    assert_eq!(
+        f.send(f.owner, Some(1), replace(object, 2, 3)),
+        Applied::PermanentVersionConflict { version: 2 }
+    );
+    assert_eq!(
+        stored(&f, object),
+        Some(Record::SecretValue {
+            revision: 2,
+            sealed: sealed(KEY, 2)
+        })
+    );
+}
+
+#[test]
+fn names_are_unique_and_a_deleted_secret_leaves_no_value() {
+    let mut f = with_key();
+    let object = secret_object(f.project, id(800));
+    for name in ["", "-edge", "edge-", "Mixed", "a/b", "..", &"a".repeat(64)] {
+        assert_eq!(
+            f.send(f.owner, None, create(object, name)),
+            Applied::Rejected(ErrorCode::InvalidRequest),
+            "{name:?}"
+        );
+    }
+    let nil = secret_object(f.project, Uuid::nil());
+    assert_eq!(
+        f.send(f.owner, None, create(nil, "token")),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    secret(f.send(f.owner, None, create(object, "token")));
+    let second = secret_object(f.project, id(801));
+    for duplicate in [create(second, "token"), create(object, "other")] {
+        assert_eq!(
+            f.send(f.owner, None, duplicate),
+            Applied::Rejected(ErrorCode::AlreadyExists)
+        );
+    }
+    let elsewhere = secret_object(f.foreign_project, id(800));
+    secret(f.send(f.other, None, create(elsewhere, "token")));
+
+    let delete_project = Mutation::Delete {
+        object: project_object(f.project),
+    };
+    assert_eq!(
+        f.send(f.owner, Some(1), delete_project),
+        Applied::Rejected(ErrorCode::ParentNotEmpty)
+    );
+    let delete = Mutation::DeleteSecret { object };
+    assert_eq!(
+        f.send(f.owner, None, delete.clone()),
+        Applied::Rejected(ErrorCode::PreconditionRequired)
+    );
+    assert_eq!(
+        f.send(f.owner, Some(2), delete.clone()),
+        Applied::PermanentVersionConflict { version: 1 }
+    );
+    assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
+    assert_eq!(stored(&f, object), None);
+    assert!(stored(&f, elsewhere).is_some());
+    // The name is free again. The ID is not, so no value is ever sealed twice
+    // for the same ID and revision.
+    assert_eq!(
+        f.send(f.owner, None, create(object, "token")),
+        Applied::Rejected(ErrorCode::AlreadyExists)
+    );
+    secret(f.send(f.owner, None, create(second, "token")));
+}
+
+#[test]
+fn a_project_keeps_a_bounded_number_of_secrets() {
+    let mut f = with_key();
+    let [first, second, third] = [800, 801, 802].map(|n| secret_object(f.project, id(n)));
+    secret(f.send(f.owner, None, create(first, "first")));
+    let count = RecordKey::SecretCount(f.project);
+    assert_eq!(f.tx.get(&count), Ok(Some(Record::SecretCount(1))));
+    f.tx.put(count.clone(), Record::SecretCount(MAX_PROJECT_SECRETS - 1))
+        .unwrap();
+    secret(f.send(f.owner, None, create(second, "second")));
+    assert_eq!(
+        f.send(f.owner, None, create(third, "third")),
+        Applied::Rejected(ErrorCode::SecretQuota)
+    );
+    let delete = Mutation::DeleteSecret { object: first };
+    assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
+    secret(f.send(f.owner, None, create(third, "third")));
+    assert_eq!(
+        f.tx.get(&count),
+        Ok(Some(Record::SecretCount(MAX_PROJECT_SECRETS)))
+    );
+}
+
+/// Keys issued before secrets existed carry `permanent:write` alone. They keep
+/// working for every service that names no secret, and reach no other.
+#[test]
+fn a_service_that_names_a_secret_needs_its_own_permission() {
+    let mut f = with_key();
+    let secret_id = id(800);
+    secret(f.send(
+        f.owner,
+        None,
+        create(secret_object(f.project, secret_id), "token"),
+    ));
+    let read = KeyAction::ProjectRead;
+    let old = project_key(&mut f, 40, &[read, KeyAction::PermanentWrite]);
+    let new = project_key(
+        &mut f,
+        41,
+        &[read, KeyAction::PermanentWrite, KeyAction::SecretUse],
+    );
+    let use_only = project_key(&mut f, 42, &[read, KeyAction::SecretUse]);
+    let forbidden = Applied::Rejected(ErrorCode::Forbidden);
+
+    let plain = service(f.project, 700);
+    let built = f.send(old, None, create_service(plain, &[]));
+    let containers = |secrets: serde_json::Value| {
+        let mut spec =
+            serde_json::to_value(permanent_tests::spec(PermanentKind::Service, 1)).unwrap();
+        let containers = &mut spec["workload"]["config"]["containers"];
+        containers[0]["secrets"] = secrets;
+        serde_json::json!({"workload": {"config": {"containers": containers.clone()}}})
+    };
+    let add = edit(plain, containers(serde_json::json!([{"id": secret_id}])));
+    let at = Some(version(&built));
+    assert_eq!(f.send(old, at, add.clone()), forbidden);
+    assert_eq!(
+        f.send(
+            old,
+            None,
+            create_service(service(f.project, 701), &[secret_id])
+        ),
+        forbidden
+    );
+    assert_eq!(
+        f.send(use_only, at, add.clone()),
+        Applied::Rejected(ErrorCode::NotFound)
+    );
+    let named = f.send(new, at, add);
+    let at = Some(version(&named));
+
+    // Any change could swap the image, so none is open to the old key.
+    for patch in [
+        serde_json::json!({"name": "renamed"}),
+        containers(serde_json::json!([])),
+    ] {
+        assert_eq!(f.send(old, at, edit(plain, patch)), forbidden);
+    }
+    let renamed = f.send(
+        f.owner,
+        at,
+        edit(plain, serde_json::json!({"name": "renamed"})),
+    );
+    let cleared = f.send(
+        new,
+        Some(version(&renamed)),
+        edit(plain, containers(serde_json::json!([]))),
+    );
+    version(&f.send(
+        old,
+        Some(version(&cleared)),
+        edit(plain, serde_json::json!({"name": "again"})),
+    ));
+}
+
+#[test]
+fn a_reference_stays_inside_its_project_and_holds_the_secret() {
+    let mut f = with_key();
+    put_node(&mut f.tx, node(CONTROL, true));
+    let own = secret_object(f.project, id(800));
+    let foreign = secret_object(f.foreign_project, id(801));
+    secret(f.send(f.owner, None, create(own, "token")));
+    secret(f.send(f.other, None, create(foreign, "token")));
+    let app = service(f.project, 700);
+    // Another project's secret and none at all are the same answer.
+    for missing in [foreign.id, id(899)] {
+        assert_eq!(
+            f.send(f.owner, None, create_service(app, &[own.id, missing])),
+            Applied::Rejected(ErrorCode::SecretUnresolved)
+        );
+    }
+    let built = f.send(f.owner, None, create_service(app, &[own.id]));
+    let delete = Mutation::DeleteSecret { object: own };
+    let in_use = Applied::Rejected(ErrorCode::SecretInUse);
+    assert_eq!(f.send(f.owner, Some(1), delete.clone()), in_use);
+    // A new value is fine while a service names the secret.
+    secret(f.send(f.owner, Some(1), replace(own, 2, 2)));
+
+    // The service counts until it is really gone.
+    let remove = Mutation::DeletePermanent { object: app };
+    version(&f.send(f.owner, Some(version(&built)), remove));
+    assert_eq!(f.send(f.owner, Some(2), delete.clone()), in_use);
+    let confirm = command(
+        Actor::Node(CONTROL),
+        11_000,
+        None,
+        Mutation::ConfirmPermanentRemoval { object: app },
+    );
+    let gone = run(&mut f.tx, confirm);
+    assert!(!matches!(gone, Applied::Rejected(_)), "{gone:?}");
+    assert_eq!(f.send(f.owner, Some(2), delete), Applied::Empty);
+}
+
+/// Before schema 60 a service could name any ID. An entry logged then keeps
+/// the answer it got, and such a service can still be changed and removed.
+#[test]
+fn an_entry_logged_before_secrets_existed_keeps_its_result() {
+    let mut f = with_key();
+    let old = project_key(&mut f, 40, &[KeyAction::PermanentWrite]);
+    let app = service(f.project, 700);
+    let missing = id(899);
+    let entry = command(old, 30_000, None, create_service(app, &[missing]));
+    let mut current = f.tx.clone();
+    assert!(matches!(
+        run(&mut current, entry.clone()),
+        Applied::Rejected(_)
+    ));
+    let Outcome::V1(built) =
+        apply_under(&mut f.tx, Command::V2(entry), CommandRules::OwnersBuild).unwrap();
+    let rename = |name: &str| edit(app, serde_json::json!({ "name": name }));
+    let logged = command(old, 30_001, Some(version(&built)), rename("before"));
+    let Outcome::V1(renamed) =
+        apply_under(&mut f.tx, Command::V2(logged), CommandRules::ServiceEdit).unwrap();
+    let after = f.send(f.owner, Some(version(&renamed)), rename("after"));
+    version(&after);
+}

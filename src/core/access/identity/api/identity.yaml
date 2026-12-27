@@ -1457,11 +1457,14 @@ components:
         - pending
         - complete
     KeyAction:
+      description: secret:use lets a key name a secret in a service and change a service that names one. It needs permanent:write to change the service at all. Whoever can change a service's image can read its secrets. secret:write lets a key list, create, replace and delete secrets, without reading a value back. No other action allows either.
       type: string
       enum:
         - project:read
         - ephemeral:use
         - permanent:write
+        - secret:use
+        - secret:write
     Organisation:
       description: The operator sees seven fields (id, name, state, createdAt, memberCount, projectCount and ownerSetup) plus the version via ETag and watch metadata. The version changes only when one of the visible fields changes.
       type: object
@@ -1600,7 +1603,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 3
+          maxItems: 5
           items: {$ref: '#/components/schemas/KeyAction'}
     SetupAudit:
       type: object
@@ -1773,7 +1776,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 3
+          maxItems: 5
           items: {$ref: '#/components/schemas/KeyAction'}
         token: {$ref: '#/components/schemas/ProjectKeyToken'}
     SetupIssuePut:

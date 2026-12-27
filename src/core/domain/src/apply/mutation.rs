@@ -224,6 +224,23 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
         }
+        RegisterSecretsKey { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
+        CreateSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::CreateSecret), true)
+        }
+        ReplaceSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::ReplaceSecret), false)
+        }
+        DeleteSecret { object } => {
+            return secrets::access(object, route(OperationId::DeleteSecret), false)
+        }
         CreateVolume { object, .. } => {
             return storage::access(object, route(OperationId::CreateVolume), true)
         }
@@ -645,6 +662,10 @@ pub(super) fn prepare_under(
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -892,6 +913,7 @@ fn tenant(reader: &impl Reader, identity: Identity, command: &CommandV2) -> Deci
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || secrets::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse
             } else {

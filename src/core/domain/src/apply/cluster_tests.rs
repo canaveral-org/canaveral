@@ -1976,6 +1976,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SignOut
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -4778,6 +4782,8 @@ mod permanent_tests;
 mod database_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
+#[path = "secret_tests.rs"]
+mod secret_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 

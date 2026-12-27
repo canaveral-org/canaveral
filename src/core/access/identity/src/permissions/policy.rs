@@ -23,6 +23,8 @@ pub enum Principal {
         project_read: bool,
         ephemeral_use: bool,
         permanent_write: bool,
+        secret_use: bool,
+        secret_write: bool,
     },
 }
 
@@ -40,6 +42,12 @@ pub enum Action {
     WriteVolume,
     ReadDatabase,
     WriteDatabase,
+    /// A secret's name and revision. No action reads a value back.
+    ReadSecret,
+    WriteSecret,
+    /// Whoever can change a service that names a secret can read the value,
+    /// through the image it runs.
+    UseSecret,
     WritePermanent,
     PublishIngress,
     ConfigureIngress,
@@ -244,6 +252,9 @@ pub fn authorise_under(
             WritePermanent
             | WriteVolume
             | WriteDatabase
+            | ReadSecret
+            | WriteSecret
+            | UseSecret
             | PublishIngress
             | ReadServiceOutput
             | ReadProjectMembers
@@ -277,6 +288,22 @@ pub fn authorise_under(
             },
             WritePermanent | WriteVolume,
         ) => true,
+        (
+            ProjectKey {
+                in_project: true,
+                secret_write: true,
+                ..
+            },
+            ReadSecret | WriteSecret,
+        ) => true,
+        (
+            ProjectKey {
+                in_project: true,
+                secret_use: true,
+                ..
+            },
+            UseSecret,
+        ) => true,
         _ => false,
     };
 
@@ -306,7 +333,8 @@ impl KeyAction {
             ) | (
                 Self::PermanentWrite,
                 Action::WritePermanent | Action::WriteVolume
-            )
+            ) | (Self::SecretUse, Action::UseSecret)
+                | (Self::SecretWrite, Action::ReadSecret | Action::WriteSecret)
         )
     }
 }
@@ -357,6 +385,9 @@ mod tests {
             Action::WritePermanent,
             Action::WriteVolume,
             Action::WriteDatabase,
+            Action::ReadSecret,
+            Action::WriteSecret,
+            Action::UseSecret,
             Action::PublishIngress,
             Action::ManagePermanent,
             Action::ReadServiceOutput,
@@ -408,6 +439,67 @@ mod tests {
                 let expected = if built { Ok(()) } else { decide(role, action) };
                 assert_eq!(earlier, expected, "{role:?} {action:?}");
             }
+        }
+    }
+
+    /// Keys issued before secrets existed must not reach one: neither
+    /// `project:read` nor `permanent:write` implies any use of them.
+    #[test]
+    fn only_the_secret_actions_reach_secrets() {
+        let none = Principal::ProjectKey {
+            in_project: true,
+            project_read: true,
+            ephemeral_use: true,
+            permanent_write: true,
+            secret_use: false,
+            secret_write: false,
+        };
+        let user = Principal::ProjectKey {
+            in_project: true,
+            project_read: false,
+            ephemeral_use: false,
+            permanent_write: false,
+            secret_use: true,
+            secret_write: false,
+        };
+        let writer = Principal::ProjectKey {
+            in_project: true,
+            project_read: false,
+            ephemeral_use: false,
+            permanent_write: false,
+            secret_use: false,
+            secret_write: true,
+        };
+        let outsider = Principal::ProjectKey {
+            in_project: false,
+            project_read: true,
+            ephemeral_use: true,
+            permanent_write: true,
+            secret_use: true,
+            secret_write: true,
+        };
+        let allowed = |principal, action| authorise(principal, action, Visibility::Hidden).is_ok();
+        for (action, by_user, by_writer) in [
+            (Action::ReadSecret, false, true),
+            (Action::WriteSecret, false, true),
+            (Action::UseSecret, true, false),
+            (Action::ReadProject, false, false),
+            (Action::WatchProject, false, false),
+            (Action::WritePermanent, false, false),
+            (Action::ReadServiceOutput, false, false),
+        ] {
+            assert_eq!(allowed(user, action), by_user, "{action:?}");
+            assert_eq!(allowed(writer, action), by_writer, "{action:?}");
+            assert_eq!(KeyAction::SecretUse.allows(action), by_user, "{action:?}");
+            assert_eq!(
+                KeyAction::SecretWrite.allows(action),
+                by_writer,
+                "{action:?}"
+            );
+            assert!(!allowed(outsider, action), "{action:?}");
+        }
+        for action in [Action::ReadSecret, Action::WriteSecret, Action::UseSecret] {
+            assert!(!allowed(none, action), "{action:?}");
         }
     }
 

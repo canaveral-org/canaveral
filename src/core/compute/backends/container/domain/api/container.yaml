@@ -321,6 +321,7 @@ components:
           minItems: 0
           maxItems: 8
         secrets:
+          description: Secrets of this project. Naming one, or changing a service that names one, needs a project owner or a key with secret:use. Whoever can change the image can read them.
           type: array
           items: { $ref: "#/components/schemas/SecretRef" }
           minItems: 0

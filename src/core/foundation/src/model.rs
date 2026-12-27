@@ -43,6 +43,9 @@ pub enum Collection {
     Databases {
         project: ProjectScope,
     },
+    Secrets {
+        project: ProjectScope,
+    },
     LiveVolumes {
         project: ProjectScope,
     },
@@ -133,6 +136,7 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -147,6 +151,7 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -180,6 +185,11 @@ errors! {
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
+    SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
+    SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 503, "This control node cannot use the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),

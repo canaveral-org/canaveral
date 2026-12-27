@@ -4362,6 +4362,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::OwnersBuild,
         ),
+        (
+            serde_json::json!({"service_edit": {"command": bare}}),
+            None,
+            CommandRules::ServiceEdit,
+        ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.

@@ -57,6 +57,8 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
             },
         ),
         (
@@ -66,6 +68,8 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
             },
         ),
         (
@@ -75,6 +79,8 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
             },
         ),
         (
@@ -84,6 +90,19 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: true,
+                secret_use: false,
+                secret_write: false,
+            },
+        ),
+        (
+            "secret_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),
@@ -717,6 +736,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
             ),
+            Resource::Secret(value) => (
+                "SecretResource",
+                Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
+            ),
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
@@ -785,6 +808,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "EphemeralRequest",
             "VmResource",
             "DatabaseResource",
+            "SecretResource",
             "VolumeResource",
             "ServiceResource",
             "RouteResource",

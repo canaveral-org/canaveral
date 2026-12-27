@@ -16,6 +16,7 @@ component = "owner"
 owner = "storage"
 
 [dependencies]
+base64 = "0.22.1"
 canaveral-domain-cluster = { path = "../../cluster/placement" }
 canaveral-domain-foundation = { path = "../../foundation" }
 serde.workspace = true

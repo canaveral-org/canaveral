@@ -262,6 +262,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
         | K::DatabaseService(_)
+        | K::SecretValue(_)
+        | K::SecretName(..)
+        | K::SecretCount(_)
+        | K::SecretsKey
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -367,6 +371,7 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::PermanentLive { resource_kind, .. } => kind_owner(resource_kind),
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
         Collection::Databases { .. }
+        | Collection::Secrets { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -427,6 +432,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         M::RemotePlacement { .. } => Owner::Container,
         M::CreateDatabase { .. }
         | M::BindDatabase { .. }
+        | M::RegisterSecretsKey { .. }
+        | M::CreateSecret { .. }
+        | M::ReplaceSecret { .. }
+        | M::DeleteSecret { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::DeleteVolume { .. }

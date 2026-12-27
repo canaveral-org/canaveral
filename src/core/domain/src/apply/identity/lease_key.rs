@@ -30,6 +30,8 @@ impl Owner {
                     read: false,
                     ephemeral_use: key.actions.contains(&KeyAction::EphemeralUse),
                     permanent_write: false,
+                    secret_use: false,
+                    secret_write: false,
                 },
                 None => return Err(ErrorCode::NotFound.into()),
                 _ => return Err(StoreError::Corrupt.into()),

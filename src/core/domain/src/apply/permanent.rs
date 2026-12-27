@@ -2490,6 +2490,9 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
+        if rules == CommandRules::ServiceSecrets {
+            secrets::authorise_references(reader, identity, project, None, spec)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2612,14 +2615,19 @@ pub(super) fn prepare_under(
             let spec = PermanentSpec::decode_write(merged)?;
             // Before schema 59, a destination was an unknown write field.
             // Replay that rejection even if its original receipt was lost.
-            if rules != CommandRules::ServiceEdit
-                && matches!(&spec.workload, PermanentConfig::Service(service)
+            if !matches!(
+                rules,
+                CommandRules::ServiceEdit | CommandRules::ServiceSecrets
+            ) && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.volumes)
                         .any(|volume| volume.destination.is_some()))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
+            if rules == CommandRules::ServiceSecrets {
+                secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
+            }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
             if cluster_vm && !spec.cluster_vm() {

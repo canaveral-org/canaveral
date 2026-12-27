@@ -14,8 +14,10 @@
 use canaveral_domain_cluster::*;
 use canaveral_domain_foundation::*;
 
+mod secrets;
 mod storage;
 
+pub use secrets::*;
 pub use storage::*;
 
 #[cfg(test)]
