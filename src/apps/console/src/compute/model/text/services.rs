@@ -3,8 +3,8 @@
 
 use canaveral_sdk::types::{
     Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
-    PermanentResourceAmounts, PermanentRestartPolicy, PermanentServiceConfigArchitecture,
-    PermanentState, PlacementBlockReason, ServiceResource,
+    PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
+    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, ServiceResource,
 };
 
 use super::permanent;
@@ -288,6 +288,17 @@ pub fn container_row(container: &PermanentContainer) -> String {
 
 pub fn change_container(name: &str) -> String {
     format!("{CHANGE_CONTAINER} {name}")
+}
+
+/// What a direct change does to a service that something else manages.
+pub fn managed(service: &ServiceResource) -> Vec<String> {
+    match &service.managed_by {
+        PermanentManager::Direct(_) => Vec::new(),
+        manager => vec![
+            format!("{} manages this service.", permanent::manager(manager)),
+            "After a change here it cannot change the service any more, until you give the service back to it with Change management.".into(),
+        ],
+    }
 }
 
 /// What the removal of a service takes away, and what it leaves.

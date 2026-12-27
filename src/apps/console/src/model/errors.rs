@@ -211,6 +211,13 @@ pub const CHECK_INVALID: Wording = w(
     "Check every 1 to 3600 seconds, wait no longer than that for an answer, and count 1 to 20 in a row.",
 );
 
+/// A change of a service that lost to another one. The reports of its nodes
+/// count as changes too.
+pub const SERVICE_MOVED: Wording = w(
+    "The service changed just before this arrived, so nothing was done.",
+    "Try again. The Console has read it again, and says so if someone changed its settings.",
+);
+
 /// A change of a service by someone who is not an admin of its project.
 pub const SERVICE_CHANGE_FOR_ADMINS: Wording = w(
     "Only admins of this project change its services.",
@@ -232,6 +239,10 @@ pub const SERVICE_MANAGED: Wording = w(
 /// The text for a failed change of a service.
 pub fn describe_service_change(error: &Error) -> Wording {
     match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            SERVICE_MOVED
+        }
         Some(ErrorCode::Forbidden) => SERVICE_CHANGE_FOR_ADMINS,
         _ => describe_change(error),
     }
@@ -1282,6 +1293,7 @@ mod tests {
             FIRST_OWNER_INVALID,
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
+            SERVICE_MOVED,
             CHANGE_UNCERTAIN,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,

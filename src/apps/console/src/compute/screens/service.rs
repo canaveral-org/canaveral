@@ -25,7 +25,7 @@ use crate::{
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, Done, Form},
-    permanent::{self, field, Reload},
+    permanent::{self, field, Reload, Version},
     Navigate,
 };
 
@@ -98,6 +98,21 @@ impl ServiceScreen {
         })
     }
 
+    /// The newest version read, for a change of the service as `read`. The
+    /// reports of the nodes raise the version too, and are no reason to refuse
+    /// a change. Other settings or another manager are: someone changed them,
+    /// and the dialog has to open again.
+    fn version(&self, read: &WithSpec<ServiceResource>) -> Version {
+        let (service, read) = (self.service.clone(), read.clone());
+        Rc::new(move |cx| {
+            let now = service.read(cx).state().loaded().unwrap_or(&read);
+            if now.spec != read.spec || now.resource.managed_by != read.resource.managed_by {
+                return Err(errors::REOPEN_CHANGED);
+            }
+            Ok(now.resource.version)
+        })
+    }
+
     fn open(
         &mut self,
         mut change: Change,
@@ -116,10 +131,15 @@ impl ServiceScreen {
 
     /// Opens the dialog that changes how many copies there are.
     pub fn change_copies(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(WithSpec { resource, spec }) = self.loaded(cx) else {
+        let Some(read) = self.loaded(cx) else {
             return;
         };
-        let (place, version, reload) = (self.place, resource.version, self.reload());
+        let (place, version, reload) = (self.place, self.version(&read), self.reload());
+        let WithSpec { resource, spec } = read;
+        let form = Form {
+            note: words::managed(&resource),
+            ..Form::default()
+        };
         let copies = resource.spec.workload.config.replicas.to_string();
         let change = Change::new(
             words::CHANGE_COPIES,
@@ -128,28 +148,31 @@ impl ServiceScreen {
             shared::SAVE,
             Box::new(move |values, cx| {
                 let copies = service_forms::copies(&values.text[0], &resource.spec)?;
-                let reload = reload.clone();
+                let (version, reload) = (version(cx)?, reload.clone());
                 api::edit_copies(place, version, &spec, copies, move |cx| reload(cx), cx)
             }),
         );
-        self.open(change, Form::default(), None, window, cx);
+        self.open(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes what container `index` asks for, listens
     /// on and is checked by.
     pub fn change_container(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(WithSpec { resource, spec }) = self.loaded(cx) else {
+        let Some(read) = self.loaded(cx) else {
             return;
         };
+        let version = self.version(&read);
+        let WithSpec { resource, spec } = read;
         let Some(fill) = service_forms::container_fill(&resource.spec, index) else {
             return;
         };
         let containers = &resource.spec.workload.config.containers;
-        let note = match containers.as_slice() {
+        let mut note = match containers.as_slice() {
             [_] => Vec::new(),
             several => vec![format!("{} {}", words::CONTAINER, several[index].name)],
         };
-        let (place, version, reload) = (self.place, resource.version, self.reload());
+        note.extend(words::managed(&resource));
+        let (place, reload) = (self.place, self.reload());
         let change = Change::new(
             words::CHANGE_CONTAINER,
             words::CONTAINER_INTRO,
@@ -174,7 +197,7 @@ impl ServiceScreen {
                     successes: &values.text[6],
                 };
                 let entry = service_forms::container(&form, &resource.spec, index)?;
-                let reload = reload.clone();
+                let (version, reload) = (version(cx)?, reload.clone());
                 let changed = (index, &entry);
                 api::edit_container(place, version, &spec, changed, move |cx| reload(cx), cx)
             }),
@@ -195,11 +218,15 @@ impl ServiceScreen {
             Kind::Service,
             words::EDIT_JSON_TITLE,
             self.place,
-            read.resource.version,
+            self.version(&read),
             api::spec_text(&read.spec),
             self.reload(),
         );
-        self.open(change, Form::default(), None, window, cx);
+        let form = Form {
+            note: words::managed(&read.resource),
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
     }
 
     /// Opens the dialog that changes who manages the service.
@@ -207,7 +234,7 @@ impl ServiceScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let version = read.resource.version;
+        let version = self.version(&read);
         let (change, form) = permanent::manage(Kind::Service, self.place, version, self.reload());
         self.open(change, form, None, window, cx);
     }
@@ -222,7 +249,7 @@ impl ServiceScreen {
             Kind::Service,
             (words::REMOVE_TITLE, words::REMOVE_INTRO),
             self.place,
-            read.resource.version,
+            self.version(&read),
             self.reload(),
             (self.navigate.clone(), Route::Services),
         );
@@ -292,8 +319,6 @@ impl ServiceScreen {
             .into_any_element()
     }
 
-    /// Reads the nodes for an operator, and what the copies wrote once one
-    /// stopped, which asks the nodes.
     /// Reads the nodes for an operator, and what the copies wrote before they
     /// stopped once one of them is not well, which asks the nodes.
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -331,11 +356,17 @@ impl ServiceScreen {
         cx.notify();
     }
 
-    /// What the nodes answered of the copies that stopped, if they did.
-    fn output<'a>(&self, cx: &'a Context<Self>) -> &'a [ServiceReplicaOutput] {
+    /// What the nodes answered of the copies of `service` that stopped, if
+    /// they did. What copies with other settings wrote says nothing of these.
+    fn output<'a>(
+        &self,
+        service: &ServiceResource,
+        cx: &'a Context<Self>,
+    ) -> &'a [ServiceReplicaOutput] {
         self.last_exit
             .as_ref()
             .and_then(|last_exit| last_exit.live.read(cx).state().loaded())
+            .filter(|read| read.generation == service.generation)
             .and_then(|read| read.replica_output.as_deref())
             .unwrap_or_default()
     }
@@ -376,9 +407,14 @@ impl ServiceScreen {
     }
 
     /// What the copies that stopped wrote last.
-    fn last_error(&self, copies: &[Copy], cx: &Context<Self>) -> Option<AnyElement> {
+    fn last_error(
+        &self,
+        service: &ServiceResource,
+        copies: &[Copy],
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let last_exit = &self.last_exit.as_ref()?.live;
-        let errors = services::last_errors(copies, self.output(cx));
+        let errors = services::last_errors(copies, self.output(service, cx));
         // A copy that only starts for the first time wrote nothing before.
         let expected = copies.iter().any(|copy| {
             copy.stopped || matches!(copy.state, CopyState::Unhealthy | CopyState::Stopped)
@@ -441,7 +477,8 @@ impl Render for ServiceScreen {
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |read| {
                 let service = &read.resource;
-                let copies = services::with_output(services::copies(service), self.output(cx));
+                let copies =
+                    services::with_output(services::copies(service), self.output(service, cx));
                 div()
                     .flex()
                     .flex_col()
@@ -462,7 +499,7 @@ impl Render for ServiceScreen {
                         cx,
                     ))
                     .child(self.copies(service, &copies, cx))
-                    .children(self.last_error(&copies, cx))
+                    .children(self.last_error(service, &copies, cx))
                     .child(self.logs(cx))
                     .child(kit::section(
                         "service-gaps",
