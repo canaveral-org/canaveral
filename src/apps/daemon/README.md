@@ -52,6 +52,7 @@ during setup. Move it offline and keep it secret.
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
+| `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -106,7 +107,8 @@ Other variables:
 | Variable | Meaning |
 | --- | --- |
 | `CANAVERAL_CORE_DIAGNOSTIC_LOG` | `service-names` adds DEBUG lines about service names |
-| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor` |
+| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor`, when it runs under the daemon's account |
+| `CANAVERAL_HOST_EXECUTOR_SOCKET` | Socket of `host-executor`, when it runs under an account of its own |
 
 Logs are JSON lines on stderr.
 

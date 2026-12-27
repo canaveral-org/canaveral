@@ -291,6 +291,7 @@ fn restart_child(root: &Path, local: &Path) {
         local.join("daemon"),
         local.join("queue"),
         local.join("host-worker.json"),
+        None,
         std::fs::read(root.join("registry-ca.pem")).unwrap(),
         control,
     )
@@ -367,6 +368,7 @@ fn assert_restart_contains_before_opening_containerd(
         daemon.to_owned(),
         queue.to_owned(),
         wrong_config,
+        None,
         ca,
         Arc::new(executor::FixtureControl::default()),
     );
@@ -815,11 +817,14 @@ async fn run(managed: bool) {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
-        let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
+        // This service goes through the executor's socket and pinned trust.
+        // The other case shares the queue directory.
+        let socket = local.path().join("executor.sock");
+        let executor = executor::socket_fixture(socket.clone());
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
         let worker = tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
+            executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
         });
         let mut exited = Vec::new();
         let mut copy_id = None;
@@ -839,7 +844,7 @@ async fn run(managed: bool) {
             loop {
                 assert!(!worker.is_finished(), "managed volume worker stopped");
                 let passed = host_member
-                    .pass(&probe, Some(&queue), &mut exchange)
+                    .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
                 planner
@@ -1000,7 +1005,7 @@ async fn run(managed: bool) {
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
-                &daemon,
+                &state,
                 subject,
                 vec![running_slot, old_reservation],
                 |read| {
@@ -1069,6 +1074,20 @@ async fn run(managed: bool) {
     let rejected_path = unaccepted.join("queue");
     let refused_queue = executor::Queue::open(rejected_path.clone(), subject).unwrap();
     let _ = refused_queue.start(&dispatch).await;
+    // The same launch for a project this work does not belong to.
+    let mut other_project = (*dispatch).clone();
+    let Collection::Permanent {
+        project: claimed, ..
+    } = &mut other_project.work.object.collection
+    else {
+        unreachable!()
+    };
+    claimed.project_id = Uuid::new_v4();
+    // A hostile daemon also derives the matching assignment.
+    other_project.assignment_id =
+        permanent_assignment(other_project.work.object, other_project.work.replica);
+    other_project.work.permit.id += 1;
+    let _ = refused_queue.start(&other_project).await;
     let rejected_config = setup_worker(&root, &unaccepted, project);
     let rejected_control = Arc::new(executor::FixtureControl::default());
     let refused_worker = {
@@ -1076,14 +1095,17 @@ async fn run(managed: bool) {
         let daemon = daemon.clone();
         let ca = ca.clone();
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, ca, control)
+            executor::Worker::run_fixture(daemon, rejected_path, rejected_config, None, ca, control)
         })
     };
     let finish_rejected = FinishWorker(rejected_control);
     tokio::time::timeout(Duration::from_secs(12), async {
         while !matches!(
-            refused_queue.observe(&dispatch).await,
-            RemoteResult::Refused { .. }
+            (
+                refused_queue.observe(&dispatch).await,
+                refused_queue.observe(&other_project).await
+            ),
+            (RemoteResult::Refused { .. }, RemoteResult::Refused { .. })
         ) {
             assert!(
                 !refused_worker.is_finished(),
@@ -1122,7 +1144,7 @@ async fn run(managed: bool) {
             ca.clone(),
         );
         tokio::task::spawn_blocking(move || {
-            executor::Worker::run_fixture(daemon, queue_path, config, ca, finished_worker)
+            executor::Worker::run_fixture(daemon, queue_path, config, None, ca, finished_worker)
         })
     };
     let client_terminal = std::cell::Cell::new(None);
