@@ -166,12 +166,23 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
         window.render_frame(cx);
-        for key in &snapshot.keys {
-            window.press(key, cx);
-        }
     })?;
     settle(&mut cx);
+    // A key acts on what is on screen, such as a button that a read brought.
+    for key in &snapshot.keys {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        })?;
+        settle(&mut cx);
+    }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    if !snapshot.keys.is_empty() {
+        // A dialog that a key opened fades in by the clock of the context.
+        cx.advance_clock(Duration::from_secs(1));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    }
     cx.capture_screenshot(window)
 }
 
