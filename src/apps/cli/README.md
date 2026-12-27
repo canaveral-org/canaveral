@@ -59,6 +59,7 @@ an SSH port forward.
 | `recovery-key` | Offline recovery key |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |
