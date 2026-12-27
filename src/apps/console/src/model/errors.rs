@@ -33,6 +33,18 @@ pub const ACCOUNT_ID_INVALID: Wording = w(
     "Enter the account ID you got at setup.",
 );
 
+/// The account may not see the services of a project.
+pub const SERVICES_FOR_ADMINS: Wording = w(
+    "Only admins of this project see its services.",
+    "Ask an admin of the project to make you an admin too.",
+);
+
+/// The account may see a service, and not what its containers wrote.
+pub const OUTPUT_FOR_ADMINS: Wording = w(
+    "Only admins of this project read what a service wrote.",
+    "Ask an admin of the project what went wrong, or to make you an admin too.",
+);
+
 /// A new account without a name.
 pub const DISPLAY_NAME_MISSING: Wording = w(
     "The new account needs a name.",
@@ -385,6 +397,22 @@ pub fn describe_project_deletion(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::ParentNotEmpty) => PROJECT_NOT_EMPTY,
         _ => describe_change(error),
+    }
+}
+
+/// The text for a failed read of a project's services.
+pub fn describe_services(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => SERVICES_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for a failed read of what the containers of a service wrote.
+pub fn describe_service_output(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
     }
 }
 
