@@ -4105,6 +4105,7 @@ components:
       type: string
       writeOnly: true
     PermanentCondition:
+      description: Only stopping and stopped carry since. It is when the stop was requested, or when the last replica was confirmed gone.
       properties:
         choices:
           items:
@@ -4114,6 +4115,8 @@ components:
           type: string
         reason:
           type: string
+        since:
+          $ref: '#/components/schemas/Timestamp'
         type:
           $ref: '#/components/schemas/PermanentConditionType'
       required:
@@ -4133,6 +4136,8 @@ components:
       - management_drift
       - deletion_pending
       - scaling_down
+      - stopping
+      - stopped
       - placement_blocked
     PermanentContainer:
       properties:
@@ -4445,10 +4450,13 @@ components:
           minItems: 1
           type: array
         replicas:
-          description: Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+          description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
           minimum: 1
           type: integer
+        stopped:
+          description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+          type: boolean
       required:
       - architecture
       - containers
@@ -5327,7 +5335,7 @@ components:
           maxItems: 32
           type: array
         replicaSteps:
-          description: Present on a single service read while the service is desired. Absent from pages, watch events and write responses.
+          description: Present on a single service read while the service is desired and not stopped. Absent from pages, watch events and write responses.
           items:
             $ref: '#/components/schemas/ServiceReplicaSteps'
           maxItems: 32
