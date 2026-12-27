@@ -22,7 +22,7 @@ use tokio::{
     time::timeout,
 };
 use uuid::Uuid;
-use zbus::zvariant::{Array, Fd, OwnedObjectPath, Value};
+use zbus::{Array, Fd, OwnedObjectPath, Variant};
 
 const DAEMON: &str = "canaveral-core";
 const SUPERVISOR: &str = "canaveral-supervisor";
@@ -218,10 +218,10 @@ async fn scope_request<Fut: std::future::Future<Output = io::Result<()>>>(
 
 async fn start_scope(bus: &zbus::Connection, generation: Uuid, pid: OwnedFd) -> io::Result<()> {
     let properties = [
-        ("Slice", Value::from(VM_SLICE)),
-        ("PIDFDs", Value::from(Array::from(vec![Fd::from(&pid)]))),
+        ("Slice", Variant::from(VM_SLICE)),
+        ("PIDFDs", Variant::from(Array::from(vec![Fd::from(&pid)]))),
     ];
-    let aux: Vec<(&str, Vec<(&str, Value<'_>)>)> = Vec::new();
+    let aux: Vec<(&str, Vec<(&str, Variant<'_>)>)> = Vec::new();
     let reply = bus
         .call_method(
             Some("org.freedesktop.systemd1"),
