@@ -15752,6 +15752,15 @@ coverage:
         tests:
           - project_network_native::two_host_project_packets
   - capabilities:
+      - feature:project-network-mesh-path-uses-no-connection-table-entries
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::policy::tests::mesh_rules_bind_both_directions_to_the_project_and_local_slice
+      - job: core/project-network-native
+        tests:
+          - project_network_native::two_host_project_packets
+  - capabilities:
       - feature:project-network-peers-keep-no-flow-state
     checks:
       - job: core/project-network
