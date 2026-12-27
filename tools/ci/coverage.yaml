@@ -8051,6 +8051,26 @@ coverage:
           - canaveral_console::api::permanent::tests::a_new_spec_typed_as_json_is_checked_as_the_tool_checks_it
           - canaveral_console::model::text::permanent::tests::conditions_and_block_reasons_are_worded
   - capabilities:
+      - feature:console-services
+    checks:
+      - job: core/console
+        tests:
+          - services::the_services_of_a_project_are_listed_with_how_their_copies_do
+          - services::someone_who_is_not_an_admin_learns_who_sees_the_services
+          - services::a_service_shows_each_copy_and_the_last_error
+          - services::an_operator_reads_the_names_of_the_nodes
+          - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
+          - services::copies_that_wait_for_different_reasons_are_told_apart
+          - services::a_copy_that_keeps_stopping_keeps_its_last_error
+          - services::a_copy_that_starts_for_the_first_time_has_no_last_error
+          - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
+          - services::a_service_says_which_volumes_it_uses
+          - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
+          - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
+          - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
+          - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
+          - canaveral_console::model::services::tests::output_from_before_a_stop_tells_a_broken_copy_from_a_new_one
+  - capabilities:
       - feature:console-queue
     checks:
       - job: core/console
