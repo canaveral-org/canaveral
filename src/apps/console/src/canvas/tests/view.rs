@@ -497,11 +497,11 @@ fn a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone(cx: &mut Tes
         let to = from + point(px(43.), px(28.));
         press(from, Modifiers::none(), window, cx);
         glide(from, to, window, cx);
-        let place = BlockPosition { x: 500., y: 130. };
+        let place = BlockPosition { x: 500., y: 150. };
         change(cx, &|canvas| canvas.place_block(READOUT, place));
         glide(from, to, window, cx);
         release(to, window, cx);
-        assert_eq!(stage.position(READOUT, cx), (540., 160.));
+        assert_eq!(stage.position(READOUT, cx), (540., 180.));
 
         let from = stage.on(READOUT, 60., 30., cx);
         let to = from + point(px(43.), px(28.));
