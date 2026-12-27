@@ -15,8 +15,9 @@ use std::{future::Future, pin::Pin};
 #[derive(Clone)]
 pub(crate) struct Queue {
     root: PathBuf,
-    /// Holds [`Running`] rows. It is in memory, and both processes derive it
-    /// from the queue directory, so neither has to be told where it is.
+    /// Holds the rows that only count in this boot. It is in memory, and both
+    /// processes derive it from the queue directory, so neither has to be
+    /// told where it is.
     live: PathBuf,
     subject: SubjectId,
     clock: Option<Arc<BootClock>>,
@@ -102,7 +103,11 @@ impl Queue {
         let queue = root
             .metadata()
             .map_err(|_| local("host_executor_private_queue_unavailable"))?;
-        let live = Path::new(LIVE_ROOT).join(format!("{}-{}", queue.dev(), queue.ino()));
+        let live = if cfg!(test) {
+            root.with_extension("live")
+        } else {
+            Path::new(LIVE_ROOT).join(format!("{}-{}", queue.dev(), queue.ino()))
+        };
         Ok(Self {
             root,
             live,
@@ -150,8 +155,48 @@ impl Queue {
         self.root.join(format!("{}-{suffix}.json", work.permit.id))
     }
 
-    fn live_path(&self, work: PermanentWork) -> PathBuf {
-        self.live.join(format!("{}.json", work.permit.id))
+    fn live_path(&self, work: PermanentWork, suffix: &str) -> PathBuf {
+        self.live.join(format!("{}-{suffix}.json", work.permit.id))
+    }
+
+    fn write_live(
+        &self,
+        work: PermanentWork,
+        suffix: &str,
+        row: &impl Serialize,
+    ) -> std::io::Result<()> {
+        private_file::private_state_dir(&self.live)?;
+        private_file::write_volatile(&self.live_path(work, suffix), &serde_json::to_vec(row)?)
+    }
+
+    /// Saves a row that a reboot makes worthless, in memory where that is
+    /// possible and otherwise durably.
+    fn save_live(
+        &self,
+        work: PermanentWork,
+        suffix: &str,
+        row: &impl Serialize,
+    ) -> Result<(), Failure> {
+        if self.write_live(work, suffix, row).is_ok() {
+            return Ok(());
+        }
+        // Readers prefer the row in memory, so an old one must not stay.
+        let live = self.live_path(work, suffix);
+        if private_file::remove(&live).is_err() && live.symlink_metadata().is_ok() {
+            return Err(local("host_executor_live_row_unavailable"));
+        }
+        save(&self.path(work, suffix), row, true)
+    }
+
+    fn load_live<T: DeserializeOwned>(
+        &self,
+        work: PermanentWork,
+        suffix: &str,
+    ) -> Result<Option<T>, Failure> {
+        match load(&self.live_path(work, suffix)) {
+            Ok(Some(row)) => Ok(Some(row)),
+            _ => load(&self.path(work, suffix)),
+        }
     }
 
     pub(super) fn intent(&self, dispatch: &RemoteDispatch) -> Result<Option<Intent>, Failure> {
@@ -362,7 +407,9 @@ impl Queue {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(local("host_executor_prune_failed")),
         }
-        let _ = private_file::remove(&self.live_path(intent.dispatch.work));
+        for suffix in ["running", "probes", "probe-acks"] {
+            let _ = private_file::remove(&self.live_path(intent.dispatch.work, suffix));
+        }
         self.remove_execution_rows(
             intent,
             &["receipt", "probes", "probe-acks", "renewal-status"],
@@ -443,7 +490,7 @@ impl Queue {
         }
         match receipt.result {
             RemoteResult::Started => {
-                let running = load::<Running>(&self.live_path(dispatch.work))
+                let running = load::<Running>(&self.live_path(dispatch.work, "running"))
                     .ok()
                     .flatten()
                     .filter(|running| {
@@ -538,8 +585,7 @@ impl Queue {
     }
 
     fn save_running(&self, running: &Running) -> std::io::Result<()> {
-        private_file::private_state_dir(&self.live)?;
-        private_file::write_volatile(&self.live_path(running.work), &serde_json::to_vec(running)?)
+        self.write_live(running.work, "running", running)
     }
 
     /// Writes this execution's receipt. An `Unknown` receipt keeps a
@@ -1360,7 +1406,6 @@ pub(super) mod tests {
         let directory = private_scratch();
         let mut queue =
             Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
-        queue.live = directory.path().join("live");
         queue.enqueue(&dispatch).unwrap();
         let intent = queue.intent(&dispatch).unwrap().unwrap();
         // Every durable write replaces its file, so it changes the inode.
