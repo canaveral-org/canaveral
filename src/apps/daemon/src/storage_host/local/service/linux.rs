@@ -501,6 +501,8 @@ mod native {
                 .args([&image, &disks])
                 .status();
             assert!(mounted.unwrap().success());
+            // The formatter gives the root of a filesystem to the guest.
+            std::os::unix::fs::chown(&disks, Some(0), Some(0)).unwrap();
             let engine_root = disks.join("volumes");
             for directory in [&engine_root, &root] {
                 std::fs::create_dir(directory).unwrap();
