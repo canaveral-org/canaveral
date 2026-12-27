@@ -1,5 +1,5 @@
 use super::{Api, Failure};
-use canaveral_sdk::types::LookUpModelOptions;
+use canaveral_sdk::LookUpModelOptions;
 use clap::Subcommand;
 use serde_json::Value;
 
