@@ -22,7 +22,7 @@ use tokio::{
     time::timeout,
 };
 use uuid::Uuid;
-use zbus::zvariant::{Array, Fd, OwnedObjectPath, Value};
+use zbus::{Array, Fd, OwnedObjectPath, Variant};
 
 const DAEMON: &str = "canaveral-core";
 const SUPERVISOR: &str = "canaveral-supervisor";
@@ -218,10 +218,10 @@ async fn scope_request<Fut: std::future::Future<Output = io::Result<()>>>(
 
 async fn start_scope(bus: &zbus::Connection, generation: Uuid, pid: OwnedFd) -> io::Result<()> {
     let properties = [
-        ("Slice", Value::from(VM_SLICE)),
-        ("PIDFDs", Value::from(Array::from(vec![Fd::from(&pid)]))),
+        ("Slice", Variant::from(VM_SLICE)),
+        ("PIDFDs", Variant::from(Array::from(vec![Fd::from(&pid)]))),
     ];
-    let aux: Vec<(&str, Vec<(&str, Value<'_>)>)> = Vec::new();
+    let aux: Vec<(&str, Vec<(&str, Variant<'_>)>)> = Vec::new();
     let reply = bus
         .call_method(
             Some("org.freedesktop.systemd1"),
@@ -427,5 +427,81 @@ mod tests {
         assert!(stopped.is_ok(), "{stopped:?}");
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(exit.signal(), Some(libc::SIGKILL));
+    }
+
+    /// The unit's state as systemd reports it. An absent unit is inactive, and
+    /// a failed or late query is an error.
+    #[cfg(feature = "native-host-fixture")]
+    async fn systemctl(args: &[&str]) -> io::Result<String> {
+        let done = timeout(
+            FENCE_BOUND,
+            Command::new("/usr/bin/systemctl")
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        if !done.status.success() {
+            return Err(io::Error::other(format!("systemctl {args:?}: {done:?}")));
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
+    }
+
+    #[cfg(feature = "native-host-fixture")]
+    #[tokio::test]
+    #[ignore = "requires root and a running systemd on the system bus"]
+    async fn systemd_moves_the_exact_process_into_its_vm_scope() {
+        let state = ["show", "--property=ActiveState", "--value"];
+        let generation = Uuid::new_v4();
+        let scope = vm_scope(generation);
+        let mut created = vec![scope.as_str()];
+        for slice in [VM_SLICE, "canaveral.slice"] {
+            if systemctl(&[&state[..], &[slice]].concat()).await.unwrap() == "inactive" {
+                created.push(slice);
+            }
+        }
+        let bus = deadline(async { zbus::Connection::system().await.map_err(io::Error::other) })
+            .await
+            .unwrap();
+        let mut process = Command::new("/usr/bin/sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = process.id().unwrap();
+        let exact = rustix::process::pidfd_open(
+            rustix::process::Pid::from_raw(pid as i32).unwrap(),
+            rustix::process::PidfdFlags::empty(),
+        )
+        .unwrap();
+        let expected = format!("0::{VM_SLICE_CGROUP}/{scope}");
+        let moved = async {
+            deadline(start_scope(&bus, generation, exact)).await?;
+            // The reply only queues the unit's job, so wait for the move.
+            deadline(async {
+                while std::fs::read_to_string(format!("/proc/{pid}/cgroup"))?.trim() != expected {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Ok(())
+            })
+            .await
+        }
+        .await;
+
+        // Try every step of the cleanup before any of them can fail the test.
+        let killed = deadline(process.kill()).await;
+        let mut left = Vec::new();
+        for unit in created {
+            // An absent or inactive unit refuses these. Its state decides.
+            let _ = systemctl(&["stop", unit]).await;
+            let _ = systemctl(&["reset-failed", unit]).await;
+            let now = systemctl(&[&state[..], &[unit]].concat()).await;
+            if !matches!(now.as_deref(), Ok("inactive")) {
+                left.push((unit, now));
+            }
+        }
+        moved.unwrap();
+        killed.unwrap();
+        assert!(left.is_empty(), "{left:?}");
     }
 }

@@ -11437,6 +11437,13 @@ coverage:
           - canaverald-bin::node_enrolment::control::renewal_tests::vm_placement_tests::four_voters_move_a_drained_vm_across_an_election_and_catch_up_the_old_leader
 
   - capabilities:
+      - feature:supervisor-vm-scope-from-systemd
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope
+
+  - capabilities:
       - feature:compute-protected-vm-launch
     checks:
       - job: core/foundation
