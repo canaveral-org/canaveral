@@ -9126,7 +9126,7 @@ paths:
       security:
       - sessionCookie: []
       - sessionBearer: []
-      summary: Create a project with the caller as first owner
+      summary: Create a project with the caller as first admin
       x-authorization:
       - action: manage_projects
         actors:
@@ -12158,7 +12158,7 @@ paths:
     get:
       operationId: getService
       parameters:
-      - description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.
+      - description: Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         in: query
         name: output
         schema:

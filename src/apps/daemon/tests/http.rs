@@ -1276,7 +1276,34 @@ impl Fixture {
         ] {
             let setup = seat(&s, owner.actor, org, i, time() + 1800, time()).await;
             let person = person(&s, &setup).await;
-            project_member(&s, owner.actor, primary, i, role).await;
+            if role == ProjectRole::Viewer {
+                let added = s
+                    .propose_fixture_entry(
+                        Command::V2(CommandV2 {
+                            actor: owner.actor,
+                            at: time(),
+                            operation: Some(Operation {
+                                id: Uuid::new_v4(),
+                                fingerprint: Fingerprint::of(b"legacy viewer fixture"),
+                            }),
+                            if_match: None,
+                            mutation: Mutation::CreateProjectMember {
+                                project: primary,
+                                member_id: id(i + 50),
+                                organisation_member_id: id(i),
+                                role,
+                            },
+                        }),
+                        CommandRules::OwnersBuild,
+                    )
+                    .unwrap();
+                assert!(matches!(
+                    added,
+                    Outcome::V1(Applied::Resource(Resource::ProjectMember(_)))
+                ));
+            } else {
+                project_member(&s, owner.actor, primary, i, role).await;
+            }
             auth.insert(label, person.auth);
             actors.push(person.actor);
         }

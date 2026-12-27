@@ -671,6 +671,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::ProjectRoleChange(_) => unreachable!("role changes have no watch frame"),
             Resource::ProjectKey(value) => (
                 "ProjectKey",
                 object(

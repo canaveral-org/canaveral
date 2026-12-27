@@ -139,7 +139,7 @@ pub(super) fn identify(
     actor: Actor,
     at: Timestamp,
 ) -> StorageResult<Identity> {
-    identify_under(reader, actor, at, ProjectRules::OwnersBuild)
+    identify_under(reader, actor, at, ProjectRules::CURRENT)
 }
 
 /// [`identify`] for a command logged under `rules`.
@@ -246,6 +246,11 @@ pub(super) fn project_member_name(reader: &impl Reader, value: &mut Resource) ->
         Resource::ProjectMember(member) if member.display_name.is_none() => {
             let account = project_member_account(reader, member)?.ok_or(ErrorCode::NotFound)?;
             member.display_name = Some(account_name(reader, account)?);
+        }
+        Resource::ProjectRoleChange(change) => {
+            change.display_name = Some(account_name(reader, change.account_id)?);
+            change.changed_by.display_name =
+                Some(account_name(reader, change.changed_by.account_id)?);
         }
         _ => {}
     }

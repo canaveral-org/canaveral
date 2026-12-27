@@ -605,12 +605,7 @@ pub(super) fn prepare(
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(
-        reader,
-        identity,
-        command,
-        CommandRules::for_mutation(command),
-    )
+    prepare_under(reader, identity, command, CommandRules::CURRENT)
 }
 
 pub(super) fn prepare_under(

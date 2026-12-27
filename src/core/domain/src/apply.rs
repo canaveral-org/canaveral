@@ -808,28 +808,16 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    AdminsBuild,
 }
 
 impl CommandRules {
-    /// Only edits carry an untyped patch. Creates already have a typed spec.
-    pub fn current(Command::V2(command): &Command) -> Self {
-        Self::for_mutation(command)
-    }
+    pub const CURRENT: Self = Self::AdminsBuild;
 
-    fn for_mutation(command: &CommandV2) -> Self {
-        match command.mutation {
-            Mutation::EditPermanent { object, .. }
-                if matches!(
-                    object.collection,
-                    Collection::Permanent {
-                        resource_kind: PermanentKind::Service,
-                        ..
-                    }
-                ) =>
-            {
-                Self::ServiceEdit
-            }
-            _ => Self::OwnersBuild,
+    fn service_volume_destinations(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild => false,
+            Self::ServiceEdit | Self::AdminsBuild => true,
         }
     }
 
@@ -837,19 +825,19 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::AdminsBuild => ProjectRules::AdminsBuild,
         }
     }
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
-    let rules = CommandRules::current(&command);
-    apply_under(tx, command, rules)
+    apply_under(tx, command, CommandRules::CURRENT)
 }
 
 /// Applies a logged command under the rules it was logged with, so an
 /// entry gives the result it was acknowledged with whenever it is replayed.
 /// `rules` must come from the log entry alone: every voter has to choose the
-/// same one. New proposals use [`CommandRules::current`].
+/// same one. New proposals use [`CommandRules::CURRENT`].
 pub fn apply_under(
     tx: &mut impl Transaction,
     Command::V2(mut command): Command,
@@ -1056,7 +1044,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 /// asks before refusing new work, so a retry of a committed operation still
 /// gets its outcome while the work itself would be refused.
 fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
-    Ok(match settle(reader, command, ProjectRules::OwnersBuild)? {
+    Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
         Settled::New { .. } => None,
     })

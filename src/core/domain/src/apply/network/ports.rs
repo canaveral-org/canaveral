@@ -42,8 +42,8 @@ pub(in crate::apply::network) fn publisher(
     })
 }
 
-/// The publication rule (D46). Policy admits project owners only (CVRL-308):
-/// an owner needs the ingress permission to publish and may always withdraw.
+/// The publication rule (D46). Policy admits project admins only (CVRL-308):
+/// an admin needs the ingress permission to publish and may always withdraw.
 /// Any other role is refused, even with a permission kept from before. Under
 /// the earlier rule the permission alone was enough.
 pub(in crate::apply::network) fn may_publish(
@@ -53,7 +53,9 @@ pub(in crate::apply::network) fn may_publish(
 ) -> Decision<()> {
     let owner = publisher.role == ProjectRole::Admin;
     let allowed = match publisher.rules {
-        ProjectRules::OwnersBuild => owner && (withdrawing || permitted),
+        ProjectRules::OwnersBuild | ProjectRules::AdminsBuild => {
+            owner && (withdrawing || permitted)
+        }
         ProjectRules::MembersBuild => (owner && withdrawing) || permitted,
     };
     if allowed {

@@ -388,7 +388,7 @@ Messages: to the API none, from the API none.
 
 ### `createProject`
 
-Create a project with the caller as first owner
+Create a project with the caller as first admin
 
 `PUT /organisations/{organisationId}/projects/{projectId}`
 
@@ -2705,7 +2705,7 @@ Query parameters:
 
 | Name | Type | Required | Notes |
 | --- | --- | --- | --- |
-| `output` | one of `last_exit`, `running` | no | Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have. |
+| `output` | one of `last_exit`, `running` | no | Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output. |
 
 Success: `200`: `ServiceResource`.
 

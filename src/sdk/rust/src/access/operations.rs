@@ -112,7 +112,7 @@ crate::operations::operations! {
     get_project: GET_PROJECT
         (organisation_id, project_id)
         -> crate::types::Project;
-    /// Create a project with the caller as first owner.
+    /// Create a project with the caller as first admin.
     ///
     /// `createProject`: `PUT /organisations/{organisationId}/projects/{projectId}`
     create_project: CREATE_PROJECT

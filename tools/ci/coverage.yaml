@@ -16228,6 +16228,24 @@ coverage:
           - http::ingress_cases::publication_rechecks_permission_before_replay
 
   - capabilities:
+      - api:listProjectRoleChanges
+      - error:last_admin
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::project_role_tests::a_role_change_counts_from_the_next_command_and_keeps_what_was_built
+          - canaveral_store::tests::project_roles::schema_59_replays_lost_viewer_member_and_owner_entries_without_new_history
+          - canaveral_store::tests::project_roles::role_changes_survive_removal_restart_and_snapshot_install
+          - canaveral_store::tests::old_readers::the_formats_change_together_at_the_old_reader_gate
+          - canaveral_store::replication::tests::project_rules::schema_59_voters_agree_after_replaying_lost_role_rows
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::project_permissions::legacy_viewer_uses_member_access_without_invalidating_its_watch
+          - http::project_permissions::role_history_lists_committed_changes_for_project_admins_only
+          - http::capability_routes::lease_keys_and_open_sessions_follow_current_owner_access
+
+  - capabilities:
       - feature:console-canvas-engine
     checks:
       - job: core/console

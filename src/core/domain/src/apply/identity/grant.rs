@@ -95,7 +95,7 @@ impl Identity {
     pub(in crate::apply) fn rules(self) -> ProjectRules {
         match self {
             Identity::Person { rules, .. } => rules,
-            _ => ProjectRules::OwnersBuild,
+            _ => ProjectRules::CURRENT,
         }
     }
 

@@ -138,3 +138,303 @@ async fn project_membership_scopes_administration_and_borrowing() {
     }
     server.stop().await;
 }
+
+#[tokio::test]
+async fn legacy_viewer_uses_member_access_without_invalidating_its_watch() {
+    let f = Fixture::build().await;
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    let server = f.serve().await;
+    let admin = f.auth("project_admin");
+    let viewer = f.auth("viewer");
+    let base = f.project_path();
+    let member_id = id(54);
+    let path = format!("{base}/members/{member_id}");
+    let history = format!("{base}/role-changes");
+
+    let given = server.send(Method::GET, &path, admin, None, None).await;
+    given.assert_status(200);
+    assert_eq!(given.json()["role"], "member");
+    let members = server
+        .send(Method::GET, &format!("{base}/members"), admin, None, None)
+        .await
+        .json();
+    assert!(members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|entry| { entry["id"] == json!(member_id) && entry["role"] == "member" }));
+
+    let before = server.send(Method::GET, &history, admin, None, None).await;
+    before.assert_status(200);
+    let mut viewer_watch = server.watch(&watch_path("project", &f), viewer).await;
+    assert_eq!(frame(&mut viewer_watch).await["type"], "checkpoint");
+    let mut admin_watch = server.watch(&watch_path("project", &f), admin).await;
+    assert_eq!(frame(&mut admin_watch).await["type"], "checkpoint");
+
+    for role in ["owner", "viewer"] {
+        server
+            .send(
+                Method::PATCH,
+                &path,
+                admin,
+                Some(json!({"role": role})),
+                Some(1),
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+        server
+            .send(
+                Method::PUT,
+                &format!("{base}/members/{}", id(1200)),
+                admin,
+                Some(json!({"organisationMemberId": id(9), "role": role})),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let operation = Uuid::new_v4();
+    for _ in 0..2 {
+        let reply = server
+            .send_id(
+                Method::PATCH,
+                &path,
+                admin,
+                Some(json!({"role":"member"})),
+                Some(1),
+                operation,
+            )
+            .await;
+        reply.assert_status(200);
+        assert_eq!(reply.json(), given.json());
+    }
+    assert_eq!(
+        server
+            .send(Method::GET, &history, admin, None, None)
+            .await
+            .json(),
+        before.json(),
+    );
+
+    server
+        .send(
+            Method::PATCH,
+            "/me",
+            viewer,
+            Some(json!({"displayName":"Legacy member"})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    let update = frame(&mut admin_watch).await;
+    assert_eq!(update["subject"]["id"], json!(member_id));
+    assert_eq!(update["resource"]["role"], "member");
+    assert_eq!(update["resource"]["displayName"], "Legacy member");
+    server
+        .send(
+            Method::PATCH,
+            &base,
+            f.auth("organisation_owner"),
+            Some(json!({"name":"After edit"})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    assert_eq!(frame(&mut viewer_watch).await["subject"]["kind"], "project");
+    server
+        .send(
+            Method::PUT,
+            &format!("{base}/services/{}", id(1200)),
+            viewer,
+            Some(json!({"spec": permanent_spec(PermanentKind::Service)})),
+            None,
+        )
+        .await
+        .code(ErrorCode::Forbidden);
+
+    let request = format!("{base}/ephemeral-requests/{}", id(1200));
+    let submitted = server
+        .send(
+            Method::PUT,
+            &request,
+            viewer,
+            Some(relative_submission()),
+            None,
+        )
+        .await;
+    submitted.assert_status(201);
+    server
+        .send(
+            Method::PUT,
+            &format!("{request}/cancel"),
+            viewer,
+            Some(json!({"generation": submitted.json()["generation"]})),
+            None,
+        )
+        .await
+        .assert_status(200);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn role_history_lists_committed_changes_for_project_admins_only() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let admin = f.auth("project_admin");
+    let org_owner = f.auth("organisation_owner");
+    let base = f.project_path();
+    let history = format!("{base}/role-changes");
+    for actor in [
+        "member",
+        "organisation_owner",
+        "foreign_organisation_owner",
+        "operator",
+        "project_key",
+    ] {
+        let response = server
+            .send(Method::GET, &history, f.auth(actor), None, None)
+            .await;
+        assert!(
+            matches!(response.status, 403 | 404),
+            "{actor}: {}",
+            response.status
+        );
+    }
+    let initial = server
+        .send(Method::GET, &history, admin, None, None)
+        .await
+        .json();
+    let admin_member = format!("{base}/members/{}", id(52));
+    server
+        .send(
+            Method::PATCH,
+            &admin_member,
+            admin,
+            Some(json!({"role":"member"})),
+            Some(1),
+        )
+        .await
+        .code(ErrorCode::LastAdmin);
+    server
+        .send(Method::DELETE, &admin_member, admin, None, Some(1))
+        .await
+        .code(ErrorCode::LastAdmin);
+
+    let affected = id(3);
+    let member_path = format!("{base}/members/{}", id(53));
+    let promote = Uuid::new_v4();
+    for _ in 0..2 {
+        server
+            .send_id(
+                Method::PATCH,
+                &member_path,
+                admin,
+                Some(json!({"role":"admin"})),
+                Some(1),
+                promote,
+            )
+            .await
+            .assert_status(200);
+    }
+    let View::Clock(at) =
+        f.s.read(Query {
+            actor: Actor::Internal,
+            at: time(),
+            kind: QueryKind::Clock,
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value
+    else {
+        panic!("missing committed clock");
+    };
+    testing::advance_memory_fixture_clock(&f.s, at + 1);
+    server
+        .send(
+            Method::PATCH,
+            &member_path,
+            admin,
+            Some(json!({"role":"member"})),
+            Some(2),
+        )
+        .await
+        .assert_status(200);
+    server
+        .send(Method::DELETE, &member_path, admin, None, Some(3))
+        .await
+        .assert_status(204);
+    let org_member = format!("/organisations/{}/members/{affected}", f.org);
+    let seat = server
+        .send(Method::GET, &org_member, org_owner, None, None)
+        .await;
+    seat.assert_status(200);
+    server
+        .send(
+            Method::DELETE,
+            &org_member,
+            org_owner,
+            None,
+            seat.json()["version"].as_u64(),
+        )
+        .await
+        .assert_status(204);
+
+    let mut page_path = format!("{history}?limit=1");
+    let mut ids = Vec::new();
+    let mut changed_at = u64::MAX;
+    for (from, to) in [
+        (json!("member"), Value::Null),
+        (json!("admin"), json!("member")),
+        (json!("member"), json!("admin")),
+    ] {
+        let page = server
+            .send(Method::GET, &page_path, admin, None, None)
+            .await;
+        page.assert_status(200);
+        let body = page.json();
+        let [record] = body["items"].as_array().unwrap().as_slice() else {
+            panic!("expected one role change");
+        };
+        assert_eq!(record["project"], json!(f.project));
+        assert_eq!(record["organisationMemberId"], json!(affected));
+        assert_eq!(record["displayName"], "Test account");
+        assert_eq!(
+            record["changedBy"],
+            json!({"organisationMemberId":id(2), "displayName":"Test account"})
+        );
+        assert_eq!(record["from"], from);
+        assert_eq!(record["to"], to);
+        assert!(record.get("projectMemberId").is_none());
+        assert!(record.get("accountId").is_none());
+        let at = record["changedAt"].as_u64().unwrap();
+        assert_ne!(at, 0);
+        assert!(at <= changed_at);
+        changed_at = at;
+        ids.push(record["id"].as_str().unwrap().to_owned());
+        assert!(body["watchCursor"].is_null());
+        page_path = format!(
+            "{history}?limit=1&cursor={}",
+            body["nextCursor"].as_str().unwrap()
+        );
+    }
+    assert!(ids.windows(2).all(|pair| pair[0] < pair[1]));
+    let all = server
+        .send(Method::GET, &history, admin, None, None)
+        .await
+        .json();
+    let all = all["items"].as_array().unwrap();
+    assert_eq!(&all[3..], initial["items"].as_array().unwrap());
+    assert!(all.iter().any(|change| change["from"].is_null()
+        && change["to"] == "member"
+        && change["organisationMemberId"] == json!(affected)));
+    let first_admin = all.last().unwrap();
+    assert_eq!(first_admin["from"], Value::Null);
+    assert_eq!(first_admin["to"], "admin");
+    assert_eq!(first_admin["organisationMemberId"], json!(id(1)));
+    assert_eq!(
+        first_admin["changedBy"]["organisationMemberId"],
+        json!(id(1))
+    );
+    server.stop().await;
+}
