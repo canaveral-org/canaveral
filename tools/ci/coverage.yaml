@@ -13517,6 +13517,49 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_rejects_repeated_writable_volume_ids_on_create_and_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::writable_volume_prevents_service_create_and_scale_above_one_replica
   - capabilities:
+      - query:ClientTarget
+      - feature:client-ports
+      - feature:client-connect-key-action
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::a_port_is_closed_to_clients_until_it_says_otherwise
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::opening_a_port_keeps_the_running_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::only_people_and_keys_that_may_use_the_project_reach_the_port
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::access_ends_with_the_membership_the_key_or_the_service
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::only_healthy_copies_on_usable_hosts_are_offered
+          - canaveral_store::tests::old_readers::client_port_edits_replay_the_rule_of_the_original_entry
+  - capabilities:
+      - api:connectService
+      - error:client_port_closed
+      - error:client_no_healthy_copy
+      - error:client_host_unreachable
+      - error:client_copy_lost
+      - error:client_connection_refused
+      - error:client_connection_limit
+      - feature:client-connections
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::bytes_pass_both_ways_and_each_side_ends_its_own_direction
+          - canaverald::api::container::connect::tests::a_refusal_is_a_plain_problem_before_the_upgrade
+          - canaverald::api::container::connect::tests::the_connection_ends_when_access_the_port_the_service_or_the_copy_goes
+          - canaverald::api::container::connect::tests::sending_more_than_the_credit_ends_the_connection
+          - canaverald::api::container::connect::tests::one_caller_has_a_limited_number_of_connections
+          - canaverald::api::container::connect::tests::another_copy_is_tried_when_one_does_not_take_the_connection
+          - canaverald::api::container::connect::tests::a_short_store_outage_is_survived_and_a_longer_one_is_not
+          - canaverald::client_stream::tests::an_offer_reaches_only_the_host_it_names
+          - canaverald::client_stream::tests::a_silent_host_and_a_full_queue_are_told_apart
+          - canaverald::client_stream::tests::connections_are_limited_per_caller_service_organisation_and_node
+          - canaverald::client_stream::tests::one_projects_bytes_are_spread_over_time
+          - canaverald-bin::node_enrolment::control::renewal_tests::client_stream_tests::a_client_connection_reaches_only_the_dedicated_host_it_is_for
+      - job: core/sdk
+        tests:
+          - transport::a_service_connection_needs_no_request_and_a_refusal_is_an_api_error
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
       - feature:service-volume-guest-destination
     checks:
       - job: core/sdk

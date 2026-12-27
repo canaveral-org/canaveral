@@ -130,6 +130,26 @@ impl Validate for ClearVolumeHoldParams {
 
 pub type ClearVolumeHoldRequest = VolumeRecoveryInput;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectServiceParams {
+    pub organisation_id: Id,
+    pub port_name: String,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for ConnectServiceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        validate::field(&self.port_name, "portName", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
+        self.port_name.validate().map_err(|e| e.within("portName"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum CreateDatabaseCreatedBody {
@@ -5247,6 +5267,29 @@ impl ManageServiceResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `connectService`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectServiceResponse {
+    /// 101
+    SwitchingProtocols,
+}
+
+impl ConnectServiceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::SwitchingProtocols => 101,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::SwitchingProtocols => Ok(None),
         }
     }
 }

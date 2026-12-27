@@ -127,6 +127,14 @@ pub fn register_clear_volume_hold<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::ClearVolumeHold), call);
 }
 
+/// `connectService`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect.
+pub trait ConnectService: Send + Sync {
+    fn connect_service(&self, cx: &Context, params: ConnectServiceParams) -> impl Future<Output = Result<ConnectServiceResponse, Problem>> + Send;
+}
+
+// `connectService` upgrades to a WebSocket: the daemon keeps its upgrade handler,
+// so it has no register helper.
+
 /// `createDatabase`: PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}.
 pub trait CreateDatabase: Send + Sync {
     fn create_database(&self, cx: &Context, params: CreateDatabaseParams, body: CreateDatabaseRequest) -> impl Future<Output = Result<CreateDatabaseResponse, Problem>> + Send;
@@ -3126,6 +3134,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 
 /// Every `container` operation the API registers: implement each trait and
 /// pass the handler to [`register_container`].
+///
+/// Its WebSocket operations (`ConnectService`) are implemented and registered by
+/// the daemon on their own.
 pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + ListServices + ManageService {}
 
 impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + ListServices + ManageService> ContainerApi for T {}

@@ -236,7 +236,8 @@
                         "certificate_change_forbidden",
                         "recovery_key_signature_invalid",
                         "permission_denied",
-                        "ingress_port_not_delegated"
+                        "ingress_port_not_delegated",
+                        "client_port_closed"
                       ]
                     },
                     "status": {
@@ -668,7 +669,8 @@
                         "receipt_quota_exceeded",
                         "rate_limited",
                         "capability_busy",
-                        "hostname_verification_limited"
+                        "hostname_verification_limited",
+                        "client_connection_limit"
                       ]
                     },
                     "status": {
@@ -731,7 +733,8 @@
                     "code": {
                       "enum": [
                         "io",
-                        "ssh_host_key_changed"
+                        "ssh_host_key_changed",
+                        "client_connection_refused"
                       ]
                     },
                     "status": {
@@ -743,7 +746,7 @@
             }
           }
         },
-        "description": "Target capability I/O failed"
+        "description": "Target capability I/O failed, or the service did not accept the connection"
       },
       "Problem503": {
         "content": {
@@ -771,7 +774,10 @@
                         "control_quorum_unavailable",
                         "control_leader_required",
                         "control_leader_address_unavailable",
-                        "hostname_wrapping_key_unavailable"
+                        "hostname_wrapping_key_unavailable",
+                        "client_no_healthy_copy",
+                        "client_host_unreachable",
+                        "client_copy_lost"
                       ]
                     },
                     "status": {
@@ -3606,6 +3612,12 @@
           "ephemeral_clock_unavailable",
           "service_clock_unavailable",
           "hostname_wrapping_key_unavailable",
+          "client_port_closed",
+          "client_no_healthy_copy",
+          "client_host_unreachable",
+          "client_copy_lost",
+          "client_connection_refused",
+          "client_connection_limit",
           "ephemeral_policy_denied",
           "ephemeral_unsatisfiable",
           "ephemeral_admission_changed",
@@ -4914,7 +4926,8 @@
         "enum": [
           "project:read",
           "ephemeral:use",
-          "permanent:write"
+          "permanent:write",
+          "client:connect"
         ],
         "type": "string"
       },
@@ -6505,6 +6518,10 @@
       },
       "PermanentServicePort": {
         "properties": {
+          "clients": {
+            "description": "Whether people and project keys may reach the port from their own device with connectService. Omit it to keep the port closed to them. Changing only this keeps the service's generation and its running copies.",
+            "type": "boolean"
+          },
           "name": {
             "maxLength": 63,
             "minLength": 1,
@@ -19089,6 +19106,151 @@
         ],
         "x-domain-binding": "Mutation::ManagePermanent"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect": {
+      "get": {
+        "description": "Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one\nhealthy copy of exactly this service, on a port whose clients field is true. The API\nchecks access, picks a copy and connects to it before it accepts the upgrade, so\nevery refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,\nclient_host_unreachable, client_connection_refused or client_connection_limit.\n\nThere is no first request. An open event confirms readiness. Binary frames contain\nbetween 1 and 32768 bytes and must fit within available send credit. A half_close\nevent ends only its sender's direction. A close control cancels the connection, and a\nclose event reports that both directions ended.\n\nThe connection ends as soon as the caller may no longer use the port, the port or the\nservice goes, or the copy is no longer healthy. A problem frame then precedes Close.\nCode 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013\nmeans open a new connection, which can reach another copy. A connection cannot be\nresumed. The server sends pings and closes a connection that stops answering them.\n",
+        "operationId": "connectService",
+        "parameters": [
+          {
+            "description": "Must offer canaveral.connect.v1.",
+            "in": "header",
+            "name": "Sec-WebSocket-Protocol",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "101": {
+            "description": "WebSocket upgrade accepted. The connection to the copy is open."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "426": {
+            "$ref": "#/components/responses/Problem426"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "502": {
+            "$ref": "#/components/responses/Problem502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Open one TCP connection to a service port over WebSocket",
+        "x-authorization": [
+          {
+            "action": "connect_client",
+            "actors": [
+              "project_owner",
+              "member",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ClientTarget",
+        "x-websocket-refusals": {
+          "1013": [
+            "client_copy_lost",
+            "service_clock_unavailable",
+            "unavailable"
+          ],
+          "4400": [
+            "invalid_request",
+            "limit_exceeded"
+          ],
+          "4401": [
+            "unauthenticated",
+            "invalid_credentials"
+          ],
+          "4403": [
+            "forbidden",
+            "client_port_closed"
+          ],
+          "4404": "not_found"
+        },
+        "x-websocket-subprotocols": {
+          "canaveral.connect.v1": {
+            "binary": true,
+            "control": {
+              "$ref": "#/components/schemas/NetworkControl"
+            },
+            "event": {
+              "$ref": "#/components/schemas/NetworkEvent"
+            },
+            "problem": {
+              "$ref": "#/components/schemas/CapabilityFrame"
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "portName",
+          "required": true,
+          "schema": {
+            "maxLength": 63,
+            "minLength": 1,
+            "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+            "type": "string"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {
       "get": {

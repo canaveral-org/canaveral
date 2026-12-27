@@ -71,6 +71,10 @@ static int serve(void) {
                 if (strstr(request, "\r\n\r\n") != NULL) {
                     if (received >= 6 && !memcmp(request, "GET / ", 6))
                         served = write_all(client, response, sizeof response - 1);
+                    // A client connection's check. It leaves the listener up.
+                    else if (received >= 7 && !memcmp(request, "HEAD / ", 7))
+                        (void)write_all(client, response,
+                                        (size_t)(strstr(response, "\r\n\r\n") - response) + 4);
                     break;
                 }
             }

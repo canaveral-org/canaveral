@@ -44,6 +44,18 @@ pub enum ErrorCode {
     CapabilityUnsupported,
     /// `certificate_change_forbidden`
     CertificateChangeForbidden,
+    /// `client_connection_limit`
+    ClientConnectionLimit,
+    /// `client_connection_refused`
+    ClientConnectionRefused,
+    /// `client_copy_lost`
+    ClientCopyLost,
+    /// `client_host_unreachable`
+    ClientHostUnreachable,
+    /// `client_no_healthy_copy`
+    ClientNoHealthyCopy,
+    /// `client_port_closed`
+    ClientPortClosed,
     /// `conflict`
     Conflict,
     /// `control_checkpoint_required`
@@ -340,6 +352,12 @@ impl ErrorCode {
         Self::CapabilityUnavailable,
         Self::CapabilityUnsupported,
         Self::CertificateChangeForbidden,
+        Self::ClientConnectionLimit,
+        Self::ClientConnectionRefused,
+        Self::ClientCopyLost,
+        Self::ClientHostUnreachable,
+        Self::ClientNoHealthyCopy,
+        Self::ClientPortClosed,
         Self::Conflict,
         Self::ControlCheckpointRequired,
         Self::ControlLeaderAddressUnavailable,
@@ -498,6 +516,12 @@ impl ErrorCode {
             Self::CapabilityUnavailable => "capability_unavailable",
             Self::CapabilityUnsupported => "capability_unsupported",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
+            Self::ClientConnectionLimit => "client_connection_limit",
+            Self::ClientConnectionRefused => "client_connection_refused",
+            Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientHostUnreachable => "client_host_unreachable",
+            Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ClientPortClosed => "client_port_closed",
             Self::Conflict => "conflict",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeaderAddressUnavailable => "control_leader_address_unavailable",
@@ -659,6 +683,12 @@ impl From<&str> for ErrorCode {
             "capability_unavailable" => Self::CapabilityUnavailable,
             "capability_unsupported" => Self::CapabilityUnsupported,
             "certificate_change_forbidden" => Self::CertificateChangeForbidden,
+            "client_connection_limit" => Self::ClientConnectionLimit,
+            "client_connection_refused" => Self::ClientConnectionRefused,
+            "client_copy_lost" => Self::ClientCopyLost,
+            "client_host_unreachable" => Self::ClientHostUnreachable,
+            "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
+            "client_port_closed" => Self::ClientPortClosed,
             "conflict" => Self::Conflict,
             "control_checkpoint_required" => Self::ControlCheckpointRequired,
             "control_leader_address_unavailable" => Self::ControlLeaderAddressUnavailable,

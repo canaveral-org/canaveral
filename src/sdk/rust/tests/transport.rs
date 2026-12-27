@@ -3,7 +3,10 @@
 
 use axum::{
     body::{Body, Bytes},
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path,
+    },
     http::{HeaderMap, Method, StatusCode, Uri},
     response::IntoResponse,
     routing::{any, get},
@@ -639,4 +642,47 @@ async fn the_fake_api_scripts_a_network_stream() {
     assert_eq!(fake.receive_binary().await.unwrap(), b"abc");
     assert_eq!(stream.read().await.unwrap().unwrap(), b"hi");
     assert_eq!(stream.read().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
+    const CONNECT: &str = "/organisations/{o}/projects/{p}/services/{s}/ports/{port}/connect";
+    let ids = [1, 2, 3].map(Uuid::from_u128);
+    let route = move |Path(path): Path<(Uuid, Uuid, Uuid, String)>, upgrade: WebSocketUpgrade| async move {
+        assert_eq!((path.0, path.1, path.2), (ids[0], ids[1], ids[2]));
+        if path.3 != "http" {
+            let problem = json!({
+                "type": "about:blank", "title": "Closed", "status": 403,
+                "code": "client_port_closed",
+            });
+            return (StatusCode::FORBIDDEN, problem.to_string()).into_response();
+        }
+        upgrade
+            .protocols(["canaveral.connect.v1"])
+            .on_upgrade(|mut socket| async move {
+                event(&mut socket, json!({"type": "open"})).await;
+                event(&mut socket, json!({"type": "credit", "bytes": 100})).await;
+                assert_eq!(binary(&mut socket).await, b"hello");
+                let problem = json!({
+                    "type": "about:blank", "title": "Lost", "status": 503,
+                    "code": "client_copy_lost",
+                });
+                event(&mut socket, json!({"type": "problem", "problem": problem})).await;
+                socket.send(Message::Close(None)).await.unwrap();
+                linger(socket).await;
+            })
+    };
+    let (client, _) = serve(Router::new().route(CONNECT, get(route)), |_| {}).await;
+    let connect = |port| client.connect_service(ids[0], ids[1], ids[2], port);
+    let Err(Error::Api(error)) = connect("admin").await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(error.status, 403);
+    assert_eq!(error.problem.code, ErrorCode::ClientPortClosed);
+    let mut stream = connect("http").await.unwrap();
+    stream.write(b"hello").await.unwrap();
+    let Err(Error::Api(error)) = stream.read().await else {
+        panic!("expected a problem");
+    };
+    assert_eq!(error.problem.code, ErrorCode::ClientCopyLost);
 }
