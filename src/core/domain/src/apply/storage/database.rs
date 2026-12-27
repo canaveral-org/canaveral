@@ -28,7 +28,13 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
             object,
             spec,
             launch: None,
-        } if spec.server.is_none() => create(reader, *object, spec, None),
+        } => {
+            // Server settings without a recipe would never run.
+            if spec.server.is_some() {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            create(reader, *object, spec, None)
+        }
         Mutation::BindDatabase { object, service_id } => {
             bind(reader, *object, command.if_match, *service_id)
         }

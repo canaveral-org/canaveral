@@ -42,16 +42,13 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
 
-// What PostgreSQL calls on top of the common list, taken from a trace of the
-// pinned image. System V shared memory stays inside the container's own IPC
-// namespace, and the rest acts on its own files, timers and descriptors.
+// What PostgreSQL calls on top of the common list, from a trace of the pinned
+// image; `chmod` is the x86-64 form of `fchmodat`. System V shared memory
+// stays inside the container's own IPC namespace, and the rest acts on its
+// own files, timers and descriptors.
 const POSTGRESQL_CALLS: &[&str] = &[
     "chmod",
-    "fadvise64",
-    "fchmod",
     "fchmodat",
-    "link",
-    "linkat",
     "setitimer",
     "shmat",
     "shmctl",
@@ -60,8 +57,17 @@ const POSTGRESQL_CALLS: &[&str] = &[
     "signalfd4",
     "sync_file_range",
     "truncate",
-    "utimensat",
 ];
+
+fn postgresql_rules() -> [Value; 2] {
+    [
+        json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"}),
+        // PR_SET_PDEATHSIG: every server process asks to be told when the main
+        // one dies, and exits when the kernel refuses.
+        json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
+               "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}),
+    ]
+}
 
 pub(super) fn spec(
     member: &ContainerSpec,
@@ -356,7 +362,7 @@ fn render(
         value["linux"]["seccomp"]["syscalls"]
             .as_array_mut()
             .ok_or(Error::EngineUnavailable)?
-            .push(json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"}));
+            .extend(postgresql_rules());
     }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
@@ -736,10 +742,11 @@ mod tests {
             let rules = extended["linux"]["seccomp"]["syscalls"]
                 .as_array_mut()
                 .unwrap();
-            assert_eq!(
-                rules.pop().unwrap(),
-                json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"})
-            );
+            let added = rules.split_off(rules.len() - 2);
+            assert_eq!(added[0]["names"], json!(POSTGRESQL_CALLS));
+            assert_eq!(added[1]["names"], json!(["prctl"]));
+            assert_eq!(added[1]["args"].as_array().unwrap().len(), 1);
+            assert_eq!(added[1]["args"][0]["value"], 1);
             // Nothing else about the sandbox differs.
             assert_eq!(extended, plain);
             for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {

@@ -70,6 +70,7 @@ mod tests {
             workload: PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas: 1,
+                engine: None,
                 containers: vec![ServiceContainer {
                     name: "fetch".into(),
                     image: ImageRef {

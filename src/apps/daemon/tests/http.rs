@@ -6552,7 +6552,8 @@ async fn database_http_creates_starts_stops_and_deletes_a_server() {
     let shown = server
         .send(Method::GET, &service(&created), owner, None, None)
         .await;
-    assert_eq!(shown.json()["spec"]["engine"], "postgresql");
+    let config = &shown.json()["spec"]["workload"]["config"];
+    assert_eq!(config["engine"], "postgresql");
     server
         .send(Method::DELETE, &service(&created), owner, None, Some(1))
         .await

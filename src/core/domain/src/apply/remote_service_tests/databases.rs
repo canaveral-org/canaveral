@@ -308,6 +308,7 @@ impl Served {
         assert!(permanent::engine_service(&self.tx, service)
             .unwrap()
             .is_none());
+        confirm_network_cleanup(&mut self.tx, service, host);
     }
 }
 
@@ -351,7 +352,8 @@ fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
     assert_eq!(status.address.as_deref(), Some("orders-db.cvl"));
     f.allocate();
     let work = f.launch();
-    assert_eq!(f.phase(), DatabasePhase::Starting);
+    // The process runs, but no health check has passed yet.
+    assert_eq!(f.phase(), DatabasePhase::NotReady);
     let sample = |sequence, passed| RemoteResult::Probe {
         sample: ServiceProbeReport {
             version: 1,
@@ -625,6 +627,14 @@ fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
     // SQLite has no server, and its record leaves at once.
     f.database = database_object(f.project, id(1_602));
     let sqlite = f.database;
+    let mut sized = declared(sqlite, DatabaseEngine::Sqlite);
+    if let Mutation::CreateDatabase { spec, .. } = &mut sized {
+        spec.server = Some(small());
+    }
+    assert_eq!(
+        f.send(None, sized),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
     database_reply(f.send(None, declared(sqlite, DatabaseEngine::Sqlite)));
     assert_eq!(
         f.set_running(true),

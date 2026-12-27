@@ -33,7 +33,6 @@ pub(crate) mod before_database_servers {
 #[cfg(test)]
 pub(crate) mod before_volume_destinations {
     pub(crate) const SCHEMA_VERSION: u32 = 58;
-    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP46";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/34";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/34-vm-dispatch";
 }

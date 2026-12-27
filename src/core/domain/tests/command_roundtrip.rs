@@ -1111,6 +1111,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
+            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),

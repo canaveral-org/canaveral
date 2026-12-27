@@ -728,7 +728,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
+            | Endpoint::DatabaseRunning
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -798,11 +801,12 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            };
+            let status =
+                if expected == Method::PUT && !matches!(endpoint, Endpoint::DatabaseRunning) {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                };
             let mut response = (status, Json(json!({ "version": version }))).into_response();
             set_etag(&mut response, version);
             Ok(response)
@@ -811,8 +815,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::DatabaseRunning
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK

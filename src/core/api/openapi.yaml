@@ -252,6 +252,7 @@ components:
                   - node_identity_in_use
                   - role_has_reservations
                   - node_not_active
+                  - no_eligible_node
                   - node_fenced
                   - no_role
                   - failover_reserve_occupied

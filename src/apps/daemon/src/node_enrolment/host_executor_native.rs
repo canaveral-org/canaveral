@@ -651,7 +651,7 @@ impl DatabaseHost<'_> {
         };
         match self.output.read(subject, vec![read]).await.unwrap().pop() {
             Some(Tail::Running { members }) => members[0].stderr.text.clone(),
-            other => panic!("no output of the running server: {other:?}"),
+            _ => panic!("no output of the running server"),
         }
     }
 
@@ -687,7 +687,7 @@ impl DatabaseHost<'_> {
         }
         let server = DatabaseServer {
             size_bytes: MIN_DATABASE_BYTES,
-            memory_bytes: MIN_DATABASE_MEMORY_BYTES,
+            memory_bytes: 256 << 20,
             cpu_millicores: 500,
             node_id: None,
         };
@@ -711,7 +711,7 @@ impl DatabaseHost<'_> {
         self.until(Some(DatabasePhase::Running), None).await;
         assert!(self
             .sql("select version()")
-            .contains(&format!("PostgreSQL {POSTGRESQL_VERSION}")));
+            .contains(&format!("PostgreSQL {}", launch.engine_version)));
         self.sql("create table kept (value text)");
         self.sql("insert into kept values ('before the crash')");
         // Nobody can log in over the network without a password, not even

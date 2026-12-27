@@ -2960,6 +2960,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "app".into(),
                 image: ImageRef {

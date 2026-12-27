@@ -3,6 +3,7 @@
 //! together, so none of them exists without the others.
 
 use super::*;
+use crate::apply::{ports::ClusterReservations, storage::database as records};
 use crate::{DatabaseLaunch, DatabaseStart, DatabaseStatus, ServiceImages};
 use canaveral_domain_cluster::{explain_node, PlacementDecision, PlacementNode};
 use canaveral_domain_container::eligible;
@@ -103,13 +104,13 @@ fn choose_node(
 fn launch_server(
     reader: &impl Reader,
     object: Object,
-    project: ProjectScope,
     database: &DatabaseSpec,
     server: &DatabaseServer,
     launch: &DatabaseLaunch,
     node: &Node,
     start: u64,
 ) -> Decision<(Uuid, Plan)> {
+    let project = project_of(object)?;
     let architecture = &node.inventory.architecture;
     let image = launch
         .image_for(architecture)
@@ -160,7 +161,7 @@ pub(in crate::apply) fn create(
     check_server(spec, &server)?;
     let (runtime, parts) = first_start(reader, object, project, spec, &server, launch)?;
     let mut plan = Plan::new(Applied::Empty);
-    let record = database::create(reader, object, spec, Some(runtime))?;
+    let record = records::create(reader, object, spec, Some(runtime))?;
     plan.outcome = record.outcome.clone();
     plan.absorb(Owner::Storage, record);
     for (owner, part) in parts {
@@ -185,8 +186,7 @@ fn first_start(
         server.size_bytes,
         node.id,
     )?;
-    let (service_id, service) =
-        launch_server(reader, object, project, spec, server, launch, &node, 1)?;
+    let (service_id, service) = launch_server(reader, object, spec, server, launch, &node, 1)?;
     Ok((
         DatabaseRuntime {
             state: DatabaseState::Running,
@@ -208,7 +208,7 @@ fn conflict(database: &Database) -> Plan {
 /// Combines a database's changed record with the parts it changes.
 fn change(object: Object, database: Database, parts: Vec<(Owner, Plan)>) -> Decision<Plan> {
     let mut plan = Plan::new(Applied::Empty);
-    let record = database::publish(object, database)?;
+    let record = records::publish(object, database)?;
     plan.outcome = record.outcome.clone();
     plan.absorb(Owner::Storage, record);
     for (owner, part) in parts {
@@ -224,7 +224,7 @@ pub(in crate::apply) fn set_running(
     start: Option<&DatabaseStart>,
 ) -> Decision<Plan> {
     let project = project_of(object)?;
-    let mut database = database::row(reader, object)?;
+    let mut database = records::row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
         return Ok(conflict(&database));
     }
@@ -279,7 +279,6 @@ pub(in crate::apply) fn set_running(
             let (service_id, plan) = launch_server(
                 reader,
                 object,
-                project,
                 &database.spec,
                 &server,
                 &start.launch,
@@ -306,7 +305,7 @@ pub(in crate::apply) fn delete(
     at: Timestamp,
 ) -> Decision<Plan> {
     let project = project_of(object)?;
-    let mut database = database::row(reader, object)?;
+    let mut database = records::row(reader, object)?;
     if expected.ok_or(ErrorCode::PreconditionRequired)? != database.version {
         return Ok(conflict(&database));
     }
@@ -316,7 +315,7 @@ pub(in crate::apply) fn delete(
     let mut plan = Plan::new(Applied::Empty);
     let Some(mut runtime) = database.runtime.clone() else {
         let mut record = Plan::new(Applied::Empty);
-        database::remove(&mut record, object, &database)?;
+        records::remove(&mut record, object, &database)?;
         plan.absorb(Owner::Storage, record);
         return Ok(plan);
     };
@@ -368,7 +367,7 @@ pub(in crate::apply) fn confirm_removal(
         return Ok(plan);
     }
     for volume in value.spec.volume_ids() {
-        let deleting = database::of_data(reader, project, volume)?.is_some_and(|database| {
+        let deleting = records::of_data(reader, project, volume)?.is_some_and(|database| {
             database.runtime.is_some_and(|runtime| {
                 runtime.state == DatabaseState::Deleting && runtime.service_id == object.id
             })

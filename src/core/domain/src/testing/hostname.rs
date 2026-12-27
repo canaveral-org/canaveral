@@ -790,6 +790,7 @@ pub async fn hostname_project_fixture(
             PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas: 1,
+                engine: None,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
                     image: ImageRef { id: id(1) },

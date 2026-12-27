@@ -1976,6 +1976,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SignOut
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }

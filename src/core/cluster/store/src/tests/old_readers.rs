@@ -195,9 +195,7 @@ async fn an_earlier_database_entry_still_only_declares_the_database() {
     // The encoding of schema 57 through 59, written out.
     let mut entry =
         serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
-    let target = entry["mutation"].is_object();
-    assert!(target, "{entry}");
-    entry["mutation"] = serde_json::json!({
+    entry["command"]["mutation"] = serde_json::json!({
         "kind": "create_database",
         "object": object,
         "spec": {"name": "watchlist", "engine": "postgresql"},
