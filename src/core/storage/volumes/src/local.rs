@@ -623,7 +623,7 @@ pub(super) enum Boundary {
 }
 
 pub struct LocalVolumes {
-    root: Root,
+    pub(crate) root: Root,
     limits: Limits,
     floors: Mutex<Floors>,
     #[cfg(test)]
@@ -811,12 +811,15 @@ impl LocalVolumes {
     }
 
     /// Open the data file of an exact live copy for a transfer, if its
-    /// fencing record agrees with the journal and passes `admit`.
+    /// fencing record agrees with the journal and passes `admit`. `lock` then
+    /// decides on the data lock. Both run under the root lock, so no writer
+    /// can attach between the two.
     pub(super) fn transfer_file(
         &self,
         id: Identity,
         floors: &Floors,
         admit: impl FnOnce(&MarkerState) -> bool,
+        lock: impl FnOnce(&File) -> Result<bool, Error>,
     ) -> Result<Result<(File, MarkerState, u64), Refusal>, Error> {
         let _lock = self.root.lock_existing()?;
         let (journal, known) = self.current_journal(floors)?;
@@ -842,6 +845,11 @@ impl LocalVolumes {
         }
         if !admit(&marker) {
             return Ok(Err(Refusal::NotDetached));
+        }
+        #[cfg(test)]
+        self.root.hook(crate::disk::Hook::BeforeTransferLock);
+        if !lock(&file)? {
+            return Ok(Err(Refusal::Busy));
         }
         Ok(Ok((file, marker, entry.logical)))
     }

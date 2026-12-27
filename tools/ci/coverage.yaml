@@ -12269,7 +12269,9 @@ coverage:
       - job: core/storage-local
         tests:
           - canaveral_volume::transfer::tests::a_copy_that_had_a_writer_is_never_filled
+          - canaveral_volume::transfer::tests::no_writer_slips_in_before_the_data_is_locked
           - canaveral_volume::transfer::tests::a_final_pass_needs_a_volume_that_is_and_stays_detached
+          - canaveral_volume::transfer::tests::a_live_copy_is_never_taken_for_a_final_one
           - canaveral_volume::transfer::tests::a_stale_or_unknown_copy_is_not_transferred
   - capabilities:
       - feature:volume-copy-checks-what-is-stored

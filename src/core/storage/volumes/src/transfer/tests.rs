@@ -1,4 +1,5 @@
 use super::*;
+use crate::disk::Hook;
 use crate::{
     Confinement, ConsumerId, CopyId, Exposure, Limits, Outcome, Request, VolumeId, VolumeState,
 };
@@ -7,6 +8,7 @@ use std::net::Shutdown;
 use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
+use std::rc::Rc;
 
 const LIMITS: Limits = Limits {
     max_volumes: 8,
@@ -25,6 +27,7 @@ fn sequence(value: u64) -> NonZeroU64 {
 /// Copy `copy` of the one volume these tests move.
 struct Side {
     _dir: tempfile::TempDir,
+    path: std::path::PathBuf,
     engine: LocalVolumes,
     copy: u128,
 }
@@ -40,6 +43,7 @@ impl Side {
         let side = Self {
             engine: LocalVolumes::open(&path, LIMITS, NO).unwrap(),
             _dir: dir,
+            path,
             copy,
         };
         let size = (BLOCKS * BLOCK) as u64;
@@ -99,8 +103,9 @@ impl Side {
         source
     }
 
-    fn target(&self) -> CopyTarget {
-        let mut target = self.engine.fill_copy(self.id(1), NO).unwrap().unwrap();
+    fn target(&self, pass: Pass) -> CopyTarget {
+        let filled = self.engine.fill_copy(self.id(1), pass, NO).unwrap();
+        let mut target = filled.unwrap();
         target.block = BLOCK;
         target
     }
@@ -142,10 +147,10 @@ impl Write for &Cut<'_> {
     }
 }
 
-type Ends = (Result<Copied, Error>, Result<Copied, Error>);
+type Ends = (Result<Copied, Error>, Result<(CopyTarget, Copied), Error>);
 
 /// Run one exchange. `cut` ends the source's half after that many bytes.
-fn exchange(source: &CopySource, target: &CopyTarget, cut: Option<usize>) -> Ends {
+fn exchange(source: &CopySource, target: CopyTarget, cut: Option<usize>) -> Ends {
     let (near, far) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
         let served = scope.spawn(move || {
@@ -172,9 +177,8 @@ fn a_second_pass_sends_only_what_changed_since_the_first() {
     let (old, new) = (Side::new(2), Side::new(3));
     old.write(2, &[(0, 1), (3, 2), (7, 3)]);
     let source = old.source(2, Pass::Live);
-    let target = new.target();
-    let (served, fetched) = exchange(&source, &target, None);
-    let first = fetched.unwrap();
+    let (served, fetched) = exchange(&source, new.target(Pass::Live), None);
+    let (target, first) = fetched.unwrap();
     assert_eq!(first, served.unwrap());
     assert_eq!(first.sent, 3 * BLOCK as u64);
     assert_eq!(first.origin, Some(Uuid::from_u128(77)));
@@ -184,9 +188,8 @@ fn a_second_pass_sends_only_what_changed_since_the_first() {
     // One block changes, one becomes zeros and the rest stays.
     old.write(3, &[(3, 9), (7, 0)]);
     let source = old.source(3, Pass::Final);
-    let target = new.target();
-    let (served, fetched) = exchange(&source, &target, None);
-    let second = fetched.unwrap();
+    let (served, fetched) = exchange(&source, new.target(Pass::Final), None);
+    let (target, second) = fetched.unwrap();
     assert_eq!(second, served.unwrap());
     assert_eq!(second.sent, BLOCK as u64);
     assert_ne!(second.digest, first.digest);
@@ -201,19 +204,28 @@ fn an_exchange_cut_at_any_byte_is_no_copy_and_can_be_continued() {
     let before = bytes(source.disk());
     // Header and origin, a kind per block, hash and data of three blocks,
     // and the digest.
-    let whole = 40 + BLOCKS + 3 * (32 + BLOCK) + 32;
+    let whole = HEADER + 16 + BLOCKS + 3 * (32 + BLOCK) + 32;
     let mut cuts: Vec<_> = (0..whole).step_by(509).collect();
-    cuts.extend([1, 39, 40, 41, whole - 33, whole - 32, whole - 1]);
+    cuts.extend([
+        1,
+        HEADER,
+        HEADER + 15,
+        HEADER + 16,
+        HEADER + 17,
+        whole - 33,
+        whole - 32,
+        whole - 1,
+    ]);
     for cut in cuts {
         let new = Side::new(3);
-        let (served, fetched) = exchange(&source, &new.target(), Some(cut));
+        let (served, fetched) = exchange(&source, new.target(Pass::Final), Some(cut));
         assert!(served.is_err() && fetched.is_err(), "cut at {cut}");
         assert_eq!(bytes(source.disk()), before);
         assert_eq!(new.state(), VolumeState::Ready);
         // As after a restart: nothing but the disk remains.
-        let target = new.target();
-        let (served, fetched) = exchange(&source, &target, None);
-        assert_eq!(fetched.unwrap().digest, served.unwrap().digest);
+        let (served, fetched) = exchange(&source, new.target(Pass::Final), None);
+        let (target, copied) = fetched.unwrap();
+        assert_eq!(copied, served.unwrap());
         assert_eq!(bytes(target.disk()), before, "cut at {cut}");
     }
 }
@@ -221,19 +233,42 @@ fn an_exchange_cut_at_any_byte_is_no_copy_and_can_be_continued() {
 #[test]
 fn a_copy_that_had_a_writer_is_never_filled() {
     let side = Side::new(2);
-    let target = side.target();
+    let refused = |epoch| {
+        let filled = side.engine.fill_copy(side.id(epoch), Pass::Final, NO);
+        filled.unwrap().err()
+    };
+    let target = side.target(Pass::Final);
     // The lock keeps a writer out while the copy is filled.
-    assert_eq!(
-        side.engine.fill_copy(side.id(1), NO).unwrap().err(),
-        Some(Refusal::Busy)
-    );
+    assert_eq!(refused(1), Some(Refusal::Busy));
     drop(target);
     side.write(2, &[(0, 1)]);
     for epoch in [2, 3] {
-        assert_eq!(
-            side.engine.fill_copy(side.id(epoch), NO).unwrap().err(),
-            Some(Refusal::NotDetached)
-        );
+        assert_eq!(refused(epoch), Some(Refusal::NotDetached));
+    }
+}
+
+/// Between the check for a writer and the lock on the data, another process
+/// asks for the disk. It must not get it, or its writes would be lost.
+#[test]
+fn no_writer_slips_in_before_the_data_is_locked() {
+    for fill in [true, false] {
+        let side = Side::new(2);
+        let other = LocalVolumes::open(&side.path, LIMITS, NO).unwrap();
+        let (request, asked) = (side.request(2, 2), Rc::new(Cell::new(None)));
+        let answer = asked.clone();
+        side.engine.root.on(Hook::BeforeTransferLock, move || {
+            let sealed = Exposure::Descriptor(Confinement::OtherUser);
+            let attached = other.attach(request, sealed, NO);
+            answer.set(Some(matches!(attached, Err(Error::Busy))));
+        });
+        if fill {
+            side.target(Pass::Final);
+        } else {
+            side.source(1, Pass::Final);
+        }
+        assert_eq!(asked.get(), Some(true), "fill: {fill}");
+        // The writer gets the disk at its next attempt.
+        side.write(2, &[(0, 1)]);
     }
 }
 
@@ -259,9 +294,38 @@ fn a_final_pass_needs_a_volume_that_is_and_stays_detached() {
     // A writer that came and went since the pass began is found at its end.
     let source = old.source(2, Pass::Final);
     old.write(3, &[(4, 4)]);
-    let (served, fetched) = exchange(&source, &new.target(), None);
+    let (served, fetched) = exchange(&source, new.target(Pass::Final), None);
     assert!(matches!(served, Err(Error::Busy)));
     assert!(fetched.is_err());
+
+    // So is one that grew.
+    let source = old.source(3, Pass::Final);
+    let size = ((BLOCKS + 1) * BLOCK) as u64;
+    let grown = old.engine.grow(old.request(8, 3), size, NO).unwrap();
+    assert!(matches!(grown, Outcome::Grown(..)));
+    let (served, fetched) = exchange(&source, new.target(Pass::Final), None);
+    assert!(matches!(served, Err(Error::Busy)));
+    assert!(fetched.is_err());
+}
+
+#[test]
+fn a_live_copy_is_never_taken_for_a_final_one() {
+    let (old, new) = (Side::new(2), Side::new(3));
+    old.write(2, &[(0, 1)]);
+    let copy = |pass| {
+        let (served, fetched) = exchange(&old.source(2, pass), new.target(pass), None);
+        let (_, copied) = fetched.unwrap();
+        assert_eq!((copied, copied.pass), (served.unwrap(), pass));
+        copied.digest
+    };
+    // The same content, and still not the same result.
+    assert_ne!(copy(Pass::Live), copy(Pass::Final));
+    for (offered, wanted) in [(Pass::Live, Pass::Final), (Pass::Final, Pass::Live)] {
+        let source = old.source(2, offered);
+        let (_, fetched) = exchange(&source, new.target(wanted), None);
+        let error = fetched.unwrap_err().to_string();
+        assert_eq!(error, "volume copy source does not match");
+    }
 }
 
 #[test]
@@ -278,7 +342,7 @@ fn a_stale_or_unknown_copy_is_not_transferred() {
 }
 
 /// Answer a target by hand.
-fn reply_with(target: &CopyTarget, reply: &[u8]) -> Error {
+fn reply_with(target: CopyTarget, reply: &[u8]) -> Error {
     let (near, far) = UnixStream::pair().unwrap();
     (&near).write_all(reply).unwrap();
     let close = || {
@@ -290,15 +354,16 @@ fn reply_with(target: &CopyTarget, reply: &[u8]) -> Error {
 #[test]
 fn a_damaged_or_different_source_is_refused() {
     let new = Side::new(3);
-    let target = new.target();
     let size = (BLOCKS * BLOCK) as u64;
-    let message = |reply: &[u8]| reply_with(&target, reply).to_string();
-    let other_size = [&header(BLOCK, size + 4096)[..], &[0; 16]].concat();
+    let header = |size| header(Pass::Final, BLOCK, size);
+    let message = |reply: &[u8]| reply_with(new.target(Pass::Final), reply).to_string();
+    let other_size = [&header(size + 4096)[..], &[0; 16]].concat();
     assert_eq!(message(&other_size), "volume copy source does not match");
-    let start = [&header(BLOCK, size)[..], &[0; 16]].concat();
+    let start = [&header(size)[..], &[0; 16]].concat();
     let damaged = [&start[..], &[DATA], &[1; 32], &[5; BLOCK]].concat();
     assert_eq!(message(&damaged), "volume copy block is damaged");
-    assert_eq!(bytes(target.disk()), vec![0; BLOCKS * BLOCK]);
+    let kept = bytes(new.target(Pass::Final).disk());
+    assert_eq!(kept, vec![0; BLOCKS * BLOCK]);
     let wrong_sum = [&start[..], &[SAME; BLOCKS], &[1; 32]].concat();
     assert_eq!(message(&wrong_sum), "volume copy checksum does not match");
 }
@@ -306,7 +371,7 @@ fn a_damaged_or_different_source_is_refused() {
 #[test]
 fn a_stopped_exchange_ends_without_a_copy() {
     let new = Side::new(3);
-    let target = new.target();
+    let target = new.target(Pass::Final);
     let (near, far) = UnixStream::pair().unwrap();
     let close = || {
         let _ = far.shutdown(Shutdown::Both);

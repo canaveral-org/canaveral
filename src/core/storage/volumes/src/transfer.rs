@@ -9,10 +9,10 @@
 //! target only opens a copy that has never had a writer, and keeps the copy's
 //! exclusive lock while it fills it.
 
-use crate::disk::{exclusive, full_sync, marker, try_exclusive};
+use crate::disk::{exclusive, full_sync, marker, try_exclusive, usage};
 use crate::local::{Identity, MarkerState};
 use crate::{Error, Floors, LocalVolumes, Refusal};
-use rustix::fs::{self, SeekFrom};
+use rustix::fs::{self, FlockOperation, SeekFrom};
 use rustix::io::Errno;
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -27,6 +27,7 @@ use uuid::Uuid;
 /// Volumes are compared and sent in blocks of this size.
 pub const BLOCK_BYTES: usize = 4 << 20;
 const MAGIC: &[u8; 8] = b"CNVCOPY1";
+const HEADER: usize = 25;
 const SAME: u8 = 0;
 const ZERO: u8 = 1;
 const DATA: u8 = 2;
@@ -43,9 +44,20 @@ pub enum Pass {
     Final,
 }
 
+impl Pass {
+    fn tag(self) -> u8 {
+        match self {
+            Self::Live => 0,
+            Self::Final => 1,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Copied {
-    /// Over the size, the origin and every block, in order.
+    pub pass: Pass,
+    /// Over the pass, the size, the origin and every block, in order. A live
+    /// result therefore never equals a final one.
     pub digest: Hash,
     /// The caller's label for the content, carried unchanged.
     pub origin: Option<Uuid>,
@@ -71,7 +83,15 @@ pub struct CopyTarget {
     file: File,
     marker: MarkerState,
     logical: u64,
+    pass: Pass,
     block: usize,
+}
+
+impl Drop for CopyTarget {
+    fn drop(&mut self) {
+        // A descriptor that a concurrent fork inherited must not keep it.
+        let _ = fs::flock(&self.file, FlockOperation::Unlock);
+    }
 }
 
 impl LocalVolumes {
@@ -82,18 +102,15 @@ impl LocalVolumes {
         pass: Pass,
         floors: &Floors,
     ) -> Result<Result<CopySource, Refusal>, Error> {
-        let opened = self.transfer_file(identity, floors, |marker| {
-            pass == Pass::Live || !marker.is_attached()
-        })?;
+        let admit = |marker: &MarkerState| pass == Pass::Live || !marker.is_attached();
+        // A loop device or inherited descriptor can outlive a detach.
+        let lock = |file: &File| Ok(pass == Pass::Live || exclusive(file)?.is_some());
+        let opened = self.transfer_file(identity, floors, admit, lock)?;
         let (file, marker, logical) = match opened {
             Ok(opened) => opened,
             Err(refusal) => return Ok(Err(refusal)),
         };
         if pass == Pass::Final {
-            // A loop device or inherited descriptor can outlive a detach.
-            if exclusive(&file)?.is_none() {
-                return Ok(Err(Refusal::Busy));
-            }
             uncached(&file)?;
         }
         Ok(Ok(CopySource {
@@ -109,25 +126,26 @@ impl LocalVolumes {
     pub fn fill_copy(
         &self,
         identity: Identity,
+        pass: Pass,
         floors: &Floors,
     ) -> Result<Result<CopyTarget, Refusal>, Error> {
-        let opened = self.transfer_file(identity, floors, |marker| !marker.had_writer())?;
+        let admit = |marker: &MarkerState| !marker.had_writer();
+        let opened = self.transfer_file(identity, floors, admit, try_exclusive)?;
         let (file, marker, logical) = match opened {
             Ok(opened) => opened,
             Err(refusal) => return Ok(Err(refusal)),
         };
-        if !try_exclusive(&file)? {
-            return Ok(Err(Refusal::Busy));
-        }
-        // An earlier attempt may have left pages that never reached the
-        // disk. Compare with what is stored, not with what is cached.
-        uncached(&file)?;
-        Ok(Ok(CopyTarget {
+        let target = CopyTarget {
             file,
             marker,
             logical,
+            pass,
             block: BLOCK_BYTES,
-        }))
+        };
+        // An earlier attempt may have left pages that never reached the
+        // disk. Compare with what is stored, not with what is cached.
+        uncached(&target.file)?;
+        Ok(Ok(target))
     }
 }
 
@@ -145,9 +163,9 @@ impl CopySource {
         origin: Option<Uuid>,
         stop: &AtomicBool,
     ) -> Result<Copied, Error> {
-        writer.write_all(&header(self.block, self.logical))?;
+        writer.write_all(&header(self.pass, self.block, self.logical))?;
         writer.write_all(origin.unwrap_or_default().as_bytes())?;
-        let mut summary = Summary::new(self.logical, origin);
+        let mut summary = Summary::new(self.pass, self.logical, origin);
         let mut buffer = vec![0; self.block];
         let mut sent = 0;
         for index in 0..blocks(self.logical, self.block) {
@@ -167,14 +185,19 @@ impl CopySource {
             }
             summary.add(&hash);
         }
-        // An attach since the open could have changed any block already read.
-        if self.pass == Pass::Final && marker(&self.file)? != Some(self.marker) {
+        // An attach since the open could have changed any block already read,
+        // and a grown volume has more of them.
+        if self.pass == Pass::Final
+            && (marker(&self.file)? != Some(self.marker)
+                || usage(&self.file)?.logical != self.logical)
+        {
             return Err(Error::Busy);
         }
         let digest = summary.finish();
         writer.write_all(&digest)?;
         writer.flush()?;
         Ok(Copied {
+            pass: self.pass,
             digest,
             origin,
             logical: self.logical,
@@ -189,15 +212,20 @@ impl CopyTarget {
     }
 
     /// Make this copy equal to the source. Success means that every block is
-    /// on disk and was read from there. `close` must end the stream in both
-    /// directions; either half calls it when the exchange cannot go on.
+    /// on disk and was read from there, and returns the copy still locked.
+    /// `close` must end the stream in both directions; either half calls it
+    /// when the exchange cannot go on.
+    ///
+    /// A failure gives the copy up: a write that the disk refused can stay
+    /// in the cache as if it were stored. Only [`LocalVolumes::fill_copy`]
+    /// starts again from what the disk holds.
     pub fn fetch(
-        &self,
+        self,
         mut reader: impl Read,
         writer: impl Write + Send,
         stop: &AtomicBool,
         close: impl Fn() + Sync,
-    ) -> Result<Copied, Error> {
+    ) -> Result<(Self, Copied), Error> {
         let (hashes, received) = std::thread::scope(|scope| {
             // Hash ahead of the replies: the source hashes at the same time.
             // A block is only written after its own hash was sent.
@@ -231,7 +259,7 @@ impl CopyTarget {
             }
             hashes[index] = stored;
         }
-        let mut summary = Summary::new(self.logical, received.origin);
+        let mut summary = Summary::new(self.pass, self.logical, received.origin);
         for hash in &hashes {
             summary.add(hash);
         }
@@ -242,12 +270,14 @@ impl CopyTarget {
         if marker(&self.file)? != Some(self.marker) {
             return Err(Error::Busy);
         }
-        Ok(Copied {
+        let copied = Copied {
+            pass: self.pass,
             digest,
             origin: received.origin,
             logical: self.logical,
             sent: received.sent,
-        })
+        };
+        Ok((self, copied))
     }
 
     /// Hash what this copy holds and send it. The result covers every block.
@@ -265,12 +295,16 @@ impl CopyTarget {
     }
 
     fn receive(&self, reader: &mut impl Read, stop: &AtomicBool) -> Result<Received, Error> {
-        let mut header = [0; 40];
+        let mut header = [0; HEADER];
         reader.read_exact(&mut header)?;
-        if header[..24] != self::header(self.block, self.logical) {
-            return Err(invalid("volume copy source does not match"));
+        if header != self::header(self.pass, self.block, self.logical) {
+            // Nothing is damaged. The source may only be a pass behind.
+            let message = "volume copy source does not match";
+            return Err(io::Error::new(io::ErrorKind::Unsupported, message).into());
         }
-        let origin = Uuid::from_slice(&header[24..]).map_err(|_| Error::InvalidId)?;
+        let mut origin = [0; 16];
+        reader.read_exact(&mut origin)?;
+        let origin = Uuid::from_bytes(origin);
         let mut received = Received {
             origin: (!origin.is_nil()).then_some(origin),
             digest: [0; 32],
@@ -320,9 +354,10 @@ struct Received {
 struct Summary(Sha256);
 
 impl Summary {
-    fn new(logical: u64, origin: Option<Uuid>) -> Self {
+    fn new(pass: Pass, logical: u64, origin: Option<Uuid>) -> Self {
         let mut hash = Sha256::new();
         hash.update(MAGIC);
+        hash.update([pass.tag()]);
         hash.update(logical.to_le_bytes());
         hash.update(origin.unwrap_or_default().as_bytes());
         Self(hash)
@@ -337,11 +372,12 @@ impl Summary {
     }
 }
 
-fn header(block: usize, logical: u64) -> [u8; 24] {
-    let mut header = [0; 24];
+fn header(pass: Pass, block: usize, logical: u64) -> [u8; HEADER] {
+    let mut header = [0; HEADER];
     header[..8].copy_from_slice(MAGIC);
     header[8..16].copy_from_slice(&(block as u64).to_le_bytes());
-    header[16..].copy_from_slice(&logical.to_le_bytes());
+    header[16..24].copy_from_slice(&logical.to_le_bytes());
+    header[24] = pass.tag();
     header
 }
 

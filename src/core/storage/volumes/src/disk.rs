@@ -106,6 +106,8 @@ pub(super) enum FsEvent {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Hook {
     BeforeDataOpen,
+    /// Before a transfer locks or probes the data file it was admitted to.
+    BeforeTransferLock,
     AfterRootFlock,
     BeforeUnlink,
     /// Before the staging marker write, which a queued fault fails.
@@ -341,6 +343,12 @@ impl Root {
             #[cfg(test)]
             faults: Default::default(),
         })
+    }
+
+    /// Run `hook` once when the engine next reaches `point`.
+    #[cfg(test)]
+    pub(super) fn on(&self, point: Hook, hook: impl FnOnce() + 'static) {
+        self.hooks.borrow_mut().push((point, Box::new(hook)));
     }
 
     #[cfg(test)]
