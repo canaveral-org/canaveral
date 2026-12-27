@@ -216,7 +216,9 @@ function compile({ build, commit }) {
       CANAVERAL_CONSOLE_BUILD: String(build),
       CANAVERAL_CONSOLE_COMMIT: commit,
       CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${ROOT}=/canaveral`].join('\x1f'),
-      CFLAGS: `-ffile-prefix-map=${cargoHome}=/cargo -ffile-prefix-map=${ROOT}=/canaveral`,
+      // Either path can hold a space. The cc crate reads quotes only when it is told to.
+      CC_SHELL_ESCAPED_FLAGS: '1',
+      CFLAGS: `'-ffile-prefix-map=${cargoHome}=/cargo' '-ffile-prefix-map=${ROOT}=/canaveral'`,
     },
   });
   return join(process.env.CARGO_TARGET_DIR ?? join(CONSOLE, 'target'), 'release', EXECUTABLE);
