@@ -612,7 +612,7 @@ impl LinuxPlatform {
             } else if may_update
                 && !closing
                 && connections != 0
-                && !state.live.contains_key(&row_key)
+                && state.live.get(&row_key).is_none_or(|live| !live.activated)
             {
                 // Remote backends stay unknown after a reboot until this
                 // slice is back and activated. Its gate starts closed.

@@ -565,6 +565,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     let host = Arc::new(FixtureHost {
         networks_offline: Default::default(),
         fail_next_network_access: Default::default(),
+        refuse_activation: Default::default(),
         queue: Queue::test_queue(state.path().join("queue"), subject),
         networks: Mutex::new(Networks {
             controller: local,
@@ -606,6 +607,24 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
             backends,
         }],
     };
+    // After a reboot no remote backend is known before this slice is active.
+    // An activation that fails is repeated on the same attachment, and the
+    // gate stays closed.
+    let mut unknown = projection.clone();
+    unknown.publications[0].backends = vec![remote_backend];
+    let mut kept = None;
+    for refused in [true, false] {
+        host.refuse_activation
+            .store(refused, std::sync::atomic::Ordering::SeqCst);
+        let prepared = platform.prepare_blocking(&unknown, horizon(), &[]).unwrap();
+        assert!(prepared.ports.is_empty() && prepared.gates.is_empty());
+        let state = platform.state.lock().unwrap();
+        let live = &state.live[&key(retirement)];
+        assert_eq!(live.activated, !refused);
+        assert!(live.gate.is_none());
+        let namespace = kept.get_or_insert_with(|| live.namespace.clone());
+        assert!(Arc::ptr_eq(namespace, &live.namespace));
+    }
     let before = platform
         .prepare_blocking(&projection, horizon(), &[])
         .unwrap();
@@ -1348,6 +1367,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
 }
 
 struct FixtureHost {
+    refuse_activation: std::sync::atomic::AtomicBool,
     networks_offline: std::sync::atomic::AtomicBool,
     fail_next_network_access: std::sync::atomic::AtomicBool,
     queue: Queue,
@@ -1398,6 +1418,12 @@ impl IngressHost for FixtureHost {
     }
 
     fn activate_ingress(&self, row: Row) -> io::Result<()> {
+        if self
+            .refuse_activation
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(unavailable());
+        }
         self.networks()?
             .controller
             .routed_boundary(row.subnet)
@@ -1952,6 +1978,7 @@ async fn revocation_trial(with_vm: bool) {
     let host = Arc::new(FixtureHost {
         networks_offline: Default::default(),
         fail_next_network_access: Default::default(),
+        refuse_activation: Default::default(),
         queue: Queue::test_queue(state.path().join("queue"), subject),
         networks: Mutex::new(Networks {
             controller: local,
