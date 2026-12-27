@@ -437,10 +437,13 @@ async fn read_server(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
-    let [org, project, _] = ids("createProjectMember").try_into().unwrap();
+    let [org, project, member_id] = ids("createProjectMember").try_into().unwrap();
     let other_project = "00000000-0000-0000-0000-000000000022";
     let orgs = format!("/organisations/{org}/projects");
     let grants = format!("{orgs}/{project}/members");
+    let publisher_id = "00000000-0000-0000-0000-000000000033";
+    let no_permission = format!("{grants}/{member_id}/ingress-permission");
+    let permission = format!("{grants}/{publisher_id}/ingress-permission");
     let denied = format!("{orgs}/{other_project}/members");
     let api = read_server(move |path, query| {
         let mut organisation = body("listOrganisations")["items"][0].clone();
@@ -460,6 +463,10 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
         viewer["role"] = json!("viewer");
         viewer["displayName"] = json!("Viewer Example");
         member["role"] = json!("member");
+        let mut publisher = member.clone();
+        publisher["id"] = json!(publisher_id);
+        owner["id"] = json!("00000000-0000-0000-0000-000000000034");
+        viewer["id"] = json!("00000000-0000-0000-0000-000000000035");
         match (path, query) {
             ("/openapi.json", _) => (200, preview_contract(&["owner", "member", "viewer"])),
             ("/me", _) => {
@@ -482,8 +489,10 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
                 (200, preview_page(vec![owner, member], Some("more-members")))
             }
             (path, Some("cursor=more-members")) if path == grants => {
-                (200, preview_page(vec![viewer], None))
+                (200, preview_page(vec![publisher, viewer], None))
             }
+            (path, None) if path == no_permission => (200, json!({"allowed":false})),
+            (path, None) if path == permission => (200, json!({"allowed":true})),
             (path, _) if path == denied => (
                 403,
                 json!({"code":"forbidden","status":403,"title":"Forbidden"}),
@@ -505,7 +514,7 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     assert_eq!(report["baseline"], "v0.10.0-rc.1");
     assert_eq!(report["notChecked"][0]["name"], "Second project");
     let rows = report["projects"][0]["members"].as_array().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["before"], "owner");
     assert_eq!(rows[0]["after"], "admin");
     assert_eq!(rows[0]["loses"], json!([]));
@@ -514,13 +523,20 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
         rows[1]["loses"],
         json!([
             "Change services, volumes, VMs and routes",
+            "Read container output"
+        ])
+    );
+    assert_eq!(
+        rows[2]["loses"],
+        json!([
+            "Change services, volumes, VMs and routes",
             "Publish addresses",
             "Read container output"
         ])
     );
-    assert_eq!(rows[2]["loses"], json!(["Read container output"]));
-    assert_eq!(rows[2]["gains"], json!(["Borrow environments"]));
-    assert_eq!(api.requests().len(), 9);
+    assert_eq!(rows[3]["loses"], json!(["Read container output"]));
+    assert_eq!(rows[3]["gains"], json!(["Borrow environments"]));
+    assert_eq!(api.requests().len(), 11);
     let text = session
         .run_with_output("text", &["upgrade-preview", "--organisation", &org])
         .await;
@@ -528,7 +544,67 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     let text = String::from_utf8(text.stderr).unwrap();
     assert!(text.contains("Second project"));
     assert!(text.contains("not checked: ask an admin of the project to run this"));
-    assert_eq!(api.requests().len(), 6);
+    assert_eq!(api.requests().len(), 8);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
+    for (status, code) in [(403, "forbidden"), (404, "not_found")] {
+        let mut organisations = body("listOrganisations")["items"]
+            .as_array()
+            .unwrap()
+            .clone();
+        organisations[0]["name"] = json!("Suspended organisation");
+        let blocked = organisations[0]["id"].as_str().unwrap().to_owned();
+        let blocked_path = format!("/organisations/{blocked}");
+        let blocked_projects = format!("{blocked_path}/projects");
+        let api = read_server(move |path, _| match path {
+            "/openapi.json" => (200, preview_contract(&["owner", "member", "viewer"])),
+            "/me" => {
+                let mut me = body("getMe").clone();
+                me["memberships"] = json!(organisations
+                    .iter()
+                    .map(|org| {
+                        let mut member = body("createOrganisationMember").clone();
+                        member["organisationId"] = org["id"].clone();
+                        member
+                    })
+                    .collect::<Vec<_>>());
+                (200, me)
+            }
+            "/organisations" => (200, preview_page(organisations.clone(), None)),
+            path if path == blocked_path => (200, organisations[0].clone()),
+            path if path == blocked_projects => (
+                status,
+                json!({"code":code,"status":status,"title":"Project list refused"}),
+            ),
+            path if path.ends_with("/projects") => {
+                (200, preview_page(vec![body("createProject").clone()], None))
+            }
+            path if path.ends_with("/members") => (200, preview_page(vec![], None)),
+            _ => panic!("unexpected {path}"),
+        })
+        .await;
+        let session = Session::new(&api);
+        for (args, scoped) in [
+            (vec!["upgrade-preview"], false),
+            (vec!["upgrade-preview", "--organisation", &blocked], true),
+        ] {
+            let output = session.run(&args).await;
+            assert_eq!(output.status.code(), Some(9));
+            let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(
+                report["notChecked"],
+                json!([{
+                    "organisationId": blocked, "name": "Suspended organisation"
+                }])
+            );
+            assert_eq!(
+                report["projects"].as_array().unwrap().len(),
+                usize::from(!scoped)
+            );
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

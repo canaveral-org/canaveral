@@ -2221,6 +2221,7 @@ coverage:
       - job: core/foundation
         tests:
           - exchanges::upgrade_preview_pages_and_names_projects_the_caller_cannot_check
+          - exchanges::upgrade_preview_names_organisations_whose_projects_cannot_be_listed
           - exchanges::upgrade_preview_recognises_an_upgraded_daemon_without_any_grants
           - exchanges::upgrade_preview_reports_unknown_roles_and_propagates_other_errors
   - capabilities:

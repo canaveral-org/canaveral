@@ -1,8 +1,8 @@
 use super::{Api, Failure};
 use canaveral_sdk::{
     collect_pages,
-    types::{Me, OrganisationListItem, Project, ProjectMember, ProjectRole},
-    ErrorCode, ListOptions,
+    types::{IngressPermission, Me, OrganisationListItem, Project, ProjectMember, ProjectRole},
+    ListOptions,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -37,7 +37,7 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
     let credentials = api.session()?;
     let client = api.client.clone();
     let organisations = if let Some(id) = organisation {
-        vec![id]
+        vec![(id, None)]
     } else {
         // Operators can see organisations they do not belong to.
         let me: Me = client
@@ -64,14 +64,14 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         decode::<OrganisationListItem>(all.items)?
             .into_iter()
             .filter(|org| memberships.contains(&org.id))
-            .map(|org| org.id)
+            .map(|org| (org.id, Some(org.name)))
             .collect()
     };
 
     let mut projects = Vec::new();
     let mut not_checked = Vec::new();
     let mut unknown_roles = false;
-    for organisation in organisations {
+    for (organisation, name) in organisations {
         let all = {
             let client = client.clone();
             let credentials = credentials.clone();
@@ -86,9 +86,28 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
                     )
                     .credentials(credentials.clone())
             })
-            .await?
+            .await
+            .map_err(Failure::from)
         };
-        for project in decode::<Project>(all.items)? {
+        let all = match all {
+            Ok(all) => all,
+            Err(error) if concealed(&error) => {
+                let name = match name {
+                    Some(name) => name,
+                    None => match api.send(client.get_organisation(organisation)).await {
+                        Ok(value) => value["name"]
+                            .as_str()
+                            .map_or_else(|| organisation.to_string(), str::to_owned),
+                        Err(error) if concealed(&error) => organisation.to_string(),
+                        Err(error) => return Err(error),
+                    },
+                };
+                not_checked.push(json!({"organisationId": organisation, "name": name}));
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        'projects: for project in decode::<Project>(all.items)? {
             let members = {
                 let client = client.clone();
                 let credentials = credentials.clone();
@@ -114,32 +133,42 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
             });
             let members = match members {
                 Ok(members) => decode::<ProjectMember>(members.items)?,
-                Err(Failure::Api(refusal))
-                    if matches!(
-                        (refusal.status, &refusal.code),
-                        (403, ErrorCode::Forbidden) | (404, ErrorCode::NotFound)
-                    ) =>
-                {
+                Err(error) if concealed(&error) => {
                     not_checked.push(scope);
                     continue;
                 }
                 Err(error) => return Err(error),
             };
-            let changes: Vec<_> = members
-                .into_iter()
-                .map(|member| {
-                    let (after, loses, gains) = changes(&member.role);
-                    unknown_roles |= after.is_none();
-                    json!({
-                        "displayName": member.display_name,
-                        "organisationMemberId": member.organisation_member_id,
-                        "before": member.role,
-                        "after": after,
-                        "loses": loses,
-                        "gains": gains,
-                    })
-                })
-                .collect();
+            let mut changes = Vec::with_capacity(members.len());
+            for member in members {
+                let may_publish = if member.role.as_str() == "member" {
+                    let permission = client
+                        .get_ingress_permission(organisation, project.id, member.id)
+                        .credentials(credentials.clone())
+                        .await
+                        .map_err(Failure::from);
+                    match permission {
+                        Ok(reply) => reply.decode::<IngressPermission>()?.allowed,
+                        Err(error) if concealed(&error) => {
+                            not_checked.push(scope);
+                            continue 'projects;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    false
+                };
+                let (after, loses, gains) = permission_changes(&member.role, may_publish);
+                unknown_roles |= after.is_none();
+                changes.push(json!({
+                    "displayName": member.display_name,
+                    "organisationMemberId": member.organisation_member_id,
+                    "before": member.role,
+                    "after": after,
+                    "loses": loses,
+                    "gains": gains,
+                }));
+            }
             let mut scope = scope;
             scope["members"] = json!(changes);
             projects.push(scope);
@@ -154,8 +183,17 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         "notChecked": not_checked,
     });
     let mut messages = Vec::new();
-    if !not_checked.is_empty() {
+    if not_checked
+        .iter()
+        .any(|entry| entry.get("projectId").is_some())
+    {
         messages.push(INCOMPLETE);
+    }
+    if not_checked
+        .iter()
+        .any(|entry| entry.get("projectId").is_none())
+    {
+        messages.push("could not list projects in one or more organisations");
     }
     if unknown_roles {
         messages.push("An unknown project role has no permission comparison.");
@@ -165,6 +203,10 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         return Err(Failure::UpgradePreviewIncomplete(report));
     }
     Ok(report)
+}
+
+fn concealed(error: &Failure) -> bool {
+    matches!(error, Failure::Api(refusal) if matches!(refusal.status, 403 | 404))
 }
 
 fn decode<T: DeserializeOwned>(items: Vec<Value>) -> Result<Vec<T>, Failure> {
@@ -177,21 +219,25 @@ type Changes = (
     Option<&'static [&'static str]>,
 );
 
-fn changes(role: &ProjectRole) -> Changes {
-    // v0.10.0-rc.1 uses ReadPermanent for container output and lets members
-    // write permanent workloads and volumes and publish ingress. AdminsBuild
-    // reserves those actions and ReadServiceOutput for admins.
+fn permission_changes(role: &ProjectRole, may_publish: bool) -> Changes {
     match role.as_str() {
         "owner" => (Some("admin"), Some(&[]), Some(&[])),
-        "member" => (
-            Some("member"),
-            Some(&[
-                "Change services, volumes, VMs and routes",
-                "Publish addresses",
-                "Read container output",
-            ]),
-            Some(&[]),
-        ),
+        "member" => {
+            // In rc.1 a member could publish only with an explicit ingress permission.
+            let loses: &[&str] = if may_publish {
+                &[
+                    "Change services, volumes, VMs and routes",
+                    "Publish addresses",
+                    "Read container output",
+                ]
+            } else {
+                &[
+                    "Change services, volumes, VMs and routes",
+                    "Read container output",
+                ]
+            };
+            (Some("member"), Some(loses), Some(&[]))
+        }
         "viewer" => (
             Some("member"),
             Some(&["Read container output"]),
