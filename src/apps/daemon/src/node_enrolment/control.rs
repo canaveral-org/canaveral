@@ -3813,6 +3813,7 @@ mod tests {
                     command: None,
                     args: None,
                 }],
+                engine: None,
             }),
         };
         for (command, label) in [
@@ -4126,6 +4127,7 @@ mod tests {
                     command: None,
                     args: None,
                 }],
+                engine: None,
             }),
         };
         for (command, label) in [

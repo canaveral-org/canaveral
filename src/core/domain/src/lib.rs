@@ -84,11 +84,13 @@ pub use canaveral_domain_network::{
     MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
-    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    database_object, database_service_id, volume_consumer_id, volume_detach_proof_id,
+    volume_engine_id, volume_object, Database, DatabaseEngine, DatabasePhase, DatabaseRuntime,
+    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Volume, VolumeAccess,
+    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
+    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
+    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -97,19 +99,20 @@ pub use cluster_records::{
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
 pub use container::{
-    absolute_guest_path, container_launch_digest, plan_visit, process_arguments_valid,
-    process_items_valid, service_volume_destination_valid, slot_withdrawing, HealthCheck,
-    RegistryBlob, RegistryImageDescriptor, RegistryPlatform, RegistryRepository, RestartPolicy,
-    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImages,
-    ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
+    absolute_guest_path, container_launch_digest, plan_visit, postgresql_launch,
+    process_arguments_valid, process_items_valid, service_volume_destination_valid,
+    slot_withdrawing, DatabaseLaunch, HealthCheck, RegistryBlob, RegistryImageDescriptor,
+    RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint,
+    ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImages, ServicePort,
+    ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction, VisitPlacement,
     MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
     SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode, Fingerprint, Mutation,
-    Object, Operation, Outcome, Problem, ProjectScope, Resource, Timestamp, Version,
-    CLOCK_TICK_CAP,
+    issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseStart, ErrorCode,
+    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectScope, Resource, Timestamp,
+    Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,

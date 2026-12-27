@@ -424,6 +424,29 @@ pub fn register_create_volume<R: Registrar + ?Sized>(registrar: &mut R, handler:
     registrar.add(operation(OperationId::CreateVolume), call);
 }
 
+/// `deleteDatabase`: DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}.
+pub trait DeleteDatabase: Send + Sync {
+    fn delete_database(&self, cx: &Context, params: DeleteDatabaseParams) -> impl Future<Output = Result<DeleteDatabaseResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `deleteDatabase`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_delete_database<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl DeleteDatabase + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.delete_database(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::DeleteDatabase), call);
+}
+
 /// `deleteOrganisationMember`: DELETE /organisations/{organisationId}/members/{organisationMemberId}.
 pub trait DeleteOrganisationMember: Send + Sync {
     fn delete_organisation_member(&self, cx: &Context, params: DeleteOrganisationMemberParams) -> impl Future<Output = Result<DeleteOrganisationMemberResponse, Problem>> + Send;
@@ -2602,6 +2625,33 @@ pub fn register_rotate_recovery_key<R: Registrar + ?Sized>(registrar: &mut R, ha
     registrar.add(operation(OperationId::RotateRecoveryKey), call);
 }
 
+/// `setDatabaseRunning`: PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running.
+pub trait SetDatabaseRunning: Send + Sync {
+    fn set_database_running(&self, cx: &Context, params: SetDatabaseRunningParams, body: SetDatabaseRunningRequest) -> impl Future<Output = Result<SetDatabaseRunningResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setDatabaseRunning`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_database_running<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetDatabaseRunning + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_database_running(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetDatabaseRunning), call);
+}
+
 /// `setHostnameLimits`: PUT /installation/hostname-limits.
 pub trait SetHostnameLimits: Send + Sync {
     fn set_hostname_limits(&self, cx: &Context, params: SetHostnameLimitsParams, body: SetHostnameLimitsRequest) -> impl Future<Output = Result<SetHostnameLimitsResponse, Problem>> + Send;
@@ -3259,9 +3309,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes {}
+pub trait StorageApi: BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteDatabase + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes + SetDatabaseRunning {}
 
-impl<T: ?Sized + BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes> StorageApi for T {}
+impl<T: ?Sized + BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteDatabase + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes + SetDatabaseRunning> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3269,6 +3319,7 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_clear_volume_hold(registrar, Arc::clone(&handler));
     register_create_database(registrar, Arc::clone(&handler));
     register_create_volume(registrar, Arc::clone(&handler));
+    register_delete_database(registrar, Arc::clone(&handler));
     register_delete_volume(registrar, Arc::clone(&handler));
     register_discard_volume_copy(registrar, Arc::clone(&handler));
     register_get_database(registrar, Arc::clone(&handler));
@@ -3277,4 +3328,5 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_grow_volume(registrar, Arc::clone(&handler));
     register_list_databases(registrar, Arc::clone(&handler));
     register_list_volumes(registrar, Arc::clone(&handler));
+    register_set_database_running(registrar, Arc::clone(&handler));
 }

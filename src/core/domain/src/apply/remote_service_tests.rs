@@ -368,6 +368,8 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
+#[path = "remote_service_tests/databases.rs"]
+mod databases;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 

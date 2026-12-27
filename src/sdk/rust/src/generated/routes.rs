@@ -598,6 +598,26 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+pub(crate) const DELETE_DATABASE: Route = Route {
+    operation_id: "deleteDatabase",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+pub(crate) const SET_DATABASE_RUNNING: Route = Route {
+    operation_id: "setDatabaseRunning",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
 pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getProjectEphemeralPolicy",
@@ -1309,6 +1329,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    DELETE_DATABASE,
+    SET_DATABASE_RUNNING,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
     LIST_EPHEMERAL,

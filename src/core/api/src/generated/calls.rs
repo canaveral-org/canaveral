@@ -507,6 +507,59 @@ impl Validate for CreateVolumeParams {
 
 pub type CreateVolumeRequest = VolumeSpec;
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum DeleteDatabaseOkBody {
+    DatabaseResource(DatabaseResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for DeleteDatabaseOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<DatabaseResource>(&value) {
+            if valid {
+                return Ok(Self::DatabaseResource(variant));
+            }
+            fallback.get_or_insert(Self::DatabaseResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of DeleteDatabaseOkBody"))
+    }
+}
+
+impl Validate for DeleteDatabaseOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::DatabaseResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteDatabaseParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for DeleteDatabaseParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteOrganisationMemberParams {
@@ -2526,6 +2579,61 @@ impl Validate for RotateRecoveryKeyParams {
 
 pub type RotateRecoveryKeyRequest = RecoveryKeyRotation;
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum SetDatabaseRunningOkBody {
+    DatabaseResource(DatabaseResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for SetDatabaseRunningOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<DatabaseResource>(&value) {
+            if valid {
+                return Ok(Self::DatabaseResource(variant));
+            }
+            fallback.get_or_insert(Self::DatabaseResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of SetDatabaseRunningOkBody"))
+    }
+}
+
+impl Validate for SetDatabaseRunningOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::DatabaseResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetDatabaseRunningParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for SetDatabaseRunningParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type SetDatabaseRunningRequest = DatabaseRunning;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetHostnameLimitsParams {
@@ -4147,6 +4255,33 @@ impl ListDatabasesResponse {
     }
 }
 
+/// The successes of `deleteDatabase`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeleteDatabaseResponse {
+    /// 200
+    Ok(DeleteDatabaseOkBody),
+    /// 204
+    NoContent,
+}
+
+impl DeleteDatabaseResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
 /// The successes of `getDatabase`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum GetDatabaseResponse {
@@ -4212,6 +4347,29 @@ impl CreateDatabaseResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `setDatabaseRunning`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SetDatabaseRunningResponse {
+    /// 200
+    Ok(SetDatabaseRunningOkBody),
+}
+
+impl SetDatabaseRunningResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

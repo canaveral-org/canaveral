@@ -354,6 +354,10 @@ components:
           minimum: 1
           maximum: 32
           description: Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          readOnly: true
+          enum: [ postgresql ]
     ServiceReplicaSteps:
       type: object
       additionalProperties: false

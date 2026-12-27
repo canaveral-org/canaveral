@@ -237,6 +237,31 @@ impl Engine for Native {
     fn fence_execution(&mut self, target: &Target<'_>) -> Result<(), Error> {
         self.cgroups.fence_replica(target.root, target.execution)
     }
+    fn request_stop(&mut self, target: &Target<'_>, signal: u32) -> Result<(), Error> {
+        let org = target.execution.namespace();
+        self.executor.block_on(async {
+            for member in &target.spec.containers {
+                let id = target.object(&member.name);
+                let task = self.task(&org, &id).await?.ok_or(Error::NoEffect)?;
+                // Never signal a PID that left this replica's own group.
+                if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
+                    return Err(Error::NoEffect);
+                }
+                self.rpc::<w::Empty>(
+                    &org,
+                    w::TASKS,
+                    "Kill",
+                    w::Kill {
+                        container_id: id,
+                        signal,
+                        all: false,
+                    },
+                )
+                .await?;
+            }
+            Ok(())
+        })
+    }
     fn arm_stop_watchdog(
         &mut self,
         target: &Target<'_>,

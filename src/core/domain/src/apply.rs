@@ -1312,6 +1312,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 )
                 .map_err(projection_failure)?;
             }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
+            }
             View::Resource(value)
         }
         QueryKind::Get(Subject::Account(_)) => return Err(ErrorCode::NotFound.into()),
@@ -1947,6 +1953,12 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+            }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

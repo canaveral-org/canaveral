@@ -1,8 +1,12 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 60 gates databases with a server. An earlier reader would keep only
+//! the database's name and start no service for it. Keep the store, snapshot
+//! and peer gates together so the replicas cannot disagree. A database entry
+//! from before carries no server and still only declares one.
+//!
 //! Schema 59 gates service volume destinations. An earlier reader would lose
-//! the path on a typed create and reject it on a raw edit. Keep the store,
-//! snapshot and peer gates together so the replicas cannot disagree.
+//! the path on a typed create and reject it on a raw edit.
 //!
 //! From schema 58 on, a command's log entry names the project rule it was
 //! proposed under. An entry without one is from before and keeps the earlier
@@ -10,13 +14,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 59;
+pub(crate) const SCHEMA_VERSION: u32 = 60;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/35";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/36";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/35-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/36-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_database_servers {
+    pub(crate) const SCHEMA_VERSION: u32 = 59;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/35";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/35-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_volume_destinations {

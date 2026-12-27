@@ -14,10 +14,12 @@ use canaveral_domain_foundation::{
     SecretRef, Timestamp, Version, CLOCK_TICK_CAP,
 };
 
+mod postgresql;
 mod readiness;
 mod remote;
 mod visit;
 
+pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
 pub use readiness::{healthy, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
 pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
@@ -241,6 +243,17 @@ pub struct ServiceSpec {
     pub architecture: String,
     pub containers: Vec<ServiceContainer>,
     pub replicas: u16,
+    /// Set by Canaveral on the service that runs a database, never by a
+    /// caller. A host gives its container what that engine needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<ServiceEngine>,
+}
+
+/// The program a service runs, when Canaveral chose it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceEngine {
+    Postgresql,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -387,6 +400,16 @@ impl ServiceSpec {
                 .any(|container| !container.volumes.is_empty())
         {
             return Err(ErrorCode::VolumeWriterBusy);
+        }
+        // One server owns its data directory, so an engine never has a
+        // second copy or a second container beside it.
+        if self.engine.is_some()
+            && (self.replicas != 1
+                || !matches!(self.containers.as_slice(), [server]
+                    if server.volumes.len() == 1 && server.volumes[0].destination.is_some()
+                        && server.command.is_some()))
+        {
+            return Err(ErrorCode::InvalidRequest);
         }
         let mut names = BTreeSet::new();
         let mut ports = BTreeSet::new();

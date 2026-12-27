@@ -310,6 +310,21 @@ pub(super) fn image_process_with_mounts(
     mounts: &[crate::VolumeMount],
     replaced_check: Option<&[&str]>,
 ) -> Result<ImageProcess, ImageProcessRefusal> {
+    decode_process(bytes, Some((mounts, replaced_check)))
+}
+
+pub(super) fn image_process_without_defaults(
+    bytes: &[u8],
+) -> Result<ImageProcess, ImageProcessRefusal> {
+    decode_process(bytes, None)
+}
+
+/// `honored` carries the mounts and the health check that must answer what
+/// the image declares. Without it those declarations are ignored.
+fn decode_process(
+    bytes: &[u8],
+    honored: Option<(&[crate::VolumeMount], Option<&[&str]>)>,
+) -> Result<ImageProcess, ImageProcessRefusal> {
     use ImageProcessRefusal as Refusal;
 
     #[derive(Deserialize)]
@@ -368,27 +383,29 @@ pub(super) fn image_process_with_mounts(
     if !matches!(config.working_dir.as_deref(), None | Some("" | "/")) {
         return Err(Refusal::WorkingDirectory);
     }
-    if let Some(volumes) = config.volumes {
-        for (destination, options) in volumes {
-            let mut matching = mounts
-                .iter()
-                .filter(|mount| mount.destination == destination);
-            if !options.as_object().is_some_and(|map| map.is_empty())
-                || !matching.next().is_some_and(|mount| !mount.read_only)
-                || matching.next().is_some()
-            {
-                return Err(Refusal::Volumes);
+    if let Some((mounts, replaced_check)) = honored {
+        if let Some(volumes) = config.volumes {
+            for (destination, options) in volumes {
+                let mut matching = mounts
+                    .iter()
+                    .filter(|mount| mount.destination == destination);
+                if !options.as_object().is_some_and(|map| map.is_empty())
+                    || !matching.next().is_some_and(|mount| !mount.read_only)
+                    || matching.next().is_some()
+                {
+                    return Err(Refusal::Volumes);
+                }
             }
         }
-    }
-    let check = config
-        .healthcheck
-        .and_then(|check| check.test)
-        .filter(|test| !test.is_empty() && test != &["NONE"]);
-    match (check, replaced_check) {
-        (None, None) => {}
-        (Some(test), Some(expected)) if test == expected => {}
-        _ => return Err(Refusal::Healthcheck),
+        let check = config
+            .healthcheck
+            .and_then(|check| check.test)
+            .filter(|test| !test.is_empty() && test != &["NONE"]);
+        match (check, replaced_check) {
+            (None, None) => {}
+            (Some(test), Some(expected)) if test == expected => {}
+            _ => return Err(Refusal::Healthcheck),
+        }
     }
     let entrypoint = config.entrypoint.unwrap_or_default();
     let cmd = config.cmd.unwrap_or_default();

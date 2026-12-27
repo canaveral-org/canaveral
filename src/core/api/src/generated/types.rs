@@ -3045,9 +3045,13 @@ impl Validate for DatabasePage {
 pub struct DatabaseResource {
     pub id: Id,
     pub project: ProjectScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DatabaseRuntime>,
     #[serde(deserialize_with = "validate::present")]
     pub service_id: Option<Id>,
     pub spec: DatabaseSpec,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DatabaseStatus>,
     pub version: Version,
 }
 
@@ -3055,9 +3059,98 @@ impl Validate for DatabaseResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
+        self.runtime.validate().map_err(|e| e.within("runtime"))?;
         self.service_id.validate().map_err(|e| e.within("serviceId"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
+        self.status.validate().map_err(|e| e.within("status"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseRunning {
+    pub running: bool,
+}
+
+impl Validate for DatabaseRunning {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.running.validate().map_err(|e| e.within("running"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseRuntime {
+    pub engine_version: String,
+    pub node_id: Id,
+    pub service_id: Id,
+    pub starts: Version,
+    pub state: DatabaseRuntimeState,
+}
+
+impl Validate for DatabaseRuntime {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.engine_version, "engineVersion", &[Check::MinLength(1), Check::MaxLength(32)])?;
+        self.engine_version.validate().map_err(|e| e.within("engineVersion"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.service_id.validate().map_err(|e| e.within("serviceId"))?;
+        self.starts.validate().map_err(|e| e.within("starts"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DatabaseRuntimeState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "deleting")]
+    Deleting,
+}
+
+impl DatabaseRuntimeState {
+    pub const ALL: &'static [Self] = &[Self::Running, Self::Stopped, Self::Deleting];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Stopped => "stopped",
+            Self::Deleting => "deleting",
+        }
+    }
+}
+
+impl Validate for DatabaseRuntimeState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseServer {
+    pub cpu_millicores: u64,
+    pub memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    pub size_bytes: u64,
+}
+
+impl Validate for DatabaseServer {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(100)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(268435456)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        validate::field(&self.size_bytes, "sizeBytes", &[Check::Minimum(Num::Int(536870912)), Check::Maximum(Num::Int(1099511627776)), Check::MultipleOf(Num::Int(4096))])?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
         Ok(())
     }
 }
@@ -3067,6 +3160,8 @@ impl Validate for DatabaseResource {
 pub struct DatabaseSpec {
     pub engine: DatabaseEngine,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<DatabaseServer>,
 }
 
 impl Validate for DatabaseSpec {
@@ -3074,6 +3169,69 @@ impl Validate for DatabaseSpec {
         self.engine.validate().map_err(|e| e.within("engine"))?;
         validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")])?;
         self.name.validate().map_err(|e| e.within("name"))?;
+        self.server.validate().map_err(|e| e.within("server"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseStatus {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    pub phase: DatabaseStatusPhase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+impl Validate for DatabaseStatus {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.address, "address", &[Check::MinLength(1), Check::MaxLength(67)])?;
+        self.address.validate().map_err(|e| e.within("address"))?;
+        self.phase.validate().map_err(|e| e.within("phase"))?;
+        validate::field(&self.reason, "reason", &[Check::MinLength(1), Check::MaxLength(128)])?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum DatabaseStatusPhase {
+    #[serde(rename = "declared")]
+    Declared,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "not_ready")]
+    NotReady,
+    #[serde(rename = "stopping")]
+    Stopping,
+    #[serde(rename = "stopped")]
+    Stopped,
+    #[serde(rename = "deleting")]
+    Deleting,
+}
+
+impl DatabaseStatusPhase {
+    pub const ALL: &'static [Self] = &[Self::Declared, Self::Starting, Self::Running, Self::NotReady, Self::Stopping, Self::Stopped, Self::Deleting];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Declared => "declared",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::NotReady => "not_ready",
+            Self::Stopping => "stopping",
+            Self::Stopped => "stopped",
+            Self::Deleting => "deleting",
+        }
+    }
+}
+
+impl Validate for DatabaseStatusPhase {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -7972,6 +8130,8 @@ impl Validate for PermanentRouteConfigListenerTcp {
 pub struct PermanentServiceConfig {
     pub architecture: PermanentServiceConfigArchitecture,
     pub containers: Vec<PermanentContainer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine: Option<PermanentServiceConfigEngine>,
     pub replicas: u64,
 }
 
@@ -7980,6 +8140,7 @@ impl Validate for PermanentServiceConfig {
         self.architecture.validate().map_err(|e| e.within("architecture"))?;
         validate::field(&self.containers, "containers", &[Check::MinItems(1), Check::MaxItems(8)])?;
         self.containers.validate().map_err(|e| e.within("containers"))?;
+        self.engine.validate().map_err(|e| e.within("engine"))?;
         validate::field(&self.replicas, "replicas", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(32))])?;
         self.replicas.validate().map_err(|e| e.within("replicas"))?;
         Ok(())
@@ -8007,6 +8168,29 @@ impl PermanentServiceConfigArchitecture {
 }
 
 impl Validate for PermanentServiceConfigArchitecture {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PermanentServiceConfigEngine {
+    #[serde(rename = "postgresql")]
+    Postgresql,
+}
+
+impl PermanentServiceConfigEngine {
+    pub const ALL: &'static [Self] = &[Self::Postgresql];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Postgresql => "postgresql",
+        }
+    }
+}
+
+impl Validate for PermanentServiceConfigEngine {
     fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }

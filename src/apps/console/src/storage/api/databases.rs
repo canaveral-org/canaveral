@@ -32,6 +32,8 @@ pub fn create_database(
         DatabaseSpec {
             engine: entry.engine.clone(),
             name: entry.name.clone(),
+            // The control plane chooses the size and the node.
+            server: None,
         },
     );
     Ok(send(call, false, reload, cx))

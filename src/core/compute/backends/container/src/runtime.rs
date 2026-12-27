@@ -202,6 +202,10 @@ pub(crate) trait Engine: Send {
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
     }
+    /// Asks every running member to end by itself. Proves nothing.
+    fn request_stop(&mut self, _: &Target<'_>, _signal: u32) -> Result<(), Error> {
+        Err(Error::EngineUnavailable)
+    }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(false)
     }
@@ -713,6 +717,20 @@ impl Runtime {
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
         self.engine.fence_execution(&target)
+    }
+
+    /// Asks a started replica to end by itself with `signal`, while its
+    /// watchdog stays armed. The caller watches for the exit and still has
+    /// to stop the replica: this is a request, not proof.
+    pub fn request_stop(&mut self, execution: Execution, signal: u32) -> Result<(), Error> {
+        self.journal.healthy()?;
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started || entry.pending.is_some() {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        self.engine.request_stop(&target, signal)
     }
 
     /// After fencing, prove this exact replica never passed a start effect.

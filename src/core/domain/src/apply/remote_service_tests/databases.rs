@@ -1,0 +1,638 @@
+//! A database with a server: one command makes its record, volume and
+//! service, and the same host work that runs any service runs it.
+
+use super::*;
+
+const GIB: u64 = 1 << 30;
+
+struct Served {
+    tx: MemoryTransaction,
+    owner: Actor,
+    project: ProjectScope,
+    database: Object,
+    seq: u64,
+}
+
+fn capable(tx: &mut MemoryTransaction, actor: NodeActor, disk: u64) {
+    let mut node = fixture_node(tx, actor);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.inventory = inventory([8, 8 * GIB, disk, 0], AT);
+    node.cluster.budgets = NodeBudgets {
+        permanent: amounts([4_000, 4 * GIB, 0, 0]),
+        volume_bytes: disk / 2,
+        ..NodeBudgets::default()
+    };
+    put_node(tx, node);
+}
+
+fn postgresql(object: Object, name: &str, server: DatabaseServer) -> Mutation {
+    Mutation::CreateDatabase {
+        object,
+        spec: DatabaseSpec {
+            name: name.into(),
+            engine: DatabaseEngine::Postgresql,
+            server: Some(server),
+        },
+        launch: Some(Box::new(postgresql_launch())),
+    }
+}
+
+fn small() -> DatabaseServer {
+    DatabaseServer {
+        size_bytes: GIB,
+        ..DatabaseServer::default()
+    }
+}
+
+fn database_reply(reply: Applied) -> Database {
+    let Applied::Resource(Resource::Database(value)) = reply else {
+        panic!("expected a database, got {reply:?}");
+    };
+    *value
+}
+
+impl Served {
+    /// Two hosts that can run a server. `SECOND` already holds a volume.
+    fn hosts() -> Self {
+        let (mut tx, _, owner, project) = fixture_with_project();
+        for host in [HOST, SECOND] {
+            if mutation::cluster_view::node_at(&tx, host).is_err() {
+                put_node(&mut tx, node(host, false));
+            }
+            let mut node = fixture_node(&tx, host);
+            node.cluster.roles.host.insert(HostRole::Container);
+            node.cluster.tenancy = NodeTenancy::Dedicated {
+                organisation_id: project.organisation_id,
+            };
+            node.cluster.identity.enrolment_public_key = Some(HOST_KEY.into());
+            node.cluster.identity.mesh_public_key =
+                STANDARD.encode([host.node_id.as_bytes()[15]; 32]);
+            node.cluster.identity.endpoints = vec!["wg://192.0.2.7:51820".into()];
+            put_node(&mut tx, node);
+            capable(&mut tx, host, 40 * GIB);
+            attest(&mut tx, host);
+        }
+        provision_service_volume(
+            &mut tx,
+            owner,
+            volume_object(project, id(1_500)),
+            id(1_501),
+            1,
+        );
+        Self {
+            tx,
+            owner,
+            project,
+            database: database_object(project, id(1_600)),
+            seq: 100,
+        }
+    }
+
+    fn running() -> Self {
+        let mut f = Self::hosts();
+        let database = f.database;
+        database_reply(f.send(None, postgresql(database, "orders", small())));
+        f
+    }
+
+    fn by(&mut self, actor: Actor, version: Option<Version>, mutation: Mutation) -> Applied {
+        self.seq += 1;
+        run(&mut self.tx, command(actor, self.seq, version, mutation))
+    }
+
+    fn send(&mut self, version: Option<Version>, mutation: Mutation) -> Applied {
+        self.by(self.owner, version, mutation)
+    }
+
+    fn read(&self) -> Database {
+        let View::Resource(Resource::Database(value)) =
+            read_resource(&self.tx, self.owner, self.database).unwrap()
+        else {
+            panic!("no database");
+        };
+        *value
+    }
+
+    fn phase(&self) -> DatabasePhase {
+        self.read().status.unwrap().phase
+    }
+
+    fn service(&self) -> Object {
+        object(
+            self.project,
+            PermanentKind::Service,
+            self.read().runtime.unwrap().service_id.as_u128(),
+        )
+    }
+
+    fn volume(&self) -> Object {
+        volume_object(self.project, self.database.id)
+    }
+
+    fn host(&self) -> NodeActor {
+        let node = self.read().runtime.unwrap().node_id;
+        *[HOST, SECOND].iter().find(|h| h.node_id == node).unwrap()
+    }
+
+    fn set_running(&mut self, running: bool) -> Applied {
+        let start = running.then(|| {
+            Box::new(DatabaseStart {
+                server: small(),
+                launch: postgresql_launch(),
+            })
+        });
+        let object = self.database;
+        let version = self.read().version;
+        self.send(
+            Some(version),
+            Mutation::SetDatabaseRunning { object, start },
+        )
+    }
+
+    fn delete(&mut self) -> Applied {
+        let object = self.database;
+        let version = self.read().version;
+        self.send(Some(version), Mutation::DeleteDatabase { object })
+    }
+
+    fn copy(&self) -> Option<VolumeCopy> {
+        let View::VolumeCopy { copy, .. } = read_as(
+            &self.tx,
+            Actor::Node(CONTROL),
+            QueryKind::VolumeCopy {
+                object: self.volume(),
+            },
+        )
+        .unwrap() else {
+            panic!("no volume view");
+        };
+        copy.map(|copy| *copy)
+    }
+
+    /// One storage step of the host, from the request to its report.
+    fn storage(&mut self, operation: VolumeOperation) -> Applied {
+        let (object, copy) = (self.volume(), self.copy().unwrap());
+        let host = Actor::Node(copy.node);
+        let started = self.by(
+            host,
+            None,
+            Mutation::BeginVolumeOperation {
+                object,
+                copy_id: copy.id,
+                generation: 1,
+                epoch: copy.epoch,
+                operation,
+            },
+        );
+        let Applied::VolumeDispatch(pending) = started else {
+            panic!("{operation:?} did not start: {started:?}");
+        };
+        let event = match operation {
+            VolumeOperation::Provision => VolumeEvent::Provisioned { size_bytes: GIB },
+            VolumeOperation::Attach { .. } => VolumeEvent::Attached,
+            VolumeOperation::Detach => VolumeEvent::Detached {
+                proof_id: pending.proof_id,
+            },
+            VolumeOperation::Delete => VolumeEvent::Deleted,
+            other => panic!("unused step {other:?}"),
+        };
+        let report = VolumeReport {
+            operation_id: pending.operation_id,
+            copy_id: copy.id,
+            generation: pending.generation,
+            epoch: pending.epoch,
+            sequence: copy.observed_sequence + 1,
+            consumer: pending.consumer,
+            event,
+        };
+        let reply = self.by(host, None, Mutation::ReportVolume { object, report });
+        assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+        attest(&mut self.tx, copy.node);
+        reply
+    }
+
+    fn allocate(&mut self) {
+        let object = self.volume();
+        let View::VolumeAllocation(Some(plan)) = read_as(
+            &self.tx,
+            Actor::Node(CONTROL),
+            QueryKind::PlanVolume { object },
+        )
+        .unwrap() else {
+            panic!("no allocation");
+        };
+        let reply = self.by(
+            Actor::Node(CONTROL),
+            Some(plan.volume_version),
+            Mutation::AllocateVolume {
+                object,
+                copy_id: id(1_700),
+                node: plan.node,
+                expected_ledger: plan.ledger_revision,
+            },
+        );
+        assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+        self.storage(VolumeOperation::Provision);
+    }
+
+    fn report(&mut self, work: PermanentWork, sequence: Version, result: RemoteResult) {
+        let progress = RemoteProgress {
+            work,
+            sequence,
+            result,
+        };
+        let enrolment_key = HOST_KEY.into();
+        let reply = remote(
+            &mut self.tx,
+            CONTROL,
+            RemotePlacement::Report {
+                progress,
+                enrolment_key,
+            },
+        );
+        assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+    }
+
+    /// The host attaches the volume and starts the server.
+    fn launch(&mut self) -> PermanentWork {
+        let (service, host) = (self.service(), self.host());
+        attest(&mut self.tx, host);
+        assert_eq!(place_replica(&mut self.tx, service, 0), host);
+        let permit = permanent::report_permit(&self.tx, service, 0)
+            .unwrap()
+            .unwrap();
+        let work = PermanentWork {
+            object: service,
+            replica: 0,
+            permit,
+        };
+        let grant = Mutation::GrantVolumeAttachments { work };
+        assert_eq!(self.by(Actor::Node(host), None, grant), Applied::Empty);
+        self.storage(VolumeOperation::Attach {
+            exposure: VolumeExposure::Path,
+        });
+        let offered = dispatch(&self.tx, host, None).0.unwrap();
+        assert_eq!(offered.work, work);
+        // The image was pinned with the database, so no catalogue is asked.
+        assert_eq!(
+            offered.images[&postgresql_launch().image.id].platform,
+            RegistryPlatform::Arm64
+        );
+        self.report(work, 1, RemoteResult::Accepted);
+        self.report(work, 2, RemoteResult::Started);
+        work
+    }
+
+    /// The host proves the end of the server and lets go of its volume.
+    fn leave(&mut self, work: PermanentWork) {
+        let (host, service) = (self.host(), work.object);
+        self.report(work, 3, RemoteResult::Absent);
+        let offer = RemotePlacement::Offer {
+            object: service,
+            replica: 0,
+            generation: 1,
+            node: host,
+        };
+        assert_eq!(remote(&mut self.tx, CONTROL, offer.clone()), Applied::Empty);
+        attest(&mut self.tx, host);
+        self.storage(VolumeOperation::Detach);
+        let _ = remote(&mut self.tx, CONTROL, offer);
+        for _ in 0..2 {
+            let release = RemotePlacement::Release {
+                object: service,
+                replica: 0,
+            };
+            let reply = remote(&mut self.tx, CONTROL, release);
+            assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+        }
+        assert!(permanent::engine_service(&self.tx, service)
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
+fn a_created_database_has_a_volume_and_a_pinned_server_on_one_node() {
+    let mut f = Served::hosts();
+    let object = f.database;
+    let created = database_reply(f.send(None, postgresql(object, "orders", small())));
+    let runtime = created.runtime.clone().unwrap();
+    // `SECOND` already holds a volume, so the emptier node gets this one.
+    assert_eq!(runtime.node_id, HOST.node_id);
+    assert_eq!(runtime.state, DatabaseState::Running);
+    assert_eq!(runtime.service_id, database_service_id(object, 1));
+    assert_eq!((created.version, created.status), (1, None));
+
+    let View::Resource(Resource::Volume(volume)) =
+        read_resource(&f.tx, f.owner, f.volume()).unwrap()
+    else {
+        panic!("no volume");
+    };
+    assert_eq!(volume.spec.size_bytes, GIB);
+    assert_eq!(
+        volume.spec.placement,
+        VolumePlacement::Local {
+            node_id: HOST.node_id
+        }
+    );
+    let service = stored(&f.tx, f.service());
+    assert_eq!(service.spec.name, "orders-db");
+    assert_eq!(service.spec.volume_ids(), BTreeSet::from([object.id]));
+    let PermanentConfig::Service(spec) = &service.spec.workload else {
+        panic!("not a service");
+    };
+    assert_eq!(spec.engine, Some(ServiceEngine::Postgresql));
+    // The recipe sizes itself by the settings of this database.
+    let command = spec.containers[0].command.as_ref().unwrap();
+    assert!(command.ends_with(&[(512_u64 << 20).to_string(), GIB.to_string()]));
+
+    let status = f.read().status.unwrap();
+    assert_eq!(status.phase, DatabasePhase::Starting);
+    assert_eq!(status.address.as_deref(), Some("orders-db.cvl"));
+    f.allocate();
+    let work = f.launch();
+    assert_eq!(f.phase(), DatabasePhase::Starting);
+    let sample = |sequence, passed| RemoteResult::Probe {
+        sample: ServiceProbeReport {
+            version: 1,
+            container: 0,
+            sequence,
+            passed,
+        },
+    };
+    f.report(work, 3, sample(1, true));
+    assert_eq!(f.phase(), DatabasePhase::Running);
+    assert_eq!(f.read().status.unwrap().reason, None);
+}
+
+#[test]
+fn a_database_that_fits_nowhere_leaves_nothing_behind() {
+    let mut f = Served::hosts();
+    let object = f.database;
+    let before = f.tx.clone();
+    let unfit = [
+        // More disk than any node offers, and more memory.
+        DatabaseServer {
+            size_bytes: 21 * GIB,
+            ..small()
+        },
+        DatabaseServer {
+            memory_bytes: 5 * GIB,
+            ..small()
+        },
+        // The control node runs no services.
+        DatabaseServer {
+            node_id: Some(CONTROL.node_id),
+            ..small()
+        },
+    ];
+    for server in unfit {
+        assert_eq!(
+            f.send(None, postgresql(object, "orders", server)),
+            Applied::Rejected(ErrorCode::NoEligibleNode),
+            "{server:?}"
+        );
+    }
+    let mut foreign = postgresql_launch();
+    foreign
+        .images
+        .retain(|image| image.platform == RegistryPlatform::Amd64);
+    let Mutation::CreateDatabase { spec, .. } = postgresql(object, "orders", small()) else {
+        unreachable!()
+    };
+    let launch = Some(Box::new(foreign));
+    assert_eq!(
+        f.send(
+            None,
+            Mutation::CreateDatabase {
+                object,
+                spec,
+                launch
+            }
+        ),
+        Applied::Rejected(ErrorCode::NoEligibleNode)
+    );
+    for bad in [
+        DatabaseServer {
+            size_bytes: GIB + 1,
+            ..small()
+        },
+        DatabaseServer {
+            memory_bytes: 64 << 20,
+            ..small()
+        },
+    ] {
+        assert_eq!(
+            f.send(None, postgresql(object, "orders", bad)),
+            Applied::Rejected(ErrorCode::InvalidRequest)
+        );
+    }
+    // Its service would be called `<name>-db`, which must stay a label.
+    assert_eq!(
+        f.send(None, postgresql(object, &"a".repeat(61), small())),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    assert_eq!(
+        f.tx.change_bounds().unwrap(),
+        before.change_bounds().unwrap()
+    );
+    // A node an owner names is used although the other has fewer volumes.
+    let chosen = DatabaseServer {
+        node_id: Some(SECOND.node_id),
+        ..small()
+    };
+    database_reply(f.send(None, postgresql(object, "orders", chosen)));
+    assert_eq!(f.host(), SECOND);
+}
+
+#[test]
+fn a_stopped_database_keeps_its_data_and_starts_again_with_a_new_server() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    let copy = f.copy().unwrap();
+    let stopped = database_reply(f.set_running(false));
+    assert_eq!(stopped.runtime.unwrap().state, DatabaseState::Stopped);
+    assert_eq!(f.phase(), DatabasePhase::Stopping);
+    assert_eq!(f.read().status.unwrap().address, None);
+    // Two servers must never share the data.
+    assert_eq!(
+        f.set_running(true),
+        Applied::Rejected(ErrorCode::PermanentBusy)
+    );
+    f.leave(work);
+    assert_eq!(f.phase(), DatabasePhase::Stopped);
+    let kept = f.copy().unwrap();
+    assert_eq!((kept.id, kept.node), (copy.id, copy.node));
+    assert!(kept.attachment.is_none());
+    // Asking twice changes nothing.
+    let version = f.read().version;
+    assert_eq!(database_reply(f.set_running(false)).version, version);
+
+    let started = database_reply(f.set_running(true)).runtime.unwrap();
+    assert_eq!((started.state, started.starts), (DatabaseState::Running, 2));
+    assert_eq!(started.service_id, database_service_id(f.database, 2));
+    assert_ne!(started.service_id, work.object.id);
+    let next = f.launch();
+    assert_eq!(f.copy().unwrap().attachment.unwrap().work, next);
+    assert_eq!(f.copy().unwrap().id, copy.id);
+}
+
+#[test]
+fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    let (object, volume) = (f.database, f.volume());
+    let app = super::object(f.project, PermanentKind::Service, 1_800);
+    let direct = create(
+        app,
+        spec(PermanentKind::Service, 1),
+        PermanentManager::Direct,
+    );
+    resource_reply(f.send(None, direct));
+    let bind = |service_id| Mutation::BindDatabase { object, service_id };
+    database_reply(f.send(Some(1), bind(Some(app.id))));
+    assert_eq!(f.delete(), Applied::Rejected(ErrorCode::ParentNotEmpty));
+    database_reply(f.send(Some(2), bind(None)));
+
+    let deleting = database_reply(f.delete());
+    assert_eq!(deleting.runtime.unwrap().state, DatabaseState::Deleting);
+    assert_eq!(f.phase(), DatabasePhase::Deleting);
+    for refused in [f.set_running(true), f.set_running(false)] {
+        assert_eq!(refused, Applied::Rejected(ErrorCode::PermanentBusy));
+    }
+    let version = f.read().version;
+    assert_eq!(
+        f.send(Some(version), bind(Some(app.id))),
+        Applied::Rejected(ErrorCode::PermanentBusy)
+    );
+    f.leave(work);
+    // The host still has to remove the data, so the name stays taken.
+    assert_eq!(f.phase(), DatabasePhase::Deleting);
+    let again = database_object(f.project, id(1_601));
+    assert_eq!(
+        f.send(None, postgresql(again, "orders", small())),
+        Applied::Rejected(ErrorCode::AlreadyExists)
+    );
+    assert_eq!(f.storage(VolumeOperation::Delete), Applied::Empty);
+    for gone in [object, volume] {
+        assert_eq!(
+            read_resource(&f.tx, f.owner, gone),
+            Err(ErrorCode::NotFound)
+        );
+    }
+    database_reply(f.send(None, postgresql(again, "orders", small())));
+}
+
+#[test]
+fn a_database_that_never_ran_is_deleted_without_a_host() {
+    let mut f = Served::running();
+    let (object, service) = (f.database, f.service());
+    database_reply(f.delete());
+    let release = RemotePlacement::Release {
+        object: service,
+        replica: 0,
+    };
+    let _ = remote(&mut f.tx, CONTROL, release);
+    assert_eq!(
+        read_resource(&f.tx, f.owner, object),
+        Err(ErrorCode::NotFound)
+    );
+}
+
+#[test]
+fn the_server_and_data_of_a_database_change_only_through_it() {
+    let mut f = Served::running();
+    let (service, volume) = (f.service(), f.volume());
+    let current = stored(&f.tx, service);
+    let conflict = Applied::Rejected(ErrorCode::PermanentManagementConflict);
+    let edit = Mutation::EditPermanent {
+        object: service,
+        manager: PermanentManager::Direct,
+        patch: serde_json::json!({"name": "mine"}),
+    };
+    let grow = Mutation::GrowVolume {
+        object: volume,
+        size_bytes: 2 * GIB,
+    };
+    let bind = Mutation::BindDatabase {
+        object: f.database,
+        service_id: Some(service.id),
+    };
+    for (version, mutation) in [
+        (current.version, edit),
+        (
+            current.version,
+            Mutation::DeletePermanent { object: service },
+        ),
+        (1, grow),
+        (1, Mutation::DeleteVolume { object: volume }),
+        (1, bind),
+    ] {
+        assert_eq!(
+            f.send(Some(version), mutation.clone()),
+            conflict,
+            "{mutation:?}"
+        );
+    }
+    // Nor may another service open the data, or pose as a server.
+    let app = object(f.project, PermanentKind::Service, 1_800);
+    let mut reader = spec(PermanentKind::Service, 1);
+    let PermanentConfig::Service(member) = &mut reader.workload else {
+        unreachable!()
+    };
+    member.replicas = 1;
+    member.containers[0].volumes.push(ServiceVolumeRef {
+        id: volume.id,
+        destination: Some("/data".into()),
+    });
+    assert_eq!(
+        f.send(None, create(app, reader, PermanentManager::Direct)),
+        conflict
+    );
+    let mut posing = current.spec.clone();
+    posing.name = "posing".into();
+    assert_eq!(
+        f.send(None, create(app, posing, PermanentManager::Direct)),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    assert_eq!(stored(&f.tx, service), current);
+}
+
+#[test]
+fn a_database_that_was_only_declared_gets_its_server_on_the_first_start() {
+    let mut f = Served::hosts();
+    let object = f.database;
+    let declared = |object, engine| Mutation::CreateDatabase {
+        object,
+        spec: DatabaseSpec {
+            name: format!("declared-{}", object.id.as_u128()),
+            engine,
+            server: None,
+        },
+        launch: None,
+    };
+    database_reply(f.send(None, declared(object, DatabaseEngine::Postgresql)));
+    assert_eq!(f.phase(), DatabasePhase::Declared);
+    assert_eq!(database_reply(f.set_running(false)).version, 1);
+    let started = database_reply(f.set_running(true));
+    assert_eq!(started.spec.server, Some(small()));
+    assert_eq!(f.host(), HOST);
+    f.allocate();
+    f.launch();
+
+    // SQLite has no server, and its record leaves at once.
+    f.database = database_object(f.project, id(1_602));
+    let sqlite = f.database;
+    database_reply(f.send(None, declared(sqlite, DatabaseEngine::Sqlite)));
+    assert_eq!(
+        f.set_running(true),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    assert_eq!(f.delete(), Applied::Empty);
+    assert_eq!(
+        read_resource(&f.tx, f.owner, sqlite),
+        Err(ErrorCode::NotFound)
+    );
+}

@@ -163,6 +163,7 @@ enum Endpoint {
     Diagnostics,
     Databases,
     Database,
+    DatabaseRunning,
     Volumes,
     Volume,
     VolumeRecovery,
@@ -595,7 +596,7 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::Database | Self::Databases => Collection::Databases {
+            Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
             Self::Volume
@@ -635,6 +636,7 @@ impl Endpoint {
     fn object(self, ids: &Ids) -> ApiResult<Object> {
         let id = match self {
             Self::Database
+            | Self::DatabaseRunning
             | Self::Volume
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
@@ -1517,6 +1519,7 @@ mod tests {
                     "clearVolumeHold",
                     "createDatabase",
                     "createVolume",
+                    "deleteDatabase",
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
@@ -1525,6 +1528,7 @@ mod tests {
                     "growVolume",
                     "listDatabases",
                     "listVolumes",
+                    "setDatabaseRunning",
                 ],
             ),
             (

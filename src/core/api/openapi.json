@@ -2694,6 +2694,9 @@
           "project": {
             "$ref": "#/components/schemas/ProjectScope"
           },
+          "runtime": {
+            "$ref": "#/components/schemas/DatabaseRuntime"
+          },
           "serviceId": {
             "anyOf": [
               {
@@ -2706,6 +2709,9 @@
           },
           "spec": {
             "$ref": "#/components/schemas/DatabaseSpec"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DatabaseStatus"
           },
           "version": {
             "$ref": "#/components/schemas/Version"
@@ -2720,6 +2726,87 @@
         ],
         "type": "object"
       },
+      "DatabaseRunning": {
+        "additionalProperties": false,
+        "properties": {
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "running"
+        ],
+        "type": "object"
+      },
+      "DatabaseRuntime": {
+        "additionalProperties": false,
+        "description": "The server behind the database. Absent when the database was only declared.",
+        "properties": {
+          "engineVersion": {
+            "maxLength": 32,
+            "minLength": 1,
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "serviceId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The service that runs the server. Every start creates a new one."
+          },
+          "starts": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "state": {
+            "description": "What the owner last asked for.",
+            "enum": [
+              "running",
+              "stopped",
+              "deleting"
+            ]
+          }
+        },
+        "required": [
+          "state",
+          "nodeId",
+          "serviceId",
+          "starts",
+          "engineVersion"
+        ],
+        "type": "object"
+      },
+      "DatabaseServer": {
+        "additionalProperties": false,
+        "description": "What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.",
+        "properties": {
+          "cpuMillicores": {
+            "maximum": 9007199254740991,
+            "minimum": 100,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "maximum": 9007199254740991,
+            "minimum": 268435456,
+            "type": "integer"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id",
+            "description": "The node that must hold the data. The data does not move to another node by itself."
+          },
+          "sizeBytes": {
+            "maximum": 1099511627776,
+            "minimum": 536870912,
+            "multipleOf": 4096,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sizeBytes",
+          "cpuMillicores",
+          "memoryBytes"
+        ],
+        "type": "object"
+      },
       "DatabaseSpec": {
         "additionalProperties": false,
         "properties": {
@@ -2731,11 +2818,47 @@
             "minLength": 1,
             "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
             "type": "string"
+          },
+          "server": {
+            "$ref": "#/components/schemas/DatabaseServer"
           }
         },
         "required": [
           "name",
           "engine"
+        ],
+        "type": "object"
+      },
+      "DatabaseStatus": {
+        "additionalProperties": false,
+        "description": "What the database does now. Present on reads, absent from write responses and watch events.",
+        "properties": {
+          "address": {
+            "description": "The name that services of the same project connect to, on port 5432.",
+            "maxLength": 67,
+            "minLength": 1,
+            "type": "string"
+          },
+          "phase": {
+            "enum": [
+              "declared",
+              "starting",
+              "running",
+              "not_ready",
+              "stopping",
+              "stopped",
+              "deleting"
+            ]
+          },
+          "reason": {
+            "description": "Why the database is not running yet, in the terms of its service.",
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "phase"
         ],
         "type": "object"
       },
@@ -6488,6 +6611,13 @@
             "maxItems": 8,
             "minItems": 1,
             "type": "array"
+          },
+          "engine": {
+            "description": "Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.",
+            "enum": [
+              "postgresql"
+            ],
+            "readOnly": true
           },
           "replicas": {
             "description": "Desired count. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.",
@@ -13882,6 +14012,112 @@
       ]
     },
     "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}": {
+      "delete": {
+        "description": "Stops the server, then removes the data for good. Refused while a service is connected.",
+        "operationId": "deleteDatabase",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DatabaseResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Deletion recorded. The database remains visible until its data is removed.",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The database had no data on a node and is gone."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Delete a database and its data",
+        "x-authorization": [
+          {
+            "action": "write_database",
+            "actors": [
+              "project_owner"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::DeleteDatabase"
+      },
       "get": {
         "operationId": "getDatabase",
         "responses": {
@@ -14100,7 +14336,7 @@
         "x-domain-binding": "Mutation::BindDatabase"
       },
       "put": {
-        "description": "Records the desired database name and engine. The database starts without a service binding.",
+        "description": "Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.",
         "operationId": "createDatabase",
         "parameters": [
           {
@@ -14202,6 +14438,142 @@
           }
         ],
         "x-domain-binding": "Mutation::CreateDatabase"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.",
+        "operationId": "setDatabaseRunning",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatabaseRunning"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DatabaseResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Start or stop a database",
+        "x-authorization": [
+          {
+            "action": "write_database",
+            "actors": [
+              "project_owner"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::SetDatabaseRunning"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/ephemeral-policy": {

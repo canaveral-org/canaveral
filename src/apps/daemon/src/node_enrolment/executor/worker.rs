@@ -1482,6 +1482,13 @@ impl Host {
                 &mut binding,
                 &launch,
             );
+            // The lease and its watchdog stay in force while a database
+            // server writes its last pages.
+            if cut.start_confirmed {
+                if let Some(signal) = engine_stop_signal(&intent) {
+                    driver.stop_cleanly(signal, work.permit.id);
+                }
+            }
             drop(binding);
             if driver.fence_natural_end().is_err() {
                 driver.fence();
@@ -2449,6 +2456,19 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
         Ok(())
+    }
+}
+
+/// How the engine of a service is asked to end by itself. Everything else
+/// is stopped at once, as before.
+fn engine_stop_signal(intent: &Intent) -> Option<u32> {
+    const SIGINT: u32 = 2;
+    match &intent.dispatch.spec.workload {
+        // PostgreSQL's fast shutdown: end the sessions, then write everything.
+        PermanentConfig::Service(service) => service.engine.map(|engine| match engine {
+            ServiceEngine::Postgresql => SIGINT,
+        }),
+        _ => None,
     }
 }
 

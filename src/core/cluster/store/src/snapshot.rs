@@ -674,7 +674,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP46` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP47` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -700,7 +700,7 @@ pub(crate) fn migrate_snapshot_format(
     }
     if !matches!(
         &magic,
-        b"CNVSNP42" | b"CNVSNP43" | b"CNVSNP44" | b"CNVSNP45" | b"CNVSNP46"
+        b"CNVSNP42" | b"CNVSNP43" | b"CNVSNP44" | b"CNVSNP45" | b"CNVSNP46" | b"CNVSNP47"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1069,6 +1069,7 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP44",
         b"CNVSNP45",
         b"CNVSNP46",
+        b"CNVSNP47",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1384,6 +1385,7 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP44",
         b"CNVSNP45",
         b"CNVSNP46",
+        b"CNVSNP47",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -2240,7 +2242,7 @@ async fn permanent_snapshot_round_trips_observations_permits_and_tombstones() {
     let mut magic = [0; 8];
     image.snapshot.rewind().unwrap();
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP47");
+    assert_eq!(&magic, b"CNVSNP48");
     let limits = crate::SnapshotLimits::default();
     let (header, bytes) = envelope(&mut image.snapshot, source.marker(), limits).unwrap();
     assert_eq!(header.raft_format, crate::database::RAFT_FORMAT);
@@ -2997,6 +2999,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     let spec = DatabaseSpec {
         name: "watchlist".into(),
         engine: DatabaseEngine::Sqlite,
+        server: None,
     };
     let create_database = command(
         operator(),
@@ -3005,6 +3008,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::CreateDatabase {
             object,
             spec: spec.clone(),
+            launch: None,
         },
     );
     let bind = command(
@@ -3023,8 +3027,19 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             version,
             spec: spec.clone(),
             service_id,
+            runtime: None,
+            status: None,
         }))
     };
+    let mut declared = desired(2, Some(service.id));
+    let Resource::Database(read) = &mut declared else {
+        unreachable!()
+    };
+    read.status = Some(canaveral_domain::DatabaseStatus {
+        phase: canaveral_domain::DatabasePhase::Declared,
+        reason: None,
+        address: None,
+    });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));
     assert_eq!(
@@ -3060,7 +3075,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         let queries = [
             (
                 QueryKind::Get(Subject::Object(object)),
-                View::Resource(desired(2, Some(service.id))),
+                View::Resource(declared.clone()),
             ),
             (
                 QueryKind::Replay(Box::new(create_database.clone())),
@@ -3093,6 +3108,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             let duplicate = Mutation::CreateDatabase {
                 object: database_object(project, Uuid::from_u128(713)),
                 spec: spec.clone(),
+                launch: None,
             };
             assert_eq!(
                 database

@@ -67,7 +67,9 @@ fn create(object: Object, name: &str, engine: DatabaseEngine) -> Mutation {
         spec: DatabaseSpec {
             name: name.into(),
             engine,
+            server: None,
         },
+        launch: None,
     }
 }
 
@@ -153,6 +155,15 @@ fn database_roles_scope_and_watch() {
     );
     assert_eq!((created.version, created.service_id), (1, None));
     database_reply(f.send(f.owner, None, second_put));
+    // A read adds what the database does. Writes and changes leave it out.
+    let created = Database {
+        status: Some(DatabaseStatus {
+            phase: DatabasePhase::Declared,
+            reason: None,
+            address: None,
+        }),
+        ..created
+    };
 
     let get = QueryKind::Get(Subject::Object(object));
     assert_eq!(

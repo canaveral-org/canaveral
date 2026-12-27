@@ -410,6 +410,7 @@ mod linux {
                     ports: Vec::new(),
                     volumes: Vec::new(),
                     secrets: Vec::new(),
+                    profile: canaveral_container::Profile::Standard,
                 }],
             };
             let mut runtime = open();
@@ -468,6 +469,7 @@ mod linux {
             environment: BTreeMap::new(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
+            profile: canaveral_container::Profile::Standard,
         }
         };
         let mut runtime = open();

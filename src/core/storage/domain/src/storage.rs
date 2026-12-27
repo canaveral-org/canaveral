@@ -15,6 +15,97 @@ pub enum DatabaseEngine {
 pub struct DatabaseSpec {
     pub name: String,
     pub engine: DatabaseEngine,
+    /// What the database's server may use. Absent on a database that was only
+    /// declared: before schema 60, or for an engine without a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<DatabaseServer>,
+}
+
+/// What the server of one database may use, and where it may run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseServer {
+    pub size_bytes: u64,
+    pub cpu_millicores: u64,
+    pub memory_bytes: u64,
+    /// The only node that may hold the data. Absent lets Canaveral choose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Uuid>,
+}
+
+impl Default for DatabaseServer {
+    fn default() -> Self {
+        Self {
+            size_bytes: 10 << 30,
+            cpu_millicores: 500,
+            memory_bytes: 512 << 20,
+            node_id: None,
+        }
+    }
+}
+
+pub const MIN_DATABASE_BYTES: u64 = 512 << 20;
+pub const MIN_DATABASE_MEMORY_BYTES: u64 = 256 << 20;
+pub const MIN_DATABASE_CPU_MILLICORES: u64 = 100;
+/// The managed service is called `<database>-db`, which must stay a label.
+pub const MAX_SERVED_DATABASE_NAME: usize = 60;
+
+impl DatabaseServer {
+    pub fn valid(&self) -> bool {
+        (MIN_DATABASE_BYTES..=MAX_VOLUME_BYTES).contains(&self.size_bytes)
+            && self.size_bytes.is_multiple_of(4096)
+            && self.memory_bytes >= MIN_DATABASE_MEMORY_BYTES
+            && self.cpu_millicores >= MIN_DATABASE_CPU_MILLICORES
+            && self.node_id.is_none_or(|id| !id.is_nil())
+    }
+}
+
+/// What an owner asked of a database that has a server.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabaseState {
+    Running,
+    Stopped,
+    Deleting,
+}
+
+/// The server of a database: a volume with the database's own ID, and while
+/// it should run, one service. A start creates a new service, because the ID
+/// of a removed one is never used again.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseRuntime {
+    pub state: DatabaseState,
+    pub node_id: Uuid,
+    pub service_id: Uuid,
+    /// How often the server was created, the first time included.
+    pub starts: u64,
+    pub engine_version: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DatabasePhase {
+    Declared,
+    Starting,
+    Running,
+    NotReady,
+    Stopping,
+    Stopped,
+    Deleting,
+}
+
+/// What a database does now, derived from its service when it is read.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DatabaseStatus {
+    pub phase: DatabasePhase,
+    /// Why the phase lasts, in the terms of the service or volume behind it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Where services of the same project reach the server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 /// A committed database declaration and its requested service binding.
@@ -26,6 +117,23 @@ pub struct Database {
     pub version: Version,
     pub spec: DatabaseSpec,
     pub service_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<DatabaseRuntime>,
+    /// Derived when a database is read. Never stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<DatabaseStatus>,
+}
+
+/// The service that runs start number `start` of a database.
+pub fn database_service_id(object: Object, start: u64) -> Uuid {
+    let bytes = serde_json::to_vec(&("database-service-v1", object, start))
+        .expect("database service identity");
+    uuid::Builder::from_random_bytes(
+        crate::Fingerprint::of(&bytes).bytes()[..16]
+            .try_into()
+            .expect("fixed length"),
+    )
+    .into_uuid()
 }
 
 pub const fn database_object(project: ProjectScope, id: Uuid) -> Object {

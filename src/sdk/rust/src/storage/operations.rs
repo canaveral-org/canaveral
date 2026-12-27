@@ -34,6 +34,18 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
+    /// Delete a database and its data.
+    ///
+    /// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+    delete_database: DELETE_DATABASE
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> serde_json::Value;
+    /// Start or stop a database.
+    ///
+    /// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+    set_database_running: SET_DATABASE_RUNNING
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseRunning]
+        -> crate::types::SetDatabaseRunningResponse;
     /// List volumes.
     ///
     /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`

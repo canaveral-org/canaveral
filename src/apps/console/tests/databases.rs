@@ -354,7 +354,7 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
     let new = dialog(cx, &shell);
     // Before anything is created, the dialog says what cannot be undone yet.
     let tree = spoken(cx, window);
-    for expected in [words::NEW_INTRO, "A database cannot be deleted yet"] {
+    for expected in [words::NEW_INTRO, "This screen cannot delete a database yet"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     let name = cx.update(|cx| new.read(cx).fields()[0].clone());

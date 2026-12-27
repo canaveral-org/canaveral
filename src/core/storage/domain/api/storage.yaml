@@ -78,7 +78,7 @@ paths:
       operationId: createDatabase
       x-domain-binding: "Mutation::CreateDatabase"
       summary: Create a database
-      description: Records the desired database name and engine. The database starts without a service binding.
+      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
       x-authorization:
         - action: write_database
           actors: [project_owner]
@@ -138,6 +138,102 @@ paths:
         content:
           application/json:
             schema: {$ref: "#/components/schemas/DatabaseBinding"}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {$ref: "#/components/schemas/DatabaseResource"}
+                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+    delete:
+      operationId: deleteDatabase
+      x-domain-binding: "Mutation::DeleteDatabase"
+      summary: Delete a database and its data
+      description: Stops the server, then removes the data for good. Refused while a service is connected.
+      x-authorization:
+        - action: write_database
+          actors: [project_owner]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      responses:
+        "204":
+          description: The database had no data on a node and is gone.
+        "200":
+          description: Deletion recorded. The database remains visible until its data is removed.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - {$ref: "#/components/schemas/DatabaseResource"}
+                  - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: setDatabaseRunning
+      x-domain-binding: "Mutation::SetDatabaseRunning"
+      summary: Start or stop a database
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      x-authorization:
+        - action: write_database
+          actors: [project_owner]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DatabaseRunning"}
       responses:
         "200":
           description: Success
@@ -518,6 +614,58 @@ components:
           maxLength: 63
           pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
         engine: {$ref: '#/components/schemas/DatabaseEngine'}
+        server: {$ref: '#/components/schemas/DatabaseServer'}
+    DatabaseServer:
+      type: object
+      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      additionalProperties: false
+      required: [sizeBytes, cpuMillicores, memoryBytes]
+      properties:
+        sizeBytes: {type: integer, minimum: 536870912, maximum: 1099511627776, multipleOf: 4096}
+        cpuMillicores: {type: integer, minimum: 100, maximum: 9007199254740991}
+        memoryBytes: {type: integer, minimum: 268435456, maximum: 9007199254740991}
+        nodeId:
+          description: The node that must hold the data. The data does not move to another node by itself.
+          $ref: '#/components/schemas/Id'
+    DatabaseRunning:
+      type: object
+      additionalProperties: false
+      required: [running]
+      properties:
+        running: {type: boolean}
+    DatabaseRuntime:
+      type: object
+      description: The server behind the database. Absent when the database was only declared.
+      additionalProperties: false
+      required: [state, nodeId, serviceId, starts, engineVersion]
+      properties:
+        state:
+          description: What the owner last asked for.
+          enum: [running, stopped, deleting]
+        nodeId: {$ref: '#/components/schemas/Id'}
+        serviceId:
+          description: The service that runs the server. Every start creates a new one.
+          $ref: '#/components/schemas/Id'
+        starts: {$ref: '#/components/schemas/Version'}
+        engineVersion: {type: string, minLength: 1, maxLength: 32}
+    DatabaseStatus:
+      type: object
+      description: What the database does now. Present on reads, absent from write responses and watch events.
+      additionalProperties: false
+      required: [phase]
+      properties:
+        phase:
+          enum: [declared, starting, running, not_ready, stopping, stopped, deleting]
+        reason:
+          description: Why the database is not running yet, in the terms of its service.
+          type: string
+          minLength: 1
+          maxLength: 128
+        address:
+          description: The name that services of the same project connect to, on port 5432.
+          type: string
+          minLength: 1
+          maxLength: 67
     DatabaseResource:
       type: object
       description: Desired database settings and service binding.
@@ -532,6 +680,8 @@ components:
           anyOf:
             - {$ref: '#/components/schemas/Id'}
             - type: "null"
+        runtime: {$ref: '#/components/schemas/DatabaseRuntime'}
+        status: {$ref: '#/components/schemas/DatabaseStatus'}
     DatabasePage:
       type: object
       additionalProperties: false

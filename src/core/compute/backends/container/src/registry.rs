@@ -466,6 +466,12 @@ impl PulledImage {
     ) -> Result<ImageProcess, ImageProcessRefusal> {
         document::image_process_with_mounts(&self.config_bytes, mounts, replaced_check)
     }
+
+    /// The image's environment and process for a caller that replaces its
+    /// volumes and health check with its own.
+    pub(crate) fn process_without_defaults(&self) -> Result<ImageProcess, ImageProcessRefusal> {
+        document::image_process_without_defaults(&self.config_bytes)
+    }
 }
 
 /// Keep one independently limited client per applied project. The trusted

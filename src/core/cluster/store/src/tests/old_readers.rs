@@ -1,10 +1,11 @@
-//! The old-reader gate for service volume destinations.
+//! The old-reader gates for service volume destinations and for databases
+//! with a server.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_volume_destinations as before_gate, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_database_servers as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
+    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -145,7 +146,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    set_schema(&lost, before_volume_destinations::SCHEMA_VERSION);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);
@@ -166,5 +167,63 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     let store = SqliteStore::open(&replay, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, accepted);
+    store.shutdown().await.unwrap();
+}
+
+/// An entry from before databases had servers creates only the record, also
+/// when a later version replays it: every voter must still hold the same rows.
+#[tokio::test]
+async fn an_earlier_database_entry_still_only_declares_the_database() {
+    use super::project_roles::{copy_closed, keep_only_the_log, seed_project, set_schema};
+    use canaveral_domain::database_object;
+
+    let dir = tempdir().unwrap();
+    let path = |name| {
+        let parent = dir.path().join(name);
+        fs::create_dir(&parent).unwrap();
+        parent.join("store.db")
+    };
+    let (source, replay) = (path("source"), path("replay"));
+    let store = create(&source).await;
+    bootstrap(&store).await;
+    let project = seed_project(&store).await;
+    let marker = store.marker();
+    store.shutdown().await.unwrap();
+    copy_closed(&source, &replay);
+
+    let object = database_object(project, Uuid::from_u128(860));
+    // The encoding of schema 57 through 59, written out.
+    let mut entry =
+        serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
+    let target = entry["mutation"].is_object();
+    assert!(target, "{entry}");
+    entry["mutation"] = serde_json::json!({
+        "kind": "create_database",
+        "object": object,
+        "spec": {"name": "watchlist", "engine": "postgresql"},
+    });
+    let entry = serde_json::json!({"owners_build": {"command": entry}});
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);
+    let outcome = store
+        .raft
+        .client_write(prepared)
+        .await
+        .unwrap()
+        .data
+        .unwrap();
+    let Outcome::V1(Applied::Resource(Resource::Database(database))) = outcome else {
+        panic!("database was refused: {outcome:?}")
+    };
+    assert_eq!((database.runtime, database.spec.server), (None, None));
+    let rows = committed_rows(&store).await;
+    store.shutdown().await.unwrap();
+
+    keep_only_the_log(&replay, &source);
+    set_schema(&replay, before_gate::SCHEMA_VERSION);
+    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    store.barrier().await.unwrap();
+    assert_eq!(committed_rows(&store).await, rows);
     store.shutdown().await.unwrap();
 }

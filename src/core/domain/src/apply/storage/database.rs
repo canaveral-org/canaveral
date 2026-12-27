@@ -24,7 +24,11 @@ pub(in crate::apply) fn access(object: Object, route: HttpRoute, create: bool) -
 
 pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> Decision<Plan> {
     match &command.mutation {
-        Mutation::CreateDatabase { object, spec } => create(reader, *object, spec),
+        Mutation::CreateDatabase {
+            object,
+            spec,
+            launch: None,
+        } if spec.server.is_none() => create(reader, *object, spec, None),
         Mutation::BindDatabase { object, service_id } => {
             bind(reader, *object, command.if_match, *service_id)
         }
@@ -32,7 +36,13 @@ pub(in crate::apply) fn prepare(reader: &impl Reader, command: &CommandV2) -> De
     }
 }
 
-fn create(reader: &impl Reader, object: Object, spec: &DatabaseSpec) -> Decision<Plan> {
+/// Stages the record of a new database. The caller stages its server.
+pub(in crate::apply) fn create(
+    reader: &impl Reader,
+    object: Object,
+    spec: &DatabaseSpec,
+    runtime: Option<DatabaseRuntime>,
+) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
     if object.id.is_nil() || !canaveral_domain_foundation::label(&spec.name) {
@@ -51,6 +61,8 @@ fn create(reader: &impl Reader, object: Object, spec: &DatabaseSpec) -> Decision
             version: 1,
             spec: spec.clone(),
             service_id: None,
+            runtime,
+            status: None,
         })),
     );
     plan.put(name, Record::DatabaseName(object.id));
@@ -71,6 +83,14 @@ fn bind(
         return Ok(Plan::new(Applied::PermanentVersionConflict {
             version: database.version,
         }));
+    }
+    if service_id.is_some()
+        && database
+            .runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.state == DatabaseState::Deleting)
+    {
+        return Err(ErrorCode::PermanentBusy.into());
     }
     if database.service_id == service_id {
         return Ok(Plan::new(Applied::Resource(Resource::Database(database))));
@@ -102,6 +122,12 @@ fn bind(
         if value.state != PermanentState::Desired {
             return Err(ErrorCode::PermanentBusy.into());
         }
+        // A database's own server is not an application that uses one.
+        if matches!(&value.spec.workload, PermanentConfig::Service(service)
+            if service.engine.is_some())
+        {
+            return Err(ErrorCode::PermanentManagementConflict.into());
+        }
         let count = bindings(reader, object)?
             .checked_add(1)
             .ok_or(StoreError::Corrupt)?;
@@ -124,6 +150,79 @@ fn bind(
         put_bindings(&mut plan, object, count);
     }
     Ok(plan)
+}
+
+/// The database `object` names, at the version the caller expects.
+pub(in crate::apply) fn row(reader: &impl Reader, object: Object) -> Decision<Database> {
+    scope(object)?;
+    match required(reader, object)? {
+        Resource::Database(database) => Ok(*database),
+        _ => Err(StoreError::Corrupt.into()),
+    }
+}
+
+/// Stages a changed database under its next version.
+pub(in crate::apply) fn publish(object: Object, mut database: Database) -> Decision<Plan> {
+    database.version = database.version.checked_add(1).ok_or(StoreError::Corrupt)?;
+    database.status = None;
+    Ok(Plan::returning(
+        Subject::Object(object),
+        Resource::Database(Box::new(database)),
+    ))
+}
+
+/// The database whose data the volume `volume_id` holds, if it is one.
+pub(in crate::apply) fn of_data(
+    reader: &impl Reader,
+    project: ProjectScope,
+    volume_id: Uuid,
+) -> StorageResult<Option<Database>> {
+    let object = database_object(project, volume_id);
+    match reader.get(&RecordKey::Subject(Subject::Object(object)))? {
+        None | Some(Record::Tombstone) => Ok(None),
+        Some(Record::Resource(Resource::Database(database))) => {
+            Ok(database.runtime.is_some().then_some(*database))
+        }
+        Some(_) => Err(StoreError::Corrupt),
+    }
+}
+
+/// Refuses a direct change or use of a volume that holds a database's data.
+pub(in crate::apply) fn require_not_data(
+    reader: &impl Reader,
+    project: ProjectScope,
+    volume_id: Uuid,
+) -> Decision<()> {
+    if of_data(reader, project, volume_id)?.is_some() {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
+    Ok(())
+}
+
+/// The volume of a deleted database is gone, so its record and name go too.
+pub(in crate::apply) fn data_removed(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    project: ProjectScope,
+    volume_id: Uuid,
+) -> Decision<()> {
+    let Some(database) = of_data(reader, project, volume_id)? else {
+        return Ok(());
+    };
+    remove(plan, database_object(project, volume_id), &database)
+}
+
+/// Stages the removal of a database's record and name.
+pub(in crate::apply) fn remove(
+    plan: &mut Plan,
+    object: Object,
+    database: &Database,
+) -> Decision<()> {
+    plan.put(
+        RecordKey::DatabaseName(database.project, database.spec.name.clone()),
+        Record::Pruned,
+    );
+    plan.delete(object, database.version)
 }
 
 pub(in crate::apply) fn require_unbound(reader: &impl Reader, service: Object) -> Decision<()> {

@@ -8097,6 +8097,7 @@ coverage:
           - canaveral_console::model::databases::tests::a_database_name_is_a_dns_label
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
+          - canaveral_console::model::text::databases::tests::a_database_with_a_server_says_what_it_does_and_where
   - capabilities:
       - feature:release-reproducible-packages
     checks:
@@ -11809,22 +11810,35 @@ coverage:
   - capabilities:
       - command:CreateDatabase
       - command:BindDatabase
+      - command:SetDatabaseRunning
+      - command:DeleteDatabase
     checks:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::database_tests::database_roles_scope_and_watch
           - canaveral_domain::apply::cluster_tests::database_tests::database_intent_validates_scoped_names_and_replays_committed_operations
           - canaveral_domain::apply::cluster_tests::database_tests::database_binding_requires_current_version_and_live_service_in_project
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_created_database_has_a_volume_and_a_pinned_server_on_one_node
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_fits_nowhere_leaves_nothing_behind
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_stopped_database_keeps_its_data_and_starts_again_with_a_new_server
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_never_ran_is_deleted_without_a_host
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::the_server_and_data_of_a_database_change_only_through_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_was_only_declared_gets_its_server_on_the_first_start
           - canaveral_store::snapshot::database_binding_and_receipts_survive_restart_and_snapshot
+          - canaveral_store::tests::old_readers::an_earlier_database_entry_still_only_declares_the_database
   - capabilities:
       - api:listDatabases
       - api:getDatabase
       - api:createDatabase
       - api:bindDatabase
+      - api:setDatabaseRunning
+      - api:deleteDatabase
     checks:
       - job: core/foundation
         tests:
           - http::tenant_matrix
+          - http::database_http_creates_starts_stops_and_deletes_a_server
           - http::database_http_replay_scope_and_binding_versions
       - job: core/foundation-store
         tests:
@@ -11864,6 +11878,9 @@ coverage:
       - cli:database create
       - cli:database connect
       - cli:database disconnect
+      - cli:database start
+      - cli:database stop
+      - cli:database delete
     checks:
       - job: core/foundation
         tests:
@@ -12576,6 +12593,7 @@ coverage:
           - canaveral_container::runtime::tests::reviewed_parser_guards_refuse_hash_parent_and_env_injection
           - canaveral_container::oci::tests::oci_golden
           - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
+          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
   - capabilities:
       - feature:containerd-aggregate-cgroup-budget
       - feature:containerd-owned-image-disk-budget
@@ -14862,6 +14880,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::executor::probes::tests::a_probe_is_reported_only_after_started_and_only_from_this_boot
+          - canaverald-bin::node_enrolment::executor::probes::tests::a_database_is_ready_only_when_it_takes_connections
   - capabilities:
       - feature:host-executor-endpoint-reply-recipient
     checks:
@@ -16332,6 +16351,17 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::volume_work_prepares_the_whole_set_and_releases_only_remaining_grants_after_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::refused_launch_keeps_the_permit_until_its_volume_detaches
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
+
+  - capabilities:
+      - feature:postgresql-server
+      - container-operation:Runtime.request_stop
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::oci::tests::only_a_postgresql_container_gets_its_extra_calls
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
 
   - capabilities:
       - feature:enrolled-host-local-volume

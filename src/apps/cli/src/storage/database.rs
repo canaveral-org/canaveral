@@ -1,6 +1,9 @@
 use super::{resources::Page, Api, Failure};
-use canaveral_sdk::types::{DatabaseBinding, DatabaseEngine, DatabaseSpec};
-use clap::{Subcommand, ValueEnum};
+use canaveral_sdk::{
+    types::{DatabaseBinding, DatabaseEngine, DatabaseRunning, DatabaseServer, DatabaseSpec},
+    Call, CanaveralClient,
+};
+use clap::{Args, Subcommand, ValueEnum};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -10,14 +13,33 @@ pub(super) enum Engine {
     Sqlite,
 }
 
+/// What the server of a PostgreSQL database may use.
+#[derive(Args)]
+pub(super) struct Server {
+    /// Disk space for the data, in whole MiB.
+    #[arg(long, value_name = "MIB", default_value_t = 10_240, value_parser = clap::value_parser!(u32).range(512..=1_048_576))]
+    disk_mib: u32,
+    #[arg(long, value_name = "MIB", default_value_t = 512, value_parser = clap::value_parser!(u32).range(256..))]
+    memory_mib: u32,
+    /// Thousandths of a CPU.
+    #[arg(long, default_value_t = 500, value_parser = clap::value_parser!(u32).range(100..))]
+    cpu_millicores: u32,
+    /// The node that must hold the data. Canaveral chooses one without it.
+    #[arg(long)]
+    node: Option<Uuid>,
+}
+
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Create a database. A PostgreSQL database starts right away.
     Create {
         id: Uuid,
         #[arg(long)]
         name: String,
         #[arg(long)]
         engine: Engine,
+        #[command(flatten)]
+        server: Server,
     },
     List(Page),
     Show {
@@ -35,20 +57,67 @@ pub(super) enum Command {
         #[arg(long)]
         version: u64,
     },
+    /// Start a stopped database on the data it had.
+    Start {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+    },
+    /// Stop a database. Its data stays, its memory and CPU are given back.
+    Stop {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+    },
+    /// Delete a database and all its data, for good.
+    Delete {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+    },
+}
+
+/// Asks for a database that runs, or for one that is stopped.
+fn running(
+    client: &CanaveralClient,
+    (org, project, id): (Uuid, Uuid, Uuid),
+    version: u64,
+    running: bool,
+) -> Call {
+    client
+        .set_database_running(org, project, id, version, DatabaseRunning { running })
+        .untyped()
 }
 
 impl Command {
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
-            Self::Create { id, name, engine } => {
-                let engine = match engine {
-                    Engine::Postgresql => DatabaseEngine::Postgresql,
-                    Engine::Sqlite => DatabaseEngine::Sqlite,
+            Self::Create {
+                id,
+                name,
+                engine,
+                server,
+            } => {
+                let mib = |count: u32| u64::from(count) << 20;
+                let (engine, server) = match engine {
+                    Engine::Postgresql => (
+                        DatabaseEngine::Postgresql,
+                        Some(DatabaseServer {
+                            size_bytes: mib(server.disk_mib),
+                            memory_bytes: mib(server.memory_mib),
+                            cpu_millicores: server.cpu_millicores.into(),
+                            node_id: server.node,
+                        }),
+                    ),
+                    Engine::Sqlite => (DatabaseEngine::Sqlite, None),
                 };
-                client
-                    .create_database(org, project, id, DatabaseSpec { name, engine })
-                    .untyped()
+                let spec = DatabaseSpec {
+                    name,
+                    engine,
+                    server,
+                };
+                client.create_database(org, project, id, spec).untyped()
             }
             Self::List(page) => client.list_databases(org, project, page.into()).untyped(),
             Self::Show { id } => client.get_database(org, project, id).untyped(),
@@ -76,6 +145,9 @@ impl Command {
                     DatabaseBinding { service_id: None },
                 )
                 .untyped(),
+            Self::Start { id, version } => running(client, (org, project, id), version, true),
+            Self::Stop { id, version } => running(client, (org, project, id), version, false),
+            Self::Delete { id, version } => client.delete_database(org, project, id, version),
         };
         api.send(call).await
     }

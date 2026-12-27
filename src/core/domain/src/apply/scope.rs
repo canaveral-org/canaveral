@@ -425,6 +425,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
+        // These stage a database with its volume and its service.
+        M::CreateDatabase {
+            launch: Some(_), ..
+        }
+        | M::SetDatabaseRunning { .. }
+        | M::DeleteDatabase { .. } => Owner::Composition,
         M::CreateDatabase { .. }
         | M::BindDatabase { .. }
         | M::CreateVolume { .. }
@@ -551,6 +557,16 @@ pub(crate) fn check_plan(
         ported,
         LEGACY_FOREIGN_WRITES,
     );
+}
+
+/// Checks a part of a composed plan against the owner that staged it.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn check_staged(
+    owner: Owner,
+    writes: &[(RecordKey, super::Record)],
+    ported: &[RecordKey],
+) {
+    check_writes(owner, writes, ported, LEGACY_FOREIGN_WRITES);
 }
 
 #[cfg(any(test, feature = "testing"))]

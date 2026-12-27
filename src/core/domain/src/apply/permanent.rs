@@ -387,7 +387,8 @@ fn validate_spec(
     spec: &PermanentSpec,
     manager: PermanentManager,
 ) -> Decision<()> {
-    if kind != spec.kind() || !manager.enabled() {
+    // Only a database command creates the service of an engine.
+    if kind != spec.kind() || !manager.enabled() || engine(spec) {
         return Err(ErrorCode::InvalidRequest.into());
     }
     Ok(spec.validate()?)
@@ -2394,6 +2395,103 @@ pub(super) fn prepare(
     )
 }
 
+/// Stages a new resource. The caller validated the spec.
+fn create(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    project: ProjectScope,
+    object: Object,
+    spec: PermanentSpec,
+    manager: PermanentManager,
+) -> Decision<()> {
+    if object.id.is_nil() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if reader
+        .get(&RecordKey::Subject(Subject::Object(object)))?
+        .is_some()
+    {
+        return Err(ErrorCode::AlreadyExists.into());
+    }
+    update_quota(plan, reader, quota, project, None, Some(&spec))?;
+    storage::update_references(plan, object, project, &BTreeSet::new(), &spec.volume_ids());
+    plan.put(reconcile_key(object), Record::PermanentObject(object));
+    publish(
+        plan,
+        object,
+        PermanentResource {
+            id: object.id,
+            project,
+            spec,
+            version: 0,
+            generation: 1,
+            state: PermanentState::Desired,
+            managed_by: manager,
+            drift: None,
+            observed: Vec::new(),
+            conditions: Vec::new(),
+            replica_steps: Vec::new(),
+            ingress_routes: Vec::new(),
+        },
+    )
+}
+
+/// Stages the service that runs a database's server.
+pub(in crate::apply) fn create_engine(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    project: ProjectScope,
+    object: Object,
+    spec: PermanentSpec,
+) -> Decision<Plan> {
+    spec.validate()?;
+    let mut plan = Plan::new(Applied::Empty);
+    create(
+        &mut plan,
+        reader,
+        quota,
+        project,
+        object,
+        spec,
+        PermanentManager::Direct,
+    )?;
+    Ok(plan)
+}
+
+/// Asks the service of a stopping or deleted database to leave. `None` when
+/// it is gone; an empty plan when it is already leaving.
+pub(in crate::apply) fn retire_engine(
+    reader: &impl Reader,
+    object: Object,
+) -> Decision<Option<Plan>> {
+    let mut plan = Plan::new(Applied::Empty);
+    let Some(mut value) = engine_service(reader, object)? else {
+        return Ok(None);
+    };
+    if value.state != PermanentState::Deleting {
+        value.state = PermanentState::Deleting;
+        publish(&mut plan, object, value)?;
+    }
+    Ok(Some(plan))
+}
+
+/// The service that runs a database's server, until its removal is confirmed.
+pub(in crate::apply) fn engine_service(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Option<PermanentResource>> {
+    match reader.get(&RecordKey::Subject(Subject::Object(object)))? {
+        None | Some(Record::Tombstone) => Ok(None),
+        Some(Record::Resource(Resource::Permanent(value))) => Ok(Some(*value)),
+        Some(_) => Err(StoreError::Corrupt),
+    }
+}
+
+fn engine(spec: &PermanentSpec) -> bool {
+    matches!(&spec.workload, PermanentConfig::Service(service) if service.engine.is_some())
+}
+
 pub(super) fn prepare_under(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -2490,6 +2588,9 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
+        for volume in spec.volume_ids() {
+            database::require_not_data(reader, project, volume)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2500,41 +2601,14 @@ pub(super) fn prepare_under(
                 Some(PermanentProtection::FailoverProtected),
             );
         }
-        if object.id.is_nil() {
-            return Err(ErrorCode::InvalidRequest.into());
-        }
-        if reader
-            .get(&RecordKey::Subject(Subject::Object(object)))?
-            .is_some()
-        {
-            return Err(ErrorCode::AlreadyExists.into());
-        }
-        update_quota(&mut plan, reader, quota, project, None, Some(spec))?;
-        storage::update_references(
+        create(
             &mut plan,
-            object,
+            reader,
+            quota,
             project,
-            &BTreeSet::new(),
-            &spec.volume_ids(),
-        );
-        plan.put(reconcile_key(object), Record::PermanentObject(object));
-        publish(
-            &mut plan,
             object,
-            PermanentResource {
-                id: object.id,
-                project,
-                spec: *spec.clone(),
-                version: 0,
-                generation: 1,
-                state: PermanentState::Desired,
-                managed_by: *manager,
-                drift: None,
-                observed: Vec::new(),
-                conditions: Vec::new(),
-                replica_steps: Vec::new(),
-                ingress_routes: Vec::new(),
-            },
+            spec.as_ref().clone(),
+            *manager,
         )?;
         redact_write(&mut plan, identity);
         return Ok(plan);
@@ -2553,6 +2627,17 @@ pub(super) fn prepare_under(
         _ => None,
     };
     let mut value = row(reader, object)?;
+    if engine(&value.spec)
+        && matches!(
+            command.mutation,
+            EditPermanent { .. }
+                | DeletePermanent { .. }
+                | ManagePermanent { .. }
+                | SetPermanentProtection { .. }
+        )
+    {
+        return Err(ErrorCode::PermanentManagementConflict.into());
+    }
     let previous_generation = value.generation;
     if matches!(
         command.mutation,
@@ -2620,6 +2705,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
+            for volume in spec.volume_ids() {
+                database::require_not_data(reader, project, volume)?;
+            }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
             if cluster_vm && !spec.cluster_vm() {

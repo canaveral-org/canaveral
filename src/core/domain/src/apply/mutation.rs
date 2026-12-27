@@ -106,6 +106,22 @@ impl Plan {
         self.writes.push((key, record));
     }
 
+    /// Adds what another owner's function planned for the same command. Test
+    /// builds hold it to the keys that owner may write.
+    pub(super) fn absorb(&mut self, owner: super::Owner, staged: Self) {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            super::scope::check_staged(owner, &staged.writes, &staged.ported);
+            self.ported
+                .extend(staged.writes.iter().map(|(key, _)| key.clone()));
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        let _ = owner;
+        self.writes.extend(staged.writes);
+        self.events.extend(staged.events);
+        self.lease_generations.extend(staged.lease_generations);
+    }
+
     /// An owner's typed view of `reader` with this plan's writes laid over it.
     pub(super) fn view<'a>(&'a self, reader: &'a dyn Reader) -> super::scope::OwnerView<'a> {
         super::scope::OwnerView::new(reader, &self.writes)
@@ -220,6 +236,12 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
+        }
+        SetDatabaseRunning { object, .. } => {
+            return database::access(object, route(OperationId::SetDatabaseRunning), false)
+        }
+        DeleteDatabase { object } => {
+            return database::access(object, route(OperationId::DeleteDatabase), false)
         }
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
@@ -642,9 +664,26 @@ pub(super) fn prepare_under(
             *time,
             action,
         ),
+        Mutation::CreateDatabase {
+            object,
+            spec,
+            launch: Some(launch),
+        } => compose::database::create(reader, *object, spec, launch),
+        Mutation::SetDatabaseRunning { object, start } => {
+            compose::database::set_running(reader, *object, version, start.as_deref())
+        }
+        Mutation::DeleteDatabase { object } => {
+            compose::database::delete(reader, *object, version, at)
+        }
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
+            reader,
+            *object,
+            at,
+            permanent::prepare_under(reader, &environment::Quota, identity, command, rules)?,
+        ),
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -667,8 +706,7 @@ pub(super) fn prepare_under(
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun { .. }
         | Mutation::FencePermanentExecution { .. }
-        | Mutation::FinishServiceScaleDown { .. }
-        | Mutation::ConfirmPermanentRemoval { .. } => {
+        | Mutation::FinishServiceScaleDown { .. } => {
             permanent::prepare_under(reader, &environment::Quota, identity, command, rules)
         }
         Mutation::RelativeTime { .. } | Mutation::AdvanceClock { .. } => {
