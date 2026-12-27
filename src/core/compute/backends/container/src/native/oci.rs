@@ -615,9 +615,11 @@ mod tests {
 
     #[test]
     fn oci_golden() {
+        // The golden file is what a host wrote before it was updated.
+        let earlier = |arch| actual_in(arch, Surroundings::Earlier);
         let expected: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/oci.json")).unwrap();
-        assert_eq!(actual_for("x86_64"), expected);
+        assert_eq!(earlier("x86_64"), expected);
         let mut arm_expected = expected;
         arm_expected["linux"]["seccomp"]["architectures"] = json!(["SCMP_ARCH_AARCH64"]);
         let arm_syscalls = arm_expected["linux"]["seccomp"]["syscalls"][0]["names"]
@@ -628,11 +630,15 @@ mod tests {
             .position(|name| name == "unlinkat")
             .unwrap();
         arm_syscalls.truncate(last_common + 1);
-        assert_eq!(actual_for("aarch64"), arm_expected);
+        assert_eq!(earlier("aarch64"), arm_expected);
         assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
     }
 
     fn actual_for(arch: &str) -> Value {
+        actual_in(arch, Surroundings::Current)
+    }
+
+    fn actual_in(arch: &str, surroundings: Surroundings) -> Value {
         serde_json::from_slice(
             &render(
                 &member(),
@@ -641,7 +647,7 @@ mod tests {
                 None,
                 &[],
                 arch,
-                Surroundings::Current,
+                surroundings,
             )
             .unwrap(),
         )
@@ -703,13 +709,8 @@ mod tests {
 
     #[test]
     fn only_a_new_container_gets_low_ports_and_a_writable_run() {
-        let render = |surroundings| -> Value {
-            let member = member();
-            let document = spec(&member, "/group", "owner", None, &[], surroundings);
-            serde_json::from_slice(&document.unwrap()).unwrap()
-        };
-        let mut current = render(Surroundings::Current);
-        let earlier = render(Surroundings::Earlier);
+        let mut current = actual_in("x86_64", Surroundings::Current);
+        let earlier = actual_in("x86_64", Surroundings::Earlier);
         assert_eq!(
             current["linux"]["sysctl"],
             json!({"net.ipv4.ip_unprivileged_port_start": "0"})
