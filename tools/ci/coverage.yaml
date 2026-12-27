@@ -8087,6 +8087,13 @@ coverage:
           - services::an_operator_reads_the_names_of_the_nodes
           - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
           - services::copies_that_wait_for_different_reasons_are_told_apart
+          - services::the_number_of_copies_is_changed_on_the_version_read
+          - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
+          - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
+          - services::what_copies_with_other_settings_wrote_is_not_shown
+          - services::one_of_several_containers_is_changed
+          - services::a_removal_says_what_is_lost_and_goes_back_to_the_list
+          - services::a_service_is_created_edited_and_managed_as_json
           - services::a_copy_that_keeps_stopping_keeps_its_last_error
           - services::a_copy_that_starts_for_the_first_time_has_no_last_error
           - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
@@ -8094,6 +8101,9 @@ coverage:
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
+          - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent
+          - canaveral_console::model::service_forms::tests::a_container_form_is_checked_before_it_is_sent
+          - canaveral_console::api::permanent::tests::a_change_of_a_container_keeps_what_the_form_does_not_cover
           - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
           - canaveral_console::model::services::tests::output_from_before_a_stop_tells_a_broken_copy_from_a_new_one
   - capabilities:
@@ -8291,6 +8301,7 @@ coverage:
           - ci-scoping::unchanged-input events neither cancel the full run nor leave the head without ci-required
           - ci-scoping::a carried run reads only the newest full run for its head
           - ci-scoping::a carried run waits for the full run and fails closed
+          - ci-scoping::a cancelled carried run ends for the newer one that waits behind it
           - ci-scoping::a carried run never carries another pull request's or an earlier base's run for the same commit
           - ci-scoping::the actual gate re-reads the pull request base on ready pull requests
           - ci-scoping::a finished run is judged by its jobs, not by an author-controlled title
@@ -12553,6 +12564,12 @@ coverage:
           - canaveral_container::runtime::tests::every_journal_cut_fences_or_recovers_without_redispatch
           - canaveral_container::runtime::tests::restoring_checkpoint_or_removing_it_refuses_reopen
           - canaveral_container::runtime::tests::flushes_precede_each_effect_and_receipt
+  - capabilities:
+      - feature:container-unchanged-observation-writes-nothing
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::an_observation_that_changes_nothing_writes_nothing
   - capabilities:
       - feature:containerd-runc-native-lifecycle
       - feature:containerd-private-socket-and-pinned-artifacts
