@@ -430,9 +430,41 @@ mod tests {
     }
 
     #[cfg(feature = "native-host-fixture")]
+    async fn systemctl(args: &[&str]) -> bool {
+        let done = Command::new("/usr/bin/systemctl").args(args).output();
+        timeout(FENCE_BOUND, done)
+            .await
+            .unwrap()
+            .unwrap()
+            .status
+            .success()
+    }
+
+    #[cfg(feature = "native-host-fixture")]
     #[tokio::test]
     #[ignore = "requires root and a running systemd on the system bus"]
     async fn systemd_moves_the_exact_process_into_its_vm_scope() {
+        let bus = deadline(async { zbus::Connection::system().await.map_err(io::Error::other) })
+            .await
+            .unwrap();
+        let mut new_slices = Vec::new();
+        for slice in [VM_SLICE, "canaveral.slice"] {
+            if !systemctl(&["is-active", "--quiet", slice]).await {
+                new_slices.push(slice);
+            }
+        }
+        // systemd itself refuses a descriptor that is not a process, and the
+        // same connection then carries the real request.
+        let file = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+        let refused = deadline(start_scope(&bus, Uuid::new_v4(), file))
+            .await
+            .unwrap_err();
+        let refused = refused.into_inner().unwrap();
+        assert!(
+            matches!(refused.downcast_ref(), Some(zbus::Error::MethodError(..))),
+            "{refused}"
+        );
+
         let mut process = Command::new("/usr/bin/sleep")
             .arg("60")
             .kill_on_drop(true)
@@ -445,27 +477,30 @@ mod tests {
         )
         .unwrap();
         let generation = Uuid::new_v4();
-        let bus = zbus::Connection::system().await.unwrap();
+        let scope = vm_scope(generation);
+        let expected = format!("0::{VM_SLICE_CGROUP}/{scope}");
+        let cgroup = || std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+        let started = deadline(start_scope(&bus, generation, exact)).await;
         // The reply only queues the unit's job, so wait for the move.
-        let started = start_scope(&bus, generation, exact).await;
-        let expected = format!("0::{VM_SLICE_CGROUP}/{}", vm_scope(generation));
         let moved = timeout(REQUEST_BOUND, async {
-            while std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
-                .unwrap()
-                .trim()
-                != expected
-            {
+            while cgroup().trim() != expected {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await;
-        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+        let found = cgroup();
+
+        // Remove every unit this test created before it can fail.
         process.kill().await.unwrap();
+        systemctl(&["stop", &scope]).await;
+        systemctl(&["reset-failed", &scope]).await;
+        for slice in &new_slices {
+            systemctl(&["stop", slice]).await;
+        }
         started.unwrap();
-        assert!(moved.is_ok(), "expected {expected}, found {cgroup}");
-        // The connection still answers after a refused call.
-        let other = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
-        assert!(start_scope(&bus, Uuid::new_v4(), other).await.is_err());
-        assert!(!bus.is_closed());
+        assert!(moved.is_ok(), "expected {expected}, found {found}");
+        for unit in new_slices.into_iter().chain([scope.as_str()]) {
+            assert!(!systemctl(&["is-active", "--quiet", unit]).await, "{unit}");
+        }
     }
 }
