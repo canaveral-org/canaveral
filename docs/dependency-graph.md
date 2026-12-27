@@ -42,6 +42,7 @@ flowchart LR
     canaveral_domain_compute["canaveral-domain-compute"]
     canaveral_domain_environment["canaveral-domain-environment"]
     canaveral_image_cache["canaveral-image-cache"]
+    canaveral_stack["canaveral-stack"]
     canaveral_supervisor["canaveral-supervisor"]
     canaveral_domain["canaveral-domain"]
     canaveral_domain_foundation["canaveral-domain-foundation"]
@@ -141,6 +142,7 @@ flowchart LR
 | `canaveral-domain-compute` | `src/core/compute/domain/` | root | `canaveral-domain-cluster`, `canaveral-domain-foundation` | `canaveral-domain` |
 | `canaveral-domain-environment` | `src/core/compute/environments/` | root | `canaveral-domain-cluster`, `canaveral-domain-foundation` | `canaveral-domain-access`, `canaveral-domain` |
 | `canaveral-image-cache` | `src/core/compute/images/` | root |  |  |
+| `canaveral-stack` | `src/core/compute/stack/` | root |  |  |
 | `canaveral-supervisor` | `src/core/compute/supervisor/` | root | `canaveral-domain-cluster`, `canaveral-vm` | `canaverald` |
 | `canaveral-domain` | `src/core/domain/` | root | `canaveral-domain-identity`, `canaveral-api`, `canaveral-domain-cluster`, `canaveral-domain-container`, `canaveral-domain-compute`, `canaveral-domain-environment`, `canaveral-domain-foundation`, `canaveral-domain-network`, `canaveral-domain-storage` | `canaveral-cli (dev)`, `canaverald`, `canaveral-store`, `canaveral-container`, `canaveral-sdk (dev)` |
 | `canaveral-domain-foundation` | `src/core/foundation/` | root |  | `canaveral-domain-access`, `canaveral-domain-identity`, `canaveral-domain-cluster`, `canaveral-domain-container`, `canaveral-domain-compute`, `canaveral-domain-environment`, `canaveral-domain`, `canaveral-domain-network`, `canaveral-domain-storage` |
