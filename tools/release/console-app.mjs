@@ -6,7 +6,7 @@
  * uses, so a pull request tests the app as it will run once it is signed.
  */
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -236,7 +236,10 @@ const commands = {
     const commit = cleanCommit(), build = { version: consoleVersion(), build: buildNumber(commit), commit };
     const directory = resolve(output);
     mkdirSync(directory);
-    const app = assemble({ directory, binary: compile(build), build, resources: notices() });
+    let binary;
+    // The same command can then run again.
+    try { binary = compile(build); } catch (error) { rmdirSync(directory); throw error; }
+    const app = assemble({ directory, binary, build, resources: notices() });
     checkApp(app);
     return `Built ${app}, version ${build.version}, build ${build.build}.\n${zipApp(app, directory, build)}`;
   },
