@@ -3,7 +3,7 @@
 //! ```text
 //! <state>/profiles/
 //!   .generation          a number that every change increases
-//!   <name>/profile.json  name, API origin, account
+//!   <name>/profile.json  name, API origin, account, cluster
 //!   <name>/ca.pem        a copy of the installation's CA certificate
 //!   <name>/session.json  the profile's session
 //! ```
@@ -15,7 +15,7 @@ use super::{
     files::{read_private, write_private, Checked, Lock},
     SessionStore, StoreError, StoredSession,
 };
-use crate::ApiOrigin;
+use crate::{link::is_visible, ApiOrigin, ConnectionLink};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt, fs, io,
@@ -32,6 +32,7 @@ const SESSION: &str = "session.json";
 const GENERATION: &str = ".generation";
 /// A CA certificate bundle is public, but it has a limit all the same.
 const MAX_CA_BYTES: u64 = 1024 * 1024;
+const MAX_CLUSTER_NAME_CHARS: usize = 64;
 
 /// The name of a profile: 1 to 64 lowercase letters, digits, `-` or `_`,
 /// starting with a letter or a digit.
@@ -77,15 +78,66 @@ impl FromStr for ProfileName {
     }
 }
 
-/// One installation that a person uses, and the account they use it with.
+/// One cluster that a person uses, and the account they use it with.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Profile {
     pub name: ProfileName,
     pub origin: ApiOrigin,
     /// The account of the latest sign-in, if the program knew it.
     pub account: Option<Uuid>,
-    /// A copy of the PEM CA certificate to trust for an HTTPS origin.
+    /// A copy of the PEM CA certificate to trust for an HTTPS origin. Without
+    /// it the public authorities are trusted.
     pub ca_certificate: Option<Vec<u8>>,
+    /// The person's own name for the cluster.
+    pub cluster_name: Option<String>,
+    /// The cluster's ID, once a link told it.
+    pub installation: Option<Uuid>,
+}
+
+impl Profile {
+    /// A profile that knows only where the cluster is.
+    pub fn new(name: ProfileName, origin: ApiOrigin) -> Self {
+        Self {
+            name,
+            origin,
+            account: None,
+            ca_certificate: None,
+            cluster_name: None,
+            installation: None,
+        }
+    }
+
+    /// The person's own name for the cluster, or else the profile's name.
+    pub fn title(&self) -> &str {
+        self.cluster_name.as_deref().unwrap_or(self.name.as_str())
+    }
+
+    /// Whether the link leads to where this profile already goes.
+    fn agrees_with(&self, link: &ConnectionLink) -> bool {
+        link.addresses().contains(&self.origin)
+            && link.trusts_the_same(self.ca_certificate.as_deref())
+    }
+}
+
+/// What [`ProfileStore::connect`] did.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Connected {
+    /// The cluster is new on this computer.
+    Added(ProfileName),
+    /// The cluster was saved with this address and certificate. Its session
+    /// stays.
+    Unchanged(ProfileName),
+    /// The cluster has another address or certificate now, and its session is
+    /// gone.
+    Updated(ProfileName),
+}
+
+impl Connected {
+    pub fn name(&self) -> &ProfileName {
+        match self {
+            Self::Added(name) | Self::Unchanged(name) | Self::Updated(name) => name,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -94,6 +146,10 @@ struct Record {
     name: String,
     origin: String,
     account: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cluster_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    installation: Option<Uuid>,
 }
 
 /// The profiles of one user. Clones are cheap and refer to the same files.
@@ -168,6 +224,10 @@ impl ProfileStore {
     /// Every profile, by name. A directory without a record yet is left out.
     pub fn list(&self) -> Result<Vec<Profile>, StoreError> {
         let _lock = self.lock(false)?;
+        self.read_all()
+    }
+
+    fn read_all(&self) -> Result<Vec<Profile>, StoreError> {
         let entries = match fs::read_dir(&self.root) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -230,6 +290,8 @@ impl ProfileStore {
             origin,
             account: record.account,
             ca_certificate,
+            cluster_name: record.cluster_name,
+            installation: record.installation,
         }))
     }
 
@@ -241,6 +303,145 @@ impl ProfileStore {
         self.bump()
     }
 
+    /// Record where a sign-in went and what it trusted. The profile keeps the
+    /// name and ID of its cluster while the address stays the same.
+    pub fn signed_in(
+        &self,
+        name: &ProfileName,
+        origin: &ApiOrigin,
+        account: Uuid,
+        ca_certificate: Option<Vec<u8>>,
+    ) -> Result<(), StoreError> {
+        let _lock = self.lock(true)?;
+        let saved = self.read(name)?.filter(|saved| saved.origin == *origin);
+        self.write(&Profile {
+            account: Some(account),
+            ca_certificate,
+            ..saved.unwrap_or_else(|| Profile::new(name.clone(), origin.clone()))
+        })?;
+        self.bump()
+    }
+
+    /// The profiles of the link's cluster: those with its ID, and those of
+    /// before links that already go where it leads.
+    pub fn known(&self, link: &ConnectionLink) -> Result<Vec<Profile>, StoreError> {
+        let _lock = self.lock(false)?;
+        Ok(of_cluster(self.read_all()?, link))
+    }
+
+    /// Save the link's cluster, reached at `origin`, under the person's name
+    /// for it or else its own. A cluster that is saved already is not saved
+    /// twice. When the link gives it another address or certificate, the
+    /// caller must have asked the person first and pass `replace`; its
+    /// session is then deleted, so that it never goes to the new place.
+    pub fn connect(
+        &self,
+        link: &ConnectionLink,
+        origin: &ApiOrigin,
+        cluster_name: Option<&str>,
+        replace: bool,
+    ) -> Result<Connected, StoreError> {
+        let _lock = self.lock(true)?;
+        let all = self.read_all()?;
+        let known = of_cluster(all.clone(), link);
+        let taken = |wanted: &str| {
+            all.iter()
+                .filter(|other| known.iter().all(|known| known.name != other.name))
+                .any(|other| other.title().to_lowercase() == wanted.to_lowercase())
+        };
+        let chosen = match cluster_name {
+            Some(name) => {
+                let name = name.trim();
+                if !(1..=MAX_CLUSTER_NAME_CHARS).contains(&name.chars().count())
+                    || !name.chars().all(is_visible)
+                {
+                    return Err(StoreError::InvalidClusterName);
+                }
+                Some(name.to_owned())
+            }
+            None => None,
+        };
+        if chosen.as_deref().is_some_and(taken) {
+            return Err(StoreError::ClusterNameTaken);
+        }
+        let own_name: String = link.name().chars().take(MAX_CLUSTER_NAME_CHARS).collect();
+        let own_name = own_name.trim().to_owned();
+        let Some(first) = known.first() else {
+            let title = chosen.unwrap_or(own_name);
+            if taken(&title) {
+                return Err(StoreError::ClusterNameTaken);
+            }
+            let name = self.free_name(&title);
+            self.write(&Profile {
+                ca_certificate: link.ca_certificate(),
+                cluster_name: Some(title),
+                installation: Some(link.installation()),
+                ..Profile::new(name.clone(), origin.clone())
+            })?;
+            self.bump()?;
+            return Ok(Connected::Added(name));
+        };
+        let changed = |profile: &Profile| !profile.agrees_with(link);
+        let moved = known.iter().any(changed);
+        if moved && !replace {
+            return Err(StoreError::ClusterChanged);
+        }
+        for profile in &known {
+            let mut next = profile.clone();
+            next.installation = Some(link.installation());
+            next.cluster_name = chosen
+                .clone()
+                .or(next.cluster_name)
+                .or_else(|| (!taken(&own_name)).then(|| own_name.clone()));
+            if changed(profile) {
+                // The session goes first: it must not survive beside the new
+                // address if this ends halfway.
+                match fs::remove_file(self.directory(&profile.name).join(SESSION)) {
+                    Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                        return Err(StoreError::UnremovableSession)
+                    }
+                    _ => {}
+                }
+                next.origin = origin.clone();
+                next.ca_certificate = link.ca_certificate();
+            }
+            self.write(&next)?;
+        }
+        self.bump()?;
+        let name = first.name.clone();
+        Ok(if moved {
+            Connected::Updated(name)
+        } else {
+            Connected::Unchanged(name)
+        })
+    }
+
+    /// A profile name that resembles the title and is not in use. The caller
+    /// holds the exclusive lock.
+    fn free_name(&self, title: &str) -> ProfileName {
+        let words: Vec<_> = title
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let mut base = words.join("-");
+        base.truncate(48);
+        let base = match base.trim_end_matches('-') {
+            "" => "cluster",
+            base => base,
+        };
+        (1..)
+            .map(|number| match number {
+                1 => base.to_owned(),
+                number => format!("{base}-{number}"),
+            })
+            .map(ProfileName)
+            // The CLI uses `default` when a person names no profile.
+            .find(|name| name.as_str() != DEFAULT && !self.directory(name).exists())
+            .expect("a free number")
+    }
+
     fn write(&self, profile: &Profile) -> Result<(), StoreError> {
         let directory = self.directory(&profile.name);
         let failed = |_| StoreError::UnwritableProfile;
@@ -249,6 +450,8 @@ impl ProfileStore {
             name: profile.name.to_string(),
             origin: profile.origin.to_string(),
             account: profile.account,
+            cluster_name: profile.cluster_name.clone(),
+            installation: profile.installation,
         })
         .map_err(|_| StoreError::UnwritableProfile)?;
         match &profile.ca_certificate {
@@ -265,12 +468,7 @@ impl ProfileStore {
     /// The caller holds the exclusive lock.
     pub(super) fn ensure(&self, name: &ProfileName, origin: &ApiOrigin) -> Result<(), StoreError> {
         if self.read(name)?.is_none() {
-            self.write(&Profile {
-                name: name.clone(),
-                origin: origin.clone(),
-                account: None,
-                ca_certificate: None,
-            })?;
+            self.write(&Profile::new(name.clone(), origin.clone()))?;
         }
         Ok(())
     }
@@ -316,18 +514,21 @@ impl ProfileStore {
         else {
             return Ok(false);
         };
-        self.write(&Profile {
-            name: name.clone(),
-            origin,
-            account: None,
-            ca_certificate: None,
-        })?;
+        self.write(&Profile::new(name.clone(), origin))?;
         // The state directory and the profiles share a file system, so the
         // session moves in one step with its permissions.
         fs::rename(file, directory.join(SESSION)).map_err(|_| StoreError::UnwritableProfile)?;
         self.bump()?;
         Ok(true)
     }
+}
+
+fn of_cluster(mut profiles: Vec<Profile>, link: &ConnectionLink) -> Vec<Profile> {
+    profiles.retain(|profile| match profile.installation {
+        Some(id) => id == link.installation(),
+        None => profile.agrees_with(link),
+    });
+    profiles
 }
 
 /// Where first-party programs keep their state.
@@ -390,10 +591,12 @@ mod tests {
         assert_eq!(store.generation(), Ok(0));
 
         let prod = Profile {
-            name: ProfileName::new("prod").unwrap(),
-            origin: origin("https://canaveral.example"),
             account: Some(Uuid::from_u128(7)),
             ca_certificate: Some(b"-----BEGIN CERTIFICATE-----\n".to_vec()),
+            ..Profile::new(
+                ProfileName::new("prod").unwrap(),
+                origin("https://canaveral.example"),
+            )
         };
         store.save(&prod).unwrap();
         assert_eq!(store.generation(), Ok(1));
@@ -430,6 +633,122 @@ mod tests {
         assert_eq!(store.get(&local), Ok(None));
         assert_eq!(store.list().unwrap().len(), 1);
         assert_eq!(store.generation(), Ok(4));
+    }
+
+    fn link(id: u128, address: &str, authority: u8) -> ConnectionLink {
+        let text = format!(
+            "canaveral://connect?v=1&id={}&name=Home+lab&at={address}&ca={}&until=1800000001",
+            Uuid::from_u128(id),
+            ["AAAA", "BBBB"][usize::from(authority)],
+        );
+        let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000);
+        ConnectionLink::parse(&text, now).unwrap()
+    }
+
+    #[test]
+    fn a_link_that_moves_a_saved_cluster_never_takes_its_session_along() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let old = "https://192.0.2.1:8443";
+        let new = "https://192.0.2.2:8443";
+        let first = link(1, old, 0);
+        let connect = |link: &ConnectionLink, replace| {
+            store.connect(link, &link.addresses()[0], None, replace)
+        };
+        let name = ProfileName::new("home-lab").unwrap();
+        assert_eq!(connect(&first, false), Ok(Connected::Added(name.clone())));
+        let session = store.session(&name);
+        session.save(&origin(old), &token()).unwrap();
+        assert_eq!(
+            connect(&first, false),
+            Ok(Connected::Unchanged(name.clone()))
+        );
+        assert!(session.load(&origin(old)).is_ok());
+
+        // Another address, and the same address with another authority.
+        for changed in [link(1, new, 0), link(1, old, 1)] {
+            let before = store.get(&name).unwrap();
+            session
+                .save(&before.as_ref().unwrap().origin, &token())
+                .unwrap();
+            assert_eq!(connect(&changed, false), Err(StoreError::ClusterChanged));
+            assert_eq!(store.get(&name).unwrap(), before);
+            assert!(session.path().exists());
+
+            assert_eq!(
+                connect(&changed, true),
+                Ok(Connected::Updated(name.clone()))
+            );
+            assert!(!session.path().exists());
+            let after = store.get(&name).unwrap().unwrap();
+            assert_eq!(after.origin, changed.addresses()[0]);
+            assert_eq!(after.ca_certificate, changed.ca_certificate());
+            assert_eq!(after.title(), "Home lab");
+        }
+        assert_eq!(store.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_second_cluster_with_a_known_name_needs_another_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let connect = |id, name| {
+            let link = link(id, &format!("https://192.0.2.{id}"), 0);
+            store.connect(&link, &link.addresses()[0], name, true)
+        };
+        connect(1, None).unwrap();
+        assert_eq!(connect(2, None), Err(StoreError::ClusterNameTaken));
+        assert_eq!(
+            connect(2, Some("home LAB")),
+            Err(StoreError::ClusterNameTaken)
+        );
+        assert_eq!(
+            connect(2, Some("a\u{202e}b")),
+            Err(StoreError::InvalidClusterName)
+        );
+        for (id, name, profile) in [
+            (2, "Home: lab", "home-lab-2"),
+            (3, "Default", "default-2"),
+            (4, "家", "cluster"),
+        ] {
+            let connected = connect(id, Some(name)).unwrap();
+            assert_eq!(connected.name().as_str(), profile);
+        }
+    }
+
+    #[test]
+    fn a_profile_from_before_links_learns_its_cluster_and_stays_signed_in() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(directory.path().join("profiles"));
+        let name = ProfileName::new("lab").unwrap();
+        let link = link(1, "https://192.0.2.1:8443", 0);
+        let here = link.addresses()[0].clone();
+        let sign_in = |account| {
+            let account = Uuid::from_u128(account);
+            store
+                .signed_in(&name, &here, account, link.ca_certificate())
+                .unwrap();
+            store.session(&name).save(&here, &token()).unwrap();
+        };
+        sign_in(7);
+        assert_eq!(
+            store.connect(&link, &here, None, false),
+            Ok(Connected::Unchanged(name.clone()))
+        );
+        assert!(store.session(&name).load(&here).is_ok());
+
+        // A later sign-in keeps what the link told.
+        sign_in(8);
+        let saved = store.get(&name).unwrap().unwrap();
+        assert_eq!(saved.account, Some(Uuid::from_u128(8)));
+        assert_eq!(saved.installation, Some(Uuid::from_u128(1)));
+        assert_eq!(saved.title(), "Home lab");
+        // At another address it is another cluster.
+        let elsewhere = origin("https://192.0.2.9");
+        store
+            .signed_in(&name, &elsewhere, Uuid::nil(), None)
+            .unwrap();
+        assert_eq!(store.get(&name).unwrap().unwrap().installation, None);
     }
 
     #[test]

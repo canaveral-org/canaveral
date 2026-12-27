@@ -7247,7 +7247,7 @@ coverage:
           - transport::https_trusts_the_given_authority_and_no_other
           - transport::a_watch_message_over_the_limit_is_final
           - transport::localhost_reaches_the_loopback_listener
-          - canaveral_sdk::client::tests::https_trusts_only_the_given_authority
+          - canaveral_sdk::client::tests::an_invalid_authority_is_refused
           - canaveral_sdk::client::tests::origins_are_https_or_loopback_http
           - canaveral_sdk::transport::http::tests::a_cleartext_localhost_reaches_only_this_machine
   - capabilities:
@@ -7314,6 +7314,30 @@ coverage:
           - canaveral_sdk::stored::tests::a_session_belongs_to_its_origin_and_its_owner
           - canaveral_sdk::stored::tests::credential_files_are_private
           - canaveral_sdk::stored::tests::a_session_in_a_directory_that_others_can_change_is_refused
+  - capabilities:
+      - feature:connection-links
+    checks:
+      - job: core/sdk
+        tests:
+          - canaveral_sdk::link::tests::a_link_survives_a_mail_program_and_keeps_every_part
+          - canaveral_sdk::link::tests::a_link_never_holds_the_private_key_beside_the_certificate
+          - canaveral_sdk::link::tests::a_link_ends_and_cannot_be_made_to_last
+          - canaveral_sdk::link::tests::the_first_address_that_works_is_used
+          - canaveral_sdk::link::tests::a_text_that_is_no_usable_link_says_why
+          - canaveral_sdk::stored::profiles::tests::a_link_that_moves_a_saved_cluster_never_takes_its_session_along
+          - canaveral_sdk::stored::profiles::tests::a_second_cluster_with_a_known_name_needs_another_one
+          - canaveral_sdk::stored::profiles::tests::a_profile_from_before_links_learns_its_cluster_and_stays_signed_in
+          - transport::https_trusts_the_given_authority_and_no_other
+  - capabilities:
+      - cli:cluster
+      - cli:cluster connect
+      - cli:cluster link
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::link::tests::a_link_from_one_computer_connects_another
+          - canaveral-bin::cli::link::tests::a_link_that_moves_a_cluster_needs_the_persons_word
+          - canaveral-bin::cli::link::tests::a_link_needs_an_address_and_an_id_that_are_known
   - capabilities:
       - feature:sdk-profiles
     checks:

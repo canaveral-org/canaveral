@@ -13,7 +13,7 @@ mod acl;
 mod files;
 mod profiles;
 
-pub use profiles::{Profile, ProfileName, ProfileStore};
+pub use profiles::{Connected, Profile, ProfileName, ProfileStore};
 
 use crate::{ApiOrigin, CredentialKind, Credentials, Secret};
 use files::{read_private, write_private, Checked, Lock};
@@ -55,6 +55,13 @@ pub enum StoreError {
     /// The profile record is unreadable or invalid.
     UnreadableProfile,
     UnwritableProfile,
+    /// A cluster's name is 1 to 64 visible characters.
+    InvalidClusterName,
+    /// Another saved cluster has this name.
+    ClusterNameTaken,
+    /// A link gives a saved cluster another address or certificate, and the
+    /// person has not agreed to that.
+    ClusterChanged,
 }
 
 impl fmt::Display for StoreError {
