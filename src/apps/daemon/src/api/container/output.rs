@@ -1,6 +1,7 @@
 use crate::api::*;
 use crate::container_output::{Read, Relay, RelayFailure, ReplicaOutput, Slot, Tail};
 use std::collections::BTreeMap;
+use tokio::sync::SemaphorePermit;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,10 +27,44 @@ pub(super) async fn get<S: Store>(
         let service = read(state, actor, QueryKind::Get(Subject::Object(object))).await?;
         return resource_response(StatusCode::OK, Resource::Permanent(service));
     };
-    let mut service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
+    let service = read(state, actor, QueryKind::ServiceOutput(object)).await?;
+    let (service, mut tails, _permit) = gather(state, actor, object, service, |slot| {
+        Some(Read {
+            slot,
+            prefer_exit: matches!(output, Mode::LastExit),
+            log: None,
+        })
+    })
+    .await?;
+    for entry in &mut tails {
+        entry.tail.escape_controls();
+    }
+    let version = service.version;
+    let mut body = Resource::Permanent(service)
+        .api_body()
+        .map_err(|_| ErrorCode::Internal)?;
+    body["replicaOutput"] = serde_json::to_value(tails).map_err(|_| ErrorCode::Internal)?;
+    let mut response = Json(body).into_response();
+    set_etag(&mut response, version);
+    Ok(response)
+}
+
+/// What the nodes of `service` answer to the reads that `request` makes for
+/// its replicas, with the service as it is after they answered. Keep the
+/// admission permit until the JSON response has been constructed.
+pub(super) async fn gather<'a, S: Store>(
+    state: &'a State<S>,
+    actor: Actor,
+    object: Object,
+    mut service: Box<PermanentResource>,
+    request: impl Fn(Slot) -> Option<Read>,
+) -> ApiResult<(
+    Box<PermanentResource>,
+    Vec<ReplicaOutput>,
+    Option<SemaphorePermit<'a>>,
+)> {
     let relay = state.diagnostics.as_ref().and_then(|d| d.output.as_deref());
     let mut tails = unavailable(&service);
-    // Keep an admission slot until the JSON response has been constructed.
     let permit = relay.and_then(|relay| relay.admission.try_acquire().ok());
     if relay.is_some() && permit.is_none() {
         for entry in &mut tails {
@@ -41,20 +76,16 @@ pub(super) async fn get<S: Store>(
     if let (Some(relay), Some(_)) = (relay, &permit) {
         let (fetched, routes) = tokio::time::timeout(
             std::time::Duration::from_secs(6),
-            fetch(
-                state,
-                relay,
-                object,
-                &service,
-                matches!(output, Mode::LastExit),
-            ),
+            fetch(state, relay, object, &service, request),
         )
         .await
         .unwrap_or_else(|_| (unavailable(&service), BTreeMap::new()));
-        if fetched
-            .iter()
-            .any(|entry| matches!(entry.tail, Tail::Running { .. } | Tail::Exited { .. }))
-        {
+        if fetched.iter().any(|entry| {
+            matches!(
+                entry.tail,
+                Tail::Running { .. } | Tail::Exited { .. } | Tail::Log { .. }
+            )
+        }) {
             // A revocation or deletion while the host was answering must
             // take effect before any bytes are returned.
             let latest = read(state, actor, QueryKind::ServiceOutput(object)).await?;
@@ -72,21 +103,11 @@ pub(super) async fn get<S: Store>(
             tails = fetched;
         }
     }
-    for entry in &mut tails {
-        entry.tail.escape_controls();
-    }
-    let version = service.version;
-    let mut body = Resource::Permanent(service)
-        .api_body()
-        .map_err(|_| ErrorCode::Internal)?;
-    body["replicaOutput"] = serde_json::to_value(tails).map_err(|_| ErrorCode::Internal)?;
-    let mut response = Json(body).into_response();
-    set_etag(&mut response, version);
-    Ok(response)
+    Ok((service, tails, permit))
 }
 
 /// The service under `kind`, which names the access the caller needs.
-async fn read<S: Store>(
+pub(super) async fn read<S: Store>(
     state: &State<S>,
     actor: Actor,
     kind: QueryKind,
@@ -191,16 +212,15 @@ async fn fetch<S: Store>(
     relay: &Relay,
     object: Object,
     service: &PermanentResource,
-    prefer_exit: bool,
+    request: impl Fn(Slot) -> Option<Read>,
 ) -> (Vec<ReplicaOutput>, Routes) {
     let mut outputs = unavailable(service);
     let routes = placement_routes(state, object, service).await;
     let mut requests = BTreeMap::<NodeActor, Vec<Read>>::new();
     for &(node, slot) in routes.values() {
-        requests
-            .entry(node)
-            .or_default()
-            .push(Read { slot, prefer_exit });
+        if let Some(read) = request(slot) {
+            requests.entry(node).or_default().push(read);
+        }
     }
     let gathered =
         futures_util::future::join_all(requests.into_iter().map(|(node, reads)| async move {
@@ -208,6 +228,9 @@ async fn fetch<S: Store>(
             let tails = match relay.read(node, reads).await {
                 Ok(tails) => tails,
                 Err(RelayFailure::Busy) => replicas.iter().map(|_| Tail::OutputBusy).collect(),
+                Err(RelayFailure::Outdated) => {
+                    replicas.iter().map(|_| Tail::HostOutdated).collect()
+                }
                 Err(RelayFailure::Unreachable) => return None,
             };
             Some(replicas.into_iter().zip(tails))
@@ -382,11 +405,13 @@ mod tests {
         }
     }
 
-    /// Also the proof that no tail bytes reach state (D44): the handler runs
-    /// against a store that panics on any proposal or change-log use, while a
-    /// tail crosses the relay and comes back to the reader.
-    #[tokio::test(start_paused = true)]
-    async fn relay_returns_only_scoped_tail_after_rechecking_the_grant() {
+    struct Placed {
+        store: Arc<PlacedService>,
+        relay: Arc<Relay>,
+        state: Arc<State<PlacedService>>,
+    }
+
+    async fn placed() -> Placed {
         let project = ProjectScope {
             organisation_id: Uuid::from_u128(1),
             project_id: Uuid::from_u128(2),
@@ -471,12 +496,33 @@ mod tests {
         )
         .await
         .unwrap();
+        Placed {
+            store,
+            relay,
+            state,
+        }
+    }
+
+    /// Also the proof that no tail bytes reach state (D44): the handler runs
+    /// against a store that panics on any proposal or change-log use, while a
+    /// tail crosses the relay and comes back to the reader.
+    #[tokio::test(start_paused = true)]
+    async fn relay_returns_only_scoped_tail_after_rechecking_the_grant() {
+        let Placed {
+            store,
+            relay,
+            state,
+        } = placed().await;
+        let (object, reader, host) = (store.object, store.reader, store.host);
         for (revoke, change) in [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3)] {
             store.changed.store(0, Ordering::Relaxed);
             store.revoked.store(false, Ordering::Relaxed);
             let (response, ()) =
                 tokio::join!(get(&state, reader, object, Some("output=running")), async {
-                    let job = relay.take(host).await.expect("routed host read");
+                    let job = relay
+                        .take(host, true, crate::container_output::POLL_WAIT)
+                        .await
+                        .expect("routed host read");
                     assert!(!job.reads[0].prefer_exit);
                     assert_eq!(
                         job.reads[0].slot,
@@ -550,5 +596,121 @@ mod tests {
         let bytes = to_bytes(response.into_body(), 16 * 1024).await.unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(value["replicaOutput"][0]["state"], "output_busy");
+    }
+
+    /// The same proof for lines, and the polling contract: the cursor of one
+    /// response is what the node gets asked for next, also after a response
+    /// without lines.
+    #[tokio::test(start_paused = true)]
+    async fn lines_continue_from_the_cursor_under_the_same_checks() {
+        use crate::container_output::POLL_WAIT;
+        use canaveral_domain::container_output::{
+            LogLine, LogPage, LogPosition, LogRun, LogStream,
+        };
+        let Placed {
+            store,
+            relay,
+            state,
+        } = placed().await;
+        let (object, reader, host) = (store.object, store.reader, store.host);
+        let run = Uuid::from_u128(70);
+        let page = |next, text: &str| Tail::Log {
+            page: LogPage {
+                runs: vec![LogRun {
+                    id: run,
+                    exited: false,
+                    lines: vec![LogLine {
+                        at: 5,
+                        container: "web".into(),
+                        stream: LogStream::Stderr,
+                        partial: false,
+                        text: text.into(),
+                    }],
+                }],
+                next: LogPosition { run, next },
+                more: true,
+                dropped: next == 9,
+            },
+        };
+        let body = |response: ApiResult<Response>| async {
+            let bytes = to_bytes(response.unwrap().into_body(), 16 * 1024).await;
+            serde_json::from_slice::<serde_json::Value>(&bytes.unwrap()).unwrap()
+        };
+        let logs = |query: String| {
+            let state = &state;
+            async move { super::super::logs::get(state, reader, object, Some(&query)).await }
+        };
+
+        let (first, ()) = tokio::join!(logs(String::new()), async {
+            let job = relay.take(host, true, POLL_WAIT).await.unwrap();
+            assert!(job.reads[0].log.unwrap().from.is_none());
+            let answer = vec![page(4, "\x1b[2Jboom")];
+            job.answer.send(Ok(answer)).ok().unwrap();
+        });
+        let first = body(first).await;
+        assert_eq!(first["more"], true);
+        assert_eq!(
+            first["replicas"],
+            json!([{"replica": 0, "nodeId": host.node_id, "state": "available", "dropped": false,
+                "runs": [{"id": run, "state": "running", "lines": [{"atMillis": 5,
+                    "container": "web", "stream": "stderr", "partial": false,
+                    "text": "\\u{1b}[2Jboom"}]}]}])
+        );
+        let cursor = format!("cursor={}", first["cursor"].as_str().unwrap());
+
+        // An older node, a silent node and another replica keep the place.
+        let (outdated, _) = tokio::join!(logs(cursor.clone()), relay.take(host, false, POLL_WAIT));
+        let outdated = body(outdated).await;
+        assert_eq!(outdated["replicas"][0]["state"], "host_outdated");
+        let silent = body(logs(cursor.clone()).await).await;
+        assert_eq!(silent["replicas"][0]["state"], "host_unreachable");
+        let other = body(logs(format!("{cursor}&replica=1")).await).await;
+        assert_eq!(other["replicas"], json!([]));
+        for kept in [&outdated, &silent, &other] {
+            assert_eq!(
+                (&kept["cursor"], &kept["more"]),
+                (&first["cursor"], &json!(false))
+            );
+        }
+
+        for (revoke, change) in [(false, 0), (true, 0), (false, 1), (false, 2), (false, 3)] {
+            store.changed.store(0, Ordering::Relaxed);
+            store.revoked.store(false, Ordering::Relaxed);
+            let (response, ()) = tokio::join!(logs(cursor.clone()), async {
+                let job = relay.take(host, true, POLL_WAIT).await.unwrap();
+                let from = job.reads[0].log.unwrap().from;
+                assert_eq!(from, Some(LogPosition { run, next: 4 }));
+                store.revoked.store(revoke, Ordering::Relaxed);
+                store.changed.store(change, Ordering::Relaxed);
+                job.answer.send(Ok(vec![page(9, "secret")])).ok().unwrap();
+            });
+            if revoke {
+                assert_eq!(response.err().unwrap().0, ErrorCode::NotFound);
+                continue;
+            }
+            let value = body(response).await;
+            let replica = &value["replicas"][0];
+            if change == 0 {
+                assert_eq!(
+                    (&replica["state"], &replica["dropped"]),
+                    (&json!("available"), &json!(true))
+                );
+            } else {
+                assert_ne!(replica["state"], "available");
+                assert!(!value.to_string().contains("secret"));
+                assert_eq!(value["cursor"], first["cursor"]);
+            }
+        }
+        for bad in [
+            "cursor=",
+            "cursor=%20",
+            "cursor=Ag",
+            "cursor=AQA",
+            "replica=32",
+            "replica=x",
+        ] {
+            let refused = logs(bad.into()).await.err().unwrap();
+            assert_eq!(refused.0, ErrorCode::InvalidRequest, "{bad}");
+        }
     }
 }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub const STREAM_TAIL_BYTES: usize = 4096;
 
@@ -53,8 +54,6 @@ impl StreamTail {
     /// Keep terminal controls and invisible Unicode formatting characters
     /// out of text rendered by an operator client.
     pub fn escape_controls(&mut self) {
-        use std::fmt::Write;
-        let mut escaped = String::new();
         let mut size = 0;
         let mut begin = self.text.len();
         for (index, ch) in self.text.char_indices().rev() {
@@ -69,15 +68,23 @@ impl StreamTail {
             }
             begin = index;
         }
-        for ch in self.text[begin..].chars() {
-            if terminal_control(ch) {
-                let _ = write!(escaped, "{}", ch.escape_unicode());
-            } else {
-                escaped.push(ch);
-            }
-        }
-        self.text = escaped;
+        self.text = escape_controls(&self.text[begin..]);
     }
+}
+
+/// `text` with every terminal control, invisible formatting character and
+/// backslash written as `\u{...}`. It grows to at most six times its size.
+pub fn escape_controls(text: &str) -> String {
+    use std::fmt::Write;
+    let mut escaped = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if terminal_control(ch) {
+            let _ = write!(escaped, "{}", ch.escape_unicode());
+        } else {
+            escaped.push(ch);
+        }
+    }
+    escaped
 }
 
 fn terminal_control(ch: char) -> bool {
@@ -100,17 +107,91 @@ pub struct MemberOutput {
 
 impl MemberOutput {
     pub fn within_limit(&self) -> bool {
-        self.member.len() <= 63
-            && self
-                .member
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_lowercase)
-            && self
-                .member
-                .bytes()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-            && self.stdout.within_limit()
-            && self.stderr.within_limit()
+        member_name(&self.member) && self.stdout.within_limit() && self.stderr.within_limit()
+    }
+}
+
+fn member_name(name: &str) -> bool {
+    name.len() <= 63
+        && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+}
+
+/// The most bytes of container output in one line. A longer line is split.
+pub const LOG_LINE_BYTES: usize = 4096;
+/// What a line costs besides its text, in memory and in a message.
+pub const LOG_LINE_COST: usize = 128;
+/// The most text and line costs that a node sends for one replica at once.
+/// Escaped as JSON it still fits the node protocol's output frame.
+pub const LOG_PAGE_BYTES: u32 = 64 * 1024;
+
+/// The place in a replica's output after which a reader continues. `run` is
+/// new for every start of the containers, so a position never points into
+/// the lines of another run.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPosition {
+    pub run: Uuid,
+    pub next: u64,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LogStream {
+    Stdout,
+    Stderr,
+}
+
+/// One line of output, without its line ending. Like the tail types, the log
+/// types have no Debug (D44).
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogLine {
+    /// When the node read the line, in Unix milliseconds on its own clock.
+    pub at: u64,
+    pub container: String,
+    pub stream: LogStream,
+    /// The line continues in the next one of the same container and stream.
+    pub partial: bool,
+    pub text: String,
+}
+
+/// The lines of one run of a replica's containers.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogRun {
+    pub id: Uuid,
+    pub exited: bool,
+    pub lines: Vec<LogLine>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogPage {
+    /// Oldest first.
+    pub runs: Vec<LogRun>,
+    pub next: LogPosition,
+    /// The node already holds lines after `next`.
+    pub more: bool,
+    /// Lines after the requested position are gone.
+    pub dropped: bool,
+}
+
+impl LogPage {
+    pub fn within_limit(&self, bytes: u32) -> bool {
+        let lines = || self.runs.iter().flat_map(|run| &run.lines);
+        // Invalid bytes become a three-byte character. A page holds at least
+        // one line, so its last line may pass the limit.
+        let line = LOG_LINE_BYTES * 3;
+        !self.runs.is_empty()
+            && self.runs.len() <= 3
+            && self.runs.iter().any(|run| run.id == self.next.run)
+            && lines().all(|entry| member_name(&entry.container) && entry.text.len() <= line)
+            && lines()
+                .map(|entry| entry.text.len() + LOG_LINE_COST)
+                .sum::<usize>()
+                <= bytes as usize + line + LOG_LINE_COST
     }
 }

@@ -18,9 +18,9 @@ use uuid::Uuid;
 #[derive(Clone, Args)]
 pub(super) struct Scope {
     #[arg(long)]
-    organisation: Uuid,
+    pub(super) organisation: Uuid,
     #[arg(long)]
-    project: Uuid,
+    pub(super) project: Uuid,
 }
 
 #[derive(Subcommand)]
@@ -139,7 +139,11 @@ pub(super) enum Hostname {
 
 #[derive(Subcommand)]
 pub(super) enum Service {
-    Show { id: Uuid },
+    Show {
+        id: Uuid,
+    },
+    /// Print the recent output lines of a service, oldest first.
+    Logs(super::logs::Logs),
 }
 
 impl Service {
@@ -155,6 +159,8 @@ impl Service {
                     )
                     .await
             }
+            // The lines are printed as they come, not returned.
+            Self::Logs(_) => unreachable!(),
         }
     }
 }

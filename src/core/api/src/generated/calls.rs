@@ -1619,6 +1619,31 @@ impl Validate for GetRouteParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetServiceLogsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<String>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replica: Option<u64>,
+    pub resource_id: Id,
+}
+
+impl Validate for GetServiceLogsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cursor, "cursor", &[Check::MinLength(1), Check::MaxLength(1200)])?;
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetServiceParams {
     pub organisation_id: Id,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -5224,6 +5249,29 @@ impl CreateServiceResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getServiceLogs`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetServiceLogsResponse {
+    /// 200
+    Ok(ServiceLogs),
+}
+
+impl GetServiceLogsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

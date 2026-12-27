@@ -1038,6 +1038,16 @@ pub(crate) const DELETE_SERVICE: Route = Route {
     body: false,
 };
 
+/// `getServiceLogs`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs`
+pub(crate) const GET_SERVICE_LOGS: Route = Route {
+    operation_id: "getServiceLogs",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs",
+    query: &["replica", "cursor"],
+    versioned: false,
+    body: false,
+};
+
 /// `manageService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management`
 pub(crate) const MANAGE_SERVICE: Route = Route {
     operation_id: "manageService",
@@ -1353,6 +1363,7 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_SERVICE,
     EDIT_SERVICE,
     DELETE_SERVICE,
+    GET_SERVICE_LOGS,
     MANAGE_SERVICE,
     LIST_VMS,
     GET_VM,

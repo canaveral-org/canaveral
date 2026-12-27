@@ -1664,6 +1664,29 @@ pub fn register_get_service<R: Registrar + ?Sized>(registrar: &mut R, handler: A
     registrar.add(operation(OperationId::GetService), call);
 }
 
+/// `getServiceLogs`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs.
+pub trait GetServiceLogs: Send + Sync {
+    fn get_service_logs(&self, cx: &Context, params: GetServiceLogsParams) -> impl Future<Output = Result<GetServiceLogsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getServiceLogs`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_service_logs<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetServiceLogs + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_service_logs(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetServiceLogs), call);
+}
+
 /// `getSetupAudit`: GET /organisations/{organisationId}/setup-credentials/{setupId}.
 pub trait GetSetupAudit: Send + Sync {
     fn get_setup_audit(&self, cx: &Context, params: GetSetupAuditParams) -> impl Future<Output = Result<GetSetupAuditResponse, Problem>> + Send;
@@ -3126,9 +3149,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 
 /// Every `container` operation the API registers: implement each trait and
 /// pass the handler to [`register_container`].
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + ListServices + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + ManageService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + ListServices + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + ManageService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3136,6 +3159,7 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_delete_service(registrar, Arc::clone(&handler));
     register_edit_service(registrar, Arc::clone(&handler));
     register_get_service(registrar, Arc::clone(&handler));
+    register_get_service_logs(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
 }

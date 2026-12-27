@@ -36,7 +36,9 @@ pub use native::{
     CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
     VerifiedTool,
 };
-pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
+pub use output::{
+    read_runs, MemberOutput, RunLog, StreamTail, CONTAINER_LOG_BYTES, STREAM_TAIL_BYTES,
+};
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime};
 pub use spec::*;

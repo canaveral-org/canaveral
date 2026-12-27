@@ -1,6 +1,6 @@
 use super::*;
-use canaveral_container::MemberOutput;
-use canaverald::container_output::{Slot, Tail};
+use canaveral_container::{read_runs, MemberOutput, RunLog};
+use canaverald::container_output::{LogRead, Slot, Tail};
 use std::collections::{BTreeMap, VecDeque};
 
 #[cfg(target_os = "linux")]
@@ -46,6 +46,9 @@ mod live {
             execution: Execution,
             retain: bool,
         ) {
+            // A reader of lines must find this run in one place or the other.
+            let mut retained = self.retained.lock().expect("retained output");
+            let log = self.reader.log(execution);
             let members = self.reader.take(execution);
             let mut active = self.active.lock().expect("active output");
             let tracked = active.get(&slot(work)) == Some(&execution);
@@ -56,10 +59,7 @@ mod live {
             if !retain || !tracked {
                 return;
             }
-            self.retained
-                .lock()
-                .expect("retained output")
-                .stage(execution.permit.into(), members);
+            retained.stage(slot(work), execution.permit.into(), members, log);
         }
 
         pub(in crate::node_enrolment::executor) fn cleanup(
@@ -82,6 +82,9 @@ mod live {
         }
 
         pub(in crate::node_enrolment) fn read(&self, request: Read) -> Tail {
+            if let Some(log) = request.log {
+                return self.lines(request.slot, log);
+            }
             let retained = || {
                 self.retained
                     .lock()
@@ -108,13 +111,31 @@ mod live {
             retained().unwrap_or(Tail::TailGone)
         }
 
+        fn lines(&self, slot: Slot, log: LogRead) -> Tail {
+            let retained = self.retained.lock().expect("retained output");
+            let mut runs = retained.logs(slot);
+            let active = self
+                .active
+                .lock()
+                .expect("active output")
+                .get(&slot)
+                .copied();
+            runs.extend(
+                active
+                    .and_then(|execution| self.reader.log(execution))
+                    .map(|log| (log, false)),
+            );
+            drop(retained);
+            lines(&runs, log)
+        }
+
         pub(in crate::node_enrolment::executor) fn retained_slots(&self) -> Vec<Slot> {
             self.retained
                 .lock()
                 .expect("retained output")
                 .exits
                 .iter()
-                .map(|(slot, _)| *slot)
+                .map(|exit| exit.slot)
                 .collect()
         }
 
@@ -139,44 +160,90 @@ mod live {
 #[cfg(target_os = "linux")]
 pub(super) use live::HostOutput;
 
+fn lines(runs: &[(RunLog, bool)], log: LogRead) -> Tail {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64);
+    read_runs(runs, log.from, log.bytes as usize, now)
+        .map_or(Tail::TailGone, |page| Tail::Log { page })
+}
+
+/// What the lines of exited runs may use together, whatever their number.
+const RETAINED_LOG_BYTES: usize = 8 * 1024 * 1024;
+
+struct Stopped {
+    slot: Slot,
+    members: Vec<MemberOutput>,
+    log: Option<RunLog>,
+}
+
 #[derive(Default)]
 struct Retained {
     // Cleanup can be retried after native tasks have already been destroyed.
     // Stage once and publish after the full cleanup cut succeeds.
-    staging: BTreeMap<Uuid, Vec<MemberOutput>>,
-    exits: VecDeque<(Slot, Vec<MemberOutput>)>,
+    staging: BTreeMap<Uuid, Stopped>,
+    exits: VecDeque<Stopped>,
 }
 
 impl Retained {
-    fn stage(&mut self, permit: Uuid, members: Vec<MemberOutput>) {
+    fn stage(&mut self, slot: Slot, permit: Uuid, members: Vec<MemberOutput>, log: Option<RunLog>) {
         if !members.is_empty() && self.staging.len() < RETAINED_SLOTS {
-            self.staging.entry(permit).or_insert(members);
+            self.staging
+                .entry(permit)
+                .or_insert(Stopped { slot, members, log });
         }
     }
 
     fn complete(&mut self, slot: Slot, permit: Uuid, exited: bool) {
         let staged = self.staging.remove(&permit);
         if exited {
-            if let Some(members) = staged {
-                self.exits.retain(|(previous, _)| *previous != slot);
+            if let Some(stopped) = staged {
+                self.exits.retain(|previous| previous.slot != slot);
                 if self.exits.len() == RETAINED_SLOTS {
                     self.exits.pop_front();
                 }
-                self.exits.push_back((slot, members));
+                self.exits.push_back(Stopped { slot, ..stopped });
+                self.bound_logs();
+            }
+        }
+    }
+
+    /// Give up the lines of the oldest exits first. Their tails stay.
+    fn bound_logs(&mut self) {
+        let mut left = RETAINED_LOG_BYTES;
+        for exit in self.exits.iter_mut().rev() {
+            let cost = exit.log.as_ref().map_or(0, RunLog::cost);
+            if cost > left {
+                left = 0;
+                exit.log = None;
+            } else {
+                left -= cost;
             }
         }
     }
 
     fn expire(&mut self, expired: &[Slot]) {
-        self.exits.retain(|(slot, _)| !expired.contains(slot));
+        self.exits.retain(|exit| !expired.contains(&exit.slot));
+    }
+
+    /// The stopped runs of a slot, oldest first, each with whether its exit
+    /// is confirmed.
+    fn logs(&self, slot: Slot) -> Vec<(RunLog, bool)> {
+        let exits = self.exits.iter().map(|exit| (exit, true));
+        let staging = self.staging.values().map(|stopped| (stopped, false));
+        exits
+            .chain(staging)
+            .filter(|(stopped, _)| stopped.slot == slot)
+            .filter_map(|(stopped, exited)| Some((stopped.log.clone()?, exited)))
+            .collect()
     }
 
     fn read(&self, slot: Slot) -> Option<Tail> {
         self.exits
             .iter()
-            .find(|(previous, _)| *previous == slot)
-            .map(|(_, members)| Tail::Exited {
-                members: members.clone(),
+            .find(|exit| exit.slot == slot)
+            .map(|exit| Tail::Exited {
+                members: exit.members.clone(),
             })
     }
 }
@@ -228,7 +295,11 @@ mod tests {
         );
         let mut retained = Retained::default();
         let other = slot(1, 4);
-        retained.exits.extend([(stale, vec![]), (other, vec![])]);
+        retained.exits.extend([stale, other].map(|slot| Stopped {
+            slot,
+            members: vec![],
+            log: None,
+        }));
         retained.expire(&[stale]);
         assert!(retained.read(stale).is_none());
         assert!(retained.read(other).is_some());
@@ -277,7 +348,7 @@ mod tests {
                 truncated: false,
             },
         };
-        retained.stage(permit, vec![member]);
+        retained.stage(committed_slot, permit, vec![member], None);
         assert!(retained.read(committed_slot).is_none());
         // The worker publishes the tail after local cleanup, before it reports
         // the terminal result to control.
@@ -326,11 +397,11 @@ mod tests {
             stdout: tail.clone(),
             stderr: tail,
         };
-        retained.stage(permit, vec![member.clone()]);
+        retained.stage(correct, permit, vec![member.clone()], None);
         assert!(retained.read(correct).is_none());
         retained.complete(correct, permit, false);
         assert!(retained.read(correct).is_none());
-        retained.stage(permit, vec![member.clone()]);
+        retained.stage(correct, permit, vec![member.clone()], None);
         retained.complete(correct, permit, true);
         let Some(Tail::Exited { members }) = retained.read(correct) else {
             panic!("no exit tail");
@@ -357,10 +428,79 @@ mod tests {
             .is_none());
         for id in 0..RETAINED_SLOTS as u128 {
             let other = slot(1, id + 20);
-            retained.stage(Uuid::from_u128(id + 100), vec![member.clone()]);
+            retained.stage(other, Uuid::from_u128(id + 100), vec![member.clone()], None);
             retained.complete(other, Uuid::from_u128(id + 100), true);
         }
         assert_eq!(retained.exits.len(), RETAINED_SLOTS);
         assert!(retained.read(correct).is_none());
+    }
+
+    #[test]
+    fn lines_follow_a_crash_from_the_live_run_through_cleanup() {
+        use canaveral_domain::container_output::{LogPosition, LogStream, LOG_PAGE_BYTES};
+        let correct = slot(1, 3);
+        let tail = || StreamTail {
+            text: String::new(),
+            truncated: false,
+        };
+        let member = || MemberOutput {
+            member: "web".into(),
+            stdout: tail(),
+            stderr: tail(),
+        };
+        let read = |runs: &[(RunLog, bool)], from: Option<LogPosition>| {
+            let bytes = LOG_PAGE_BYTES;
+            match lines(runs, LogRead { from, bytes }) {
+                Tail::Log { page } => Some(page),
+                _ => None,
+            }
+        };
+        let mut retained = Retained::default();
+        let crashed = RunLog::default();
+        crashed.push("web", LogStream::Stderr, b"boom\n", 0);
+        let live = read(&[(crashed.clone(), false)], None).unwrap();
+        crashed.push("web", LogStream::Stderr, b"trace\n", 0);
+
+        // Between the stop and the confirmed cleanup the run stays readable,
+        // so a reader that follows it neither restarts nor misses a line.
+        let permit = Uuid::from_u128(10);
+        retained.stage(correct, permit, vec![member()], Some(crashed));
+        let stopped = read(&retained.logs(correct), Some(live.next)).unwrap();
+        assert!(!stopped.dropped && !stopped.runs[0].exited);
+        assert_eq!(stopped.runs[0].lines[0].text, "trace");
+        retained.complete(correct, permit, true);
+        let exited = read(&retained.logs(correct), Some(stopped.next)).unwrap();
+        assert!(!exited.dropped && exited.runs[0].exited);
+        assert!(exited.runs[0].lines.is_empty());
+
+        for other in [
+            slot(2, 3),
+            Slot {
+                generation: 2,
+                ..correct
+            },
+        ] {
+            assert!(read(&retained.logs(other), None).is_none());
+        }
+
+        // Full logs of later exits push out the oldest lines, not the tails.
+        for id in 0..RETAINED_SLOTS as u128 - 1 {
+            let log = RunLog::default();
+            for name in ["a", "b", "c"] {
+                log.push(name, LogStream::Stdout, &b"\n".repeat(2000), 0);
+            }
+            let permit = Uuid::from_u128(id + 100);
+            retained.stage(slot(1, id + 20), permit, vec![member()], Some(log));
+            retained.complete(slot(1, id + 20), permit, true);
+        }
+        let used: usize = retained
+            .exits
+            .iter()
+            .filter_map(|exit| exit.log.as_ref())
+            .map(RunLog::cost)
+            .sum();
+        assert!(used <= RETAINED_LOG_BYTES, "{used}");
+        assert!(read(&retained.logs(correct), None).is_none());
+        assert!(retained.read(correct).is_some());
     }
 }

@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{GetServiceOptions, ListOptions};
+use crate::generated::options::{GetServiceLogsOptions, GetServiceOptions, ListOptions};
 
 crate::operations::operations! {
     /// Get ephemeral queue.
@@ -124,6 +124,12 @@ crate::operations::operations! {
     delete_service: DELETE_SERVICE
         (organisation_id, project_id, resource_id) if_match [version]
         -> crate::types::DeleteServiceResponse;
+    /// Read recent output lines of a service.
+    ///
+    /// `getServiceLogs`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs`
+    get_service_logs: GET_SERVICE_LOGS
+        (organisation_id, project_id, resource_id) query [options: GetServiceLogsOptions]
+        -> crate::types::ServiceLogs;
     /// Set management for service resource.
     ///
     /// `manageService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management`

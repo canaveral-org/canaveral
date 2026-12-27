@@ -267,6 +267,60 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/logs:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: getServiceLogs
+      x-domain-binding: "QueryKind::ServiceOutput"
+      summary: Read recent output lines of a service
+      description: |
+        Returns the lines that the nodes of a service hold in memory, oldest first. A node keeps
+        the last 128 KiB or so of each container and the last exited run of each replica, and
+        loses both when its Canaveral service restarts.
+        Omit cursor to start at the oldest line. Pass the cursor of a response to continue after
+        it: no line is repeated, and dropped says when lines are missing. Read again at once
+        while more is true, and otherwise about every two seconds to follow new lines. A cursor
+        stays usable while a node is unreachable, and for reads with another replica filter.
+        To search, filter the lines after reading them. They are few enough to hold.
+      x-authorization:
+        - action: read_service_output
+          actors: [project_owner, project_key]
+          scope: project
+      parameters:
+        - in: query
+          name: replica
+          description: Read only this replica.
+          schema: {type: integer, minimum: 0, maximum: 31}
+        - in: query
+          name: cursor
+          description: The cursor of the previous response, omitted for the first read.
+          schema: {type: string, minLength: 1, maxLength: 1200}
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ServiceLogs"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
 components:
   schemas:
     PermanentRestartPolicy:
@@ -456,6 +510,55 @@ components:
       properties:
         text: {type: string, maxLength: 4096, description: Up to 4 KiB of UTF-8 after terminal control escaping.}
         truncated: {type: boolean, description: Older bytes or an incomplete UTF-8 fragment were dropped.}
+    ServiceLogs:
+      type: object
+      required: [replicas, cursor, more]
+      properties:
+        replicas:
+          type: array
+          items: {$ref: "#/components/schemas/ServiceReplicaLogs"}
+          maxItems: 32
+        cursor: {type: string, maxLength: 1200, description: Pass it back to continue after these lines.}
+        more: {type: boolean, description: A node already holds more lines. Read again at once.}
+    ServiceReplicaLogs:
+      description: nodeId names the node that runs the replica and holds its lines. It is absent while the replica has no node.
+      type: object
+      required: [replica, state, dropped, runs]
+      properties:
+        replica: {type: integer, minimum: 0, maximum: 31}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        state:
+          description: |
+            available: runs holds the lines after the cursor, if any.
+            no_output: the replica has no node, or its node holds no run of it.
+            host_unreachable: the node did not answer, for example because it is off. Its lines are on that node.
+            output_busy: too many reads at once. Read again later.
+            host_outdated: the node must be updated before its lines can be read.
+          enum: [available, no_output, host_unreachable, output_busy, host_outdated]
+        dropped: {type: boolean, description: Lines after the cursor are gone, or older ones when there was no cursor. The node keeps a limited number.}
+        runs:
+          description: Oldest first. A restart of the replica starts a new run. Empty unless state is available.
+          type: array
+          items: {$ref: "#/components/schemas/ServiceLogRun"}
+          maxItems: 3
+    ServiceLogRun:
+      type: object
+      required: [id, state, lines]
+      properties:
+        id: {$ref: "#/components/schemas/Id"}
+        state: {enum: [running, exited]}
+        lines:
+          type: array
+          items: {$ref: "#/components/schemas/ServiceLogLine"}
+    ServiceLogLine:
+      type: object
+      required: [atMillis, container, stream, text, partial]
+      properties:
+        atMillis: {type: integer, minimum: 0, maximum: 9007199254740991, description: When the node read the line, in Unix milliseconds on the clock of the node.}
+        container: {type: string, minLength: 1, maxLength: 63}
+        stream: {enum: [stdout, stderr]}
+        text: {type: string, maxLength: 24576, description: "One line without its line ending. Each terminal control, invisible formatting character and backslash is written as \\u{HEX}."}
+        partial: {type: boolean, description: The line continues in the next line of the same container and stream.}
     ServicePage:
       type: object
       required: [ items, nextCursor, watchCursor ]

@@ -57,34 +57,32 @@ pub fn members_have_known_fields(replica: &Value) -> bool {
 /// and two streams whose text is no longer than a tail and escapes every
 /// terminal control.
 pub fn member_is_safe(member: &ServiceMemberOutput) -> bool {
-    let name = &member.member;
+    name_is_safe(&member.member) && is_escaped(&member.stdout) && is_escaped(&member.stderr)
+}
+
+pub fn name_is_safe(name: &str) -> bool {
     name.len() <= 63
         && name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && name
             .bytes()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-        && is_escaped(&member.stdout)
-        && is_escaped(&member.stderr)
 }
 
 /// Whether the text of a tail fits and holds each terminal control only as a
 /// `\u{...}` escape, as the host writes it.
 fn is_escaped(tail: &ServiceStreamTail) -> bool {
-    if tail.text.len() > STREAM_TAIL_BYTES {
-        return false;
-    }
-    let mut chars = tail.text.chars();
+    tail.text.len() <= STREAM_TAIL_BYTES && unescape(&tail.text).is_some()
+}
+
+/// The text that a host escaped, or `None` when it holds a terminal control
+/// or an escape that a host does not write.
+pub fn unescape(text: &str) -> Option<String> {
+    let mut original = String::with_capacity(text.len());
+    let mut chars = text.chars();
     while let Some(ch) = chars.next() {
         if ch == '\\' {
-            let Some(rest) = chars.as_str().strip_prefix("u{") else {
-                return false;
-            };
-            let Some((hex, after)) = rest.split_once('}') else {
-                return false;
-            };
-            let Some(value) = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32) else {
-                return false;
-            };
+            let (hex, after) = chars.as_str().strip_prefix("u{")?.split_once('}')?;
+            let value = u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)?;
             if !terminal_control(value)
                 || !value
                     .escape_unicode()
@@ -93,14 +91,17 @@ fn is_escaped(tail: &ServiceStreamTail) -> bool {
                     .eq(hex.chars())
                 || value.escape_unicode().len() != hex.len() + 4
             {
-                return false;
+                return None;
             }
+            original.push(value);
             chars = after.chars();
         } else if terminal_control(ch) {
-            return false;
+            return None;
+        } else {
+            original.push(ch);
         }
     }
-    true
+    Some(original)
 }
 
 /// Terminal controls and invisible Unicode formatting characters, which a

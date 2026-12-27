@@ -204,6 +204,31 @@ coverage:
           - canaveral_container::output::invisible_and_literal_escapes_are_unambiguous_and_bounded
           - canaveral_container::output::tail_types_omit_debug
   - capabilities:
+      - feature:container-log-lines-with-cursor
+      - feature:container-log-of-previous-run
+      - cli:service logs
+    checks:
+      - job: core/foundation
+        tests:
+          - http::service_output_queries_share_project_scope_and_use_named_missing_state
+          - canaverald::api::container::output::tests::lines_continue_from_the_cursor_under_the_same_checks
+          - canaverald::container_output::tests::a_node_on_the_previous_version_still_answers_tails_and_is_named_for_lines
+          - canaverald::container_output::tests::a_silent_node_is_unreachable_at_once
+          - canaverald-bin::node_enrolment::output::tests::one_session_follows_the_lines_of_a_node
+          - canaverald-bin::node_enrolment::output::tests::a_control_node_on_the_previous_version_gets_the_previous_request
+          - canaverald-bin::node_enrolment::output::tests::the_largest_offer_fits_its_frame
+          - canaverald-bin::node_enrolment::executor::output::tests::lines_follow_a_crash_from_the_live_run_through_cleanup
+          - canaveral-bin::cli::logs::tests::logs_merge_copies_and_filter_without_printing_controls
+          - canaveral-bin::cli::logs::tests::following_continues_from_the_cursor_and_says_why_a_copy_is_silent
+          - canaveral-bin::cli::logs::tests::times_follow_the_calendar
+      - job: core/container
+        tests:
+          - canaveral_container::output::log::tests::lines_keep_their_order_and_a_cursor_neither_repeats_nor_skips
+          - canaveral_container::output::log::tests::an_unfinished_line_waits_then_arrives_as_a_part
+          - canaveral_container::output::log::tests::long_lines_split_and_a_full_line_stays_whole
+          - canaveral_container::output::log::tests::memory_is_bounded_per_container_and_a_gap_is_reported
+          - canaveral_container::output::log::tests::reading_continues_from_a_crashed_run_into_the_next
+  - capabilities:
       - feature:project-scoped-container-output
       - feature:host-local-retained-container-output
       - cli:permanent logs
@@ -11042,6 +11067,7 @@ coverage:
       - api:manageVm
       - api:listServices
       - api:getService
+      - api:getServiceLogs
       - api:createService
       - api:editService
       - api:deleteService

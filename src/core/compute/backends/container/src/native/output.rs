@@ -1,11 +1,12 @@
-use crate::{output::Ring, Error, Execution, MemberOutput};
+use crate::{output::Ring, Error, Execution, MemberOutput, RunLog};
+use canaveral_domain::container_output::LogStream;
 use std::{
     collections::BTreeMap,
     fs::{self, DirBuilder},
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::unix::pipe, sync::oneshot, task::JoinHandle};
 
@@ -15,9 +16,22 @@ type Key = (Execution, String);
 
 /// A clone exposes only snapshots and never acquires the runtime lock.
 #[derive(Clone, Default)]
-pub struct OutputReader(Arc<Mutex<BTreeMap<Key, Rings>>>);
+pub struct OutputReader(
+    Arc<Mutex<BTreeMap<Key, Rings>>>,
+    Arc<Mutex<BTreeMap<Execution, RunLog>>>,
+);
 
 impl OutputReader {
+    /// The lines of a started execution. They stay readable through the
+    /// returned log after the execution is gone.
+    pub fn log(&self, execution: Execution) -> Option<RunLog> {
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&execution)
+            .cloned()
+    }
+
     pub fn snapshot(&self, execution: Execution) -> Vec<MemberOutput> {
         let rings: Vec<_> = self
             .0
@@ -43,6 +57,10 @@ impl OutputReader {
             .filter_map(|key| all.remove(&key).map(|rings| (key.1, rings)))
             .collect();
         drop(all);
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&execution);
         Self::render(rings)
     }
 
@@ -69,10 +87,47 @@ pub(super) struct Collector {
 }
 
 struct Capture {
-    rings: Rings,
+    sink: Sink,
     paths: [PathBuf; 2],
     stop: Option<oneshot::Sender<()>>,
     drain: JoinHandle<()>,
+}
+
+/// Where the output of one container goes: the tail of each stream, and the
+/// lines it shares with the other containers of its run.
+#[derive(Clone)]
+struct Sink {
+    rings: Rings,
+    log: RunLog,
+    name: String,
+}
+
+impl Sink {
+    fn append(&self, index: usize, bytes: &[u8]) {
+        if let Ok(mut rings) = self.rings.lock() {
+            rings[index].push(bytes);
+        }
+        let stream = [LogStream::Stdout, LogStream::Stderr][index];
+        self.log.push(&self.name, stream, bytes, unix_millis());
+    }
+
+    fn mark_lost(&self) {
+        for ring in self
+            .rings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter_mut()
+        {
+            ring.mark_truncated();
+        }
+        self.log.lose(&self.name);
+    }
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64)
 }
 
 impl Drop for Capture {
@@ -166,17 +221,29 @@ impl Collector {
         };
         let rings = Rings::default();
         readers.insert(key.clone(), Arc::clone(&rings));
+        let sink = Sink {
+            rings,
+            log: self
+                .reader
+                .1
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(execution)
+                .or_default()
+                .clone(),
+            name: name.to_owned(),
+        };
         let (stop, ending) = oneshot::channel();
         let drain = self.drain.spawn(drain(
             endpoints,
-            Arc::clone(&rings),
+            sink.clone(),
             ending,
             pipe::Receiver::try_read,
         ));
         tasks.insert(
             key,
             Capture {
-                rings,
+                sink,
                 paths,
                 stop: Some(stop),
                 drain,
@@ -200,21 +267,18 @@ impl Collector {
                 Ok(Ok(()))
             ) {
                 capture.drain.abort();
-                for ring in capture
-                    .rings
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter_mut()
-                {
-                    ring.mark_truncated();
-                }
+                capture.sink.mark_lost();
             }
+            capture.sink.log.finish(name, unix_millis());
         }
     }
 
     pub(super) fn discard(&self, execution: Execution) {
         if let Ok(mut rings) = self.reader.0.lock() {
             rings.retain(|(owner, _), _| *owner != execution);
+        }
+        if let Ok(mut logs) = self.reader.1.lock() {
+            logs.remove(&execution);
         }
     }
 }
@@ -245,15 +309,10 @@ fn open_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
 
 async fn drain(
     [stdout, stderr]: [pipe::Receiver; 2],
-    rings: Rings,
+    sink: Sink,
     mut ending: oneshot::Receiver<()>,
     read: impl Fn(&pipe::Receiver, &mut [u8]) -> std::io::Result<usize>,
 ) {
-    let append = |index: usize, bytes: &[u8]| {
-        if let Ok(mut rings) = rings.lock() {
-            rings[index].push(bytes);
-        }
-    };
     let mut out = [0; 8192];
     let mut err = [0; 8192];
     let mut capture = true;
@@ -279,14 +338,10 @@ async fn drain(
                 }
             } => {
                 match value {
-                    Ok((index, n)) if capture => append(index, if index == 0 { &out[..n] } else { &err[..n] }),
+                    Ok((index, n)) if capture => sink.append(index, if index == 0 { &out[..n] } else { &err[..n] }),
                     Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => {
                         eprintln!("condition=host_executor_output_drain_discarding");
-                        if let Ok(mut rings) = rings.lock() {
-                            for ring in rings.iter_mut() {
-                                ring.mark_truncated();
-                            }
-                        }
+                        sink.mark_lost();
                         capture = false;
                     }
                     _ => {}
@@ -302,7 +357,7 @@ async fn drain(
             match rustix::io::read(pipe, &mut out) {
                 Ok(n) if n != 0 => {
                     if capture {
-                        append(index, &out[..n]);
+                        sink.append(index, &out[..n]);
                     }
                 }
                 _ => break,
@@ -347,9 +402,15 @@ mod tests {
             .each_ref()
             .map(|path| open(path, OFlags::RDONLY, Mode::empty()).unwrap());
         let rings = Rings::default();
+        let log = RunLog::default();
+        let sink = Sink {
+            rings: rings.clone(),
+            log: log.clone(),
+            name: "web".into(),
+        };
         let fault = Arc::new(AtomicBool::new(false));
         let (stop, ending) = oneshot::channel();
-        let handle = tokio::spawn(drain(pipes, rings.clone(), ending, {
+        let handle = tokio::spawn(drain(pipes, sink, ending, {
             let fault = fault.clone();
             move |pipe, buf| {
                 if fault.load(Ordering::Acquire) {
@@ -392,6 +453,17 @@ mod tests {
             assert!(tail.truncated);
             assert_eq!(tail.text, expected);
         }
+        log.finish("web", 0);
+        let lines = log.read(0, 10_000, true, 0);
+        assert!(lines.dropped);
+        assert!(lines
+            .lines
+            .iter()
+            .map(|line| (line.stream, line.text.as_str()))
+            .eq([
+                (LogStream::Stdout, "stdout before fault"),
+                (LogStream::Stderr, "stderr before fault"),
+            ]));
     }
 
     #[test]

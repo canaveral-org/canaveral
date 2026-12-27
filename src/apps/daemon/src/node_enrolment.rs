@@ -272,6 +272,10 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// The reply is a series of `OutputOfferV2` on this connection.
+    OutputPollV2 {
+        retained: Vec<canaverald::container_output::Slot>,
+    },
 }
 
 impl Request {
@@ -286,7 +290,8 @@ impl Request {
             | Self::MeshV2 { .. }
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
-            | Self::OutputPollV1 { .. } => Err(crypto_error()),
+            | Self::OutputPollV1 { .. }
+            | Self::OutputPollV2 { .. } => Err(crypto_error()),
         }
     }
 
@@ -356,6 +361,12 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    OutputOfferV2 {
+        reads: Vec<canaverald::container_output::Read>,
+        expired: Vec<canaverald::container_output::Slot>,
+        /// Another offer follows once these reads are answered.
+        more: bool,
     },
 }
 

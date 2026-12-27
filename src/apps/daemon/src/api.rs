@@ -171,6 +171,7 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceLogs,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -595,6 +596,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
+            Self::ServiceLogs => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -640,7 +645,8 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceLogs => ids.resource_id,
             Self::Node => ids.node_id,
             Self::EphemeralRequest => ids.request_id,
             Self::Organisation => ids.organisation_id,
@@ -1540,6 +1546,7 @@ mod tests {
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceLogs",
                     "listServices",
                     "manageService",
                 ],

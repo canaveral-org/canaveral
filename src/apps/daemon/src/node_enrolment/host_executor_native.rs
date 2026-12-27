@@ -3,6 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
+use canaveral_domain::container_output::{LogPage, LogPosition, LogStream, LOG_PAGE_BYTES};
 use std::{collections::BTreeMap, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
@@ -214,6 +215,27 @@ fn fixture_registry(root: &Path) -> (Registry, [String; 2]) {
         let _ = stream.conn.write_tls(&mut stream.sock);
     });
     (registry, digests)
+}
+
+async fn read_lines(
+    relay: &canaverald::container_output::Relay,
+    node: NodeActor,
+    slot: canaverald::container_output::Slot,
+    from: Option<LogPosition>,
+) -> LogPage {
+    use canaverald::container_output::{LogRead, Read, Tail};
+    let read = Read {
+        slot,
+        prefer_exit: false,
+        log: Some(LogRead {
+            from,
+            bytes: LOG_PAGE_BYTES,
+        }),
+    };
+    match relay.read(node, vec![read]).await.unwrap().pop() {
+        Some(Tail::Log { page }) => page,
+        _ => panic!("the host sent no lines"),
+    }
 }
 
 fn tool(path: PathBuf) -> serde_json::Value {
@@ -925,6 +947,7 @@ async fn run(managed: bool) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -990,6 +1013,7 @@ async fn run(managed: bool) {
         let request = Read {
             slot: running_slot,
             prefer_exit: false,
+            log: None,
         };
         let mut other = Box::pin(output_relay.read(stale, vec![request]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
@@ -997,11 +1021,17 @@ async fn run(managed: bool) {
             reservation_revision: running_slot.reservation_revision + 1,
             ..running_slot
         };
+        let polled = Default::default();
         let (current, fetched) = tokio::join!(
             output_relay.read(subject.actor(), vec![request]),
             member::poll_output(
                 &daemon,
                 subject,
+                member::OutputPoll {
+                    endpoint: 0,
+                    session: false,
+                    polled: &polled,
+                },
                 vec![running_slot, old_reservation],
                 |read| {
                     assert_eq!(read.slot, running_slot);
@@ -1010,7 +1040,7 @@ async fn run(managed: bool) {
                 |expired| assert_eq!(expired, vec![old_reservation]),
             ),
         );
-        assert!(fetched.is_ok());
+        assert_eq!(fetched.unwrap(), member::OutputPolled::Served);
         assert!(matches!(current.unwrap().as_slice(), [Tail::TailGone]));
         assert!(futures_util::poll!(other.as_mut()).is_pending());
     }
@@ -1189,6 +1219,7 @@ async fn run(managed: bool) {
                     vec![canaverald::container_output::Read {
                         slot: running_slot,
                         prefer_exit: false,
+                        log: None,
                     }],
                 )
                 .await
@@ -1206,6 +1237,9 @@ async fn run(managed: bool) {
     })
     .await
     .expect("running output did not arrive through the authenticated host");
+    let page = read_lines(&output_relay, subject.actor(), running_slot, None).await;
+    assert!(!page.runs[0].exited);
+    assert_eq!(page.runs[0].lines[0].text, "fixture: running output");
 
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
@@ -1853,6 +1887,7 @@ async fn run(managed: bool) {
                 vec![Read {
                     slot,
                     prefer_exit: true,
+                    log: None,
                 }],
             )
             .await
@@ -1863,6 +1898,16 @@ async fn run(managed: bool) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+        let page = read_lines(&output_relay, subject.actor(), slot, None).await;
+        let [run] = page.runs.as_slice() else {
+            panic!("expected the lines of one ended run");
+        };
+        assert!(run.exited && !page.more && !page.dropped);
+        assert_eq!(run.lines.len(), 1);
+        assert_eq!(run.lines[0].text, "fixture: known container stderr");
+        assert!(run.lines[0].stream == LogStream::Stderr && run.lines[0].at != 0);
+        let next = read_lines(&output_relay, subject.actor(), slot, Some(page.next)).await;
+        assert!(next.runs[0].lines.is_empty() && !next.dropped);
     }
 
     let cgroup = server_cgroup(&root, project);

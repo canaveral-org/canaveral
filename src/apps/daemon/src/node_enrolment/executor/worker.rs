@@ -719,11 +719,60 @@ struct Reaper {
     namespace: NamespaceRetirement,
 }
 
-struct OutputPoll(tokio::task::JoinHandle<()>);
+/// The most control addresses that a member's trust bundle holds.
+const CONTROL_ADDRESSES: usize = 16;
 
-impl Drop for OutputPoll {
-    fn drop(&mut self) {
-        self.0.abort();
+/// Serve output reads of one control address until the task is stopped.
+async fn poll_output(
+    output: Arc<super::output::HostOutput>,
+    state_dir: PathBuf,
+    subject: SubjectId,
+    endpoint: usize,
+    polled: Arc<std::sync::Mutex<std::collections::BTreeSet<Uuid>>>,
+) {
+    const RETRY: Duration = Duration::from_secs(2);
+    let mut sweep = super::output::Sweep::default();
+    let mut previous_version = None;
+    let mut retry = RETRY;
+    loop {
+        let now = tokio::time::Instant::now();
+        let session = previous_version.is_none_or(|until| now >= until);
+        let retained = sweep.retained(now, || output.retained_slots());
+        let result = tokio::time::timeout(
+            DEADLINE,
+            member::poll_output(
+                &state_dir,
+                subject,
+                member::OutputPoll {
+                    endpoint,
+                    session,
+                    polled: &polled,
+                },
+                retained,
+                |read| output.read(read),
+                |expired| output.expire(expired),
+            ),
+        )
+        .await;
+        let delay = match result {
+            Ok(Ok(member::OutputPolled::Served)) => {
+                retry = RETRY;
+                Duration::from_millis(250)
+            }
+            Ok(Ok(member::OutputPolled::Unused)) => Duration::from_secs(10),
+            Ok(Ok(member::OutputPolled::PreviousVersion)) => {
+                // Ask again now and then, because control gets updated too.
+                previous_version = Some(now + Duration::from_secs(30));
+                Duration::from_millis(250)
+            }
+            _ => {
+                previous_version = None;
+                let delay = retry;
+                retry = (retry * 2).min(Duration::from_secs(10));
+                delay
+            }
+        };
+        tokio::time::sleep(delay).await;
     }
 }
 
@@ -739,33 +788,21 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
-        let output = Arc::clone(&self.output);
-        let state_dir = self.state_dir.clone();
-        let subject = self.queue.subject;
-        let _poll = OutputPoll(self.io.spawn(async move {
-            let mut sweep = super::output::Sweep::default();
-            loop {
-                let retained =
-                    sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(
-                    DEADLINE,
-                    member::poll_output(
-                        &state_dir,
-                        subject,
-                        retained,
-                        |read| output.read(read),
-                        |expired| output.expire(expired),
-                    ),
-                )
-                .await;
-                let delay = if matches!(result, Ok(Ok(()))) {
-                    Duration::from_millis(250)
-                } else {
-                    Duration::from_secs(2)
-                };
-                tokio::time::sleep(delay).await;
-            }
-        }));
+        let polled = Arc::default();
+        // Stopped when the loop returns, on every path.
+        let mut polls = tokio::task::JoinSet::new();
+        for endpoint in 0..CONTROL_ADDRESSES {
+            polls.spawn_on(
+                poll_output(
+                    Arc::clone(&self.output),
+                    self.state_dir.clone(),
+                    self.queue.subject,
+                    endpoint,
+                    Arc::clone(&polled),
+                ),
+                self.io.handle(),
+            );
+        }
         let mut jobs = BTreeMap::new();
         let mut next_scan = std::time::Instant::now();
         let mut reaper = Reaper::default();
