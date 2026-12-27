@@ -403,10 +403,16 @@ impl Canvas {
     pub fn submit_removal(&mut self, id: RemovalDraftId) -> Result<(), Refusal> {
         let connection = self.removal_in_state(id, &RemovalState::Draft)?;
         let result = self.removable_connection(connection).and_then(|line| {
-            let block = self.block(line.start.block)?;
-            let provider = self.provider(block)?;
-            block.call(|| {
-                provider.submit_removal(RemovalSubmissionId(id), SubmissionId(connection))
+            let from = self.port(&line.start)?;
+            let request = ConnectionRequest {
+                id: SubmissionId(connection),
+                block: line.start.block,
+                port: from.port,
+                peer_type: self.port(&line.end)?.port.kind,
+            };
+            from.block.call(|| {
+                from.provider
+                    .submit_removal(RemovalSubmissionId(id), request)
             })?
         });
         self.removals.get_mut(&id).expect("existing removal").state = match &result {

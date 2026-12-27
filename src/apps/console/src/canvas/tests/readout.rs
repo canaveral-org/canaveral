@@ -28,13 +28,14 @@ const PORTS: &[Port] = &[
     },
 ];
 
+type Submission = (SubmissionId, BlockId, &'static str, PortType);
 type Answer = Option<Result<(), Refusal>>;
 
 #[derive(Default)]
 pub(super) struct ReadoutState {
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
-    pub(super) removal: RefCell<Option<(RemovalSubmissionId, SubmissionId)>>,
+    pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) submission: RefCell<Option<SubmissionId>>,
     pub(super) panic_in_overview: Cell<bool>,
 }
@@ -90,9 +91,10 @@ impl Provider for Readout {
     fn submit_removal(
         &self,
         id: RemovalSubmissionId,
-        original: SubmissionId,
+        line: ConnectionRequest<'_>,
     ) -> Result<(), Refusal> {
-        self.0.removal.replace(Some((id, original)));
+        let described = (line.id, line.block, line.port.name, line.peer_type);
+        self.0.removal.replace(Some((id, described)));
         Ok(())
     }
 }

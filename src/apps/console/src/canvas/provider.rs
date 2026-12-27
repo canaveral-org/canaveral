@@ -103,12 +103,13 @@ pub trait Provider {
         Err(Refusal::new("This provider cannot submit a connection."))
     }
 
-    /// Ask the provider to remove its own earlier submission. Only the
-    /// provider's confirmation can remove the connection from the canvas.
+    /// Ask the provider to remove a connection, described as when it was
+    /// submitted. Only the provider's confirmation can remove it from the
+    /// canvas.
     fn submit_removal(
         &self,
         _id: RemovalSubmissionId,
-        _original: SubmissionId,
+        _line: ConnectionRequest<'_>,
     ) -> Result<(), Refusal> {
         Err(Refusal::new("This provider cannot remove a connection."))
     }

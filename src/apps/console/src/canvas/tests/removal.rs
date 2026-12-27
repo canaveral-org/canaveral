@@ -40,7 +40,12 @@ fn applied_connection_undo_dispatches_only_after_approval_to_its_original_provid
         };
         assert!(other.borrow().is_none());
         let (submission, previous) = owner.borrow().unwrap();
-        assert_eq!(previous, original);
+        let (block, port) = if reverse {
+            (READOUT, readout::INPUT)
+        } else {
+            (COUNTER, counter::OUTPUT)
+        };
+        assert_eq!(previous, (original, block, port, PortType("number")));
         assert_eq!(canvas.connection_state(line), Some(&ConnectionState::Real));
         assert!(canvas.check_connection(&start, &end).is_err());
         canvas.finish_removal(submission, Ok(())).unwrap();
