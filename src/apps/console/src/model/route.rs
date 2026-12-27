@@ -19,6 +19,11 @@ pub enum Route {
     Projects,
     /// One project: its organisation and itself, below [`Route::Projects`].
     Project(Id, Id),
+    /// The services of a project: the containers that run on the cluster.
+    Services,
+    /// One service: its organisation, its project and itself, below
+    /// [`Route::Services`].
+    Service(Id, Id, Id),
     VirtualMachines,
     /// One virtual machine: its organisation, its project and itself, below
     /// [`Route::VirtualMachines`].
@@ -56,6 +61,7 @@ pub const SECTIONS: &[Section] = &[
         title: "Workloads",
         routes: &[
             Route::Projects,
+            Route::Services,
             Route::VirtualMachines,
             Route::Queue,
             Route::Routes,
@@ -87,6 +93,8 @@ impl Route {
             Route::Placement => "Placement",
             Route::Projects => "Projects",
             Route::Project(..) => "Project",
+            Route::Services => "Services",
+            Route::Service(..) => "Service",
             Route::VirtualMachines => "Virtual machines",
             Route::Vm(..) => "Virtual machine",
             Route::Queue => "Queue",
@@ -103,6 +111,7 @@ impl Route {
             Route::Organisation(_) => Route::Organisations,
             Route::Node(_) | Route::Placement => Route::Nodes,
             Route::Project(..) => Route::Projects,
+            Route::Service(..) => Route::Services,
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
             Route::RouteDetail(..) => Route::Routes,
@@ -119,14 +128,16 @@ mod tests {
     const PROJECT: &str = "9b000000-0000-4000-8000-000000000001";
     const THING: &str = "5c000000-0000-4000-8000-000000000001";
 
-    /// A virtual machine, an ephemeral request and a route of one project.
-    fn details() -> [Route; 3] {
+    /// A service, a virtual machine, an ephemeral request and a route of one
+    /// project.
+    fn details() -> [Route; 4] {
         let (lab, project, thing) = (
             LAB.parse().unwrap(),
             PROJECT.parse().unwrap(),
             THING.parse().unwrap(),
         );
         [
+            Route::Service(lab, project, thing),
             Route::Vm(lab, project, thing),
             Route::Ephemeral(lab, project, thing),
             Route::RouteDetail(lab, project, thing),
@@ -156,7 +167,7 @@ mod tests {
         }
         titles.sort_unstable();
         titles.dedup();
-        assert_eq!(titles.len(), Route::all().count() + 7);
+        assert_eq!(titles.len(), Route::all().count() + 8);
     }
 
     #[test]
@@ -179,7 +190,12 @@ mod tests {
         assert_eq!(project.parent(), Route::Projects);
         assert!(!Route::all().any(|route| route == project));
 
-        let parents = [Route::VirtualMachines, Route::Queue, Route::Routes];
+        let parents = [
+            Route::Services,
+            Route::VirtualMachines,
+            Route::Queue,
+            Route::Routes,
+        ];
         for (detail, parent) in details().into_iter().zip(parents) {
             assert_eq!(detail.parent(), parent);
             assert!(!Route::all().any(|route| route == detail));
