@@ -1,7 +1,7 @@
 use gpui_kit::point;
 
 use super::super::{
-    geometry::{snap, Camera, End, Guide, Rect, Route},
+    geometry::{runs, snap, Camera, End, Guide, Rect, Route},
     Side,
 };
 
@@ -81,6 +81,14 @@ fn zooming_keeps_the_place_under_the_pointer_within_the_limits() {
         let now = zoomed.to_canvas(pointer);
         assert!((now.x - fixed.x).abs() < 0.01 && (now.y - fixed.y).abs() < 0.01);
     }
+}
+
+#[test]
+fn a_value_that_was_not_measured_leaves_a_gap() {
+    let values = [f32::NAN, 1., 2., f32::NAN, f32::INFINITY, 0., f32::NAN];
+    let parts: Vec<_> = runs(&values).collect();
+    assert_eq!(parts, [(1, &[1., 2.][..]), (5, &[0.][..])]);
+    assert_eq!(runs(&[f32::NAN; 3]).count(), 0);
 }
 
 #[test]

@@ -9,8 +9,8 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId, ConnectionState,
-    DisplayEndpoint, DisplayNode, Endpoint, Port, Side, Tone, Zoom,
+    BlockColor, BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId,
+    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -39,6 +39,8 @@ pub(super) struct Dot {
 pub(super) struct Node {
     pub id: BlockId,
     pub icon: &'static str,
+    /// None for a kind that is not registered.
+    pub color: Option<BlockColor>,
     pub area: Rect,
     pub visual: BlockVisual,
     /// Its name when it is small.
@@ -214,6 +216,7 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
     Some(Node {
         id,
         icon,
+        color: kind.map(|kind| kind.color),
         area,
         dots: dots(ports, area),
         visual,

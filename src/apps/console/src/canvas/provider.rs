@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
-use super::{RemovalSubmissionId, SubmissionId};
+use super::{RemovalSubmissionId, Rgb, SubmissionId};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -42,7 +42,16 @@ pub struct BlockKind {
     /// The path of an image in the application's assets, such as
     /// `icons/box.svg`. It is drawn in one colour.
     pub icon: &'static str,
+    pub color: BlockColor,
     pub ports: &'static [Port],
+}
+
+/// What sets a kind apart: its icon, meters, charts and copies have this
+/// colour. It never means a state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BlockColor {
+    pub light: Rgb,
+    pub dark: Rgb,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,8 +80,15 @@ pub struct BlockVisual {
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
     pub state: Option<BlockState>,
+    /// How each running copy does, as squares beside the state. More than
+    /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
+    pub copies: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
     pub draft: bool,
+}
+
+impl BlockVisual {
+    pub const MOST_COPIES: usize = 8;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,7 +103,8 @@ pub enum BlockRow {
         value: String,
         share: f32,
     },
-    /// Recent values, oldest first. The highest and lowest set the scale.
+    /// Recent values, oldest first. The highest and lowest set the scale. A
+    /// value that is not a number was not measured and leaves a gap.
     Chart(Vec<f32>),
 }
 

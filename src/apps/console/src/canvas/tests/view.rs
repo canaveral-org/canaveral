@@ -545,6 +545,23 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.readout.warning.set(true);
+        let mut drawn = |copies| {
+            stage.readout.copies.set(copies);
+            stage.refresh(cx);
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let none = drawn(0);
+        assert_eq!(drawn(3), none + 3);
+        assert_eq!(drawn(BlockVisual::MOST_COPIES), none + 8);
+        assert_eq!(drawn(BlockVisual::MOST_COPIES + 1), none);
+    });
+}
+
+#[gpui_kit::test]
 fn the_view_glides_unless_less_motion_is_wanted(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let zoom = |cx: &App| stage.view.read(cx).camera.zoom;

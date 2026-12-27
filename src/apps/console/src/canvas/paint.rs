@@ -5,15 +5,15 @@
 //! zooming never shapes text again.
 
 use gpui_kit::{
-    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, BoxShadow, ContentMask, FontWeight,
-    Hsla, PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla,
+    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
 };
 
 use super::{
-    geometry::{Camera, Guide, Place, Rect, Route, GRID},
+    geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
     scene::{row_height, Node, Scene, Tip, FOOT, HEAD, PAD, WIDTH},
     view::{CanvasView, Gesture},
-    BlockId, BlockRow, ConnectionState, Direction, Side, Tone,
+    BlockId, BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
 use crate::model::palette::{Appearance, Palette, Rgb};
 
@@ -22,13 +22,19 @@ const OVERVIEW: f32 = 0.55;
 /// Below this zoom a name would be too small to read.
 const NAMELESS: f32 = 0.3;
 
-const RADIUS: f32 = 10.;
+const RADIUS: f32 = 14.;
 const BEND: f32 = 10.;
 const MARGIN: f32 = 14.;
+const TILE: f32 = 32.;
+/// The side of the square for a copy, and the space before the next.
+const COPY: f32 = 8.;
+const COPY_GAP: f32 = 4.;
 
 #[derive(Clone)]
 struct Colors {
-    canvas: Hsla,
+    appearance: Appearance,
+    fade: f32,
+    canvas: Rgba,
     card: Hsla,
     tile: Hsla,
     edge: Hsla,
@@ -40,7 +46,31 @@ struct Colors {
     accent: Hsla,
     warning: Hsla,
     danger: Hsla,
-    shadow: bool,
+    healthy: Hsla,
+}
+
+/// The surfaces and the healthy colour that the palette does not have yet.
+struct Look {
+    card: Rgb,
+    tile: Rgb,
+    healthy: Rgb,
+}
+
+impl Look {
+    const fn of(appearance: Appearance) -> Self {
+        match appearance {
+            Appearance::Light => Self {
+                card: Rgb(0xf0eeea),
+                tile: Rgb(0xe3dfda),
+                healthy: Rgb(0x1c6d3c),
+            },
+            Appearance::Dark => Self {
+                card: Rgb(0x252321),
+                tile: Rgb(0x34322f),
+                healthy: Rgb(0x6fcf97),
+            },
+        }
+    }
 }
 
 fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
@@ -58,26 +88,23 @@ impl Colors {
     /// not take part.
     fn new(appearance: Appearance, fade: f32) -> Self {
         let palette = Palette::of(appearance);
+        let look = Look::of(appearance);
         let base = |Rgb(value)| rgb(value);
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
         Self {
-            canvas: canvas.into(),
-            card: faded(palette.raised),
-            tile: faded(match appearance {
-                Appearance::Light => palette.grouped,
-                Appearance::Dark => palette.selected,
-            }),
-            edge: match appearance {
-                Appearance::Light => faded(palette.selected),
-                // A dark edge would be lost between the card and its row lines.
-                Appearance::Dark => mix(
-                    mix(base(palette.edge), base(palette.control_edge), 0.22),
-                    canvas,
-                    fade,
-                )
-                .into(),
-            },
+            appearance,
+            fade,
+            canvas,
+            card: faded(look.card),
+            tile: faded(look.tile),
+            // The palette's own edge would be lost against the card.
+            edge: mix(
+                mix(base(palette.edge), base(palette.control_edge), 0.22),
+                canvas,
+                fade,
+            )
+            .into(),
             strong: faded(palette.control_edge),
             ink: faded(palette.ink),
             quiet: faded(palette.quiet),
@@ -91,14 +118,25 @@ impl Colors {
             accent: faded(palette.accent),
             warning: faded(palette.warning),
             danger: faded(palette.danger),
-            shadow: appearance == Appearance::Light,
+            healthy: faded(look.healthy),
         }
+    }
+
+    fn kind(&self, node: &Node) -> Hsla {
+        let Some(color) = node.color else {
+            return self.quiet;
+        };
+        let Rgb(color) = match self.appearance {
+            Appearance::Light => color.light,
+            Appearance::Dark => color.dark,
+        };
+        mix(rgb(color), self.canvas, self.fade).into()
     }
 
     fn tone(&self, tone: Tone) -> Hsla {
         match tone {
             Tone::Idle | Tone::Busy => self.quiet,
-            Tone::Active => self.ink,
+            Tone::Active => self.healthy,
             Tone::Warning => self.warning,
             Tone::Danger => self.danger,
         }
@@ -116,25 +154,33 @@ pub(super) struct Texts {
 }
 
 const INNER: f32 = WIDTH - MARGIN * 2.;
-const BESIDE_ICON: f32 = 56.;
+const BESIDE_ICON: f32 = MARGIN + TILE + 12.;
+
+/// How wide the squares of the copies are, with the space before them.
+fn copies_width(copies: usize) -> f32 {
+    match copies {
+        1..=BlockVisual::MOST_COPIES => 8. + copies as f32 * (COPY + COPY_GAP) - COPY_GAP,
+        _ => 0.,
+    }
+}
 
 impl Texts {
     fn new(node: &Node, window: &Window) -> Self {
         let shape = |text: &str, size, weight, room| shape(text, size, weight, room, window);
         let beside = WIDTH - BESIDE_ICON - MARGIN;
         let row = |name: &str, value: &str| {
-            let value = shape(value, 11., FontWeight::NORMAL, INNER * 0.6);
+            let value = shape(value, 12., FontWeight::NORMAL, INNER * 0.6);
             let room = INNER - f32::from(value.width) - 8.;
-            (shape(name, 11., FontWeight::NORMAL, room), value)
+            (shape(name, 12., FontWeight::NORMAL, room), value)
         };
         Self {
-            label: shape(&node.visual.label, 13., FontWeight::SEMIBOLD, beside),
+            label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
             small: shape(&node.overview, 22., FontWeight::SEMIBOLD, WIDTH - 68. - 12.),
             detail: node
                 .visual
                 .detail
                 .as_ref()
-                .map(|text| shape(text, 11., FontWeight::NORMAL, beside)),
+                .map(|text| shape(text, 12., FontWeight::NORMAL, beside)),
             rows: node
                 .visual
                 .rows
@@ -146,11 +192,10 @@ impl Texts {
                     BlockRow::Chart(_) => None,
                 })
                 .collect(),
-            state: node
-                .visual
-                .state
-                .as_ref()
-                .map(|state| shape(&state.text, 11., FontWeight::NORMAL, INNER - 14.)),
+            state: node.visual.state.as_ref().map(|state| {
+                let room = INNER - 14. - copies_width(node.visual.copies.len());
+                shape(&state.text, 12., FontWeight::NORMAL, room)
+            }),
         }
     }
 }
@@ -226,7 +271,10 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     pen.layer(|pen| {
         // Many lines close together would weigh more than the blocks.
         let near = ((0.5 - camera.zoom) * 1.2).clamp(0., 0.4);
-        let color = pen.colors.line.blend(pen.colors.canvas.opacity(near));
+        let color = pen
+            .colors
+            .line
+            .blend(Hsla::from(pen.colors.canvas).opacity(near));
         for (route, state) in &routes {
             pen.line(route, state, color, 1.5, view.pulse);
         }
@@ -256,7 +304,7 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         });
         pen.colors = if takes_part { &colors } else { &faded };
         let area = node.area.moved(moved(node.id));
-        pen.layer(|pen| pen.node(view, node, area, takes_part));
+        pen.layer(|pen| pen.node(view, node, area));
         // The ports sit on the edge, over it.
         pen.layer(|pen| {
             for (dot, _) in node.dots.iter().enumerate() {
@@ -614,7 +662,7 @@ impl Pen<'_> {
             .paint_svg(bounds, path.into(), None, transformation, color, cx);
     }
 
-    fn node(&mut self, view: &CanvasView, node: &Node, area: Rect, lively: bool) {
+    fn node(&mut self, view: &CanvasView, node: &Node, area: Rect) {
         let zoom = self.camera.zoom;
         let colors = self.colors;
         let area = {
@@ -631,21 +679,6 @@ impl Pen<'_> {
         let state = node.visual.state.as_ref();
         let small = zoom < OVERVIEW;
 
-        if colors.shadow && lively && !small {
-            let shadow = |down: f32, blur: f32, strength| BoxShadow {
-                color: gpui_kit::black().opacity(strength),
-                offset: point(px(0.), px(down * zoom)),
-                blur_radius: px(blur * zoom),
-                spread_radius: px(0.),
-                inset: false,
-            };
-            let bounds = self.area(area);
-            self.window.paint_drop_shadows(
-                bounds,
-                px(radius).into(),
-                &[shadow(1., 2., 0.05), shadow(4., 12., 0.05)],
-            );
-        }
         if selected {
             let ring = colors.ink.opacity(if view.focused { 0.16 } else { 0.08 });
             self.fill(area.grown(4.), radius + 4., ring);
@@ -682,14 +715,14 @@ impl Pen<'_> {
             return;
         }
         let at = |x: f32, y: f32| point(area.x + x * zoom, area.y + y * zoom);
-        let tile = at(MARGIN, 13.);
-        self.tile(node, tile, 30.);
+        let tile = at(MARGIN, (HEAD - TILE) / 2.);
+        self.tile(node, tile, TILE);
 
         match &texts.detail {
             Some(detail) => {
-                let place = at(BESIDE_ICON, 20.5);
+                let place = at(BESIDE_ICON, 20.);
                 self.text(&texts.label, place.x, place.y, colors.ink);
-                let place = at(BESIDE_ICON, 37.);
+                let place = at(BESIDE_ICON, 37.5);
                 self.text(detail, place.x, place.y, colors.quiet);
             }
             None => {
@@ -708,7 +741,9 @@ impl Pen<'_> {
             }
             match row {
                 BlockRow::Text { .. } => {}
-                BlockRow::Meter { share, .. } => self.meter(at(MARGIN, top + 19.), *share),
+                BlockRow::Meter { share, .. } => {
+                    self.meter(at(MARGIN, top + 19.), *share, colors.kind(node));
+                }
                 BlockRow::Chart(values) => {
                     let place = at(MARGIN, top);
                     self.chart(
@@ -719,6 +754,7 @@ impl Pen<'_> {
                             height: (row_height(row) - 8.) * zoom,
                         },
                         values,
+                        colors.kind(node),
                     );
                 }
             }
@@ -745,6 +781,39 @@ impl Pen<'_> {
                 _ => colors.quiet,
             };
             self.text(text, place.x, place.y, color);
+            self.copies(node, at(WIDTH - MARGIN, top + FOOT / 2.));
+        }
+    }
+
+    /// A square for each copy, up to `end`. One that does not run is hollow.
+    fn copies(&mut self, node: &Node, end: Place) {
+        let zoom = self.camera.zoom;
+        let copies = &node.visual.copies;
+        if copies.len() > BlockVisual::MOST_COPIES {
+            return;
+        }
+        let color = self.colors.kind(node);
+        for (index, tone) in copies.iter().rev().enumerate() {
+            let side = COPY * zoom;
+            let area = self.area(Rect {
+                x: end.x - side - index as f32 * (COPY + COPY_GAP) * zoom,
+                y: end.y - side / 2.,
+                width: side,
+                height: side,
+            });
+            let inside = if *tone == Tone::Active {
+                color
+            } else {
+                self.colors.card
+            };
+            self.window.paint_quad(quad(
+                area,
+                px(2. * zoom),
+                inside,
+                px(1.25 * zoom),
+                color,
+                BorderStyle::Solid,
+            ));
         }
     }
 
@@ -756,7 +825,7 @@ impl Pen<'_> {
         let middle = area.center();
         if zoom < NAMELESS {
             let side = 40. * zoom;
-            self.icon(node.icon, middle, side, colors.quiet);
+            self.icon(node.icon, middle, side, colors.kind(node));
         } else {
             let tile = point(area.x + MARGIN * zoom, middle.y - 20. * zoom);
             self.tile(node, tile, 40.);
@@ -777,17 +846,17 @@ impl Pen<'_> {
             width: side * zoom,
             height: side * zoom,
         };
-        self.fill(area, 7. * zoom, self.colors.tile);
+        self.fill(area, 8. * zoom, self.colors.tile);
         self.icon(
             node.icon,
             area.center(),
-            side * 0.55 * zoom,
-            self.colors.ink,
+            side * 0.5 * zoom,
+            self.colors.kind(node),
         );
     }
 
-    /// The mark of a state has a shape of its own, so it does not depend on
-    /// its colour.
+    /// Beside its word, a state is a dot. From far away there is no word, so
+    /// trouble then has a shape of its own and does not depend on its colour.
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
         let color = self.colors.tone(tone);
         match tone {
@@ -795,8 +864,19 @@ impl Pen<'_> {
             Tone::Idle => self.circle(at, radius, self.colors.card, radius * 0.4, color),
             Tone::Busy => {
                 self.circle(at, radius, self.colors.card, radius * 0.4, color);
-                self.circle(at, radius * 0.4, color, 0., color);
+                let half = self.area(Rect {
+                    x: at.x - radius,
+                    y: at.y - radius,
+                    width: radius,
+                    height: radius * 2.,
+                });
+                let whole = self.area(Rect::between(at, at).grown(radius));
+                self.window
+                    .with_content_mask(Some(ContentMask { bounds: half }), |window| {
+                        window.paint_quad(fill(whole, color).corner_radii(px(radius)));
+                    });
             }
+            _ if self.camera.zoom >= OVERVIEW => self.circle(at, radius, color, 0., color),
             Tone::Warning | Tone::Danger => {
                 let mut path = PathBuilder::fill();
                 let place = |x: f32, y: f32| {
@@ -820,7 +900,7 @@ impl Pen<'_> {
         }
     }
 
-    fn meter(&mut self, at: Place, share: f32) {
+    fn meter(&mut self, at: Place, share: f32, color: Hsla) {
         let zoom = self.camera.zoom;
         let bar = Rect {
             x: at.x,
@@ -839,11 +919,11 @@ impl Pen<'_> {
                 width: (bar.width * share).max(bar.height),
                 ..bar
             };
-            self.fill(filled, 2. * zoom, self.colors.strong);
+            self.fill(filled, 2. * zoom, color);
         }
     }
 
-    fn chart(&mut self, area: Rect, values: &[f32]) {
+    fn chart(&mut self, area: Rect, values: &[f32], color: Hsla) {
         let finite = || values.iter().copied().filter(|value| value.is_finite());
         let low = finite().fold(f32::INFINITY, f32::min);
         let high = finite().fold(f32::NEG_INFINITY, f32::max);
@@ -852,28 +932,43 @@ impl Pen<'_> {
         }
         let range = (high - low).max(f32::EPSILON);
         let place = |index: usize, value: f32| {
-            let value = if value.is_finite() { value } else { low };
-            let x = area.x + area.width * index as f32 / (values.len() - 1) as f32;
-            let y = area.bottom() - (value - low) / range * area.height;
-            self.bounds.origin + point(px(x), px(y))
+            point(
+                area.x + area.width * index as f32 / (values.len() - 1) as f32,
+                area.bottom() - (value - low) / range * area.height,
+            )
         };
-        let mut line = PathBuilder::stroke(px(1.5 * self.camera.zoom));
+        let bottom = |at: Place| point(at.x, area.bottom());
+        let origin = self.bounds.origin;
+        let on = |at: Place| origin + point(px(at.x), px(at.y));
+        let width = 1.5 * self.camera.zoom;
+        let mut line = PathBuilder::stroke(px(width));
         let mut below = PathBuilder::fill();
-        below.move_to(self.bounds.origin + point(px(area.x), px(area.bottom())));
-        for (index, &value) in values.iter().enumerate() {
-            let at = place(index, value);
-            if index == 0 {
-                line.move_to(at);
-            } else {
-                line.line_to(at);
+        let mut lines = false;
+        for (first, run) in runs(values) {
+            let start = place(first, run[0]);
+            if run.len() == 1 {
+                self.circle(start, width, color, 0., color);
+                continue;
             }
-            below.line_to(at);
+            lines = true;
+            line.move_to(on(start));
+            below.move_to(on(bottom(start)));
+            below.line_to(on(start));
+            let mut end = start;
+            for (index, &value) in run.iter().enumerate().skip(1) {
+                end = place(first + index, value);
+                line.line_to(on(end));
+                below.line_to(on(end));
+            }
+            below.line_to(on(bottom(end)));
+            below.close();
         }
-        below.line_to(self.bounds.origin + point(px(area.right()), px(area.bottom())));
-        below.close();
+        if !lines {
+            return;
+        }
         if let (Ok(below), Ok(line)) = (below.build(), line.build()) {
-            self.window.paint_path(below, self.colors.tile);
-            self.window.paint_path(line, self.colors.quiet);
+            self.window.paint_path(below, color.opacity(0.16));
+            self.window.paint_path(line, color);
         }
     }
 
