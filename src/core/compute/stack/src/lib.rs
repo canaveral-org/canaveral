@@ -1,0 +1,68 @@
+#![forbid(unsafe_code)]
+#![warn(unreachable_pub)]
+
+//! Stack files. One file describes an app: its services, their volumes and
+//! its routes, by name and never by ID.
+//!
+//! This crate reads a file ([`read`]), compares it with what a project runs
+//! ([`plan`]) and writes the file of a running app ([`write`]). It talks to
+//! nothing, so the CLI, the Console and GitOps in the daemon can share it.
+//! The caller reads the project and carries out the plan.
+
+mod file;
+mod live;
+mod model;
+mod plan;
+mod write;
+mod yaml;
+
+pub use file::{read, File};
+pub use live::{resource_id, stack_id, Kind, Live, Manager, Resource};
+pub use model::{
+    Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Restart, Route,
+    Service, Stack, Volume,
+};
+pub use plan::{
+    plan, Action, Blocker, Change, Choices, Item, Plan, Reason, Released, State, Step, Support,
+    Text,
+};
+pub use write::{export, write, Exported};
+
+use std::fmt;
+
+/// Something wrong in a file, with the line it is on.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Problem {
+    pub line: usize,
+    pub message: String,
+}
+
+impl Problem {
+    pub(crate) fn new(line: usize, message: impl Into<String>) -> Self {
+        Self {
+            line,
+            message: message.into(),
+        }
+    }
+
+    /// `app.yaml:14: …`, the form editors and terminals can open.
+    pub fn at(&self, file: &str) -> String {
+        format!("{file}:{}: {}", self.line, self.message)
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "line {}: {}", self.line, self.message)
+    }
+}
+
+/// The rule the API has for names.
+pub(crate) fn label(value: &str) -> bool {
+    (1..=63).contains(&value.len())
+        && !value.starts_with('-')
+        && !value.ends_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
