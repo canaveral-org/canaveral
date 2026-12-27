@@ -690,7 +690,7 @@ impl ServicePanel {
             return Loaded::Not(screens::signed_out(source.session(), cx));
         }
         if let Some((service, copies)) = source.known(cx) {
-            return Loaded::Service(service, copies);
+            return Loaded::Service(Box::new(service), copies);
         }
         let live = source.service().clone();
         let reload = live.clone();
@@ -711,7 +711,7 @@ impl ServicePanel {
 
 /// What there is to draw.
 enum Loaded {
-    Service(ServiceResource, Vec<Copy>),
+    Service(Box<ServiceResource>, Vec<Copy>),
     Not(AnyElement),
 }
 

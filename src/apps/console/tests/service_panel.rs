@@ -64,6 +64,33 @@ async fn beside(
     (window, asked)
 }
 
+/// The names and values that a screen reader gets, without the numbers that
+/// the tree makes up for each of its elements.
+fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    fn collect(part: &Value, said: &mut Vec<String>) {
+        match part {
+            Value::Object(fields) => {
+                for (name, field) in fields {
+                    match field {
+                        Value::String(text) if name == "label" || name == "value" => {
+                            said.push(text.clone());
+                        }
+                        _ => collect(field, said),
+                    }
+                }
+            }
+            Value::Array(parts) => parts.iter().for_each(|part| collect(part, said)),
+            _ => {}
+        }
+    }
+    let mut said = Vec::new();
+    collect(
+        &serde_json::from_str(&spoken(cx, window)).unwrap(),
+        &mut said,
+    );
+    said.join("\n")
+}
+
 fn expect(tree: &str, texts: &[&str]) {
     for expected in texts {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -74,7 +101,7 @@ fn expect(tree: &str, texts: &[&str]) {
 async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::healthy_service()).await;
-    let tree = spoken(cx, window);
+    let tree = said(cx, window);
     expect(
         &tree,
         &[
@@ -104,7 +131,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         assert!(!tree.contains(hidden), "shows {hidden}: {tree}");
     }
     click(cx, window, "technical");
-    expect(&spoken(cx, window), &[common::IMAGE, common::UPLOADS]);
+    expect(&said(cx, window), &[common::IMAGE, common::UPLOADS]);
 }
 
 #[gpui_kit::test]
@@ -138,7 +165,7 @@ async fn escape_closes_a_dialog_before_the_panel(cx: &mut TestAppContext) {
     let (window, asked) = beside(cx, &fixture, common::healthy_service()).await;
     click(cx, window, "change");
     expect(
-        &spoken(cx, window),
+        &said(cx, window),
         &[words::CHANGES, "Number of copies. Now 3"],
     );
     click(cx, window, "change-copies");
@@ -169,7 +196,7 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
 async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::stuck_service()).await;
-    let tree = spoken(cx, window);
+    let tree = said(cx, window);
     expect(
         &tree,
         &[

@@ -161,6 +161,7 @@ pub fn status(
     };
     div()
         .flex()
+        .items_start()
         .gap(px(8.))
         .min_w_0()
         .child(

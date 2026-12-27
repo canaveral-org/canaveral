@@ -19,8 +19,8 @@ use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
     div, platform, px, size, test::TestWindowExt as _, AppContext as _, Bounds, Context, Entity,
-    HeadlessAppContext, IntoElement, ParentElement as _, Render, Result, Styled as _, Window,
-    WindowBounds,
+    Focusable as _, HeadlessAppContext, IntoElement, ParentElement as _, Render, Result,
+    Styled as _, Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -204,7 +204,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 let place = (id(place.0), id(place.1), id(place.2));
                 let navigate: Navigate = Rc::new(|_, _, _| {});
                 let close: service_panel::Close = Rc::new(|_, _| {});
-                drawn.panel = Some(service_panel::open(place, navigate, close, cx));
+                let panel = service_panel::open(place, navigate, close, cx);
+                window.focus(&panel.focus_handle(cx), cx);
+                drawn.panel = Some(panel);
                 cx.notify();
             } else {
                 drawn

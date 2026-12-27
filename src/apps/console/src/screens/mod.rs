@@ -79,6 +79,14 @@ use self::{
 /// Goes to a screen, as the navigation does.
 pub type Navigate = Rc<dyn Fn(Route, &mut Window, &mut App)>;
 
+/// The service on screen.
+struct OneService {
+    place: (Id, Id, Id),
+    panel: Entity<ServicePanel>,
+    /// What the panel reads, to reach it without the panel.
+    service: Entity<ServiceScreen>,
+}
+
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
     navigate: Navigate,
@@ -97,7 +105,7 @@ pub struct Screens {
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
     services: Option<Entity<ServicesScreen>>,
     /// The last service visited, with its organisation and project.
-    service: Option<((Id, Id, Id), Entity<ServicePanel>, Entity<ServiceScreen>)>,
+    service: Option<OneService>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -220,13 +228,17 @@ impl Screens {
             Route::Service(organisation, project, id) => {
                 // Another service replaces the one kept.
                 let key = (organisation, project, id);
-                if self.service.as_ref().is_none_or(|(kept, ..)| *kept != key) {
+                if self.service.as_ref().is_none_or(|kept| kept.place != key) {
                     let panel = service_panel::screen(key, self.navigate.clone(), cx);
                     let service = panel.read(cx).service().clone();
-                    self.service = Some((key, panel, service));
+                    self.service = Some(OneService {
+                        place: key,
+                        panel,
+                        service,
+                    });
                 }
-                let (_, panel, _) = self.service.as_ref().expect("just kept");
-                panel.clone().into_any_element()
+                let kept = self.service.as_ref().expect("just kept");
+                kept.panel.clone().into_any_element()
             }
             Route::VirtualMachines => {
                 let navigate = self.navigate.clone();
@@ -378,8 +390,8 @@ impl Screens {
     pub fn service(&self, organisation: Id, project: Id, id: Id) -> Option<&Entity<ServiceScreen>> {
         self.service
             .as_ref()
-            .filter(|(kept, ..)| *kept == (organisation, project, id))
-            .map(|(_, _, service)| service)
+            .filter(|kept| kept.place == (organisation, project, id))
+            .map(|kept| &kept.service)
     }
 
     /// The name of what a screen shows, once it is read, for its title.
