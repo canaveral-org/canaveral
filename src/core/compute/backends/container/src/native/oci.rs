@@ -42,12 +42,23 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
 
+/// What the process finds around it. A container keeps the one it was
+/// created with, so a host that was updated still knows its own containers.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Surroundings {
+    /// Any port can be listened on, and `/run` is writable memory.
+    Current,
+    /// Up to 0.10: ports from 1024, and `/run` as the image has it.
+    Earlier,
+}
+
 pub(super) fn spec(
     member: &ContainerSpec,
     cgroup: &str,
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
+    surroundings: Surroundings,
 ) -> Result<Vec<u8>, Error> {
     render(
         member,
@@ -56,6 +67,7 @@ pub(super) fn spec(
         network,
         directories,
         std::env::consts::ARCH,
+        surroundings,
     )
 }
 
@@ -69,7 +81,17 @@ fn matches_spec(
     actual: &[u8],
     architecture: &str,
 ) -> Result<bool, Error> {
-    Ok(actual == render(member, cgroup, owner, network, directories, architecture)?)
+    let surroundings = Surroundings::Current;
+    Ok(actual
+        == render(
+            member,
+            cgroup,
+            owner,
+            network,
+            directories,
+            architecture,
+            surroundings,
+        )?)
 }
 
 fn render(
@@ -79,6 +101,7 @@ fn render(
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
     arch: &str,
+    surroundings: Surroundings,
 ) -> Result<Vec<u8>, Error> {
     if !attached_volumes::matches(member, directories) {
         return Err(Error::PrivateDirectory);
@@ -259,6 +282,17 @@ fn render(
         json!({"destination":"/dev","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","mode=755","size=65536k"]}),
         json!({"destination":"/tmp","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","nodev","mode=1777","size=65536k"]}),
     ];
+    if surroundings == Surroundings::Current {
+        // Most servers keep a process ID or socket here. The image's own
+        // directories in it are copied, with who may write to them. Its pages
+        // count against the container's memory limit, like those of /tmp.
+        mounts.push(json!({
+            "destination":"/run",
+            "type":"tmpfs",
+            "source":"tmpfs",
+            "options":["nosuid","noexec","nodev","tmpcopyup","mode=1777","size=65536k"]
+        }));
+    }
     if let Some(network) = network {
         mounts.push(json!({
             "destination":"/etc/resolv.conf",
@@ -331,6 +365,12 @@ fn render(
         },
         "annotations": {OWNER: owner, "canaveral.network": annotation}
     });
+    if surroundings == Surroundings::Current {
+        // The namespace is the project network's own, or the container's.
+        // Only what runs in it can listen there, so a low port needs no
+        // privilege. This gives the process no capability.
+        value["linux"]["sysctl"] = json!({"net.ipv4.ip_unprivileged_port_start": "0"});
+    }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -393,6 +433,7 @@ mod tests {
                 "execution-fixture",
                 None,
                 &[],
+                Surroundings::Current,
             )
             .unwrap(),
         )
@@ -422,7 +463,15 @@ mod tests {
         ];
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let actual = spec(&member, cgroup, owner, None, &directories).unwrap();
+        let actual = spec(
+            &member,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Surroundings::Current,
+        )
+        .unwrap();
         let doc: Value = serde_json::from_slice(&actual).unwrap();
         let original = actual_for(std::env::consts::ARCH);
         assert_eq!(doc["root"], original["root"]);
@@ -462,7 +511,15 @@ mod tests {
             1,
         );
         let attached: Value = serde_json::from_slice(
-            &spec(&member, cgroup, owner, Some(&network), &directories).unwrap(),
+            &spec(
+                &member,
+                cgroup,
+                owner,
+                Some(&network),
+                &directories,
+                Surroundings::Current,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(attached["linux"]["seccomp"], original["linux"]["seccomp"]);
@@ -474,7 +531,7 @@ mod tests {
         .enumerate()
         {
             assert_eq!(
-                doc["mounts"][index + 3],
+                doc["mounts"][index + 4],
                 json!({
                     "destination": destination, "source": source, "type": "bind",
                     "options": ["bind", access, "nosuid", "nodev", "noexec"]
@@ -495,10 +552,10 @@ mod tests {
         assert!(compares(&directories, &actual).unwrap());
         assert!(compares(&directories[..1], &actual).is_err());
         let mut changed = doc;
-        changed["mounts"][3]["source"] = json!("/run/pilot/replacement");
+        changed["mounts"][4]["source"] = json!("/run/pilot/replacement");
         assert!(!compares(&directories, &serde_json::to_vec(&changed).unwrap()).unwrap());
-        changed["mounts"][3]["source"] = json!("/run/pilot/config");
-        changed["mounts"][3]["options"][0] = json!("rbind");
+        changed["mounts"][4]["source"] = json!("/run/pilot/config");
+        changed["mounts"][4]["options"][0] = json!("rbind");
         assert!(!compares(&directories, &serde_json::to_vec(&changed).unwrap()).unwrap());
 
         let mut invalid = member.clone();
@@ -506,10 +563,26 @@ mod tests {
             secret: SecretId(id(3)),
             destination: "/secret".into(),
         });
-        assert!(spec(&invalid, cgroup, owner, None, &directories).is_err());
+        assert!(spec(
+            &invalid,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Surroundings::Current
+        )
+        .is_err());
         invalid.secrets.clear();
         invalid.volumes.clear();
-        assert!(spec(&invalid, cgroup, owner, None, &directories).is_err());
+        assert!(spec(
+            &invalid,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Surroundings::Current
+        )
+        .is_err());
 
         for mount in [
             mounted(3, "/config", true),
@@ -528,7 +601,15 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(&invalid, cgroup, owner, None, &bindings).is_err());
+            assert!(spec(
+                &invalid,
+                cgroup,
+                owner,
+                None,
+                &bindings,
+                Surroundings::Current
+            )
+            .is_err());
         }
     }
 
@@ -582,7 +663,15 @@ mod tests {
         let member = member();
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let attached = spec(&member, cgroup, owner, Some(&network), &[]).unwrap();
+        let attached = spec(
+            &member,
+            cgroup,
+            owner,
+            Some(&network),
+            &[],
+            Surroundings::Current,
+        )
+        .unwrap();
         let document: Value = serde_json::from_slice(&attached).unwrap();
         assert_eq!(
             document["annotations"]["canaveral.network"],
@@ -612,11 +701,47 @@ mod tests {
     }
 
     #[test]
+    fn only_a_new_container_gets_low_ports_and_a_writable_run() {
+        let render = |surroundings| -> Value {
+            let member = member();
+            let document = spec(&member, "/group", "owner", None, &[], surroundings);
+            serde_json::from_slice(&document.unwrap()).unwrap()
+        };
+        let mut current = render(Surroundings::Current);
+        let earlier = render(Surroundings::Earlier);
+        assert_eq!(
+            current["linux"]["sysctl"],
+            json!({"net.ipv4.ip_unprivileged_port_start": "0"})
+        );
+        let run = current["mounts"].as_array_mut().unwrap().remove(3);
+        assert_eq!(
+            (&run["destination"], &run["type"]),
+            (&json!("/run"), &json!("tmpfs"))
+        );
+        let options = run["options"].as_array().unwrap();
+        for option in ["nosuid", "noexec", "nodev", "size=65536k"] {
+            assert!(options.contains(&json!(option)), "{option}");
+        }
+        current["linux"].as_object_mut().unwrap().remove("sysctl");
+        // Nothing else changes: same user, root, capabilities and calls.
+        assert_eq!(current, earlier);
+    }
+
+    #[test]
     fn x86_fork_uses_current_profile() {
         let member = member();
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let current = render(&member, cgroup, owner, None, &[], "x86_64").unwrap();
+        let current = render(
+            &member,
+            cgroup,
+            owner,
+            None,
+            &[],
+            "x86_64",
+            Surroundings::Current,
+        )
+        .unwrap();
         assert!(matches_spec(&member, cgroup, owner, None, &[], &current, "x86_64").unwrap());
         assert!(!matches_spec(&member, cgroup, "foreign", None, &[], &current, "x86_64").unwrap());
         let x86 = actual_for("x86_64");

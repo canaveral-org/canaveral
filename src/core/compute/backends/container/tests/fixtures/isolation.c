@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
+#include <netinet/in.h>
 #include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -82,10 +83,10 @@ static int pids_limited(void) {
     return limited;
 }
 
-static int tmpfs_limited(void) {
+static int tmpfs_limited(const char *path) {
     const size_t mib = 1024 * 1024;
     static char data[1024 * 1024];
-    int file = open("/tmp/write-budget", O_WRONLY | O_CREAT | O_EXCL, 0600);
+    int file = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (file < 0) return 0;
     size_t total = 0;
     int limited = 0;
@@ -99,8 +100,19 @@ static int tmpfs_limited(void) {
         total += (size_t)written;
     }
     close(file);
-    unlink("/tmp/write-budget");
+    unlink(path);
     return limited;
+}
+
+// Without a capability, in the network namespace that the runtime prepared.
+static int low_port(void) {
+    int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_in address = {.sin_family = AF_INET, .sin_port = htons(80)};
+    int bound = listener >= 0
+        && bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0
+        && listen(listener, 1) == 0;
+    close(listener);
+    return bound;
 }
 
 static int baseline(void) {
@@ -158,7 +170,9 @@ int main(int argc, char **argv) {
     }
     if (!denied(mknod("/tmp/unwanted-device", S_IFCHR | 0600, 0))) return 15;
     if (!pids_limited()) return 16;
-    if (!tmpfs_limited()) return 17;
+    if (!tmpfs_limited("/tmp/write-budget")) return 17;
+    if (!tmpfs_limited("/run/write-budget")) return 35;
+    if (!low_port()) return 36;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;

@@ -4,7 +4,7 @@ pub use disk::ImageDiskBudget;
 mod cgroup;
 use crate::attached_volumes::DirectoryBindings;
 use crate::attached_volumes::DirectoryMount;
-use crate::oci;
+use crate::oci::{self, Surroundings};
 use crate::registry::PulledImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
@@ -836,12 +836,15 @@ impl Native {
         if !owned {
             return Ok(false);
         }
-        matches_member_spec(
-            &spec.value,
-            target.directory_spec_digests.get(&member.name),
-            cleanup,
-            || self.member_spec(target, member, id),
-        )
+        let recorded = target.directory_spec_digests.get(&member.name);
+        for surroundings in [Surroundings::Current, Surroundings::Earlier] {
+            if matches_member_spec(&spec.value, recorded, cleanup, || {
+                self.member_spec_in(target, member, id, surroundings)
+            })? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn member_spec(
@@ -850,12 +853,23 @@ impl Native {
         member: &ContainerSpec,
         id: &str,
     ) -> Result<Vec<u8>, Error> {
+        self.member_spec_in(target, member, id, Surroundings::Current)
+    }
+
+    fn member_spec_in(
+        &self,
+        target: &Target<'_>,
+        member: &ContainerSpec,
+        id: &str,
+        surroundings: Surroundings,
+    ) -> Result<Vec<u8>, Error> {
         oci::spec(
             member,
             &self.cgroups.oci_path(target.root, target.execution, id),
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
+            surroundings,
         )
     }
 

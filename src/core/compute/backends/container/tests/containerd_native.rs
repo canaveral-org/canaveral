@@ -598,6 +598,7 @@ mod linux {
                 println!("native in-task x86-64 fork, creat and open syscalls confirmed");
                 println!("native shell writes to stdout and stderr under set -e");
                 println!("native libc positional writes and sendfile response bytes confirmed");
+                println!("native port 80 without a capability confirmed");
                 println!("native preadv2, pwritev2 and clone3 syscalls return ENOSYS");
                 for name in [
                     "unshare",
@@ -608,6 +609,7 @@ mod linux {
                     "mknod",
                     "PID limit",
                     "tmpfs limit",
+                    "/run tmpfs limit",
                     "unprivileged socket(AF_NETLINK, NETLINK_ROUTE)",
                     "/proc/uptime mask",
                 ] {
