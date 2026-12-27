@@ -1,6 +1,7 @@
 //! Local execution of committed Linux sandbox leases.
 
 use super::{journal, spec, MediaRefusal, ResolvedBoot};
+use canaveral_agent_protocol::boot::sandbox_command_line;
 use canaveral_domain::{
     EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource, NodeActor,
     ProjectScope, Timestamp, Version, WorkloadKind,
@@ -13,13 +14,20 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions},
     io,
-    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    os::unix::{
+        fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+        net::UnixStream,
+    },
     path::{Path, PathBuf},
     time::Duration,
 };
 use uuid::Uuid;
 
 const MIB: u64 = 1 << 20;
+/// How long a guest may take from its start until its agent answers.
+const BOOT_LIMIT: Duration = Duration::from_secs(60);
+/// One attempt to reach the agent. A guest that still boots does not answer.
+const AGENT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// An operator-provisioned installation image. The paths name trusted host
 /// files. Request image names are only catalog keys.
@@ -32,9 +40,10 @@ pub struct InstallationImage {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LeaseProgress {
-    /// Firecracker reports this generation running with a watchdog armed.
+    /// The guest's agent answered while a watchdog was armed. `startup` runs
+    /// from the first sight of the lease to that answer.
     Ready { startup: Duration },
-    /// A launch still has an unresolved driver outcome.
+    /// The guest still boots, or a launch has an unresolved driver outcome.
     Pending,
     /// An ending lease has no VM or files left to reclaim.
     Removed,
@@ -88,6 +97,9 @@ trait Provider: Send + Sync {
         id: Uuid,
         owner: &SupervisorToken,
     ) -> canaveral_vm::Result<Option<InstanceHandle>>;
+    /// Open the private channel to the guest's agent.
+    fn connect_agent(&self, instance: &InstanceHandle, timeout: Duration)
+        -> io::Result<UnixStream>;
 }
 
 #[cfg(target_os = "linux")]
@@ -130,6 +142,14 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
         owner: &SupervisorToken,
     ) -> canaveral_vm::Result<Option<InstanceHandle>> {
         self.recover_sandbox_for_cleanup(id, owner)
+    }
+
+    fn connect_agent(
+        &self,
+        instance: &InstanceHandle,
+        timeout: Duration,
+    ) -> io::Result<UnixStream> {
+        canaveral_vm::firecracker::FirecrackerDriver::connect_agent(self, instance, timeout)
     }
 }
 
@@ -201,6 +221,26 @@ impl Phase {
     }
 }
 
+/// Create a directory only its owner can enter, or check that it is one.
+#[cfg(any(target_os = "linux", test))]
+fn private_directory(path: &Path) -> io::Result<()> {
+    if !path.is_absolute() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(path)?;
+    let metadata = path.symlink_metadata()?;
+    if !metadata.is_dir()
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(())
+}
+
 impl LinuxMicroVm {
     #[cfg(target_os = "linux")]
     pub fn firecracker(
@@ -209,6 +249,7 @@ impl LinuxMicroVm {
         images: Vec<InstallationImage>,
         config: canaveral_vm::firecracker::Config,
     ) -> Result<Self, LeaseError> {
+        private_directory(&config.root)?;
         let driver = canaveral_vm::firecracker::FirecrackerDriver::new(config)?;
         Self::new(journal_root, node, images, Box::new(driver))
     }
@@ -220,20 +261,7 @@ impl LinuxMicroVm {
         images: Vec<InstallationImage>,
         provider: Box<dyn Provider>,
     ) -> Result<Self, LeaseError> {
-        if !root.is_absolute() {
-            return Err(io::Error::from(io::ErrorKind::InvalidInput).into());
-        }
-        fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&root)?;
-        let metadata = root.symlink_metadata()?;
-        if !metadata.is_dir()
-            || metadata.uid() != rustix::process::geteuid().as_raw()
-            || metadata.mode() & 0o077 != 0
-        {
-            return Err(io::Error::from(io::ErrorKind::PermissionDenied).into());
-        }
+        private_directory(&root)?;
         Ok(Self {
             root,
             node,
@@ -259,6 +287,17 @@ impl LinuxMicroVm {
     /// time spent in the read, queue or driver.
     pub fn clock_sample(&self) -> Result<ContinuousInstant, LeaseError> {
         Ok(self.provider.now()?)
+    }
+
+    /// Open the agent channel of a lease whose guest is ready. The stream
+    /// starts with the agent's generation.
+    pub fn connect_agent(&self, lease_id: Uuid) -> Result<UnixStream, LeaseError> {
+        let path = self.root.join(format!("{lease_id}.json"));
+        let record = journal::read::<Record>(&path)?.ok_or(LeaseError::MissingJournal)?;
+        let Phase::Running { run, .. } = &record.phase else {
+            return Err(LeaseError::WrongAssignment);
+        };
+        Ok(self.provider.connect_agent(&run.instance, AGENT_TIMEOUT)?)
     }
 
     /// Reconcile a fresh authoritative request. `sampled_at` is from this
@@ -334,7 +373,7 @@ impl LinuxMicroVm {
                 host_spec: if ending || lease.fenced || local <= now {
                     None
                 } else {
-                    Some(self.host_spec(request)?)
+                    Some(self.host_spec(request, lease.id)?)
                 },
                 cutoff: Cutoff {
                     committed: deadline,
@@ -424,7 +463,7 @@ impl LinuxMicroVm {
         }
     }
 
-    fn host_spec(&self, request: &EphemeralRequest) -> Result<VmSpec, LeaseError> {
+    fn host_spec(&self, request: &EphemeralRequest, lease_id: Uuid) -> Result<VmSpec, LeaseError> {
         let invalid = LeaseError::Media(MediaRefusal::InvalidShape);
         request
             .spec
@@ -463,7 +502,16 @@ impl LinuxMicroVm {
         let image = images
             .next()
             .ok_or(LeaseError::Media(MediaRefusal::ImageMissing))?;
-        if images.next().is_some() || !matches!(image.media.boot, Boot::Kernel { .. }) {
+        // The image starts Canaveral's agent and nothing before it.
+        let Boot::Kernel {
+            kernel,
+            initrd: None,
+            ..
+        } = &image.media.boot
+        else {
+            return Err(invalid);
+        };
+        if images.next().is_some() {
             return Err(invalid);
         }
         Ok(VmSpec {
@@ -471,10 +519,14 @@ impl LinuxMicroVm {
             vcpus: vcpus as u16,
             memory_mib,
             disk: image.media.disk.clone(),
-            boot: image.media.boot.clone(),
+            boot: Boot::Kernel {
+                kernel: kernel.clone(),
+                initrd: None,
+                command_line: sandbox_command_line(lease_id),
+            },
             network: Network::None,
-            serial_log: false,
-            agent_channel: false,
+            serial_log: true,
+            agent_channel: true,
             additional_devices: Vec::new(),
         })
     }
@@ -533,10 +585,18 @@ impl LinuxMicroVm {
             return self.finish_inactive(path, record, observed.state);
         }
         self.arm(driver, path, record, &run)?;
+        let answered = self.provider.connect_agent(&run.instance, AGENT_TIMEOUT);
         let startup = self
             .clock_sample()?
             .elapsed()
             .saturating_sub(record.started_at.elapsed());
+        if answered.is_err() {
+            if startup < BOOT_LIMIT {
+                return Ok(LeaseProgress::Pending);
+            }
+            self.remove(path, record)?;
+            return Ok(LeaseProgress::Failed);
+        }
         record.phase = Phase::Running { run, startup };
         journal::save(path, record)?;
         Ok(LeaseProgress::Ready { startup })

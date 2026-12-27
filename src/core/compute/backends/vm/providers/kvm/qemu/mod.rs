@@ -758,6 +758,10 @@ impl QemuDriver {
         crate::engine_store::verify_host_directory(&config.root)
             .map_err(|_| DriverError::Refused(ErrorCode::StateDirectoryMustBeOwnerOnly))?;
         let mut driver = Self::new(config)?;
+        if let Some(subtree) = &driver.config.cgroup_subtree {
+            watchdog::enable_limits(subtree)
+                .map_err(|_| DriverError::Refused(ErrorCode::InvalidCgroupV2Subtree))?;
+        }
         driver.firecracker = Some(pool);
         Ok(driver)
     }

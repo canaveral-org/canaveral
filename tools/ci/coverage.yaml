@@ -7608,6 +7608,7 @@ coverage:
       - job: core/capability-agent
         tests:
           - canaveral_agent_protocol::boot::tests::artifacts_need_a_digest_and_stay_inside_the_bundle
+          - canaveral_agent_protocol::boot::tests::a_sandbox_names_one_target_and_no_launch_medium
           - canaveral_agent_protocol::boot::tests::boot_attempt_needs_one_canonical_nonce
           - canaveral_agent_protocol::boot::tests::command_line_tokens_and_arm64_bound
           - canaveral_agent_protocol::boot::tests::launch_is_bound_to_its_manifest_and_workspace
@@ -7615,6 +7616,7 @@ coverage:
       - job: core/linux-agent
         tests:
           - canaveral_agent_protocol::boot::tests::artifacts_need_a_digest_and_stay_inside_the_bundle
+          - canaveral_agent_protocol::boot::tests::a_sandbox_names_one_target_and_no_launch_medium
           - canaveral_agent_protocol::boot::tests::boot_attempt_needs_one_canonical_nonce
           - canaveral_agent_protocol::boot::tests::command_line_tokens_and_arm64_bound
           - canaveral_agent_protocol::boot::tests::launch_is_bound_to_its_manifest_and_workspace
@@ -16227,6 +16229,38 @@ coverage:
           - canaverald::compute::microvm::tests::restart_recovers_paused_start_and_lost_resume_reply_without_repeating_either
           - canaverald::compute::microvm::tests::release_never_claims_an_unrelated_instance_or_cleans_an_unknown_stop
           - canaverald::compute::microvm::tests::watchdog_expires_a_paused_launch_with_a_lost_reply
+  - capabilities:
+      - feature:linux-microvm-ready-when-the-agent-answers
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::compute::microvm::tests::a_guest_is_ready_only_once_its_agent_answers
+          - canaverald::compute::microvm::tests::a_guest_whose_agent_never_answers_is_removed
+  - capabilities:
+      - feature:linux-microvm-pinned-engine-install
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::only_the_pinned_engine_is_installed]
+  - capabilities:
+      - feature:linux-microvm-command-output-and-disposal
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_command_returns_its_result_and_nothing_stays_behind]
+  - capabilities:
+      - feature:linux-microvm-resource-limits
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::processor_memory_and_disk_limits_hold, microvm_native::a_microvm_ends_when_its_time_is_up_without_the_node]
+  - capabilities:
+      - feature:linux-microvm-crash-cleanup
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_killed_node_process_finds_its_microvm_again, microvm_native::start_and_hang, microvm_native::a_crashed_microvm_is_cleaned_up]
+  - capabilities:
+      - feature:linux-microvm-requires-kvm
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_node_without_kvm_says_so_and_starts_nothing]
 
   - capabilities:
       - feature:model-local-verified-import

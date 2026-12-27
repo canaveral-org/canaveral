@@ -8,8 +8,13 @@ use std::io;
 pub use crate::engine_store::verify_digest as verify_engine;
 
 #[cfg(target_os = "linux")]
+#[path = "firecracker/install.rs"]
+mod install;
+#[cfg(target_os = "linux")]
 #[path = "firecracker/linux.rs"]
 mod linux;
+#[cfg(target_os = "linux")]
+pub use install::{engine_directory, install, installed};
 #[cfg(target_os = "linux")]
 pub use linux::{Config, FirecrackerDriver};
 

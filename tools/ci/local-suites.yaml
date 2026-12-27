@@ -112,6 +112,13 @@ core/vm-firecracker:
     - run: cargo test -p canaveral-vm --features testing --test firecracker_native --locked
     - run: node tools/ci/check-coverage.mjs --job core/vm-firecracker
 
+core/microvm-native:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with KVM, cgroup v2, e2fsprogs and sudo.
+  steps:
+    - run: bash tools/ci/microvm-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/microvm-native
+
 core/lab-linux:
   platforms: [ubuntu-24.04]
   steps:

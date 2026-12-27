@@ -471,6 +471,9 @@ fn watch(dir: &Path, generation: Uuid, base: File) -> io::Result<()> {
     }
     let kill_workload = if let Some(path) = &cgroup {
         fs::create_dir(path).map_err(delegation)?;
+        if owner.firecracker.is_some() {
+            limit_sandbox(path, &owner.spec).map_err(delegation)?;
+        }
         let file = fs::OpenOptions::new()
             .write(true)
             .open(path.join("cgroup.kill"))
@@ -1069,6 +1072,40 @@ pub(super) fn validate_cgroup(path: &Path) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     Ok(())
+}
+
+/// Bound what one sandbox can take from the host, including its hypervisor.
+/// The guest sees only its own processors and memory. These limits also hold
+/// if a guest breaks out of that boundary.
+fn limit_sandbox(path: &Path, spec: &crate::VmSpec) -> io::Result<()> {
+    /// The hypervisor, its page tables and the adapter beside it.
+    const OVERHEAD_MIB: u64 = 128;
+    const PROCESSES: u32 = 64;
+    const PERIOD_US: u64 = 100_000;
+    let memory = spec
+        .memory_mib
+        .checked_add(OVERHEAD_MIB)
+        .and_then(|mib| mib.checked_mul(1 << 20))
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    let quota = u64::from(spec.vcpus) * PERIOD_US;
+    for (file, value) in [
+        ("cpu.max", format!("{quota} {PERIOD_US}")),
+        ("memory.max", memory.to_string()),
+        ("memory.oom.group", "1".to_owned()),
+        ("pids.max", PROCESSES.to_string()),
+    ] {
+        fs::write(path.join(file), value)?;
+    }
+    // A kernel without swap accounting has no such file.
+    match fs::write(path.join("memory.swap.max"), "0") {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Let the groups below a sandbox subtree carry the limits above.
+pub(super) fn enable_limits(subtree: &Path) -> io::Result<()> {
+    fs::write(subtree.join("cgroup.subtree_control"), "+cpu +memory +pids")
 }
 
 fn cgroup_empty(path: &Path) -> io::Result<bool> {
