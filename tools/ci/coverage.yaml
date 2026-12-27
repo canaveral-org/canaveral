@@ -7234,6 +7234,47 @@ coverage:
   # run these commands unconditionally.
   # The Rust SDK, the one client of the API.
   - capabilities:
+      - feature:stack-file-format
+    checks:
+      - job: core/sdk
+        tests:
+          - stack_file::a_whole_app_is_read_with_its_defaults
+          - stack_file::a_written_stack_reads_back_the_same
+          - stack_file::every_mistake_is_reported_at_once_in_the_order_of_the_file
+          - stack_file::a_reference_to_something_undefined_names_it_and_its_line
+          - stack_file::a_tag_alone_is_refused_with_the_line_to_write
+          - stack_file::limits_of_the_api_are_checked_before_anything_is_sent
+          - stack_file::two_routes_cannot_share_an_address
+          - stack_file::too_many_routes_are_refused_without_checking_each
+          - stack_file::a_value_that_can_be_secret_is_never_repeated
+          - stack_file::yaml_that_hides_what_a_file_says_is_refused
+  - capabilities:
+      - feature:stack-plan
+    checks:
+      - job: core/sdk
+        tests:
+          - stack_plan::an_empty_project_gets_everything_in_the_order_it_is_needed
+          - stack_plan::applying_the_same_file_again_changes_nothing
+          - stack_plan::a_run_that_stopped_halfway_is_finished_by_the_next
+          - stack_plan::a_change_shows_both_values_and_its_line
+          - stack_plan::a_password_in_the_arguments_of_a_program_is_not_shown
+          - stack_plan::a_new_tag_for_the_same_image_is_no_change
+          - stack_plan::what_left_the_file_is_removed_last_and_volumes_stay
+          - stack_plan::a_volume_name_that_means_two_volumes_deletes_neither
+          - stack_plan::a_choice_that_names_nothing_blocks_the_plan
+          - stack_plan::a_plan_for_programs_says_first_whether_it_is_blocked
+          - stack_plan::a_change_by_hand_is_shown_and_undone_only_when_asked
+          - stack_plan::nothing_of_another_owner_is_taken_over_silently
+          - stack_plan::an_adopted_resource_that_was_changed_by_hand_needs_both_choices
+          - stack_plan::the_same_name_in_another_project_is_another_stack
+          - stack_plan::a_volume_grows_and_never_shrinks
+          - stack_plan::a_published_route_must_be_withdrawn_before_it_changes
+          - stack_plan::what_is_on_its_way_out_is_waited_for_and_named
+          - stack_plan::a_setting_the_cluster_cannot_give_is_refused_with_its_line
+          - stack_plan::the_order_of_the_input_does_not_change_the_plan
+          - stack_plan::text_from_the_cluster_cannot_control_the_terminal
+          - stack_plan::an_exported_app_is_adopted_without_changes
+  - capabilities:
       - feature:sdk-transport
     checks:
       - job: core/sdk
@@ -15713,6 +15754,15 @@ coverage:
           - project_network_native::two_host_project_packets
   - capabilities:
       - feature:project-mesh-receive-policy
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::policy::tests::mesh_rules_bind_both_directions_to_the_project_and_local_slice
+      - job: core/project-network-native
+        tests:
+          - project_network_native::two_host_project_packets
+  - capabilities:
+      - feature:project-network-mesh-path-uses-no-connection-table-entries
     checks:
       - job: core/project-network
         tests:
