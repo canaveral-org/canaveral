@@ -11443,6 +11443,12 @@ coverage:
         tests:
           - canaveral-bin::cli::permanent::watch_tests::watch_reports_the_refusal_that_ends_it
   - capabilities:
+      - feature:cli-resource-by-name
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::reference::tests::a_name_leads_to_the_one_resource_that_has_it_or_to_none
+  - capabilities:
       - feature:cli-unknown-mutation-outcome
     checks:
       - job: core/foundation

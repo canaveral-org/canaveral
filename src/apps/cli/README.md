@@ -68,7 +68,8 @@ an SSH port forward.
 Run `canaveral <command> --help` for arguments. `--output json` gives machine
 output. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
-`--cursor`.
+`--cursor`. `permanent` and `service` take the name of an existing VM, service
+or route in place of its ID.
 
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts

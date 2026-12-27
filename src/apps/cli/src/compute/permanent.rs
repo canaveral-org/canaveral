@@ -1,11 +1,12 @@
-use super::{resources::Page, Api, Failure};
+use super::{reference::Reference, resources::Page, Api, Failure};
 use canaveral_sdk::{
     types::{
         PermanentManager, PermanentManagerDirect, PermanentManagerStack, PlacementBlockReason,
         RemotePlacementStep, RouteResource, RouteSpec, ServiceResource, ServiceSpec, VmResource,
         VmSpec, VolumeResource,
     },
-    Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
+    Body, Call, CanaveralClient, GetServiceOptions, GetServiceOutput, ListOptions, WatchKind,
+    WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
 use serde::de::DeserializeOwned;
@@ -31,6 +32,14 @@ impl Kind {
             Self::Route => "route",
         }
     }
+
+    /// What the CLI calls one in a message.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Vm => "VM",
+            Self::Service | Self::Route => self.name(),
+        }
+    }
 }
 
 /// Each kind of resource has operations of its own.
@@ -53,33 +62,45 @@ pub(super) enum Command {
     },
     List(Page),
     Show {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
     /// Read the current container tails for a service.
     Logs {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
     Edit {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         spec: PathBuf,
     },
     Delete {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
     Adopt {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         stack: Uuid,
     },
     Release {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
@@ -88,6 +109,23 @@ pub(super) enum Command {
         #[arg(long, allow_hyphen_values = true)]
         cursor: Option<String>,
     },
+}
+
+pub(super) fn list_call(
+    kind: Kind,
+    client: &CanaveralClient,
+    org: Uuid,
+    project: Uuid,
+    options: ListOptions,
+) -> Call {
+    of_kind!(
+        kind,
+        client,
+        list_vms,
+        list_services,
+        list_routes,
+        (org, project, options)
+    )
 }
 
 pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
@@ -128,6 +166,7 @@ impl Command {
                 (org, project, id, version, Body::raw(body))
             )
         };
+        let find = |id: Reference| id.find(api, org, project, kind);
         let list = matches!(&self, Self::List(_));
         let call = match self {
             Self::Create { id, spec } => {
@@ -145,23 +184,20 @@ impl Command {
                     (org, project, id, Body::raw(body))
                 )
             }
-            Self::List(page) => of_kind!(
-                kind,
-                client,
-                list_vms,
-                list_services,
-                list_routes,
-                (org, project, page.into())
-            ),
-            Self::Show { id } => match kind {
-                Kind::Vm => client.get_vm(org, project, id).untyped(),
-                Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
-                Kind::Route => client.get_route(org, project, id).untyped(),
-            },
+            Self::List(page) => list_call(kind, client, org, project, page.into()),
+            Self::Show { id } => {
+                let id = find(id).await?;
+                match kind {
+                    Kind::Vm => client.get_vm(org, project, id).untyped(),
+                    Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
+                    Kind::Route => client.get_route(org, project, id).untyped(),
+                }
+            }
             Self::Logs { id } => {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("logs are available for services"));
                 }
+                let id = find(id).await?;
                 let response = api.send(service(id, GetServiceOutput::Running)).await?;
                 validate_output(&response)?;
                 validate_resource(&response, "service")?;
@@ -173,6 +209,7 @@ impl Command {
             }
             Self::Edit { id, version, spec } => {
                 let body = json!({"spec": read_spec(&spec)?});
+                let id = find(id).await?;
                 of_kind!(
                     kind,
                     client,
@@ -183,6 +220,7 @@ impl Command {
                 )
             }
             Self::Delete { id, version } => {
+                let id = find(id).await?;
                 of_kind!(
                     kind,
                     client,
@@ -193,7 +231,7 @@ impl Command {
                 )
             }
             Self::Adopt { id, version, stack } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Stack(PermanentManagerStack {
                     id: stack,
@@ -201,7 +239,7 @@ impl Command {
                 }),
             ),
             Self::Release { id, version } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Direct(PermanentManagerDirect {
                     kind: "direct".into(),
@@ -679,14 +717,16 @@ mod tests {
         let token =
             canaveral_sdk::generate_credential(canaveral_sdk::CredentialKind::Session).unwrap();
         api.store.save(api.client.origin(), token.expose()).unwrap();
-        let before = Command::Show { id }
-            .run(&api, id, id, Kind::Vm)
-            .await
-            .unwrap();
+        let before = Command::Show {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Vm)
+        .await
+        .unwrap();
         let spec = directory.path().join("edit.json");
         std::fs::write(&spec, r#"{"name":"edited"}"#).unwrap();
         let edit = |version| Command::Edit {
-            id,
+            id: Reference::Id(id),
             version,
             spec: spec.clone(),
         };

@@ -35,6 +35,8 @@ mod output;
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+#[path = "compute/reference.rs"]
+mod reference;
 #[path = "access/resources.rs"]
 mod resources;
 #[path = "access/upgrade_preview.rs"]
@@ -338,6 +340,17 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// No resource of the project has the name that the command gave.
+    UnknownName {
+        kind: &'static str,
+        name: String,
+    },
+    /// Several have it, so the command must give one of their IDs.
+    SharedName {
+        kind: &'static str,
+        name: String,
+        ids: Vec<Uuid>,
+    },
     Network,
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
@@ -351,8 +364,9 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::Local(_) | Self::SharedName { .. } => 2,
+            Self::UnknownName { .. } => 4,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
@@ -382,6 +396,10 @@ impl Failure {
             }
             Self::ControlLeader(address) => {
                 json!({"code": "control_leader_required", "leader": address})
+            }
+            Self::UnknownName { .. } => json!({"code": "not_found", "title": self.to_string()}),
+            Self::SharedName { ids, .. } => {
+                json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Uncertain {
@@ -422,6 +440,18 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::UnknownName { kind, name } => write!(
+                out,
+                "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
+            ),
+            Self::SharedName { kind, name, ids } => {
+                write!(
+                    out,
+                    "{} {kind}s in this project are named {name:?}. Give the ID of the one you mean:",
+                    ids.len()
+                )?;
+                ids.iter().try_for_each(|id| write!(out, " {id}"))
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Uncertain {
                 operation_id,
