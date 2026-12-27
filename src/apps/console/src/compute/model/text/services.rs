@@ -4,7 +4,8 @@
 use canaveral_sdk::types::{
     Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
     PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
-    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, ServiceResource,
+    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, ServiceImage,
+    ServiceResource,
 };
 
 use super::permanent;
@@ -26,7 +27,7 @@ pub const COPIES_SECTION: &str = "Copies";
 pub const COPIES_LIST: &str = "Copies of the service";
 pub const COPIES: &str = "Copies";
 pub const CONTAINER: &str = "Container";
-pub const IMAGE: &str = "Image ID";
+pub const IMAGE: &str = "Image";
 pub const PORTS: &str = "Ports";
 pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
@@ -236,6 +237,14 @@ fn amounts(amounts: &PermanentResourceAmounts) -> String {
     parts.join(", ")
 }
 
+/// Whether a container names its image in a registry.
+fn public_image(service: &ServiceResource) -> bool {
+    let containers = &service.spec.workload.config.containers;
+    containers
+        .iter()
+        .any(|container| matches!(container.image, ServiceImage::RegistryImageRef(_)))
+}
+
 /// What stands in the way of copies that no node can take, and what lifts it:
 /// a sentence for each reason with how many copies it holds, then the advice.
 pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
@@ -253,6 +262,13 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     "The service is made for {}. It needs a node with that processor.",
                     architecture(&config.architecture)
                 ),
+                ImagesUnresolved if public_image(service) => format!(
+                    "Check the name and digest of the image, that everyone may download it, and that it exists for {}. The installation keeps trying.",
+                    architecture(&config.architecture)
+                ),
+                HostOutdated => {
+                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
+                }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",
                     architecture(&config.architecture)
@@ -448,6 +464,24 @@ fn volumes(container: &PermanentContainer) -> String {
         .join(", ")
 }
 
+/// The public image with the tag it was chosen by, or the ID of an imported
+/// one. The digest is what runs.
+fn image(image: &ServiceImage) -> String {
+    match image {
+        ServiceImage::RegistryImageRef(image) => {
+            let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+            format!(
+                "{}/{}{}@{}",
+                image.registry,
+                image.repository,
+                tag.collect::<String>(),
+                image.digest
+            )
+        }
+        ServiceImage::ImageRef(image) => image.id.to_string(),
+    }
+}
+
 /// Every part of a service, under a plain label: first how its `copies` do.
 /// Its name is the title of its screen.
 pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str, String)> {
@@ -459,7 +493,7 @@ pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str,
     details.push((ARCHITECTURE, architecture(&config.architecture)));
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
-        details.push((IMAGE, container.image.id.to_string()));
+        details.push((IMAGE, image(&container.image)));
         details.push((PORTS, ports(container)));
         details.push((
             HEALTH_CHECK,
