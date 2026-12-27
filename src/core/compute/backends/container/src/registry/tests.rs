@@ -1442,3 +1442,27 @@ fn resolved_images_convert_to_and_from_committed_pins_field_by_field() {
         assert_eq!(ResolvedImage::from(&pin), image);
     }
 }
+
+/// What a person can do differs: fix the name, make the image public, wait, or
+/// try again later.
+#[test]
+fn a_registry_refusal_keeps_its_reason() {
+    run(async {
+        for (status, expected) in [
+            (404, PullError::NotFound),
+            (403, PullError::Authentication),
+            (429, PullError::RateLimited),
+            (500, PullError::Status),
+        ] {
+            let registry = fixture::Registry::spawn(move |mut stream| {
+                if fixture::request(&mut stream).is_some() {
+                    let _ = fixture::reply(&mut stream, status, &[], &[]);
+                }
+            });
+            let dir = stage();
+            let client = client(1, &dir, PullLimits::default());
+            let reference = reference(&registry);
+            error(client.resolve(&reference).await, expected);
+        }
+    });
+}
