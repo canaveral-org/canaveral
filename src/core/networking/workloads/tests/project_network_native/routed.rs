@@ -601,6 +601,27 @@ fn verify_mesh_ingress(second: &Guest, server: &Guest, destination: Ipv4Addr) {
     ip(&["link", "del", "transit-inject"]);
 }
 
+/// Neither host tracks the connection a member just made to `destination` on
+/// the other host. Every project on a host shares one connection table, so a
+/// tracked mesh path would let one project use up the entries of the others.
+fn assert_untracked(hosts: &[&Guest], destination: Ipv4Addr) {
+    for host in hosts {
+        let output = host
+            .command(Path::new("/usr/sbin/conntrack"))
+            .args(["-L", "-f", "ipv4"])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let table = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            !table.contains(&format!("dst={destination} ")),
+            "{} tracks a mesh connection: {table}",
+            host.0
+        );
+    }
+    println!("native packet proof: connections between hosts use no connection table entries");
+}
+
 /// Counters on both sides of the production forward guard for one TCP flow.
 fn forward_counters(host: &Guest, chain: &str) -> u64 {
     let output = nft(
@@ -915,6 +936,7 @@ pub(super) fn run() {
     let mut endpoint = listener(Some(&server), "--listen-routed-tcp", b_address.into());
     assert!(connect(b_address));
     assert!(endpoint.wait().unwrap().success());
+    assert_untracked(&[&first, &second], b_address);
     let mut other_endpoint = listener(Some(&foreign), "--listen-routed-tcp", q_address.into());
     assert!(!connect(q_address));
     verify_cross_project_forward(
