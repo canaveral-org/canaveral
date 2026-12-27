@@ -610,6 +610,7 @@ fn a_registry_refusal_keeps_its_reason() {
             let dir = stage();
             let client = client(1, &dir, PullLimits::default());
             let reference = reference(&registry);
+            error(client.resolve(&reference).await, expected);
             error(client.inspect(&reference).await, expected);
         }
     });
