@@ -235,6 +235,8 @@ struct State {
     journal: Journal,
     live: BTreeMap<Key, Live>,
     next: usize,
+    /// The source slice to prepare next.
+    preparation: usize,
     cleanup_after: Option<Key>,
 }
 
@@ -481,6 +483,7 @@ impl LinuxPlatform {
                 journal,
                 live: BTreeMap::new(),
                 next: 0,
+                preparation: 0,
                 cleanup_after: None,
             })),
         })
@@ -507,7 +510,7 @@ impl LinuxPlatform {
                     .preparations
                     .iter()
                     .any(|preparation| preparation.listener == row.retirement)
-                    && !projection.publications.iter().any(|publication| {
+                    && !projection.backend_routes().any(|publication| {
                         publication.route == row.retirement.route
                             && publication.generation == row.retirement.generation
                     })
@@ -519,7 +522,11 @@ impl LinuxPlatform {
             // Clean one old row per refresh without waiting on other projects.
             let _ = self.remove_attachment(&mut state, row);
         }
-        if let Some(preparation) = projection.preparations.first() {
+        // One per refresh, in turn: a slice that cannot be prepared must not
+        // hold back the next one.
+        let turn = state.preparation % projection.preparations.len().max(1);
+        state.preparation = turn + 1;
+        if let Some(preparation) = projection.preparations.get(turn) {
             let row = Row::new(
                 preparation.listener,
                 preparation.assignment_id,
@@ -530,7 +537,8 @@ impl LinuxPlatform {
                 tracing::debug!(kind = ?error.kind(), "ingress source slice preparation deferred");
             }
         }
-        let count = projection.publications.len();
+        let routes: Vec<_> = projection.backend_routes().collect();
+        let count = routes.len();
         let mut ports = Vec::new();
         let mut gates = BTreeMap::new();
         let mut address_in_use = BTreeSet::new();
@@ -542,7 +550,7 @@ impl LinuxPlatform {
         let mut visited = 0;
         for offset in 0..count {
             let index = (state.next + offset) % count;
-            let publication = &projection.publications[index];
+            let publication = routes[index];
             let may_update = offset == visited
                 && visited < batch
                 && self.host.queue().sample().is_some_and(|(boot, now)| {

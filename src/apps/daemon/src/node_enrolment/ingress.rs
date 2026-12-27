@@ -2,6 +2,12 @@ use super::*;
 use canaverald::ingress::{Clock, Horizon, Platform, Refusal, Report};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod certificates;
+use certificates::{Announcement, Fetcher};
+
+/// The controller closed the connection without an answer.
+const UNANSWERED: &str = "could not read ingress reply length";
+
 // Up to 512 TCP publications plus bounded HTTP-01 grants with explicit addresses.
 pub(super) const REPLY_BYTES: usize = 8 * 1024 * 1024;
 
@@ -169,7 +175,7 @@ pub(super) async fn exchange(
         .await
         .map_err(|error| {
             local(match error {
-                FrameReadError::Length => "could not read ingress reply length",
+                FrameReadError::Length => UNANSWERED,
                 FrameReadError::Size => "invalid ingress reply size",
                 FrameReadError::Payload => "could not read ingress reply payload",
                 FrameReadError::Decode => "could not decode ingress reply",
@@ -337,20 +343,32 @@ where
     P: FnMut(Uuid) -> Probe,
     Probe: std::future::Future<Output = Option<mesh::Grant>>,
 {
-    use canaverald::ingress::Engine;
-    let engine = Engine::spawn(recipient.actor(), clock.clone(), platform.connector())
-        .map_err(|_| local("could not start ingress forwarding reactor"))?;
+    use canaverald::ingress::{Certificates, Engine, HttpWorker};
+    // Certificates stay in memory. A restart fetches them again.
+    let certificates = Arc::new(Certificates::default());
+    let engine = Engine::spawn_with_https(
+        recipient.actor(),
+        clock.clone(),
+        platform.connector(),
+        Box::new(HttpWorker::new(certificates.clone())),
+    )
+    .map_err(|_| local("could not start ingress forwarding reactor"))?;
+    let mut fetcher = Fetcher::new(certificates);
+    let mut announcement = Announcement::default();
     let file = directory.join("ingress-withdrawals.json");
     let (mut journal, mut created) = load_withdrawals(&file, recipient)?;
     let mut capacity_refused = false;
     let mut cadence = Duration::from_millis(INGRESS_FASTEST_REFRESH_MILLIS);
     let mut observations = IngressObservations::default();
     loop {
-        tokio::time::sleep(cadence).await;
+        fetcher
+            .run(tokio::time::Instant::now() + cadence, contact)
+            .await;
         flush_withdrawal_acks(&file, &mut journal, contact).await?;
         let Some((boot, sent)) = clock.sample() else {
             continue;
         };
+        let serves_https = announcement.made();
         let request = Request::Snapshot {
             nonce: Uuid::new_v4(),
             observations: std::mem::take(&mut observations),
@@ -358,9 +376,11 @@ where
                 .challenge_acknowledgement()
                 .await
                 .map_err(|_| local("ingress forwarding reactor stopped"))?,
-            serves_https: false,
+            serves_https,
         };
-        let reply = match contact(request).await {
+        let reply = contact(request).await;
+        announcement.answered(serves_https, &reply);
+        let reply = match reply {
             Ok(reply) => reply,
             Err(Failure::Api(
                 ErrorCode::IngressNodeUnavailable
@@ -379,6 +399,11 @@ where
             continue;
         };
         cadence = Duration::from_millis(projection.limits.refresh_interval_millis());
+        if !serves_https {
+            // This controller cannot give a hostname access to its replicas.
+            projection.hostname_https.clear();
+        }
+        fetcher.want(&projection.hostname_https);
         let permits_capacity = canaverald::ingress::descriptor_budget_allows(
             descriptor_limit,
             projection.limits.node_listeners,
@@ -412,13 +437,12 @@ where
             }
         }
         if capacity_refused {
+            let tcp = projection.publications.iter().map(|row| row.generation);
+            let hostnames = projection.hostname_https.iter();
             observations =
-                complete_observations(projection.publications.iter().map(|publication| {
-                    (
-                        publication.generation,
-                        IngressRuntimeState::DescriptorLimitInsufficient,
-                    )
-                }));
+                complete_observations(tcp.chain(hostnames.map(|row| row.listener.generation)).map(
+                    |generation| (generation, IngressRuntimeState::DescriptorLimitInsufficient),
+                ));
             continue;
         }
         let Some(grant) = probe(reply.controller.node_id).await else {
@@ -430,12 +454,14 @@ where
         else {
             continue;
         };
-        projection.publications.retain(|publication| {
+        let held = |publication: &IngressPublication| {
             !journal.pending.contains(&IngressRetirement {
                 route: publication.route,
                 generation: publication.generation,
             })
-        });
+        };
+        projection.publications.retain(held);
+        projection.hostname_upstreams.retain(held);
         // Platform preparation can block without extending the old engine horizon.
         let Ok(mut prepared) = platform.prepare(&projection, horizon, &bound).await else {
             continue;
@@ -459,6 +485,12 @@ fn listener_observations(
         .listening
         .into_iter()
         .map(|listener| (listener.generation, IngressRuntimeState::Listening))
+        .chain(
+            report
+                .hostnames
+                .into_iter()
+                .map(|(listener, state)| (listener.generation, state)),
+        )
         .collect();
     for (listener, reason) in report.refused {
         let state = match reason {
@@ -573,6 +605,7 @@ mod tests {
                 .collect(),
             bound: Vec::new(),
             refused: Vec::new(),
+            hostnames: Vec::new(),
         };
         let request = super::super::Request::IngressV1 {
             request: Request::Snapshot {

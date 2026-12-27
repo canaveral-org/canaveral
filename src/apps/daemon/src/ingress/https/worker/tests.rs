@@ -17,7 +17,7 @@ use tokio::{
     net::TcpListener,
     task::JoinHandle,
 };
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 use uuid::Uuid;
 
 const APP: &str = "app.example.com";
@@ -340,6 +340,18 @@ impl Fixture {
     async fn client(&self) -> Client {
         Client::over(self.tls().await).await
     }
+
+    /// A WebSocket that has had one answer from a replica.
+    async fn socket(&self) -> WebSocketStream<Tls> {
+        let (mut socket, _) =
+            tokio_tungstenite::client_async(format!("wss://{APP}/socket"), self.tls().await)
+                .await
+                .unwrap();
+        socket.send(Message::text("hello")).await.unwrap();
+        let answer = tokio::time::timeout(LIMIT, socket.next()).await.unwrap();
+        assert_eq!(answer.unwrap().unwrap(), Message::text("hello"));
+        socket
+    }
 }
 
 struct Client {
@@ -561,17 +573,7 @@ async fn https_websocket_echoes_and_closes_with_its_replica_or_hostname() {
     let replica = replica("only").await;
     let mut fixture = Fixture::new(&[replica.port]).await;
     fixture.apply().await;
-    let open = async |fixture: &Fixture| {
-        let (mut socket, _) =
-            tokio_tungstenite::client_async(format!("wss://{APP}/socket"), fixture.tls().await)
-                .await
-                .unwrap();
-        socket.send(Message::text("hello")).await.unwrap();
-        let answer = tokio::time::timeout(LIMIT, socket.next()).await.unwrap();
-        assert_eq!(answer.unwrap().unwrap(), Message::text("hello"));
-        socket
-    };
-    let mut socket = open(&fixture).await;
+    let mut socket = fixture.socket().await;
     // An ordinary refresh does not disturb it.
     fixture.apply().await;
     socket.send(Message::text("still here")).await.unwrap();
@@ -579,7 +581,7 @@ async fn https_websocket_echoes_and_closes_with_its_replica_or_hostname() {
 
     let backends = std::mem::take(&mut fixture.projection.hostname_upstreams[0].backends);
     fixture.apply().await;
-    let ended = async |socket: &mut tokio_tungstenite::WebSocketStream<Tls>| {
+    let ended = async |socket: &mut WebSocketStream<Tls>| {
         let next = tokio::time::timeout(LIMIT, socket.next()).await.unwrap();
         assert!(matches!(next, None | Some(Err(_))), "{next:?}");
     };
@@ -587,7 +589,7 @@ async fn https_websocket_echoes_and_closes_with_its_replica_or_hostname() {
 
     fixture.projection.hostname_upstreams[0].backends = backends;
     fixture.apply().await;
-    let mut socket = open(&fixture).await;
+    let mut socket = fixture.socket().await;
     let listener = fixture.projection.hostname_https[0].listener;
     fixture.projection.hostname_https.clear();
     fixture.projection.hostname_upstreams.clear();
@@ -674,15 +676,11 @@ async fn https_serves_up_to_its_connection_limit_at_once() {
     let replica = replica("only").await;
     let mut fixture = Fixture::new(&[replica.port]).await;
     fixture.apply().await;
-    let mut clients = Vec::new();
+    // An unused connection would close while the others still open.
+    let mut sockets = Vec::new();
     for _ in 0..40 {
-        clients.push(fixture.client().await);
+        sockets.push(fixture.socket().await);
     }
-    let answers =
-        futures_util::future::join_all(clients.iter_mut().map(|client| client.get("/"))).await;
-    assert!(answers
-        .iter()
-        .all(|answer| answer.status() == StatusCode::OK));
     let address = fixture.bound.lock().unwrap().unwrap();
     let refused = fixture
         .connector(&[])
@@ -697,7 +695,7 @@ async fn https_serves_up_to_its_connection_limit_at_once() {
         report.hostnames[0].1,
         canaveral_domain::IngressRuntimeState::ProjectConnectionShareExhausted
     );
-    clients.pop();
+    sockets.pop();
     tokio::time::timeout(LIMIT, async {
         while fixture.engine.https_status().await.unwrap().hostnames[APP].admitted == 40 {
             tokio::time::sleep(Duration::from_millis(5)).await;
