@@ -56,6 +56,16 @@ export const rustRuns = [
       'node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope',
     ],
   },
+  {
+    job: 'core/host-executor-native',
+    command: 'bash tools/ci/host-executor-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --features native-host-fixture --lib --locked',
+    targets: ['canaverald'],
+    platformJob: true,
+    explicitIgnored: [
+      'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+    ],
+  },
 ];
 
 export function derive(add, rustMembers) {

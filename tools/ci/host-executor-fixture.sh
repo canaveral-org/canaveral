@@ -8,19 +8,23 @@ cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
-test_bin=$(
-  cargo test -p canaverald --features native-host-fixture --bin canaverald --locked --no-run --message-format=json |
+test_bins=$(
+  cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
     node -e '
       const messages = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
       for (const message of messages)
         if (message.reason === "compiler-message" && message.message.rendered)
           process.stderr.write(message.message.rendered);
-      const target = messages.find(message => message.reason === "compiler-artifact" &&
-        message.target.name === "canaverald" && message.profile.test && message.executable);
-      if (!target) process.exit(1);
-      console.log(target.executable);
+      for (const kind of ["bin", "lib"]) {
+        const target = messages.find(message => message.reason === "compiler-artifact" &&
+          message.target.name === "canaverald" && message.target.kind.includes(kind) &&
+          message.profile.test && message.executable);
+        if (!target) process.exit(1);
+        console.log(target.executable);
+      }
     '
 )
+{ read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.
 # Neither the controller nor another service can choose the source path.
 sudo install -d -m 0700 -- "$fixture/service-mounts"
@@ -68,6 +72,10 @@ do
 done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
+
+# A full disk under a mounted volume. Its mounts end with their namespace.
+sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
+  storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor --ignored
 
 # This one needs the guest's own systemd, on the system bus.
 sudo -n "$test_bin" --exact node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope --ignored

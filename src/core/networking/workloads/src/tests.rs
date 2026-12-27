@@ -1827,6 +1827,164 @@ fn a_held_network_can_be_swept_once_a_reboot_took_it() {
     assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
 }
 
+/// A host starts far more executions than the journal has receipt slots.
+#[test]
+fn forgetting_finished_operations_frees_the_journal() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let old = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, old.clone());
+    let fence = Command::Fence(net, old.assignment);
+    assert_eq!(run(&mut driver, 32 + 8, fence), Outcome::Fenced);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    let next = Command::Attach(spec(net, 12));
+    let full = Outcome::Refused(Refusal::Capacity);
+    assert_eq!(run(&mut driver, 900 * 32 + 7, next.clone()), full);
+    driver.forget(|id| id.get() / 32 == 1000);
+    assert!(driver.state.receipts.is_empty());
+    assert!(matches!(
+        run(&mut driver, 1000 * 32 + 7, next),
+        Outcome::Attached(..)
+    ));
+    // What was retired stays so without its receipts, also after a restart.
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(driver.state.receipts.len(), 1);
+    assert_eq!(
+        run(&mut driver, 32 + 7, Command::Attach(old.clone())),
+        Outcome::Refused(Refusal::Expired)
+    );
+    assert_eq!(
+        run(&mut driver, 32 + 6, assigned(&old, None)),
+        Outcome::Refused(Refusal::Retired)
+    );
+}
+
+/// Cleanup repeats one operation ID, so a refusal for want of room must not
+/// outlive the shortage.
+#[test]
+fn a_detach_refused_by_a_full_journal_works_once_there_is_room() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let live = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, live.clone());
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    assert_eq!(
+        run(&mut driver, 32 + 8, Command::Fence(net, live.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(
+        detach(&mut driver, 32 + 10, handle),
+        Outcome::Refused(Refusal::Capacity)
+    );
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    driver.forget(|id| id.get() / 32 == 1);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+}
+
+/// Another execution's unfinished operation holds the project, but not the
+/// proof that this port is gone.
+#[test]
+fn a_held_detach_is_acknowledged_once_a_reboot_took_the_port() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let on = |on: bool| engine.0.lock().unwrap().unavailable = on;
+    let [live, other] = [11, 12].map(|number| AttachmentSpec {
+        deadline: Some(now(10_000)),
+        ..spec(net, number)
+    });
+    let late = AttachmentSpec {
+        deadline: Some(Deadline {
+            clock: Uuid::from_u128(193),
+            ..now(10_000)
+        }),
+        ..spec(net, 13)
+    };
+    let attach = |spec: &AttachmentSpec, host| {
+        Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host))
+    };
+    let held = Outcome::Refused(Refusal::Held);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&live, Some(subnet)));
+    let Outcome::Attached(handle, _) = run(&mut driver, 2, attach(&live, 66)) else {
+        panic!("not attached")
+    };
+    on(true);
+    assert_eq!(run(&mut driver, 3, attach(&other, 67)), held);
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    on(false);
+    // While the port may exist, the saved refusal stands.
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, assigned(&late, Some(subnet)));
+    on(true);
+    assert_eq!(run(&mut driver, 6, attach(&late, 68)), held);
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+}
+
+#[test]
+fn an_unfinished_operation_keeps_its_receipt() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let live = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, live.clone());
+    engine.0.lock().unwrap().unavailable = true;
+    let held = Outcome::Refused(Refusal::Held);
+    assert_eq!(detach(&mut driver, 3, handle), held);
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, live.assignment)),
+        held
+    );
+    driver.forget(|_| false);
+    assert_eq!(
+        driver.state.receipts.keys().copied().collect::<Vec<_>>(),
+        [n(3), n(4)]
+    );
+    drop(driver);
+    engine.0.lock().unwrap().unavailable = false;
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, Command::Recover);
+    assert_eq!(detach(&mut driver, 3, handle), Outcome::Detached);
+}
+
 #[test]
 fn same_boot_loss_and_newer_authority_never_restore_a_generation() {
     let floors = AuthorityFloors::empty();
@@ -2338,7 +2496,7 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
     let client_address = server_address;
     let snapshot = driver.dns();
     let query = dns_query(&["web", "cvl"]);
-    let committed = |view: &DnsView, network, name: &EndpointName, now| {
+    let committed = |view: &DnsView, network, name: &ProjectName, now| {
         let answer = ProjectAnswer::Records(vec![server], Vec::new());
         match view.committed_answer(network, name, now, answer) {
             resolver::Lookup::Groups(groups) => Some(groups.local),
@@ -2370,9 +2528,12 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
             Vec::new()
         }
     };
-    let name = "web".to_owned().try_into().unwrap();
+    let name = ProjectName {
+        label: "web".to_owned().try_into().unwrap(),
+        project: None,
+    };
     assert_eq!(
-        snapshot.view().ready(network, &name, now(1)),
+        snapshot.view().ready(network, &name.label, now(1)),
         [server_address]
     );
     assert_eq!(addresses(answer(1)), server_address.octets());
@@ -2646,14 +2807,10 @@ fn member_fences_and_operations_silence_only_their_member() {
     // Whether a querier at `source` gets a reply at all.
     let replies = |driver: &ProjectNetworks<Fake>, source: Ipv4Addr| {
         matches!(
-            driver.dns().view().serve(
-                project,
-                source,
-                &query("api"),
-                now(1),
-                false,
-                |view, network, name, now| { Some(view.ready(network, name, now)) }
-            ),
+            driver
+                .dns()
+                .view()
+                .serve(project, source, &query("api"), now(1), false, local),
             DnsServe::Reply(..)
         )
     };
@@ -2851,6 +3008,19 @@ enum Answered {
     Dropped,
 }
 
+/// The local resolver's addresses for a name.
+fn local(
+    view: &DnsView,
+    network: Network,
+    name: &ProjectName,
+    now: Deadline,
+) -> Option<Vec<Ipv4Addr>> {
+    match view.local_answer(network, name, now) {
+        crate::resolver::Lookup::Groups(groups) => Some(groups.local),
+        _ => Some(Vec::new()),
+    }
+}
+
 /// The whole project zone policy as a member sees it, on the resolver path
 /// `poll_dns` uses: the querier's network, address and egress select the
 /// answer, the name and type select its records. Project names answer from
@@ -2891,14 +3061,11 @@ fn project_dns_answers_by_querier_zone_and_name() {
         let mut query = dns_query(&name.split('.').collect::<Vec<_>>());
         let end = query.len();
         query[end - 4..end - 2].copy_from_slice(&kind.to_be_bytes());
-        match driver.dns().view().serve(
-            network,
-            source,
-            &query,
-            now(1),
-            upstream,
-            |view, network, name, now| Some(view.ready(network, name, now)),
-        ) {
+        match driver
+            .dns()
+            .view()
+            .serve(network, source, &query, now(1), upstream, local)
+        {
             DnsServe::Reply(reply, _) => {
                 assert_eq!(reply[..2], query[..2], "{name}: reply id");
                 // A response to a standard query that echoes RD; AA and RA stay clear.
@@ -3154,7 +3321,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
 /// local resolver, `poll_dns`, still answers NXDOMAIN for any empty name.
 #[test]
 fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() {
-    use crate::resolver::{resolve_tcp, AddressGroups, Lookup, Rotation, NAMES_PER_CLIENT};
+    use crate::resolver::{resolve_tcp, Rotation, NAMES_PER_CLIENT};
     use std::cell::RefCell;
     let dir = directory();
     let engine = Fake::default();
@@ -3215,7 +3382,19 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     ];
     let foreign = Ipv4Addr::new(10, 128, 16, 2);
     // What the enrolled host executor knows about each name.
-    let published = |name: &EndpointName| match name.as_str() {
+    let service = |name: &str| EndpointName::try_from(name.to_owned()).unwrap();
+    let published = |name: &ProjectName| match name.label.as_str() {
+        // This project's label is `shop`. Another label is no project here.
+        _ if name
+            .project
+            .as_ref()
+            .is_some_and(|project| project.as_str() != "shop") =>
+        {
+            ProjectAnswer::Absent
+        }
+        // Readable names: the handle is attached as `svc-a`, never as `web`.
+        "web" => ProjectAnswer::Alias(service("svc-a"), vec![server], vec![foreign, remote[0]]),
+        "stolen" => ProjectAnswer::Alias(service("svc-b"), vec![server], vec![foreign]),
         "svc-a" => ProjectAnswer::Records(
             vec![server],
             vec![foreign, remote[0], server_address, remote[1]],
@@ -3233,12 +3412,9 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     };
     let snapshot = driver.dns();
     let rotation = RefCell::new(Rotation::default());
-    let lookup = |view: &DnsView, network, name: &EndpointName, now, local: bool| {
+    let lookup = |view: &DnsView, network, name: &ProjectName, now, local: bool| {
         if local {
-            Lookup::Groups(AddressGroups {
-                local: view.ready(network, name, now),
-                remote: Vec::new(),
-            })
+            view.local_answer(network, name, now)
         } else {
             view.committed_answer(network, name, now, published(name))
         }
@@ -3264,10 +3440,10 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
         let querier = view
             .endpoint(network, source, now(1))
             .map(|endpoint| endpoint.handle.attachment());
-        let answer = |view: &DnsView, network, name: &EndpointName, now| {
+        let answer = |view: &DnsView, network, name: &ProjectName, now| {
             let querier = querier.expect("only a live member is looked up");
             let found = lookup(view, network, name, now, local);
-            rotation.borrow_mut().answer(querier, name, found)
+            rotation.borrow_mut().answer(querier, &name.label, found)
         };
         if tcp {
             querier?;
@@ -3305,6 +3481,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 "svc-outside",
                 "svc-local",
                 "svc-lapsed",
+                "stolen",
             ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
@@ -3312,8 +3489,28 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                     "{label}.{zone} over TCP {tcp}"
                 );
             }
-            // Impossible names, and names that are no endpoint name at all.
-            for label in ["web", "canaveral-ingress", "svc-x-32", "1svc", "svc-"] {
+            // A readable name answers with the service's own attachment and
+            // its reachable remote replicas, with or without the project.
+            for label in ["web", "web.shop", "WEB.Shop"] {
+                assert_eq!(
+                    ask(client_address, &name(label), tcp, false),
+                    Some((0, vec![server_address, remote[0]])),
+                    "{label}.{zone} over TCP {tcp}"
+                );
+            }
+            // Impossible names, another project's label, and names that are
+            // no endpoint name at all.
+            for label in [
+                "ghost",
+                "canaveral-ingress",
+                "svc-x-32",
+                "1svc",
+                "svc-",
+                "web.other",
+                "svc-a.other",
+                "web.1shop",
+                "web.shop.shop",
+            ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
                     nxdomain,
@@ -3325,7 +3522,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 ask(client_address, &name("svc-a"), tcp, true),
                 Some((0, vec![server_address]))
             );
-            for label in ["svc-b", "svc-lapsed", "web"] {
+            for label in ["svc-b", "svc-lapsed", "web", "svc-a.shop"] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, true),
                     nxdomain,
@@ -3366,7 +3563,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     let unassigned = Ipv4Addr::from(u32::from(subnet.base) + 9);
     assert!(![client_address, server_address].contains(&unassigned));
     for source in [unassigned, subnet.gateway(), remote[0]] {
-        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.cnv"] {
+        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.shop.cnv"] {
             for tcp in [false, true] {
                 assert_eq!(ask(source, name, tcp, false), None, "{source} {name}");
             }

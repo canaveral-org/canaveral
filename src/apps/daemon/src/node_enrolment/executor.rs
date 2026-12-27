@@ -193,6 +193,27 @@ impl Queue {
         )
     }
 
+    /// Every permit with an intent or a cut left here, readable or not.
+    /// Nothing runs or cleans up without one. A late observation can leave
+    /// another file behind for good.
+    #[cfg(any(target_os = "linux", test))]
+    fn known_permits(&self) -> Result<std::collections::BTreeSet<u64>, Failure> {
+        let failed = |_| local("host_executor_queue_scan_failed");
+        let mut permits = std::collections::BTreeSet::new();
+        for row in std::fs::read_dir(&self.root).map_err(failed)? {
+            let name = row.map_err(failed)?.file_name();
+            permits.extend(
+                name.to_str()
+                    .and_then(|name| {
+                        name.strip_suffix("-intent.json")
+                            .or_else(|| name.strip_suffix("-execution.json"))
+                    })
+                    .and_then(|permit| permit.parse::<u64>().ok()),
+            );
+        }
+        Ok(permits)
+    }
+
     fn queued_intents(&self) -> Result<Vec<Intent>, Failure> {
         let mut intents = Vec::new();
         for row in
@@ -892,6 +913,8 @@ mod output;
 mod probes;
 #[cfg(any(target_os = "linux", test))]
 mod project_endpoints;
+#[cfg(test)]
+pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
@@ -1073,7 +1096,13 @@ pub(super) mod tests {
         let intent = queue.intent(&dispatch).unwrap().unwrap();
         save(&queue.root.join("999-intent.json"), &intent, false).unwrap();
         private_file::write_durable(&queue.root.join("1-intent.json"), b"broken", false).unwrap();
-        assert_eq!(queue.queued_intents().unwrap(), vec![intent]);
+        assert_eq!(queue.queued_intents().unwrap(), vec![intent.clone()]);
+        // A row that cannot be read still belongs to an execution.
+        std::fs::write(queue.root.join("4711-intent.json"), "torn").unwrap();
+        assert_eq!(
+            queue.known_permits().unwrap(),
+            [1, intent.dispatch.work.permit.id, 999, 4711].into()
+        );
     }
 
     #[test]
@@ -1100,6 +1129,16 @@ pub(super) mod tests {
             .unwrap();
         assert!(!private.exists() && !receipt.exists());
         assert!(reopened.intent(&dispatch).unwrap().is_none());
+        // A crash can leave the done cut behind. The next scan removes it, and
+        // only then does its permit count as finished.
+        let mut cut = recovery::Cut::<u8>::new(intent.generation);
+        cut.done = true;
+        save(&reopened.path(dispatch.work, "execution"), &cut, false).unwrap();
+        let permit = dispatch.work.permit.id;
+        std::fs::write(reopened.path(dispatch.work, "probe-acks"), "late").unwrap();
+        assert_eq!(reopened.known_permits().unwrap(), [permit].into());
+        assert!(reopened.queued_intents().unwrap().is_empty());
+        assert!(reopened.known_permits().unwrap().is_empty());
     }
 
     #[test]

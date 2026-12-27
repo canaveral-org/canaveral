@@ -27,7 +27,7 @@ mod range;
 mod resolver;
 
 pub use resolver::{
-    resolve, DnsAction, DnsQuestion, ProjectAnswer, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
+    resolve, DnsAction, DnsQuestion, ProjectAnswer, ProjectName, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
 };
 
 use serde::{Deserialize, Serialize};
@@ -829,13 +829,7 @@ impl<E: Engine> ProjectNetworks<E> {
             | Command::Remove(network) => network.project,
             _ => unreachable!("commands without a project handled above"),
         };
-        if self.state.pending.contains_key(&project_id)
-            || self
-                .state
-                .fences
-                .values()
-                .any(|(network, _)| network.project == project_id)
-        {
+        if self.blocked(project_id) {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Held));
         }
         match command {
@@ -885,6 +879,23 @@ impl<E: Engine> ProjectNetworks<E> {
             return Ok(Outcome::Refused(Refusal::Held));
         }
         self.complete(project_id)
+    }
+
+    /// Drop the receipts of operations whose owner finished for good and will
+    /// never replay them. Unfinished operations keep theirs, and everything
+    /// retired or fenced stays so. The next journal write saves it, so freeing
+    /// room can never hold the host. Until then a restart brings them back.
+    pub fn forget(&mut self, keep: impl Fn(OperationId) -> bool) {
+        let unfinished: BTreeSet<_> = self
+            .state
+            .pending
+            .values()
+            .filter_map(|pending| pending.id)
+            .chain(self.state.fences.keys().copied())
+            .collect();
+        self.state
+            .receipts
+            .retain(|id, _| keep(*id) || unfinished.contains(id));
     }
 
     /// Whether `assignment` certainly has no port on `network`, for an owner
@@ -969,15 +980,30 @@ impl<E: Engine> ProjectNetworks<E> {
         proof.retired == handle && self.retired_attachment(|known| known == handle)
     }
 
+    /// Whether an unfinished operation holds this project.
+    fn blocked(&self, project: ProjectId) -> bool {
+        self.state.pending.contains_key(&project)
+            || self
+                .state
+                .fences
+                .values()
+                .any(|(network, _)| network.project == project)
+    }
+
     /// A saved answer that says nothing final. A cleanup refusal stops being
     /// final once evidence settles it, and earlier releases saved some after a
-    /// reboot. An inventory is only true when it is read.
+    /// reboot. A detach refused for want of room, or behind another operation,
+    /// was never tried. An inventory is only true when it is read.
     fn undecided(&self, command: &Command, saved: &Outcome) -> bool {
         match (command, saved) {
             (
                 Command::Fence(network, assignment),
                 Outcome::Refused(Refusal::Stale | Refusal::Capacity),
             ) => self.no_port(*network, *assignment),
+            (Command::Detach(..), Outcome::Refused(Refusal::Capacity)) => true,
+            (Command::Detach(handle, proof), Outcome::Refused(Refusal::Held)) => {
+                !self.blocked(handle.network.project) || self.detached(*handle, *proof)
+            }
             (Command::Detach(handle, proof), Outcome::Refused(_)) => self.detached(*handle, *proof),
             (Command::Recover, Outcome::Observed(_)) => true,
             _ => false,
@@ -2424,18 +2450,35 @@ impl DnsView {
             .map_or_else(Vec::new, |project| ready_addresses(project, name, now))
     }
 
+    /// Resolve from this host's own attachments, which carry no project label.
+    pub(crate) fn local_answer(
+        &self,
+        network: Network,
+        name: &ProjectName,
+        now: Deadline,
+    ) -> resolver::Lookup {
+        if name.project.is_some() {
+            return resolver::Lookup::Absent;
+        }
+        resolver::Lookup::Groups(resolver::AddressGroups {
+            local: self.ready(network, &name.label, now),
+            remote: Vec::new(),
+        })
+    }
+
     /// Resolve committed evidence against the listener's current project.
     pub(crate) fn committed_answer(
         &self,
         network: Network,
-        name: &EndpointName,
+        name: &ProjectName,
         now: Deadline,
         answer: ProjectAnswer,
     ) -> resolver::Lookup {
         use resolver::{AddressGroups, Lookup};
 
-        let (handles, mut remote) = match answer {
-            ProjectAnswer::Records(handles, remote) => (handles, remote),
+        let (attached, handles, mut remote) = match answer {
+            ProjectAnswer::Records(handles, remote) => (name.label.clone(), handles, remote),
+            ProjectAnswer::Alias(service, handles, remote) => (service, handles, remote),
             ProjectAnswer::Unavailable => return Lookup::Unavailable,
             ProjectAnswer::Absent => return Lookup::Absent,
         };
@@ -2452,7 +2495,7 @@ impl DnsView {
             })
             .filter(|endpoint| {
                 endpoint.state != EndpointState::Fenced
-                    && (&endpoint.spec.service == name || &endpoint.spec.replica == name)
+                    && (endpoint.spec.service == attached || endpoint.spec.replica == attached)
                     && endpoint
                         .spec
                         .deadline
@@ -2484,7 +2527,7 @@ impl DnsView {
         query: &[u8],
         now: Deadline,
         upstream: bool,
-        mut lookup: impl FnMut(&Self, Network, &EndpointName, Deadline) -> Option<Vec<Ipv4Addr>>,
+        mut lookup: impl FnMut(&Self, Network, &ProjectName, Deadline) -> Option<Vec<Ipv4Addr>>,
     ) -> DnsServe {
         let Some(endpoint) = self.endpoint(network, source, now) else {
             return DnsServe::Drop;
