@@ -10,7 +10,7 @@ use crate::{
     local,
     local_cli::{Failure, Output},
     local_status::{self, Monitor},
-    node_enrolment, private_file,
+    node_enrolment, private_file, state_backup,
 };
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
@@ -18,9 +18,11 @@ use canaverald::{
     control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
     Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
+use futures_util::{future::Shared, FutureExt};
 use std::{
     env,
     fs::File,
+    future::Future,
     io::Read,
     net::SocketAddr,
     path::PathBuf,
@@ -58,6 +60,8 @@ pub(super) struct ResolvedServe {
     enrolment: Result<Enrolment, Failure>,
     installation_name: String,
     node_name: String,
+    backup_dir: Option<PathBuf>,
+    backup_minutes: u64,
 }
 
 struct Enrolment {
@@ -188,6 +192,20 @@ impl ResolvedServe {
             .acme_wrapping_key_file
             .or(file.acme_wrapping_key_file)
             .unwrap_or_else(|| state.join("hostname-wrapping-key"));
+        let backup_dir = flags.backup_dir.or(file.backup_dir);
+        let backup_minutes = flags
+            .backup_minutes
+            .or(file.backup_minutes)
+            .unwrap_or(state_backup::DEFAULT_MINUTES);
+        if !(1..=1_440).contains(&backup_minutes) {
+            return Err(local("backup_minutes must be between 1 and 1440"));
+        }
+        if backup_dir
+            .as_ref()
+            .is_some_and(|folder| !folder.is_absolute())
+        {
+            return Err(local("backup_dir must be an absolute path"));
+        }
         let installation_name = flags
             .installation_name
             .or(file.installation_name)
@@ -252,6 +270,8 @@ impl ResolvedServe {
             enrolment,
             installation_name,
             node_name,
+            backup_dir,
+            backup_minutes,
         })
     }
 }
@@ -350,6 +370,7 @@ pub(super) struct Member {
 }
 
 pub(super) struct Control {
+    backup: Option<state_backup::Settings>,
     state_lock: File,
     signals: Signals,
     acme_directory: canaverald::acme::Directory,
@@ -410,6 +431,8 @@ pub(super) async fn compose(
         enrolment,
         installation_name,
         node_name,
+        backup_dir,
+        backup_minutes,
     } = resolved;
     let state_lock = node_enrolment::lock_state(&state)?;
     let member = if installed_join {
@@ -570,7 +593,14 @@ pub(super) async fn compose(
         }
         (true, _) => return Err(local("lab_settings_require_replicated_control")),
     };
+    let backup = replication.is_some().then(|| state_backup::Settings {
+        state: state.clone(),
+        wrapping_key: acme_wrapping_key_file.clone(),
+        folder: backup_dir,
+        every: Duration::from_secs(backup_minutes * 60),
+    });
     Ok(Composition::Control(Box::new(Control {
+        backup,
         state_lock,
         signals,
         acme_directory,
@@ -618,6 +648,26 @@ pub(super) async fn run(composition: Composition, launch: Launch) -> Result<(), 
     }
 }
 
+/// Start `work` once `held` is over, or never when `stop` comes first.
+async fn unless_stopped(
+    held: impl Future<Output = ()>,
+    mut stop: tokio::sync::watch::Receiver<()>,
+    work: impl Future<Output = ()>,
+) {
+    tokio::select! {
+        biased;
+        _ = stop.changed() => return,
+        () = held => {}
+    }
+    work.await;
+}
+
+/// Start `work` once `held` is over.
+async fn after<T>(held: Shared<impl Future<Output = ()>>, work: impl Future<Output = T>) -> T {
+    held.await;
+    work.await
+}
+
 async fn run_member(role: Member) -> Result<(), Failure> {
     let Member {
         _state_lock,
@@ -637,6 +687,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
 
 async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     let Control {
+        backup,
         state_lock: _state_lock,
         signals,
         acme_directory,
@@ -755,6 +806,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         };
         #[cfg(not(target_os = "linux"))]
         let volumes = std::future::ready(());
+        // After a restore, anything that lets work run waits. The API answers.
+        let held = state_backup::hold(&state).shared();
+        let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
         let transport = node_enrolment::listen(
             enrolment,
@@ -765,6 +819,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             change_signal.clone(),
             stop_receiver,
         );
+        let transport = unless_stopped(held.clone(), stop.clone(), transport);
+        let volumes = unless_stopped(held.clone(), stop, volumes);
         if !system && bootstrap.setup_credential.is_some() {
             match output {
                 Output::Json => {
@@ -774,6 +830,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         }
 
+        let (backup_sender, backup_status) = tokio::sync::watch::channel(Default::default());
+        let backups = async {
+            match backup {
+                Some(settings) => state_backup::run(&store, settings, backup_sender).await,
+                None => std::future::pending().await,
+            }
+        };
         let inventory = async {
             if host && first_host.is_none() {
                 bootstrap
@@ -904,18 +967,19 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 std::future::pending::<()>().await;
             };
             let result = tokio::select! {
-                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled()) => Err(local("local status monitor stopped")),
+                _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled(), &backup_status) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
+                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
+                () = backups => Err(local("state backups stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),
                 () = crate::remote_placement::activate_vm_dispatch(&store),
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
-                () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
+                () = after(held.clone(), node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile)),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };

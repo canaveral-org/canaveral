@@ -50,6 +50,9 @@ struct Report {
     loss_timing: Option<LossTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loss_pins: Option<LossPins>,
+    /// Backups of the cluster state. Only a replicated control node has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<crate::state_backup::Status>,
 }
 
 /// This replica's unresolved historical loss pins. Each is a loss
@@ -314,6 +317,7 @@ impl Monitor {
         setup_file: Option<&Path>,
         replicated: bool,
         ordinary_renewal: bool,
+        backup: &tokio::sync::watch::Receiver<crate::state_backup::Status>,
     ) {
         let mut timer = tokio::time::interval(Duration::from_secs(2));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -411,6 +415,7 @@ impl Monitor {
                 installation_name,
                 loss_timing,
                 loss_pins,
+                backup: replicated.then(|| backup.borrow().clone()),
             };
             if self.write_report(&report).is_err() && !failed_logged {
                 tracing::warn!("could not update the local store status report");
@@ -440,6 +445,7 @@ impl Monitor {
             installation_name: None,
             loss_timing: None,
             loss_pins: None,
+            backup: None,
         };
         loop {
             timer.tick().await;
@@ -609,6 +615,13 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
     {
         status["controlJoinRole"] = json!(role);
     }
+    if let Some(backup) = report
+        .as_ref()
+        .filter(|_| live)
+        .and_then(|report| report.backup.as_ref())
+    {
+        status["backup"] = json!(backup);
+    }
     if let Some(name) = report
         .filter(|_| live)
         .and_then(|report| report.installation_name)
@@ -766,6 +779,7 @@ mod tests {
         let write = |loss_timing: Option<LossTiming>, age: u64| {
             let report = Report {
                 state_directory: state.canonicalize().unwrap(),
+                backup: None,
                 reported_at: now() - age,
                 schema_version: None,
                 last_applied: Some(4),
@@ -904,6 +918,7 @@ mod tests {
         let write = |loss_pins: Option<LossPins>, leader: RaftLeader, age: u64| {
             let report = Report {
                 state_directory: state.canonicalize().unwrap(),
+                backup: None,
                 reported_at: now() - age,
                 schema_version: None,
                 last_applied: Some(11),

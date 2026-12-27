@@ -84,6 +84,9 @@ enum Operation {
         #[arg(long)]
         system: bool,
     },
+    /// Restore this cluster's lost control node on this machine from a backup.
+    /// Stop the daemon first. The machine must have the lost node's addresses.
+    Restore(crate::state_backup::Restore),
     Status {
         #[arg(long, required = true)]
         local: bool,
@@ -170,6 +173,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             Box::pin(serve.run(args.output)).await?;
             Ok(None)
         }
+        Operation::Restore(restore) => restore.run().await.map(Some),
         Operation::VmPlacement { state_dir, system } => {
             let state = config::state_path(system, state_dir)?;
             crate::node_enrolment::MemberState::vm_placement(&state).map(Some)
@@ -266,6 +270,7 @@ mod tests {
             "host-executor-clear-namespace",
             "mesh-rotate-local",
             "vm-placement",
+            "restore",
             "status",
         ];
         expected.extend(

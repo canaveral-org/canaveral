@@ -6,6 +6,8 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[path = "durable/state_backup.rs"]
+mod state_backup;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -19,7 +21,7 @@ use std::{
         process::ExitStatusExt,
     },
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Output, Stdio},
     time::{Duration, Instant},
 };
 use tokio::{

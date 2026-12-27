@@ -1,0 +1,227 @@
+//! A control node restored from a backup starts past the one it replaces.
+
+use super::*;
+use crate::persistence::supersede_predecessor;
+
+const MARGIN: u64 = 1 << 40;
+
+fn restore(tx: &mut MemoryTransaction) -> crate::persistence::Superseded {
+    let keys = tx.rows().keys().cloned().collect();
+    supersede_predecessor(tx, keys, MARGIN).unwrap()
+}
+
+/// The numbers a worker compares with what it saw before.
+fn counters(tx: &MemoryTransaction) -> Vec<(String, u64)> {
+    tx.rows()
+        .iter()
+        .filter_map(|(key, record)| match (key, record) {
+            (
+                RecordKey::PermanentPermitSequence
+                | RecordKey::IngressSequence
+                | RecordKey::ProjectNetworkSequence
+                | RecordKey::IngressProjectionRevision(_)
+                | RecordKey::VolumeFloorRevision(_)
+                | RecordKey::VolumeOperationSequence(_),
+                Record::ExecutionRevision(value),
+            )
+            | (RecordKey::EphemeralGeneration(_), Record::EphemeralGeneration(value)) => {
+                Some((format!("{key:?}"), *value))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the backup knew about the service's execution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Known {
+    Reserved,
+    Offered,
+    Attached,
+    Running,
+}
+
+#[test]
+fn a_restored_service_runs_again_as_a_writer_nobody_has_seen() {
+    for known in [
+        Known::Reserved,
+        Known::Offered,
+        Known::Attached,
+        Known::Running,
+    ] {
+        let mut f = service_with_volume();
+        let old = match known {
+            Known::Reserved => {
+                resource_reply(remote(
+                    &mut f.tx,
+                    CONTROL,
+                    RemotePlacement::ResolveImages {
+                        object: f.service,
+                        generation: 1,
+                        images: Some(images()),
+                    },
+                ));
+                reserve_replica(&mut f.tx, f.service, 0);
+                None
+            }
+            Known::Offered => Some(f.offer()),
+            Known::Attached | Known::Running => Some(f.attach()),
+        };
+        if known == Known::Running {
+            for (sequence, result) in [(1, RemoteResult::Accepted), (2, RemoteResult::Started)] {
+                report(&mut f, old.unwrap(), sequence, result);
+            }
+        }
+        let copy = f.copy();
+        let before = counters(&f.tx);
+        let superseded = restore(&mut f.tx);
+        assert_eq!(superseded.volumes, 1, "{known:?}");
+        assert_eq!(superseded.executions, u64::from(old.is_some()), "{known:?}");
+
+        // Every number a worker compares moved on.
+        let after: std::collections::BTreeMap<_, _> = counters(&f.tx).into_iter().collect();
+        assert!(!before.is_empty());
+        for (key, value) in before {
+            assert!(after[&key] >= value + MARGIN, "{known:?} {key}");
+        }
+        let released = f.copy();
+        assert_eq!((released.attachment, released.dispatch), (None, None));
+        assert!(released.epoch >= copy.epoch + MARGIN);
+        assert_eq!(released.id, copy.id);
+
+        // The usual path runs the service again on the host of its volume.
+        attest(&mut f.tx, HOST);
+        attest(&mut f.tx, SECOND);
+        assert!(dispatch(&f.tx, SECOND, None).0.is_none(), "{known:?}");
+        let permit = (0..4)
+            .find_map(|_| match f.cleanup() {
+                Applied::PermanentPermit(permit) => Some(permit),
+                Applied::Rejected(_) => {
+                    reserve_replica(&mut f.tx, f.service, 0);
+                    None
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{known:?}: the service is not offered again"));
+        assert!(permit.id > MARGIN, "{known:?} {permit:?}");
+        let work = PermanentWork {
+            object: f.service,
+            replica: 0,
+            permit,
+        };
+        assert_eq!(
+            f.on_host(20, Mutation::GrantVolumeAttachments { work }),
+            Applied::Empty,
+            "{known:?}"
+        );
+        let attach = f.begin(
+            21,
+            VolumeOperation::Attach {
+                exposure: VolumeExposure::Path,
+            },
+        );
+        let Applied::VolumeDispatch(attach) = attach else {
+            panic!("{known:?}: {attach:?}")
+        };
+        assert!(attach.epoch > copy.epoch + MARGIN);
+        assert_eq!(attach.consumer, Some(work));
+
+        // The execution of the lost node can no longer report.
+        if let Some(old) = old {
+            let late = remote(
+                &mut f.tx,
+                CONTROL,
+                RemotePlacement::Report {
+                    progress: RemoteProgress {
+                        work: old,
+                        sequence: 9,
+                        result: RemoteResult::Started,
+                    },
+                    enrolment_key: HOST_KEY.into(),
+                },
+            );
+            assert!(matches!(late, Applied::Rejected(_)), "{known:?} {late:?}");
+        }
+    }
+}
+
+fn report(f: &mut ServiceWithVolume, work: PermanentWork, sequence: Version, result: RemoteResult) {
+    let applied = remote(
+        &mut f.tx,
+        CONTROL,
+        RemotePlacement::Report {
+            progress: RemoteProgress {
+                work,
+                sequence,
+                result,
+            },
+            enrolment_key: HOST_KEY.into(),
+        },
+    );
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+}
+
+#[test]
+fn a_second_restore_moves_on_from_the_first() {
+    let mut f = service_with_volume();
+    f.attach();
+    restore(&mut f.tx);
+    let first = counters(&f.tx);
+    let epoch = f.copy().epoch;
+    let again = restore(&mut f.tx);
+    assert_eq!((again.executions, again.volumes), (0, 1));
+    let second: std::collections::BTreeMap<_, _> = counters(&f.tx).into_iter().collect();
+    for (key, value) in first {
+        assert!(second[&key] >= value + MARGIN, "{key}");
+    }
+    assert!(f.copy().epoch >= epoch + MARGIN);
+    // Numbers stop where clients can no longer read them exactly.
+    let keys = f.tx.rows().keys().cloned().collect();
+    assert_eq!(
+        supersede_predecessor(&mut f.tx, keys, MAX_API_INTEGER),
+        Err(StoreError::Corrupt)
+    );
+}
+
+/// Offer both services and return their permits.
+fn offer_all(tx: &mut MemoryTransaction, services: [Object; 2]) -> Vec<Version> {
+    services
+        .into_iter()
+        .map(|object| {
+            resource_reply(remote(
+                tx,
+                CONTROL,
+                RemotePlacement::ResolveImages {
+                    object,
+                    generation: 1,
+                    images: Some(images()),
+                },
+            ));
+            place_replica(tx, object, 0);
+            let permit = permanent::report_permit(tx, object, 0).unwrap().unwrap();
+            permit.id
+        })
+        .collect()
+}
+
+#[test]
+fn a_host_that_used_later_permits_accepts_the_restored_ones() {
+    let mut f = service_with_volume();
+    let services = [f.service, f.other_service];
+    let mut lost = f.tx.clone();
+    // The lost node hands these out after the backup. A host never takes one
+    // of them twice, and may refuse every one up to the last it finished.
+    let used = offer_all(&mut lost, services);
+    let floor = *used.iter().max().unwrap();
+
+    // Without the restore step the same numbers come again.
+    let mut repeated = f.tx.clone();
+    assert_eq!(offer_all(&mut repeated, services), used);
+
+    restore(&mut f.tx);
+    attest(&mut f.tx, HOST);
+    attest(&mut f.tx, SECOND);
+    for permit in offer_all(&mut f.tx, services) {
+        assert!(permit > floor + MARGIN / 2, "{permit} after {floor}");
+    }
+}

@@ -20,6 +20,8 @@ mod remote_placement;
 #[cfg(unix)]
 #[allow(dead_code, reason = "Custody is not wired into the daemon yet")]
 mod service_secrets;
+#[cfg(unix)]
+mod state_backup;
 
 #[cfg(unix)]
 use clap::{CommandFactory, Parser};

@@ -1,0 +1,399 @@
+//! Turn a backup into the state of a new machine.
+
+use super::{sealed, Contents, IDENTITY, OPTIONAL, STORE, WRAPPING_KEY};
+use crate::{
+    config, local,
+    local_cli::Failure,
+    node_enrolment::{self, lock_directory, mesh, BootstrapReplica},
+    private_file,
+};
+use canaveral_domain::{
+    parse_backup_unlock, recovery_key_fingerprint, Actor, CredentialKind, Query, QueryKind, View,
+};
+use canaveral_store::{
+    backup::{read_stopped, restore_backup_image},
+    StoreMarker, STATE_FORMAT_VERSION,
+};
+use serde_json::{json, Value};
+use std::{
+    fs::{self, File},
+    io::{self, BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use zeroize::Zeroizing;
+
+/// Holds the new state until every file is in place. While it exists the
+/// daemon does not start, and another restore replaces what is there.
+const STAGING: &str = "restore-in-progress";
+/// Left by a restore for the first start, which removes it.
+const RESTORED: &str = "restored.json";
+const LOCK: &str = "daemon-state.lock";
+/// How long a restored node waits before it lets anything run: the 90 seconds
+/// of a lease, and time for clocks that differ. Everything the lost node
+/// allowed to run has stopped by then.
+const HOLD: Duration = Duration::from_secs(105);
+const UNLOCK_LIMIT: u64 = 1024;
+
+#[derive(clap::Args)]
+pub(crate) struct Restore {
+    /// The backup, as made by the lost control node.
+    file: PathBuf,
+    #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
+    state_dir: Option<PathBuf>,
+    #[arg(long)]
+    system: bool,
+}
+
+impl Restore {
+    pub(crate) async fn run(self) -> Result<Value, Failure> {
+        let state = config::state_path(self.system, self.state_dir)?;
+        let _lock = lock_directory(&state)?;
+        // A restore clears the state directory.
+        if self
+            .file
+            .canonicalize()
+            .and_then(|file| Ok(file.starts_with(state.canonicalize()?)))
+            .map_err(|_| local("could not open the backup file"))?
+        {
+            return Err(local(
+                "move the backup out of the state directory first; a restore replaces what is there",
+            ));
+        }
+        let file = File::open(&self.file).map_err(|_| local("could not open the backup file"))?;
+        let mut file = BufReader::new(file);
+        let (header, bytes) = sealed::read_header(&mut file).map_err(startup)?;
+        if header.state_format > STATE_FORMAT_VERSION {
+            return Err(local(
+                "a newer version made this backup; restore it with that version or a later one",
+            ));
+        }
+        let replaced = replaceable(&state).await?;
+        let request = header.request;
+        eprintln!(
+            "To unlock this backup, run this on the machine that has the recovery key\n\
+             {}:\n\n  canaveral backup unlock --key-file FILE {}\n\n\
+             Then paste the unlock code here:",
+            recovery_key_fingerprint(&request.recipient),
+            request.encode(),
+        );
+        let mut code = Zeroizing::new(String::new());
+        io::stdin()
+            .lock()
+            .take(UNLOCK_LIMIT)
+            .read_line(&mut code)
+            .map_err(|_| local("could not read the unlock code"))?;
+        let key = Zeroizing::new(
+            parse_backup_unlock(&code).ok_or_else(|| local("that is not an unlock code"))?,
+        );
+        let age = node_enrolment::now()
+            .checked_sub(request.created_at)
+            .ok_or_else(|| {
+                local("this machine's clock is behind the time of the backup; set the clock first")
+            })?;
+        let content = sealed::Opener::new(file, bytes, &key);
+        let restored = restore(&state, replaced, content, request.installation_id, age).await?;
+        Ok(json!({
+            "installationId": request.installation_id,
+            "backupMadeAt": request.created_at,
+            "addresses": restored,
+        }))
+    }
+}
+
+fn startup(error: io::Error) -> Failure {
+    Failure::Startup(error.to_string())
+}
+
+fn unwritable(error: io::Error) -> Failure {
+    Failure::Startup(format!("could not write the restored state: {error}"))
+}
+
+/// What a restore replaces in the state directory. Refuse when it holds
+/// something worth keeping: it must be empty, or hold a restore that did not
+/// finish, or an installation nobody set up, as after `canaverald install`.
+async fn replaceable(state: &Path) -> Result<Vec<PathBuf>, Failure> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(state).map_err(startup)? {
+        let entry = entry.map_err(startup)?;
+        if ![LOCK, STAGING, "lost+found"]
+            .iter()
+            .any(|kept| entry.file_name() == *kept)
+        {
+            found.push(entry.path());
+        }
+    }
+    if found.is_empty() || unfinished(state) || never_set_up(state).await {
+        Ok(found)
+    } else {
+        Err(local(
+            "this machine already belongs to an installation; restore onto a new one",
+        ))
+    }
+}
+
+fn unfinished(state: &Path) -> bool {
+    // Assume the worst when it cannot be told.
+    !matches!(state.join(STAGING).try_exists(), Ok(false))
+}
+
+fn remove(path: &Path) -> io::Result<()> {
+    if path.symlink_metadata()?.is_dir() {
+        fs::remove_dir_all(path)
+    } else {
+        fs::remove_file(path)
+    }
+}
+
+/// Whether the setup credential in `state` still waits for its first
+/// operator. Nobody can have put anything into such an installation.
+async fn never_set_up(state: &Path) -> bool {
+    let Ok(token) = private_file::read_owned_credential(&state.join("operator-setup.token")) else {
+        return false;
+    };
+    let (Ok(verifier), Some(identity)) = (
+        CredentialKind::Setup.verifier(&token),
+        private_file::read(&state.join("identity.json"))
+            .ok()
+            .and_then(|marker| serde_json::from_str::<StoreMarker>(&marker).ok()),
+    ) else {
+        return false;
+    };
+    let query = Query {
+        actor: Actor::Internal,
+        kind: QueryKind::LocalInstallationStatus {
+            setup: Some(verifier),
+        },
+        // Also when the credential has expired since.
+        at: 0,
+    };
+    matches!(
+        read_stopped(state.join(STORE), identity, query).await,
+        Ok(View::LocalInstallationStatus {
+            setup_active: true,
+            ..
+        })
+    )
+}
+
+fn sync(directory: &Path) -> io::Result<()> {
+    File::open(directory)?.sync_all()
+}
+
+/// Unpack `content` into `state` and return the addresses this machine needs.
+/// Until everything is ready, a failure leaves `state` as it was.
+async fn restore(
+    state: &Path,
+    replaced: Vec<PathBuf>,
+    content: impl Read,
+    installation: uuid::Uuid,
+    age: u64,
+) -> Result<Vec<Value>, Failure> {
+    let staging = state.join(STAGING);
+    let interrupted = unfinished(state);
+    if interrupted {
+        fs::remove_dir_all(staging.join("new"))
+            .or_else(|error| match error.kind() {
+                io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            })
+            .map_err(unwritable)?;
+    }
+    let new = staging.join("new");
+    private_file::private_state_dir(&new).map_err(unwritable)?;
+    let prepared = prepare(&new, content, installation, age).await;
+    let (contents, addresses) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            // An earlier attempt may have replaced files already. Then the
+            // directory stays marked until a restore succeeds.
+            if !interrupted {
+                let _ = fs::remove_dir_all(&staging);
+            }
+            return Err(error);
+        }
+    };
+
+    // The daemon refuses to start while the staging directory is there, so
+    // an interruption from here on leaves nothing half restored in use.
+    sync(state).map_err(unwritable)?;
+    for path in replaced {
+        remove(&path).map_err(unwritable)?;
+    }
+    let names = contents.files.iter().map(|part| part.name.as_str());
+    for name in names
+        .filter(|name| *name != STORE)
+        .chain([RESTORED, "store"])
+    {
+        fs::rename(new.join(name), state.join(name)).map_err(unwritable)?;
+    }
+    sync(state).map_err(unwritable)?;
+    fs::remove_dir_all(&staging).map_err(unwritable)?;
+    sync(state).map_err(unwritable)?;
+    Ok(addresses)
+}
+
+/// Build the complete new state in `new`.
+async fn prepare(
+    new: &Path,
+    content: impl Read,
+    installation: uuid::Uuid,
+    age: u64,
+) -> Result<(Contents, Vec<Value>), Failure> {
+    let contents = unpack(content, new)?;
+    if contents.state.identity.installation_id != installation {
+        return Err(local("the backup is damaged"));
+    }
+    restore_backup_image(new.join(STORE), contents.state.identity, age)
+        .await
+        .map_err(|error| Failure::Startup(format!("could not restore the state: {error}")))?;
+    // The lost node may come back with the old key. Other nodes must not send
+    // their traffic to it, wherever it is.
+    if new.join(mesh::KEY_FILE).try_exists().map_err(unwritable)? {
+        mesh::IdentityFile::rotate(new)?;
+    }
+    let addresses = BootstrapReplica::addresses(new)?;
+    private_file::write_durable(&new.join(RESTORED), b"{}", true).map_err(unwritable)?;
+    Ok((contents, addresses))
+}
+
+fn unpack(mut content: impl Read, new: &Path) -> Result<Contents, Failure> {
+    let damaged = || local("the backup is damaged");
+    let mut size = [0; 4];
+    content.read_exact(&mut size).map_err(startup)?;
+    let size = u32::from_be_bytes(size);
+    if size > 64 * 1024 {
+        return Err(damaged());
+    }
+    let mut manifest = vec![0; size as usize];
+    content.read_exact(&mut manifest).map_err(startup)?;
+    let contents: Contents = serde_json::from_slice(&manifest).map_err(|_| damaged())?;
+    let known = |name: &str| {
+        IDENTITY.contains(&name)
+            || OPTIONAL.contains(&name)
+            || [WRAPPING_KEY, STORE].contains(&name)
+    };
+    let complete = IDENTITY
+        .iter()
+        .chain([&STORE])
+        .all(|name| contents.files.iter().any(|part| part.name == *name));
+    if !complete || !contents.files.iter().all(|part| known(&part.name)) {
+        return Err(damaged());
+    }
+    private_file::private_state_dir(&new.join("store")).map_err(unwritable)?;
+    for part in &contents.files {
+        let path = new.join(&part.name);
+        let mut out = private_file::open_private(&path, true).map_err(unwritable)?;
+        let copied = io::copy(&mut (&mut content).take(part.size), &mut out).map_err(startup)?;
+        if copied != part.size {
+            return Err(damaged());
+        }
+        out.sync_all().map_err(unwritable)?;
+    }
+    // Reading to the end also authenticates it.
+    if content.read(&mut [0]).map_err(startup)? != 0 {
+        return Err(damaged());
+    }
+    Ok(contents)
+}
+
+/// Refuse to use a state directory in which a restore did not finish.
+pub(crate) fn refuse_unfinished(state: &Path) -> Result<(), Failure> {
+    if unfinished(state) {
+        return Err(local(
+            "a restore did not finish in this state directory; run `canaverald restore` again",
+        ));
+    }
+    Ok(())
+}
+
+/// At the first start after a restore, wait until everything the lost node
+/// allowed to run has stopped. A stop before that starts the wait again.
+pub(crate) async fn hold(state: &Path) {
+    let path = state.join(RESTORED);
+    if matches!(path.try_exists(), Ok(false)) {
+        return;
+    }
+    tracing::warn!(
+        condition = "restored_state_hold",
+        seconds = HOLD.as_secs(),
+        "this control node was restored from a backup; services start after a wait"
+    );
+    tokio::time::sleep(HOLD).await;
+    if let Err(error) = private_file::remove_durable(&path) {
+        // Harmless: the next start waits once more.
+        tracing::warn!(condition = "restored_state_marker_kept", %error, "could not finish the restore");
+    }
+    tracing::info!(
+        condition = "restored_state_active",
+        "the restored control node is active"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(state: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(state)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    async fn restore_damaged(state: &Path) -> Failure {
+        let replaced = replaceable(state).await.unwrap();
+        let content = [0, 0, 0, 2, b'{', b'}'].as_slice();
+        restore(state, replaced, content, uuid::Uuid::from_u128(1), 0)
+            .await
+            .unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn a_failed_restore_changes_nothing_and_an_unfinished_one_can_be_repeated() {
+        let directory = tempfile::tempdir().unwrap();
+        let state = directory.path();
+        fs::write(state.join(LOCK), b"").unwrap();
+        restore_damaged(state).await;
+        assert_eq!(names(state), [LOCK]);
+        refuse_unfinished(state).unwrap();
+
+        // An installation in use is never replaced.
+        fs::write(state.join("identity.json"), b"{}").unwrap();
+        assert!(replaceable(state).await.is_err());
+
+        // Unless a restore stopped half way while putting its files there.
+        fs::create_dir_all(state.join(STAGING).join("new")).unwrap();
+        assert!(refuse_unfinished(state).is_err());
+        restore_damaged(state).await;
+        assert!(refuse_unfinished(state).is_err());
+        assert_eq!(
+            replaceable(state).await.unwrap(),
+            [state.join("identity.json")]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_start_waits_out_the_leases_of_the_lost_node() {
+        let directory = tempfile::tempdir().unwrap();
+        let marker = directory.path().join(RESTORED);
+        let start = tokio::time::Instant::now();
+        hold(directory.path()).await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+
+        fs::write(&marker, b"{}").unwrap();
+        // A stop during the wait starts it again.
+        assert!(
+            tokio::time::timeout(HOLD - Duration::from_secs(1), hold(directory.path()))
+                .await
+                .is_err()
+        );
+        assert!(marker.exists());
+        let start = tokio::time::Instant::now();
+        hold(directory.path()).await;
+        assert!(start.elapsed() >= HOLD);
+        assert!(!marker.exists());
+    }
+}

@@ -22,14 +22,14 @@ impl ServiceWithVolume {
         step.map(|step| *step)
     }
 
-    fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
+    pub(super) fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
         run(
             &mut self.tx,
             command(Actor::Node(SECOND), seq, None, mutation),
         )
     }
 
-    fn copy(&self) -> VolumeCopy {
+    pub(super) fn copy(&self) -> VolumeCopy {
         let View::VolumeCopy {
             copy: Some(copy), ..
         } = read_as(
@@ -46,7 +46,7 @@ impl ServiceWithVolume {
         *copy
     }
 
-    fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
+    pub(super) fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
         let copy = self.copy();
         self.on_host(
             seq,
@@ -80,7 +80,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn offer(&mut self) -> PermanentWork {
+    pub(super) fn offer(&mut self) -> PermanentWork {
         let object = self.service;
         resource_reply(remote(
             &mut self.tx,
@@ -101,7 +101,7 @@ impl ServiceWithVolume {
         }
     }
 
-    fn attach(&mut self) -> PermanentWork {
+    pub(super) fn attach(&mut self) -> PermanentWork {
         let work = self.offer();
         assert_eq!(
             self.on_host(7, Mutation::GrantVolumeAttachments { work }),
@@ -127,7 +127,7 @@ impl ServiceWithVolume {
         work
     }
 
-    fn cleanup(&mut self) -> Applied {
+    pub(super) fn cleanup(&mut self) -> Applied {
         let offer = RemotePlacement::Offer {
             object: self.service,
             replica: 0,

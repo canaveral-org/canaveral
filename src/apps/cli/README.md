@@ -57,6 +57,7 @@ an SSH port forward.
 | `setup`, `login`, `logout`, `whoami`, `account` | Your account |
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
+| `backup unlock` | Unlock a backup of the cluster state, offline |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `environment`, `queue`, `placement` | Ephemeral environments |

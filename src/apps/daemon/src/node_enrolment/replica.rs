@@ -323,6 +323,24 @@ impl BootstrapReplica {
             .is_some_and(|provision| provision.admission.is_none()))
     }
 
+    /// The addresses other nodes use for this one. They are fixed, so a
+    /// machine that takes its place needs them too.
+    pub(crate) fn addresses(directory: &Path) -> Result<Vec<serde_json::Value>, Failure> {
+        let provision = load::<Provision>(&directory.join(BOOTSTRAP_FILE))?
+            .ok_or_else(|| local("the backup has no control node identity"))?;
+        let mut addresses = vec![serde_json::json!({
+            "use": "replication", "bind": provision.bind,
+        })];
+        if let Some(enrolment) = provision.enrolment {
+            addresses.push(serde_json::json!({
+                "use": "enrolment",
+                "bind": enrolment.bind,
+                "advertise": enrolment.advertise,
+            }));
+        }
+        Ok(addresses)
+    }
+
     pub(crate) fn is_bootstrap(&self) -> bool {
         self.provision.admission.is_none()
     }

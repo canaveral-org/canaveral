@@ -39,11 +39,11 @@ mod promise;
 mod renewal;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
-pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
+pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
 pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
-pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
+pub(crate) use member::{join, lock_directory, lock_state, run_member, Join, MemberState};
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -68,7 +68,7 @@ impl From<Failure> for HostEnrolmentFailure {
     }
 }
 
-const FILE: &str = "node-enrolment.json";
+pub(crate) const MEMBER_FILE: &str = "node-enrolment.json";
 const SERVER_NAME: &str = "canaveral-enrolment";
 const EXPORTER: &[u8] = b"EXPORTER-Canaveral-Node-Enrolment-v1";
 const REQUEST_LIMIT: usize = 16 * 1024;

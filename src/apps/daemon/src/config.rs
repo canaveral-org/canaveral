@@ -132,6 +132,13 @@ pub struct Settings {
     pub state_dir: Option<PathBuf>,
     #[arg(long, env = "CANAVERAL_CORE_RUNTIME_DIR")]
     pub runtime_dir: Option<PathBuf>,
+    /// A second folder for the encrypted backups of the cluster state, such
+    /// as a mounted disk. It must exist.
+    #[arg(long, env = "CANAVERAL_CORE_BACKUP_DIR")]
+    pub backup_dir: Option<PathBuf>,
+    /// Minutes between backups of the cluster state.
+    #[arg(long, env = "CANAVERAL_CORE_BACKUP_MINUTES")]
+    pub backup_minutes: Option<u64>,
     #[arg(long, env = "CANAVERAL_CORE_CONTROL", action = clap::ArgAction::Set)]
     pub control: Option<bool>,
     /// Enable execution renewal on a stable, fixed control roster.

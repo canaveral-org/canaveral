@@ -1380,6 +1380,43 @@ fn detach(
     Ok(())
 }
 
+/// The counters a node's volume engine compares with what it last saw.
+pub(super) fn node_counters(node: Uuid) -> [RecordKey; 2] {
+    [
+        OperationSequenceKey::new(node).record_key(),
+        FloorRevisionKey::new(node).record_key(),
+    ]
+}
+
+/// Release a copy whose consumer lapsed with the control node a restore
+/// replaces, and raise its writer epoch by `margin`, above every writer that
+/// node may have attached since. The engine's last answer stays the floor: a
+/// newer one only shows that the engine moved on. The next attachment names a
+/// writer the engine has not seen, so its host first lets go of the old one.
+pub(super) fn release_lapsed_writer(
+    reader: &impl Reader,
+    object: Object,
+    margin: u64,
+) -> Decision<Option<Plan>> {
+    let Some(mut copy) = copy(reader, object)?.filter(|copy| !copy.stale) else {
+        return Ok(None);
+    };
+    let mut plan = Plan::new(Applied::Empty);
+    if copy.attachment.is_some() {
+        detach(&mut plan, reader, object, &mut copy)?;
+    }
+    copy.dispatch = None;
+    copy.epoch = copy
+        .epoch
+        .checked_add(margin)
+        .filter(|epoch| *epoch <= MAX_API_INTEGER)
+        .ok_or(StoreError::Corrupt)?;
+    write_floor(&mut plan, object, copy, false);
+    bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
+    publish(&mut plan, object, row(reader, object)?, Some(copy))?;
+    Ok(Some(plan))
+}
+
 fn apply_report(
     plan: &mut Plan,
     reader: &impl Reader,

@@ -199,7 +199,7 @@ impl MemberState {
     }
 
     pub fn read(directory: &Path) -> Result<Option<Self>, Failure> {
-        let state: Option<Self> = load(&directory.join(FILE))?;
+        let state: Option<Self> = load(&directory.join(MEMBER_FILE))?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
                 || state
@@ -230,7 +230,7 @@ impl MemberState {
     }
 
     fn write(&self, directory: &Path, replace: bool) -> Result<(), Failure> {
-        save(&directory.join(FILE), self, replace)
+        save(&directory.join(MEMBER_FILE), self, replace)
     }
 
     fn finish_enrolment(
@@ -357,6 +357,13 @@ impl MemberState {
 }
 
 pub(crate) fn lock_state(directory: &Path) -> Result<std::fs::File, Failure> {
+    let lock = lock_directory(directory)?;
+    crate::state_backup::refuse_unfinished(directory)?;
+    Ok(lock)
+}
+
+/// Lock a state directory that a restore may still have to complete.
+pub(crate) fn lock_directory(directory: &Path) -> Result<std::fs::File, Failure> {
     private_file::private_state_dir(directory).map_err(|_| {
         local("state directory must be private and use trusted, non-symlink parents")
     })?;

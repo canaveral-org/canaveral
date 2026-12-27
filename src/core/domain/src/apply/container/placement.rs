@@ -1232,6 +1232,66 @@ fn retire_admission(
     Ok(())
 }
 
+/// End a remote service execution whose lease lapsed with the control node a
+/// restore replaces, as if its host had reported it absent. Cleanup and the
+/// replacement then follow their usual path. `None` when its end is already
+/// recorded, or when the run is not a remote service's.
+pub(in crate::apply) fn end_lapsed(
+    reader: &impl Reader,
+    run: PermanentRun,
+) -> Decision<Option<Plan>> {
+    let work = run.work;
+    if work.permit.reservation_revision.is_none()
+        || !matches!(
+            work.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service,
+                ..
+            }
+        )
+    {
+        return Ok(None);
+    }
+    let previous = progress(reader, work)?;
+    if previous.is_some_and(|previous| {
+        matches!(
+            previous.result,
+            RemoteResult::Exited { .. } | RemoteResult::Refused { .. } | RemoteResult::Absent
+        )
+    }) {
+        return Ok(None);
+    }
+    let mut value = permanent::row(reader, work.object)?;
+    let mut plan = Plan::new(Applied::Empty);
+    let Some(previous) = previous else {
+        // Offered but never acknowledged. The host may have taken it since.
+        permanent::clean_retired_remote_run(&mut plan, reader, value, work, None)?;
+        return Ok(Some(plan));
+    };
+    let next = RemoteProgress {
+        work,
+        sequence: previous
+            .sequence
+            .checked_add(1)
+            .filter(|sequence| *sequence <= MAX_API_INTEGER)
+            .ok_or(StoreError::Corrupt)?,
+        result: RemoteResult::Absent,
+    };
+    if permanent::retire_absent_remote_run(
+        &mut plan,
+        reader,
+        &mut value,
+        work,
+        next.sequence,
+        false,
+    )? {
+        permanent::publish(&mut plan, work.object, value)?;
+    }
+    retire_admission(&mut plan, reader, work)?;
+    plan.stage(super::stage_progress(work.object, work.replica, Some(next)));
+    Ok(Some(plan))
+}
+
 fn report(
     reader: &impl Reader,
     quota: &impl TenantQuota,

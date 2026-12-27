@@ -16,6 +16,8 @@ use std::{
 };
 use uuid::Uuid;
 
+#[path = "cluster/backup.rs"]
+mod backup;
 #[path = "cluster/cluster.rs"]
 mod cluster;
 #[path = "storage/database.rs"]
@@ -127,6 +129,11 @@ enum Operation {
     RecoveryKey {
         #[command(subcommand)]
         command: recovery_key::RecoveryKey,
+    },
+    #[command(about = "Unlock a backup of the cluster state with the recovery key")]
+    Backup {
+        #[command(subcommand)]
+        command: backup::Backup,
     },
     Login {
         account_id: Uuid,
@@ -613,6 +620,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             return result.map(Some);
         }
     }
+    if let Operation::Backup { command } = &args.command {
+        return command.run().map(Some);
+    }
     let (store, url, signing) = match (args.session_file, args.profile) {
         (Some(file), _) => (SessionStore::new(file), args.api, None),
         (None, named) => {
@@ -651,7 +661,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     )?;
     let client = &api.client;
     let result = match args.command {
-        Operation::Mcp(_) => unreachable!(),
+        Operation::Mcp(_) | Operation::Backup { .. } => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,

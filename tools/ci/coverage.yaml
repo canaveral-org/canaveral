@@ -4537,6 +4537,36 @@ coverage:
           - canaveral-bin::cli::recovery_key::tests::verification_opens_only_a_regular_file_with_one_link
           - canaveral-bin::cli::recovery_key::request_tests::verify_compares_the_derived_key_with_the_registered_one
   - capabilities:
+      - cli:backup
+      - cli:backup unlock
+      - feature:control-state-backup
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::backup_key::tests::only_the_recovery_key_agrees_on_the_key_of_a_backup
+          - canaveral_domain::backup_key::tests::unusable_keys_and_malformed_words_are_refused
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_service_runs_again_as_a_writer_nobody_has_seen
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
+          - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
+          - canaveral_store::backup::tests::an_image_holds_applied_state_only
+          - canaveral_store::backup::tests::a_restored_node_can_hand_its_state_to_another
+          - canaveral_store::backup::tests::only_a_single_control_node_with_a_recovery_key_is_backed_up
+          - canaveral_store::backup::tests::a_restore_checks_whose_state_it_is
+      - job: core/foundation
+        tests:
+          - durable::state_backup::a_lost_control_node_comes_back_on_a_new_machine
+          - canaveral-bin::cli::backup::tests::unlocks_what_the_control_node_sealed
+          - canaverald-bin::node_enrolment::executor::tests::work_of_a_restored_control_node_does_not_meet_used_permits
+          - canaverald-bin::state_backup::tests::keeps_the_newest_and_the_last_of_each_day
+          - canaverald-bin::state_backup::tests::removes_only_old_backups_of_this_installation
+          - canaverald-bin::state_backup::tests::copies_only_into_a_folder_that_is_there
+          - canaverald-bin::state_backup::tests::a_backup_is_named_after_its_time
+          - canaverald-bin::state_backup::sealed::tests::opens_with_its_key_at_every_length_around_a_chunk
+          - canaverald-bin::state_backup::sealed::tests::a_changed_cut_or_reordered_file_does_not_open
+          - canaverald-bin::state_backup::restore::tests::a_failed_restore_changes_nothing_and_an_unfinished_one_can_be_repeated
+          - canaverald-bin::state_backup::restore::tests::the_first_start_waits_out_the_leases_of_the_lost_node
+  - capabilities:
       - feature:identity-authority-matrix
     checks:
       - job: core/foundation-store

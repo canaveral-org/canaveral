@@ -337,7 +337,7 @@ const KEY_FILE_LIMIT: u64 = 64 * 1024;
 /// 0600 through that same descriptor before reading it. Nothing here acts
 /// on the path again after the open, so a concurrent swap of the entry can
 /// only make the check fail, never redirect it to another file.
-fn open_key_file(path: &Path, take_ownership: bool) -> Result<SigningKey, Failure> {
+pub(super) fn open_key_file(path: &Path, take_ownership: bool) -> Result<SigningKey, Failure> {
     parse_key(&open_key_text(path, take_ownership)?)
 }
 

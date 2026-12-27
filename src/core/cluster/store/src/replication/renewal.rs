@@ -888,6 +888,41 @@ fn forget_copied_clock(tx: &Connection) -> StorageResult<()> {
     save_raft_state(tx, STATE, &state)
 }
 
+/// Close this replica's lease state at the position where a restored control
+/// node starts. Its clock samples are of the lost machine and its unapplied
+/// proposals are gone, so every wait starts over from the first sample here.
+/// Grants of executions the restore ended are dropped with them.
+pub(crate) fn supersede(tx: &Connection, through: LogId) -> StorageResult<()> {
+    let mut retired = Vec::new();
+    Rows::new(
+        tx,
+        #[cfg(test)]
+        None,
+    )
+    .visit_lease_inventory(|ledger| {
+        if ledger.retired() {
+            retired.push(ledger.admission().execution.execution_generation);
+        }
+        Ok(true)
+    })?;
+    retire(tx, retired.into_iter())?;
+    if let Some(mut state) = raft_state::<State>(tx, STATE)? {
+        state.pinned = None;
+        state.installed = None;
+        state.membership_changed = false;
+        state.floor = Some(LogPosition::from_log_id(&through));
+        state.candidates.clear();
+        state.evidence.clear();
+        state.recover_committed = None;
+        save_raft_state(tx, STATE, &state)?;
+    }
+    forget_copied_clock(tx)?;
+    super::promises::forget_copied_clock(tx)?;
+    super::save_pending(tx, &None)?;
+    super::loss_retention::installed(tx, through.index)?;
+    super::loss_history::supersede(tx)
+}
+
 /// The origin-bound renewal state: floor, cutoff and watermark.
 #[cfg(test)]
 pub(crate) type OriginBoundCutoff = (

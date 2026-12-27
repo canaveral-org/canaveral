@@ -42,7 +42,7 @@ const REPAIR_RETRY_MAX: Duration = Duration::from_secs(30);
 /// How often a repair that keeps failing is reported again at warning level.
 #[cfg(any(test, target_os = "linux"))]
 const REPAIR_REMINDER: Duration = Duration::from_secs(60);
-const KEY_FILE: &str = "mesh-key.json";
+pub(crate) const KEY_FILE: &str = "mesh-key.json";
 const STATUS_FILE: &str = "mesh-status.json";
 const CONTACT_INTERVAL: Duration = Duration::from_secs(5);
 /// How often the daemon refreshes the status report from the worker.
@@ -173,6 +173,11 @@ impl IdentityFile {
             *self = record;
         }
         Ok(())
+    }
+
+    /// Whether other nodes do not know the current key yet.
+    pub(crate) fn pending(directory: &Path) -> Result<bool, Failure> {
+        Ok(load::<Self>(&directory.join(KEY_FILE))?.is_some_and(|record| record.key.pending))
     }
 
     pub(crate) fn rotate(directory: &Path) -> Result<(), Failure> {

@@ -3,6 +3,7 @@
 //! Phase 0 types and deterministic state machine.
 
 mod apply;
+mod backup_key;
 #[cfg(doctest)]
 mod boundary_fixtures;
 mod cluster_records;
@@ -41,6 +42,9 @@ pub use wire::{WatchMessage, WatchRefusal};
 // the crate-private globs above; only the items named below are public, at the
 // `canaveral_domain::X` paths callers already use.
 pub use apply::compose::StatelessReplacement;
+pub use backup_key::{
+    encode_backup_unlock, parse_backup_unlock, BackupKeyRequest, BACKUP_KEY_CONTEXT,
+};
 pub use canaveral_domain_cluster::{
     control_authority_lost, eligible_control_learner, member_write_needs_membership,
     permanent_assignment, valid_mesh_endpoint, Bucket, CapacityLedger, ControlCaIssuer,
