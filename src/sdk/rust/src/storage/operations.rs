@@ -34,6 +34,36 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
+    /// List secrets.
+    ///
+    /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+    list_secrets: LIST_SECRETS
+        (organisation_id, project_id) query [page: ListOptions]
+        -> crate::types::SecretPage;
+    /// Read a secret's name and version.
+    ///
+    /// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    get_secret: GET_SECRET
+        (organisation_id, project_id, resource_id)
+        -> crate::types::SecretResource;
+    /// Create a secret.
+    ///
+    /// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    create_secret: CREATE_SECRET
+        (organisation_id, project_id, resource_id) json [body: crate::types::SecretPut]
+        -> crate::types::SecretResource;
+    /// Replace the value of a secret.
+    ///
+    /// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    replace_secret: REPLACE_SECRET
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::SecretPatch]
+        -> crate::types::SecretResource;
+    /// Delete a secret.
+    ///
+    /// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    delete_secret: DELETE_SECRET
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
     /// List volumes.
     ///
     /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`

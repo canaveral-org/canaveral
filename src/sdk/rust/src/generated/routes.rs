@@ -988,6 +988,56 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     body: false,
 };
 
+/// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+pub(crate) const LIST_SECRETS: Route = Route {
+    operation_id: "listSecrets",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const GET_SECRET: Route = Route {
+    operation_id: "getSecret",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const CREATE_SECRET: Route = Route {
+    operation_id: "createSecret",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const REPLACE_SECRET: Route = Route {
+    operation_id: "replaceSecret",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const DELETE_SECRET: Route = Route {
+    operation_id: "deleteSecret",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
 pub(crate) const LIST_SERVICES: Route = Route {
     operation_id: "listServices",
@@ -1348,6 +1398,11 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    LIST_SECRETS,
+    GET_SECRET,
+    CREATE_SECRET,
+    REPLACE_SECRET,
+    DELETE_SECRET,
     LIST_SERVICES,
     GET_SERVICE,
     CREATE_SERVICE,

@@ -270,6 +270,16 @@ pub enum ErrorCode {
     ReservationLimitExceeded,
     /// `role_has_reservations`
     RoleHasReservations,
+    /// `secret_in_use`
+    SecretInUse,
+    /// `secret_quota`
+    SecretQuota,
+    /// `secret_unresolved`
+    SecretUnresolved,
+    /// `secrets_key_unavailable`
+    SecretsKeyUnavailable,
+    /// `secrets_single_control`
+    SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
     /// `shared_web_listener_in_use`
@@ -453,6 +463,11 @@ impl ErrorCode {
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
+        Self::SecretInUse,
+        Self::SecretQuota,
+        Self::SecretUnresolved,
+        Self::SecretsKeyUnavailable,
+        Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
@@ -611,6 +626,11 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
+            Self::SecretInUse => "secret_in_use",
+            Self::SecretQuota => "secret_quota",
+            Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyUnavailable => "secrets_key_unavailable",
+            Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
@@ -772,6 +792,11 @@ impl From<&str> for ErrorCode {
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
+            "secret_in_use" => Self::SecretInUse,
+            "secret_quota" => Self::SecretQuota,
+            "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
+            "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,

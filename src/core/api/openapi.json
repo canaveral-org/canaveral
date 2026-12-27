@@ -350,6 +350,10 @@
                         "volume_writer_busy",
                         "volume_detach_held",
                         "volume_report_stale",
+                        "secret_quota",
+                        "secret_in_use",
+                        "secret_unresolved",
+                        "secrets_single_control",
                         "permanent_quota",
                         "permanent_busy",
                         "permanent_management_conflict",
@@ -478,7 +482,7 @@
         "description": "Resource version changed",
         "headers": {
           "ETag": {
-            "description": "Current resource version on authorized permanent, volume and database mutations.",
+            "description": "Current resource version on authorized permanent, volume, database and secret mutations.",
             "schema": {
               "type": "string"
             }
@@ -771,7 +775,8 @@
                         "control_quorum_unavailable",
                         "control_leader_required",
                         "control_leader_address_unavailable",
-                        "hostname_wrapping_key_unavailable"
+                        "hostname_wrapping_key_unavailable",
+                        "secrets_key_unavailable"
                       ]
                     },
                     "status": {
@@ -3513,6 +3518,11 @@
           "volume_detach_held",
           "volume_report_stale",
           "volume_report_authority",
+          "secret_quota",
+          "secret_in_use",
+          "secret_unresolved",
+          "secrets_single_control",
+          "secrets_key_unavailable",
           "lease_key_already_issued",
           "lease_key_claim_raced",
           "capability_not_found",
@@ -4911,10 +4921,13 @@
         "type": "string"
       },
       "KeyAction": {
+        "description": "secret:use lets a key name a secret in a service and change a service that names one. It needs permanent:write to change the service at all. Whoever can change a service's image can read its secrets. secret:write lets a key list, create, replace and delete secrets, without reading a value back. No other action allows either.",
         "enum": [
           "project:read",
           "ephemeral:use",
-          "permanent:write"
+          "permanent:write",
+          "secret:use",
+          "secret:write"
         ],
         "type": "string"
       },
@@ -6100,6 +6113,7 @@
             "$ref": "#/components/schemas/PermanentRestartPolicy"
           },
           "secrets": {
+            "description": "Secrets of this project. Naming one, or changing a service that names one, needs a project owner or a key with secret:use. Whoever can change the image can read them.",
             "items": {
               "$ref": "#/components/schemas/SecretRef"
             },
@@ -6926,7 +6940,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 5,
             "type": "array",
             "uniqueItems": true
           },
@@ -7000,7 +7014,7 @@
             "items": {
               "$ref": "#/components/schemas/KeyAction"
             },
-            "maxItems": 3,
+            "maxItems": 5,
             "type": "array",
             "uniqueItems": true
           },
@@ -7580,7 +7594,79 @@
         ],
         "type": "object"
       },
+      "SecretName": {
+        "maxLength": 63,
+        "minLength": 1,
+        "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$",
+        "type": "string"
+      },
+      "SecretPage": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecretResource"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "watchCursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor",
+          "watchCursor"
+        ],
+        "type": "object"
+      },
+      "SecretPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "valueBase64": {
+            "$ref": "#/components/schemas/SecretValue"
+          }
+        },
+        "required": [
+          "valueBase64"
+        ],
+        "type": "object"
+      },
+      "SecretPut": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/SecretName"
+          },
+          "valueBase64": {
+            "$ref": "#/components/schemas/SecretValue"
+          }
+        },
+        "required": [
+          "name",
+          "valueBase64"
+        ],
+        "type": "object"
+      },
       "SecretRef": {
+        "description": "A secret by ID. Services cannot use secrets yet, so a service that names one does not start.",
         "properties": {
           "id": {
             "$ref": "#/components/schemas/Id"
@@ -7590,6 +7676,39 @@
           "id"
         ],
         "type": "object"
+      },
+      "SecretResource": {
+        "additionalProperties": false,
+        "description": "A secret's name and version. The version rises with every new value.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "name": {
+            "$ref": "#/components/schemas/SecretName"
+          },
+          "project": {
+            "$ref": "#/components/schemas/ProjectScope"
+          },
+          "version": {
+            "$ref": "#/components/schemas/Version"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "name",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SecretValue": {
+        "description": "The value's bytes in standard base64 with padding. The value holds 1 to 32768 bytes. No response contains it.",
+        "format": "byte",
+        "maxLength": 43692,
+        "minLength": 4,
+        "type": "string",
+        "writeOnly": true
       },
       "ServiceMemberOutput": {
         "additionalProperties": false,
@@ -9123,7 +9242,8 @@
               "service",
               "route",
               "volume",
-              "database"
+              "database",
+              "secret"
             ],
             "type": "string"
           },
@@ -9189,6 +9309,9 @@
               },
               {
                 "$ref": "#/components/schemas/DatabaseResource"
+              },
+              {
+                "$ref": "#/components/schemas/SecretResource"
               }
             ]
           },
@@ -18395,6 +18518,512 @@
           }
         ],
         "x-domain-binding": "Mutation::PublishIngress"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/secrets": {
+      "get": {
+        "description": "Returns names and versions. No request returns a value. Only a project owner and a key with the secret:write action see that a secret exists.",
+        "operationId": "listSecrets",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ListCursor"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretPage"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List secrets",
+        "x-authorization": [
+          {
+            "action": "read_secret",
+            "actors": [
+              "project_owner",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::List(Secrets)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}": {
+      "delete": {
+        "description": "Returns secret_in_use while a service in the project names it. The ID cannot be used again.",
+        "operationId": "deleteSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Delete a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_owner",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::DeleteSecret"
+      },
+      "get": {
+        "description": "Never returns the value.",
+        "operationId": "getSecret",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read a secret's name and version",
+        "x-authorization": [
+          {
+            "action": "read_secret",
+            "actors": [
+              "project_owner",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::Get(Secrets)"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "patch": {
+        "description": "The name and ID stay. Running copies of a service keep the old value until they start again.",
+        "operationId": "replaceSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Replace the value of a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_owner",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ReplaceSecret"
+      },
+      "put": {
+        "description": "Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.\n\nThe control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.\n\nNeeds a cluster with one control node for now.",
+        "operationId": "createSecret",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPut"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Create a secret",
+        "x-authorization": [
+          {
+            "action": "write_secret",
+            "actors": [
+              "project_owner",
+              "secret_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::CreateSecret"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/services": {
