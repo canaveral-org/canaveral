@@ -16017,20 +16017,75 @@ coverage:
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
       - feature:service-secret-value-custody
+      - feature:service-secret-leak-test
+      - command:RegisterSecretsKey
+      - error:secrets_key_unavailable
+      - error:secrets_single_control
     checks:
       - job: core/foundation
         tests:
           - canaverald-bin::service_secrets::tests::sealed_values_round_trip_after_key_reload
+          - canaverald-bin::service_secrets::tests::a_sealed_size_tells_apart_only_buckets_of_lengths
           - canaverald-bin::service_secrets::tests::exact_record_and_envelope_are_authenticated
-          - canaverald-bin::service_secrets::tests::missing_or_mismatched_key_fails_closed
           - canaverald-bin::service_secrets::tests::key_file_requires_exact_purpose_length_and_permissions
+          - canaverald-bin::service_secrets::tests::a_fingerprint_names_the_request_and_confirms_no_guess
+          - canaverald-bin::service_secrets::tests::the_first_secret_makes_one_key_and_a_lost_one_fails_closed
+          - canaverald-bin::service_secrets::tests::no_value_reaches_the_store_its_logs_or_its_snapshots
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - durable::three_daemons_grow_and_fence_lost_quorum
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::secret_tests::the_first_key_stays_and_only_its_values_are_stored
+          - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
+          - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
   - capabilities:
-      - feature:service-secret-files
+      - api:listSecrets
+      - api:getSecret
+      - api:createSecret
+      - api:replaceSecret
+      - api:deleteSecret
+      - command:CreateSecret
+      - command:ReplaceSecret
+      - command:DeleteSecret
+      - error:secret_quota
+      - error:secret_in_use
+      - error:secret_unresolved
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::service_secrets::tests::materialized_secret_is_anonymous_read_only_and_redacted
-          - canaverald-bin::service_secrets::tests::file_materialization_refuses_a_mismatched_project_or_nonprivate_directory
+          - http::tenant_matrix
+          - http::secret_cases::a_secret_value_goes_in_once_and_never_comes_back
+          - http::secret_cases::only_a_caller_who_may_write_secrets_reaches_the_key
+          - http::secret_cases::a_service_names_only_secrets_of_its_project_and_holds_them
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain_identity::permissions::policy::tests::only_the_secret_actions_reach_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::only_owners_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
+          - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_service_that_names_a_secret_needs_its_own_permission
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_reference_stays_inside_its_project_and_holds_the_secret
+          - canaveral_domain::apply::cluster_tests::secret_tests::an_entry_logged_before_secrets_existed_keeps_its_result
+  - capabilities:
+      - cli:secret
+      - cli:secret create
+      - cli:secret list
+      - cli:secret show
+      - cli:secret replace
+      - cli:secret delete
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
+          - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
+          - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
+      - job: core/sdk
+        tests:
+          - types::a_write_only_field_is_sent_but_not_printed
   - capabilities:
       - feature:ingress-http01-challenge-projection
     checks:
