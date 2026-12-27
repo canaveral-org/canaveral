@@ -609,6 +609,16 @@ impl LinuxPlatform {
                 ) {
                     tracing::debug!(kind = ?error.kind(), "ingress packet gate update deferred");
                 }
+            } else if may_update
+                && !closing
+                && connections != 0
+                && state.live.get(&row_key).is_none_or(|live| !live.activated)
+            {
+                // Remote backends stay unknown after a reboot until this
+                // slice is back and activated. Its gate starts closed.
+                if let Err(error) = self.prepare_attachment(&mut state, row, attachment_deadline) {
+                    tracing::debug!(kind = ?error.kind(), "ingress source slice preparation deferred");
+                }
             }
             // A skipped or failed update leaves older tuples. Check the
             // evidence again and close whatever it no longer covers.
@@ -817,11 +827,19 @@ impl LinuxPlatform {
                     self.discard_gate(state, row_key)?;
                     Self::detach(state, row, controller, floors)?;
                 }
+                let attachment = Uuid::new_v4();
+                let attachment_id = attachment.try_into().map_err(network_error)?;
                 controller
-                    .ensure_ingress(row.network, row.subnet, floors)
+                    .ensure_ingress(
+                        row.network,
+                        row.subnet,
+                        row.assignment,
+                        attachment_id,
+                        deadline,
+                        floors,
+                    )
                     .map_err(network_error)?;
                 let namespace = Arc::new(network::NetNamespace::ingress().map_err(network_error)?);
-                let attachment = Uuid::new_v4();
                 let service = "canaveral-ingress"
                     .to_owned()
                     .try_into()
@@ -831,7 +849,7 @@ impl LinuxPlatform {
                     .map_err(network_error)?;
                 let spec = network::AttachmentSpec {
                     network: row.network,
-                    attachment: attachment.try_into().map_err(network_error)?,
+                    attachment: attachment_id,
                     assignment: row.assignment,
                     service,
                     replica,

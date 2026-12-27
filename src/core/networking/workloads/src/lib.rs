@@ -206,7 +206,8 @@ pub struct Deadline {
 }
 
 impl Deadline {
-    fn valid_at(self, now: Self) -> bool {
+    /// Whether this cutoff is still ahead on the same boot.
+    pub fn valid_at(self, now: Self) -> bool {
         !self.clock.is_nil() && self.clock == now.clock && self.millis > now.millis
     }
 }
@@ -248,8 +249,9 @@ pub struct DetachProof {
 pub enum Command {
     Ensure(Network),
     EnsureRouted(Network, Subnet),
-    /// The enrolled worker confirmed this slice for a new execution with
-    /// control. A restart can keep the reservation across a host reboot.
+    /// The enrolled worker confirmed this slice with control, for a new
+    /// execution or an ingress address. A restart can keep the reservation
+    /// across a host reboot.
     EnsureAssigned {
         network: Network,
         routed: Option<Subnet>,
@@ -671,6 +673,7 @@ impl<E: Engine> ProjectNetworks<E> {
     ) -> Result<Outcome, Error> {
         self.journal.healthy()?;
         self.refresh(floors)?;
+        let rechecked = self.recheck_boot()?;
         let authority_held = self.authority_held
             && !matches!(
                 command,
@@ -703,7 +706,7 @@ impl<E: Engine> ProjectNetworks<E> {
             {
                 return Ok(Outcome::Refused(Refusal::Retired));
             }
-            if !authority_held {
+            if !authority_held && !self.undecided(&command, &receipt.outcome) {
                 return Ok(receipt.outcome.clone());
             }
         }
@@ -711,7 +714,10 @@ impl<E: Engine> ProjectNetworks<E> {
             return Err(Error::AuthorityFloor);
         }
         self.prune();
-        if self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS
+        // An answer that is decided again replaces its receipt in place.
+        let new = !self.state.receipts.contains_key(&id);
+        if new
+            && self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS
             && !matches!(command, Command::Seal(_))
         {
             return Err(Error::ReceiptCapacity);
@@ -753,7 +759,8 @@ impl<E: Engine> ProjectNetworks<E> {
             }
             return self.record(id, fingerprint, Outcome::Sealed);
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS
+        if new
+            && self.state.receipts.len() >= MAX_RECEIPTS
             && !matches!(command, Command::Fence(..) | Command::Recover)
         {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Capacity));
@@ -764,7 +771,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 Command::Observe(network) => Some(network),
                 _ => None,
             };
-            if only.is_none() {
+            if only.is_none() && !rechecked {
                 self.recover_inventory(now)?;
             }
             let mut inventories = Vec::new();
@@ -805,6 +812,13 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         if let Command::Fence(network, assignment) = command {
             return self.fence(id, fingerprint, network, assignment);
+        }
+        // Recovery retires an attachment only after proving its port is gone.
+        // A cleanup that the reboot interrupted still has to acknowledge it.
+        if let Command::Detach(handle, proof) = &command {
+            if self.detached(*handle, *proof) {
+                return self.record(id, fingerprint, Outcome::Detached);
+            }
         }
         let project_id = match &command {
             Command::Attach(spec) | Command::AttachRouted(spec, _) => spec.network.project,
@@ -871,6 +885,103 @@ impl<E: Engine> ProjectNetworks<E> {
             return Ok(Outcome::Refused(Refusal::Held));
         }
         self.complete(project_id)
+    }
+
+    /// Whether `assignment` certainly has no port on `network`, for an owner
+    /// that lost its handle. Call it only after fencing the assignment, so no
+    /// port can appear later.
+    pub fn attachment_absent(
+        &mut self,
+        network: Network,
+        assignment: AssignmentId,
+        floors: &AuthorityFloors,
+    ) -> Result<bool, Error> {
+        self.journal.healthy()?;
+        self.refresh(floors)?;
+        self.recheck_boot()?;
+        Ok(self.no_port(network, assignment))
+    }
+
+    /// Every way to mark a network removed first proves that its bridge and
+    /// ports are gone, and a newer generation is installed only after that.
+    /// A sweep that forbids restoring the network does not undo the proof.
+    fn gone(&self, network: Network) -> bool {
+        self.state
+            .projects
+            .get(&network.project)
+            .is_some_and(|known| {
+                known.network.generation > network.generation
+                    || (known.network == network && known.removed)
+            })
+            && self
+                .state
+                .pending
+                .get(&network.project)
+                .is_none_or(|pending| pending.committed.network != network)
+    }
+
+    /// Whether any installed or unfinished inventory still names it.
+    fn holds(&self, assignment: AssignmentId) -> bool {
+        self.networks_of(assignment).next().is_some()
+    }
+
+    fn holds_elsewhere(&self, network: Network, assignment: AssignmentId) -> bool {
+        self.networks_of(assignment).any(|other| other != network)
+    }
+
+    fn networks_of(&self, assignment: AssignmentId) -> impl Iterator<Item = Network> + '_ {
+        self.state
+            .projects
+            .values()
+            .chain(
+                self.state
+                    .pending
+                    .values()
+                    .map(|pending| &pending.committed),
+            )
+            .flat_map(|project| project.endpoints.values())
+            .filter(move |endpoint| endpoint.spec.assignment == assignment)
+            .map(|endpoint| endpoint.spec.network)
+    }
+
+    /// Whether the port behind a matching attach receipt was proven gone.
+    fn retired_attachment(&self, matches: impl Fn(AttachmentHandle) -> bool) -> bool {
+        self.state.receipts.values().any(|receipt| {
+            matches!(receipt.outcome, Outcome::Attached(handle, _)
+                if matches(handle)
+                    && (self.state.retired.contains(&handle.attachment)
+                        || self.floors.retired_attachments.contains(&handle.attachment)))
+        })
+    }
+
+    /// Proof that `assignment` has no port on `network`, although that
+    /// network may be back for others.
+    fn no_port(&self, network: Network, assignment: AssignmentId) -> bool {
+        !self.holds(assignment)
+            && (self.gone(network)
+                || self.retired_attachment(|handle| {
+                    handle.network == network && handle.assignment == assignment
+                }))
+    }
+
+    /// Proof that exactly this handle's port is gone.
+    fn detached(&self, handle: AttachmentHandle, proof: DetachProof) -> bool {
+        proof.retired == handle && self.retired_attachment(|known| known == handle)
+    }
+
+    /// A saved answer that says nothing final. A cleanup refusal stops being
+    /// final once evidence settles it, and earlier releases saved some after a
+    /// reboot. An inventory is only true when it is read.
+    fn undecided(&self, command: &Command, saved: &Outcome) -> bool {
+        match (command, saved) {
+            (
+                Command::Fence(network, assignment),
+                Outcome::Refused(Refusal::Stale | Refusal::Capacity),
+            ) => self.no_port(*network, *assignment),
+            (Command::Detach(handle, proof), Outcome::Refused(_)) => self.detached(*handle, *proof),
+            (Command::Recover, Outcome::Observed(_)) => true,
+            _ => false,
+        }
     }
 
     /// Read the installed subnet for a reusable, unheld project generation.
@@ -1274,6 +1385,83 @@ impl<E: Engine> ProjectNetworks<E> {
             .retain(|assignment| !floors.fenced_assignments.contains(assignment));
     }
 
+    /// The check that settles a boot change can fail while the host is still
+    /// starting, so everything that needs it repeats it. Says whether it ran.
+    fn recheck_boot(&mut self) -> Result<bool, Error> {
+        let now = self.engine.now()?;
+        let changed = self.state.boot != now.clock;
+        if changed {
+            self.recover_inventory(now)?;
+        }
+        Ok(changed)
+    }
+
+    /// Refresh the floors for ingress, which skips [`Self::execute`], and
+    /// settle what a reboot or an unfinished operation left. Says whether the
+    /// host or this project is still held.
+    #[cfg(any(target_os = "linux", test))]
+    fn ingress_held(
+        &mut self,
+        project: ProjectId,
+        floors: &AuthorityFloors,
+    ) -> Result<bool, Error> {
+        self.journal.healthy()?;
+        self.refresh(floors)?;
+        if !self.recheck_boot()? && self.state.pending.contains_key(&project) {
+            self.recover_inventory(self.engine.now()?)?;
+        }
+        Ok(self.authority_held || self.state.pending.contains_key(&project))
+    }
+
+    /// Apply one ingress change. Its owner reads the endpoint back instead of
+    /// replaying an operation, so it has no receipt.
+    #[cfg(any(target_os = "linux", test))]
+    fn ingress_operation(
+        &mut self,
+        network: Network,
+        command: &Command,
+        target: Option<&E::Target>,
+        floors: &AuthorityFloors,
+    ) -> Result<Outcome, Error> {
+        if self.ingress_held(network.project, floors)?
+            || self
+                .state
+                .fences
+                .values()
+                .any(|(held, _)| held.project == network.project)
+        {
+            return Err(Error::AuthorityFloor);
+        }
+        let now = self.engine.now()?;
+        let identity = target
+            .map(|target| self.engine.target_identity(target))
+            .transpose()?;
+        let (effect, committed, success) = self
+            .plan(command, identity, target, now)
+            .map_err(|_| Error::Engine)?;
+        let before = self.before(network.project);
+        let after = committed.installed();
+        self.state.pending.insert(
+            network.project,
+            Pending {
+                id: None,
+                effect: effect.clone(),
+                committed,
+                success,
+            },
+        );
+        self.save()?;
+        self.dispatch()?;
+        if self
+            .engine
+            .apply(self.state.root, &effect, before.as_ref(), &after, target)?
+            != Confirmation::Confirmed
+        {
+            return Err(Error::Engine);
+        }
+        self.complete(network.project)
+    }
+
     fn recover_inventory(&mut self, now: Deadline) -> Result<(), Error> {
         let rebooted = self.state.boot != now.clock;
         let ids: BTreeSet<_> = self
@@ -1301,13 +1489,15 @@ impl<E: Engine> ProjectNetworks<E> {
                 inventories.push(pending.committed.installed());
             }
             if matches!(self.engine.gone(self.state.root, &inventories), Ok(true)) {
-                // Only a previously committed, unambiguous network can
-                // belong to a reservation that survived this boot change.
+                // The reservation can survive this boot change unless the
+                // network was being removed. Whatever else was unfinished or
+                // held is gone with it, and control confirms the reservation
+                // again before anything is restored.
                 let lost_at_reboot = rebooted
-                    && pending.is_none()
-                    && self.state.projects.get(&id).is_some_and(|project| {
-                        !project.removed && !project.held && self.current(project.network)
-                    });
+                    && pending
+                        .map(|pending| &pending.committed)
+                        .or_else(|| self.state.projects.get(&id))
+                        .is_some_and(|project| !project.removed && self.current(project.network));
                 self.retire_missing(id, &inventories, lost_at_reboot)?;
             }
         }
@@ -1346,10 +1536,11 @@ impl<E: Engine> ProjectNetworks<E> {
                     .receipts
                     .get_mut(&operation)
                     .ok_or(Error::Journal)?;
-                receipt.outcome = if matches!(pending.effect, Effect::Remove(..)) {
-                    Outcome::Removed
-                } else {
-                    Outcome::Refused(Refusal::Retired)
+                // A cleanup is complete once everything it covers is gone.
+                receipt.outcome = match pending.effect {
+                    Effect::Remove(..) => Outcome::Removed,
+                    Effect::Detach(..) => Outcome::Detached,
+                    _ => Outcome::Refused(Refusal::Retired),
                 };
             }
             self.state.projects.insert(id, pending.committed);
@@ -1426,7 +1617,12 @@ impl<E: Engine> ProjectNetworks<E> {
                     })
                     .map(|pending| &pending.committed)
             });
-        if project.is_none() {
+        // The network and all its ports are gone. Only the assignment still
+        // has to stay out.
+        let gone = project.is_none() && self.gone(network);
+        // Fencing is global, so it must not claim an assignment whose port on
+        // another network it would leave open.
+        if (project.is_none() && !gone) || self.holds_elsewhere(network, assignment) {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Stale));
         }
         let requested: BTreeSet<_> = self
@@ -1441,6 +1637,10 @@ impl<E: Engine> ProjectNetworks<E> {
             && !requested.contains(&assignment)
         {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Capacity));
+        }
+        if gone {
+            self.state.fenced.insert(assignment);
+            return self.record(id, fingerprint, Outcome::Fenced);
         }
         self.state.fences.insert(id, (network, assignment));
         self.record(id, fingerprint, Outcome::Refused(Refusal::Held))?;
@@ -1614,7 +1814,9 @@ impl<E: Engine> ProjectNetworks<E> {
         address: Option<Ipv4Addr>,
         floors: &AuthorityFloors,
     ) -> Result<bool, Error> {
+        self.journal.healthy()?;
         self.refresh(floors)?;
+        self.recheck_boot()?;
         if self.authority_held || self.state.pending.contains_key(&network.project) {
             return Ok(false);
         }
@@ -1629,7 +1831,8 @@ impl<E: Engine> ProjectNetworks<E> {
             .cloned();
         if let Some(known) = &known {
             if known.network != network
-                || known.held
+                // A removed network is proven gone, whatever held it before.
+                || (known.held && !known.removed)
                 || (known.subnet.routed() && known.subnet != subnet)
             {
                 return Ok(false);
