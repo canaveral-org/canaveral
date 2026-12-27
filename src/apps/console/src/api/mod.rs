@@ -50,8 +50,8 @@ pub use nodes::{
     set_node_defaults, Membership,
 };
 pub use permanent::{
-    create_from_json, create_route, create_vm, delete, edit_from_json, edit_route, edit_vm, manage,
-    spec_text, Kind, Place,
+    create_from_json, create_route, create_vm, delete, edit_container, edit_copies, edit_from_json,
+    edit_route, edit_vm, manage, spec_text, Kind, Place,
 };
 
 use crate::{

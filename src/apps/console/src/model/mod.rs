@@ -14,6 +14,8 @@ pub mod live;
 pub mod map;
 pub mod palette;
 pub mod route;
+#[path = "../compute/model/service_forms.rs"]
+pub mod service_forms;
 #[path = "../compute/model/services.rs"]
 pub mod services;
 pub mod session;
