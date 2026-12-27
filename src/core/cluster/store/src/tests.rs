@@ -2572,7 +2572,7 @@ async fn current_layout_can_snapshot_and_restore() {
         database::require_supported_schema(version, 2)
             .unwrap_err()
             .to_string(),
-        "store schema 60 is newer than supported schema 2"
+        "store schema 61 is newer than supported schema 2"
     );
     drop(newer);
     let built = snapshot::build(&reopened.database).await.unwrap();
@@ -4322,7 +4322,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     image.snapshot.rewind().unwrap();
     let mut magic = [0; 8];
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP48");
+    assert_eq!(&magic, b"CNVSNP49");
     let dir = tempdir().unwrap();
     let restored = SqliteStore::create_empty_member(dir.path().join("restored.db"), marker)
         .await

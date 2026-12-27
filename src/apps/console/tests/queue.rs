@@ -215,7 +215,7 @@ async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppCo
             json!({ "items": [], "nextCursor": null, "watchCursor": null }),
         ),
     );
-    // Only a project owner may read the project's policy; the refusal is
+    // Only a project admin may read the project's policy; the refusal is
     // worded where the policy would be.
     fixture.api.reply(
         "getProjectEphemeralPolicy",

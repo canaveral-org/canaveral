@@ -13,7 +13,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, RouteResource, ServiceResource, SetupAudit, VmResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
+        VmResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -496,6 +497,7 @@ decode!(
     SetupAudit,
     Project,
     ProjectMember,
+    ProjectRoleChange,
     GrantCandidate,
     ProjectKey,
     VmResource,
@@ -623,6 +625,18 @@ pub fn project_members(
 ) -> Entity<Live<Vec<ProjectMember>>> {
     list(
         move |client, page| client.list_project_members(organisation, project, page),
+        cx,
+    )
+}
+
+/// Changes to project access, newest first, across every page.
+pub fn project_role_changes(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Vec<ProjectRoleChange>>> {
+    list(
+        move |client, page| client.list_project_role_changes(organisation, project, page),
         cx,
     )
 }

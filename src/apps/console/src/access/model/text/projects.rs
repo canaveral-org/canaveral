@@ -2,7 +2,7 @@
 //! access to one, and its keys.
 
 use canaveral_sdk::types::{
-    GrantCandidate, KeyAction, Project, ProjectKey, ProjectMember, ProjectRole,
+    GrantCandidate, KeyAction, Project, ProjectKey, ProjectMember, ProjectRole, ProjectRoleChange,
 };
 
 use crate::model::format;
@@ -35,6 +35,9 @@ pub const GRANTS_SECTION: &str = "Access";
 pub const GRANTS_LIST: &str = "People with access";
 pub const GRANTS_LOADING: &str = "Loading who has access…";
 pub const GRANTS_EMPTY: &str = "Nobody has access to this project.";
+pub const ROLE_HISTORY: &str = "Role history";
+pub const ROLE_HISTORY_LOADING: &str = "Loading role history…";
+pub const ROLE_HISTORY_EMPTY: &str = "No role changes have been recorded.";
 pub const GRANT: &str = "Grant access";
 pub const MEMBER: &str = "Member";
 pub const CANDIDATES_LOADING: &str = "Loading the members who can get access…";
@@ -70,7 +73,7 @@ pub const REVOKE_INTRO: &str = "Programs that use this key stop working. This ca
 pub const REVOKE_SUBMIT: &str = "Revoke key";
 
 /// Roles that can be assigned from the Console, in picker order.
-pub const ASSIGNABLE_ROLES: [ProjectRole; 2] = [ProjectRole::Owner, ProjectRole::Member];
+pub const ASSIGNABLE_ROLES: [ProjectRole; 2] = [ProjectRole::Admin, ProjectRole::Member];
 
 /// What a key may be allowed to do, in order.
 pub const ACTIONS: [KeyAction; 3] = [
@@ -81,9 +84,8 @@ pub const ACTIONS: [KeyAction; 3] = [
 
 pub fn role(role: &ProjectRole) -> &'static str {
     match role {
-        ProjectRole::Owner => "Admin",
+        ProjectRole::Admin => "Admin",
         ProjectRole::Member => "Member",
-        ProjectRole::Viewer => "Viewer",
         // A role that this version does not know.
         ProjectRole::Unknown(_) => "Unknown role",
     }
@@ -120,6 +122,22 @@ pub fn open(project: &Project) -> String {
 
 pub fn grant_row(member: &ProjectMember) -> String {
     format!("{}, {}", member.display_name, role(&member.role))
+}
+
+pub fn role_change(change: &ProjectRoleChange) -> String {
+    let actor = change
+        .changed_by
+        .display_name
+        .clone()
+        .unwrap_or_else(|| change.changed_by.organisation_member_id.to_string());
+    let member = change
+        .display_name
+        .clone()
+        .unwrap_or_else(|| change.organisation_member_id.to_string());
+    let describe = |value: Option<&ProjectRole>| value.map_or("No access", role);
+    let from = describe(change.from.as_ref());
+    let to = describe(change.to.as_ref());
+    format!("{actor} changed {member} from {from} to {to}")
 }
 
 pub fn change_role_name(member: &ProjectMember) -> String {
@@ -160,9 +178,8 @@ mod tests {
 
     #[test]
     fn roles_and_actions_read_well() {
-        assert_eq!(role(&ProjectRole::Owner), "Admin");
+        assert_eq!(role(&ProjectRole::Admin), "Admin");
         assert_eq!(role(&ProjectRole::Member), "Member");
-        assert_eq!(role(&ProjectRole::Viewer), "Viewer");
         assert_eq!(
             role(&ProjectRole::Unknown("auditor".into())),
             "Unknown role"
