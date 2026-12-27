@@ -7244,6 +7244,8 @@ coverage:
           - stack_file::a_reference_to_something_undefined_names_it_and_its_line
           - stack_file::a_tag_alone_is_refused_with_the_line_to_write
           - stack_file::limits_of_the_api_are_checked_before_anything_is_sent
+          - stack_file::two_routes_cannot_share_an_address
+          - stack_file::a_file_full_of_routes_is_refused_quickly
           - stack_file::a_value_that_can_be_secret_is_never_repeated
           - stack_file::yaml_that_hides_what_a_file_says_is_refused
   - capabilities:
@@ -7257,6 +7259,9 @@ coverage:
           - stack_plan::a_change_shows_both_values_and_its_line
           - stack_plan::a_new_tag_for_the_same_image_is_no_change
           - stack_plan::what_left_the_file_is_removed_last_and_volumes_stay
+          - stack_plan::a_volume_name_that_means_two_volumes_deletes_neither
+          - stack_plan::a_choice_that_names_nothing_blocks_the_plan
+          - stack_plan::a_plan_for_programs_says_first_whether_it_is_blocked
           - stack_plan::a_change_by_hand_is_shown_and_undone_only_when_asked
           - stack_plan::nothing_of_another_owner_is_taken_over_silently
           - stack_plan::the_same_name_in_another_project_is_another_stack

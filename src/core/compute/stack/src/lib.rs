@@ -23,7 +23,8 @@ pub use model::{
     Service, Stack, Volume,
 };
 pub use plan::{
-    plan, Action, Blocker, Change, Choices, Item, Plan, Reason, Released, Step, Support, Text,
+    plan, Action, Blocker, Change, Choices, Item, Plan, Reason, Released, State, Step, Support,
+    Text,
 };
 pub use write::{export, write, Exported};
 

@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{self, Write as _},
+    str::FromStr,
 };
 use uuid::Uuid;
 
@@ -27,14 +28,14 @@ pub struct Support {
     pub secrets: bool,
 }
 
-/// What a person agreed to. `overwrite` and `take_over` name a resource as
-/// `service/web`.
+/// What a person agreed to. A name that fits nothing blocks the plan, because
+/// a typing mistake would otherwise look like consent that had no effect.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Choices {
     /// Undo what was changed by hand.
-    pub overwrite: BTreeSet<String>,
+    pub overwrite: BTreeSet<Item>,
     /// Manage something that exists and that no stack manages.
-    pub take_over: BTreeSet<String>,
+    pub take_over: BTreeSet<Item>,
     /// Volumes whose data may be deleted, by name.
     pub delete_volumes: BTreeSet<String>,
 }
@@ -88,6 +89,8 @@ pub enum Reason {
     Published,
     CannotShrink,
     StillInFile,
+    /// A choice names something that is not there.
+    NothingToChoose,
 }
 
 /// Why the plan cannot be carried out as it is.
@@ -101,10 +104,50 @@ pub struct Blocker {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+/// Written as `service/web`.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct Item {
     pub kind: Kind,
     pub name: String,
+}
+
+impl fmt::Display for Item {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(out, "{}/{}", self.kind, self.name)
+    }
+}
+
+impl FromStr for Item {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        text.split_once('/')
+            .filter(|(_, name)| !name.is_empty())
+            .and_then(|(word, name)| {
+                let kinds = [Kind::Volume, Kind::Service, Kind::Route];
+                let kind = kinds.into_iter().find(|kind| kind.word() == word)?;
+                Some(Self {
+                    kind,
+                    name: name.into(),
+                })
+            })
+            .ok_or_else(|| {
+                format!(
+                    "{text:?} must be volume, service or route with a name, such as service/web"
+                )
+            })
+    }
+}
+
+/// Whether a plan may be applied, in one word.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Nothing may be applied until every blocker is gone.
+    Blocked,
+    Ready,
+    /// The project already matches the file.
+    Matches,
 }
 
 /// Something that has an ID of this stack and that nothing manages. Either an
@@ -124,6 +167,8 @@ pub struct Plan {
     pub schema_version: u16,
     pub stack: String,
     pub stack_id: Uuid,
+    /// Look at this before the steps: a blocked plan lists them too.
+    pub state: State,
     pub steps: Vec<Step>,
     pub unchanged: Vec<Item>,
     /// Volumes of the stack that the file no longer has. They stay.
@@ -147,6 +192,7 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
             schema_version: 1,
             stack: file.stack.name.clone(),
             stack_id: stack_id(project, &file.stack.name),
+            state: State::Matches,
             steps: Vec::new(),
             unchanged: Vec::new(),
             kept_volumes: Vec::new(),
@@ -165,6 +211,7 @@ pub fn plan(file: &File, project: Uuid, live: &Live, support: Support, choices: 
     planner.leftovers(Kind::Route, &stack.routes, &live.routes);
     planner.leftovers(Kind::Service, &stack.services, &live.services);
     planner.leftovers(Kind::Volume, &stack.volumes, &live.volumes);
+    planner.choices(live);
     planner.finish()
 }
 
@@ -188,8 +235,11 @@ fn section(kind: Kind, name: &str) -> String {
     format!("{kind}s.{name}")
 }
 
-fn choice(kind: Kind, name: &str) -> String {
-    format!("{kind}/{name}")
+fn choice(kind: Kind, name: &str) -> Item {
+    Item {
+        kind,
+        name: name.into(),
+    }
 }
 
 impl Planner<'_> {
@@ -395,18 +445,8 @@ impl Planner<'_> {
         let data = kind == Kind::Volume;
         for row in rows {
             let name = row.name.as_str();
-            let delete = self.choices.delete_volumes.contains(name);
-            let mine = row.manager == Manager::Stack(self.stack);
-            let released = row.manager == Manager::Direct && self.derived(kind, row);
-            if !mine && !released {
-                continue;
-            }
-            if wanted.contains_key(name) {
-                if data && delete && mine && !row.deleting {
-                    let line = Some(self.file.line(&section(kind, name)));
-                    let why = "is still in the file. Take it out before deleting its data";
-                    self.block(Reason::StillInFile, kind, name, line, why);
-                }
+            let released = self.released(kind, row);
+            if !self.mine(row) && !released || wanted.contains_key(name) {
                 continue;
             }
             if row.deleting {
@@ -425,8 +465,12 @@ impl Planner<'_> {
                 });
                 continue;
             }
-            if data && !delete {
+            if data && !self.choices.delete_volumes.contains(name) {
                 self.plan.kept_volumes.push(name.into());
+                continue;
+            }
+            // A name is all that was agreed to, so it has to mean one volume.
+            if data && staying(live, name) > 1 {
                 continue;
             }
             if row.drift.is_some() && !data {
@@ -453,9 +497,66 @@ impl Planner<'_> {
         }
     }
 
-    fn derived<T>(&self, kind: Kind, row: &Resource<T>) -> bool {
-        (0..EARLIER_ATTEMPTS)
-            .any(|attempt| resource_id(self.stack, kind, &row.name, attempt) == row.id)
+    /// Reports every choice that has no effect or no single meaning.
+    fn choices(&mut self, live: &Live) {
+        let (file, choices) = (self.file, self.choices);
+        let stack = &file.stack;
+        for name in &choices.delete_volumes {
+            let kind = Kind::Volume;
+            if stack.volumes.contains_key(name) {
+                let line = Some(file.line(&section(kind, name)));
+                let why = "is still in the file. Take it out before deleting its data";
+                self.block(Reason::StillInFile, kind, name, line, why);
+            } else if !self.has(kind, &live.volumes, name) {
+                let why = "is not in this stack, so --delete-volume cannot delete it. Check the \
+                           name, or leave it out when the volume is already gone";
+                self.block(Reason::NothingToChoose, kind, name, None, why);
+            } else if staying(&live.volumes, name) > 1 {
+                let why = "exists more than once in this project, and --delete-volume can mean \
+                           either. Delete the right one by its ID";
+                self.block(Reason::Duplicate, kind, name, None, why);
+            }
+        }
+        for Item { kind, name } in &choices.overwrite {
+            let known = match kind {
+                Kind::Volume => self.has(*kind, &live.volumes, name),
+                Kind::Service => self.has(*kind, &live.services, name),
+                Kind::Route => self.has(*kind, &live.routes, name),
+            };
+            if !known {
+                let why =
+                    "is not in this stack, so --overwrite has nothing to undo. Check the name";
+                self.block(Reason::NothingToChoose, *kind, name, None, why);
+            }
+        }
+        for Item { kind, name } in &choices.take_over {
+            let known = match kind {
+                Kind::Volume => stack.volumes.contains_key(name) && exists(&live.volumes, name),
+                Kind::Service => stack.services.contains_key(name) && exists(&live.services, name),
+                Kind::Route => stack.routes.contains_key(name) && exists(&live.routes, name),
+            };
+            if !known {
+                let why = "is not both in the file and in the project, so --adopt has nothing to \
+                           take over. Check the name";
+                self.block(Reason::NothingToChoose, *kind, name, None, why);
+            }
+        }
+    }
+
+    fn mine<T>(&self, row: &Resource<T>) -> bool {
+        row.manager == Manager::Stack(self.stack)
+    }
+
+    /// Whether this stack made it and nothing manages it now.
+    fn released<T>(&self, kind: Kind, row: &Resource<T>) -> bool {
+        row.manager == Manager::Direct
+            && (0..EARLIER_ATTEMPTS)
+                .any(|attempt| resource_id(self.stack, kind, &row.name, attempt) == row.id)
+    }
+
+    fn has<T>(&self, kind: Kind, live: &[Resource<T>], name: &str) -> bool {
+        live.iter()
+            .any(|row| row.name == name && (self.mine(row) || self.released(kind, row)))
     }
 
     fn changes<T: Settings>(
@@ -504,12 +605,30 @@ impl Planner<'_> {
     fn finish(mut self) -> Plan {
         self.steps.append(&mut self.removals);
         self.plan.steps = self.steps;
+        self.plan.state = if !self.plan.blockers.is_empty() {
+            State::Blocked
+        } else if !self.plan.steps.is_empty() {
+            State::Ready
+        } else {
+            State::Matches
+        };
         self.plan.blockers.sort_by(|a, b| {
             let key = |row: &Blocker| (row.line.unwrap_or(usize::MAX), row.kind, row.reason);
             (key(a), &a.name, &a.message).cmp(&(key(b), &b.name, &b.message))
         });
         self.plan
     }
+}
+
+fn exists<T>(live: &[Resource<T>], name: &str) -> bool {
+    live.iter().any(|row| row.name == name)
+}
+
+/// How many resources have this name and are not on their way out.
+fn staying<T>(live: &[Resource<T>], name: &str) -> usize {
+    live.iter()
+        .filter(|row| row.name == name && !row.deleting)
+        .count()
 }
 
 enum Name<'l, T> {
@@ -521,12 +640,12 @@ enum Name<'l, T> {
 impl Plan {
     /// Whether it may be applied.
     pub fn ready(&self) -> bool {
-        self.blockers.is_empty()
+        self.state != State::Blocked
     }
 
     /// Whether the project already matches the file.
     pub fn matches(&self) -> bool {
-        self.steps.is_empty() && self.blockers.is_empty()
+        self.state == State::Matches
     }
 
     /// The form for programs. It carries IDs and versions, which the text

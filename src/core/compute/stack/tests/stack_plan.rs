@@ -1,8 +1,8 @@
 //! What a plan says for a file and a project, and what it refuses.
 
 use canaveral_stack::{
-    export, plan, read, resource_id, stack_id, Action, Choices, File, Kind, Live, Manager, Plan,
-    Reason, Resource, Support, Text,
+    export, plan, read, resource_id, stack_id, Action, Choices, File, Item, Kind, Live, Manager,
+    Plan, Reason, Resource, Support, Text,
 };
 use uuid::Uuid;
 
@@ -99,8 +99,8 @@ fn reasons(plan: &Plan) -> Vec<Reason> {
     plan.blockers.iter().map(|blocker| blocker.reason).collect()
 }
 
-fn choice(name: &str) -> std::collections::BTreeSet<String> {
-    [name.to_owned()].into()
+fn items<const N: usize>(names: [&str; N]) -> std::collections::BTreeSet<Item> {
+    names.map(|name| name.parse().unwrap()).into()
 }
 
 #[test]
@@ -231,7 +231,7 @@ fn what_left_the_file_is_removed_last_and_volumes_stay() {
         .contains("volume uploads. To delete it and its data, add --delete-volume uploads"));
 
     let choices = Choices {
-        delete_volumes: choice("uploads"),
+        delete_volumes: ["uploads".to_owned()].into(),
         ..Choices::default()
     };
     let deleted = plan(&file, PROJECT, &live, ALL, &choices);
@@ -248,6 +248,92 @@ fn what_left_the_file_is_removed_last_and_volumes_stay() {
 }
 
 #[test]
+fn a_volume_name_that_means_two_volumes_deletes_neither() {
+    let file = file(&canaveral_stack::write(&shop().stack).replace("uploads", "other"));
+    let mut live = applied(&shop());
+    let mut second = live.volumes[0].clone();
+    second.id = Uuid::from_u128(5);
+    live.volumes.push(second);
+    let choices = Choices {
+        delete_volumes: ["uploads".to_owned()].into(),
+        ..Choices::default()
+    };
+    // The second one can be anybody's: the name does not say which is meant.
+    for manager in [mine(), Manager::Direct, Manager::Other] {
+        live.volumes[1].manager = manager;
+        let plan = plan(&file, PROJECT, &live, ALL, &choices);
+        assert_eq!(reasons(&plan), [Reason::Duplicate], "{}", text(&plan));
+        assert!(plan.steps.iter().all(|step| step.action != Action::Remove));
+    }
+    // One that is already going cannot be meant.
+    live.volumes[1].manager = mine();
+    live.volumes[1].deleting = true;
+    let plan = plan(&file, PROJECT, &live, ALL, &choices);
+    assert!(plan.ready());
+    assert_eq!(
+        plan.steps.last().unwrap().id,
+        Some(live.volumes[0].id),
+        "{}",
+        text(&plan)
+    );
+}
+
+#[test]
+fn a_choice_that_names_nothing_blocks_the_plan() {
+    let file = shop();
+    let live = applied(&file);
+    let wrong = Choices {
+        overwrite: items(["service/wbe"]),
+        take_over: items(["route/siet"]),
+        delete_volumes: ["upload".to_owned()].into(),
+    };
+    let blocked = plan(&file, PROJECT, &live, ALL, &wrong);
+    assert_eq!(reasons(&blocked), [Reason::NothingToChoose; 3]);
+    let shown = text(&blocked);
+    for (name, flag) in [
+        ("volume \"upload\"", "--delete-volume"),
+        ("service \"wbe\"", "--overwrite"),
+        ("route \"siet\"", "--adopt"),
+    ] {
+        assert!(
+            shown
+                .lines()
+                .any(|line| line.contains(name) && line.contains(flag)),
+            "{shown}"
+        );
+    }
+    // The next run after the one that needed them may name them again.
+    let again = Choices {
+        overwrite: items(["service/web"]),
+        take_over: items(["route/site"]),
+        delete_volumes: Default::default(),
+    };
+    assert!(plan(&file, PROJECT, &live, ALL, &again).matches());
+
+    for wrong in ["web", "servce/web", "service/", ""] {
+        let message = wrong.parse::<Item>().unwrap_err();
+        assert!(message.ends_with("such as service/web"), "{message}");
+    }
+    assert_eq!(
+        "route/site".parse::<Item>().unwrap().to_string(),
+        "route/site"
+    );
+}
+
+#[test]
+fn a_plan_for_programs_says_first_whether_it_is_blocked() {
+    let file = shop();
+    let mut live = applied(&file);
+    assert_eq!(compare(&file, &live).json()["state"], "matches");
+    live.routes.clear();
+    assert_eq!(compare(&file, &live).json()["state"], "ready");
+    live.services[0].manager = Manager::Other;
+    let blocked = compare(&file, &live).json();
+    assert_eq!(blocked["state"], "blocked");
+    assert_eq!(blocked["steps"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn a_change_by_hand_is_shown_and_undone_only_when_asked() {
     let file = shop();
     let mut live = applied(&file);
@@ -255,7 +341,7 @@ fn a_change_by_hand_is_shown_and_undone_only_when_asked() {
     live.services[0].spec.as_mut().unwrap().replicas = 3;
     let plan_with = |overwrite: &str| {
         let choices = Choices {
-            overwrite: choice(overwrite),
+            overwrite: items([overwrite]),
             ..Choices::default()
         };
         plan(&file, PROJECT, &live, ALL, &choices)
@@ -310,7 +396,7 @@ fn nothing_of_another_owner_is_taken_over_silently() {
 
     // Another stack's resource cannot be adopted, one that nobody manages can.
     let choices = Choices {
-        take_over: ["service/web", "volume/uploads"].map(String::from).into(),
+        take_over: items(["service/web", "volume/uploads"]),
         ..Choices::default()
     };
     let adopted = plan_with(&choices);
@@ -470,9 +556,7 @@ fn an_exported_app_is_adopted_without_changes() {
     let exported = export("mine", &live);
     assert!(exported.left_out.is_empty(), "{:?}", exported.left_out);
     let choices = Choices {
-        take_over: ["service/web", "service/worker", "volume/uploads"]
-            .map(String::from)
-            .into(),
+        take_over: items(["service/web", "service/worker", "volume/uploads"]),
         ..Choices::default()
     };
     let plan = plan(&file(&exported.text), PROJECT, &live, ALL, &choices);

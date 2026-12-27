@@ -5,7 +5,7 @@
 
 use crate::Problem;
 use saphyr_parser::{Event, Parser, ScalarStyle, ScanError, StrInput};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub(crate) const MAX_FILE_BYTES: usize = 256 * 1024;
 const MAX_DEPTH: usize = 12;
@@ -124,7 +124,7 @@ impl<'a> Reader<'a, '_> {
 
     fn map(&mut self, depth: usize) -> Result<Value, Problem> {
         let mut entries = Vec::new();
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         loop {
             let (event, line) = self.next()?;
             if event == Event::MappingEnd {
@@ -137,11 +137,14 @@ impl<'a> Reader<'a, '_> {
             };
             let (event, value_line) = self.next()?;
             let node = self.node(event, value_line, depth + 1)?;
-            if seen.insert(key.clone()) {
-                entries.push(Entry { key, line, node });
+            // The name is not repeated: a value written in its place can be a
+            // password.
+            if let Some(first) = seen.get(&key) {
+                let message = format!("the name here is written twice, first on line {first}");
+                self.problems.push(Problem::new(line, message));
             } else {
-                self.problems
-                    .push(Problem::new(line, format!("{key:?} is written twice")));
+                seen.insert(key.clone(), line);
+                entries.push(Entry { key, line, node });
             }
         }
     }

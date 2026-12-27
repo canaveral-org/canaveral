@@ -215,7 +215,7 @@ fn a_tag_alone_is_refused_with_the_line_to_write() {
     assert!(said(&format!("example/web:1@{DIGEST}")).ends_with(&format!(
         "does not name its registry. Write: image: docker.io/example/web:1@{DIGEST}"
     )));
-    assert!(said("ghcr.io/example/web@sha256:123").contains("must be sha256: and 64 digits"));
+    assert!(said("ghcr.io/example/web@sha256:123").contains("its digest: sha256: and 64 digits"));
     for wrong in [
         "Web",
         "ghcr.io/",
@@ -257,10 +257,19 @@ fn limits_of_the_api_are_checked_before_anything_is_sent() {
             "hostname in lowercase",
         ),
         ("tcp: 8443, ", "", "either \"tcp\" with a port or \"https\""),
+        ("LOG_LEVEL:", "LOG-LEVEL:", "written as NAME: value"),
+        ("tcp: 8443", "https: 1.2.3.4", "not the address 1.2.3.4"),
+        ("tcp: 8443", "https: 0x7f.1", "not the address"),
         (
-            "LOG_LEVEL:",
-            "LOG-LEVEL:",
-            "cannot be an environment variable",
+            "tcp: 8443",
+            "https: x.localhost",
+            "end in localhost are reserved",
+        ),
+        ("tcp: 8443", "https: x.cvl", "end in cvl are reserved"),
+        (
+            "tcp: 8443",
+            "https: ab--c.example.com",
+            "must be a full hostname",
         ),
         (
             "{ port: http }",
@@ -295,17 +304,85 @@ fn limits_of_the_api_are_checked_before_anything_is_sent() {
 }
 
 #[test]
+fn two_routes_cannot_share_an_address() {
+    let second = |first: &str, second: &str| {
+        let text = shop().replace("tcp: 8443", first)
+            + &format!("  again: {{ {second}, to: web/http, audience: public }}\n");
+        read(&text).map(|_| ()).map_err(|_| problems(&text))
+    };
+    assert_eq!(
+        second("tcp: 8443", "tcp: 8443"),
+        Err(vec![
+            "31: route \"again\" uses port 8443, which route \"site\" already uses".into()
+        ])
+    );
+    let name = "https: shop.example.com";
+    assert_eq!(
+        second(name, name),
+        Err(vec![
+            "31: route \"again\" uses shop.example.com, which route \"site\" already uses".into()
+        ])
+    );
+    // Close to a reserved name is not reserved.
+    assert_eq!(second("https: x.mycvl", "https: 1.2.3.4.5"), Ok(()));
+}
+
+#[test]
+fn a_file_full_of_routes_is_refused_quickly() {
+    let mut text = shop();
+    for port in 10_000..14_000 {
+        text += &format!("  r{port}: {{ tcp: {port}, to: web/http, audience: public }}\n");
+    }
+    let started = std::time::Instant::now();
+    let found = problems(&text);
+    let took = started.elapsed();
+    // It took seconds when every route searched the whole file.
+    assert!(took < std::time::Duration::from_secs(1), "{took:?}");
+    assert_eq!(found, ["30: a stack can have at most 256 routes"]);
+}
+
+#[test]
 fn a_value_that_can_be_secret_is_never_repeated() {
     let secret = "hunter2 correct horse";
+    let image = format!("ghcr.io/example/web:1.4@{DIGEST}");
     let cases = [
         ("LOG_LEVEL: info", format!("LOG_LEVEL: [\"{secret}\"]")),
         ("LOG_LEVEL: info", format!("LOG_LEVEL: \"{secret}\\0\"")),
         ("[mail-password]", format!("[\"{secret}\"]")),
+        // A line of a .env file is read as one long name.
+        ("LOG_LEVEL: info", "DB_PASS=hunter2:".into()),
+        ("LOG_LEVEL: info", "DB=postgres://u:hunter2@h/x: 1".into()),
+        ("LOG_LEVEL: info", "hunter2: 1\n          hunter2: 2".into()),
+        // The same line one level too high, or below the wrong setting.
+        ("cpu: 0.5", "DB_PASS=hunter2:".into()),
+        (
+            "{ http: 8080 }",
+            "{ http: 8080, DB_PASS=hunter2: 1 }".into(),
+        ),
+        (image.as_str(), "user:hunter2@ghcr.io/example/web".into()),
+        (image.as_str(), "https://user:hunter2@ghcr.io".into()),
+        (
+            image.as_str(),
+            format!("user:hunter2@ghcr.io/example/web:1.4@{DIGEST}"),
+        ),
+        ("tcp: 8443", "https: user:hunter2@shop.example.com".into()),
     ];
     for (from, to) in cases {
         let found = mistake(from, &to);
         assert!(!found.contains("hunter2"), "{found}");
     }
+    // Between braces the usual slip has no value at all.
+    let braces = shop().replace(
+        "environment:\n          LOG_LEVEL: info\n          WORKERS: 4",
+        "environment: { DB_PASS=hunter2 }",
+    );
+    assert_eq!(
+        problems(&braces),
+        [
+            "10: an environment variable is written as NAME: value. The name has letters, digits \
+             and underscores, and no digit in front"
+        ]
+    );
     assert!(mistake("LOG_LEVEL: info", "LOG_LEVEL:").contains("Write \"\" for an empty one"));
 }
 
@@ -317,7 +394,7 @@ fn yaml_that_hides_what_a_file_says_is_refused() {
         (
             "stack: shop",
             "stack: shop\nstack: other",
-            "2: \"stack\" is written twice",
+            "2: the name here is written twice, first on line 1",
         ),
         ("routes:", "---\nroutes:", "30: a file describes one stack"),
     ];

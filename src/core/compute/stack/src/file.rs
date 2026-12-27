@@ -9,12 +9,29 @@ use crate::{
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Problem, Restart,
     Route, Service, Stack, Volume,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{btree_map, BTreeMap, BTreeSet};
 
 const MEMORY: (u64, u64) = (1 << 20, 1 << 40);
 const VOLUME: (u64, u64) = (4096, 1 << 40);
 /// The largest whole number that every JSON reader keeps exactly.
 const MAX_AMOUNT: u64 = (1 << 53) - 1;
+/// The most routes a project can have.
+const MAX_ROUTES: usize = 256;
+/// Domains the cluster never gives to a route, and everything below them.
+const RESERVED_DOMAINS: [&str; 12] = [
+    "cvl",
+    "cnv",
+    "localhost",
+    "invalid",
+    "local",
+    "internal",
+    "home.arpa",
+    "onion",
+    "test",
+    "example",
+    "in-addr.arpa",
+    "ip6.arpa",
+];
 /// Directories that belong to the system inside a container.
 const SYSTEM: [&str; 19] = [
     "bin",
@@ -141,7 +158,10 @@ impl Check {
                 let list = allowed.join(", ");
                 self.problem(
                     entry.line,
-                    format!("{what} has no setting {:?}. It has: {list}", entry.key),
+                    format!(
+                        "{what} has no setting {}. It has: {list}",
+                        shown(&entry.key)
+                    ),
                 );
             }
         }
@@ -160,8 +180,9 @@ impl Check {
                 Ok(())
             } else {
                 Err(format!(
-                    "{name:?} cannot be a name. Use at most 63 lowercase letters, digits and \
-                     hyphens, with a letter or digit at both ends"
+                    "{} cannot be a name. Use at most 63 lowercase letters, digits and \
+                     hyphens, with a letter or digit at both ends",
+                    shown(name)
                 ))
             }
         })
@@ -297,21 +318,55 @@ impl Check {
             self.problem(fields.line, "a stack needs at least one service");
         }
         self.volume_users(&services, &volume_names);
-        let routes: BTreeMap<_, _> = self
-            .named(&fields, "routes")
-            .into_iter()
-            .filter_map(|named| {
-                let route = self.route(&named)?;
-                self.route_target(&named, &route, &service_names);
-                Some((named.name.to_owned(), route))
-            })
-            .collect();
+        let routes = self.routes(&fields, &service_names);
         Some(Stack {
             name: name?,
             services,
             volumes,
             routes,
         })
+    }
+
+    fn routes(
+        &mut self,
+        fields: &Fields<'_>,
+        services: &BTreeSet<&str>,
+    ) -> BTreeMap<String, Route> {
+        let entries = self.named(fields, "routes");
+        if entries.len() > MAX_ROUTES {
+            let message = format!("a stack can have at most {MAX_ROUTES} routes");
+            self.problem(fields.nodes["routes"].line, message);
+        }
+        let ports = self.written_ports();
+        let mut addresses = BTreeMap::new();
+        let mut routes = BTreeMap::new();
+        for named in &entries {
+            let Some(route) = self.route(named) else {
+                continue;
+            };
+            self.route_target(named, &route, services, &ports);
+            let (setting, address) = match &route.listener {
+                Listener::Tcp(port) => ("tcp", format!("port {port}")),
+                Listener::Https(hostname) => ("https", hostname.clone()),
+            };
+            match addresses.entry(address) {
+                btree_map::Entry::Vacant(free) => {
+                    free.insert(named.name);
+                }
+                btree_map::Entry::Occupied(used) => {
+                    let message = format!(
+                        "route {:?} uses {}, which route {:?} already uses",
+                        named.name,
+                        used.key(),
+                        used.get()
+                    );
+                    let line = self.line(&join(&named.path, setting), named.line);
+                    self.problem(line, message);
+                }
+            }
+            routes.insert(named.name.to_owned(), route);
+        }
+        routes
     }
 
     fn volume(&mut self, named: &Named<'_>) -> Option<Volume> {
@@ -510,9 +565,11 @@ impl Check {
             if valid && (1..=128).contains(&name.len()) {
                 Ok(())
             } else {
-                Err(format!(
-                    "{name:?} cannot be an environment variable. Use letters, digits and underscores"
-                ))
+                Err(
+                    "an environment variable is written as NAME: value. The name has letters, \
+                     digits and underscores, and no digit in front"
+                        .into(),
+                )
             }
         });
         let mut environment = BTreeMap::new();
@@ -693,16 +750,22 @@ impl Check {
         })
     }
 
-    fn route_target(&mut self, named: &Named<'_>, route: &Route, names: &BTreeSet<&str>) {
+    fn route_target(
+        &mut self,
+        named: &Named<'_>,
+        route: &Route,
+        services: &BTreeSet<&str>,
+        ports: &BTreeSet<(String, String)>,
+    ) {
         let line = self.line(&join(&named.path, "to"), named.line);
         let Route { service, port, .. } = route;
-        if !names.contains(service.as_str()) {
+        if !services.contains(service.as_str()) {
             let message = format!(
                 "route {:?} goes to service {service:?}, which is not defined",
                 named.name
             );
             self.problem(line, message);
-        } else if !self.has_port(service, port) {
+        } else if !ports.contains(&(service.clone(), port.clone())) {
             let message = format!(
                 "route {:?} goes to port {port:?}, which service {service:?} does not have",
                 named.name
@@ -711,15 +774,20 @@ impl Check {
         }
     }
 
-    /// Whether the port is written in the file, also with a wrong number.
-    fn has_port(&self, service: &str, port: &str) -> bool {
-        let (start, end) = (
-            format!("services.{service}.containers."),
-            format!(".ports.{port}"),
-        );
+    /// The service and name of every port in the file, also of one with a
+    /// wrong number. Names have no dots, so a path splits into its parts.
+    fn written_ports(&self) -> BTreeSet<(String, String)> {
         self.lines
             .keys()
-            .any(|path| path.starts_with(&start) && path.ends_with(&end))
+            .filter_map(|path| {
+                let mut parts = path.split('.');
+                let service = parts.next().filter(|part| *part == "services");
+                let service = service.and_then(|_| parts.next())?;
+                let port = parts.nth(2).filter(|part| *part == "ports");
+                let port = port.and_then(|_| parts.next())?;
+                Some((service.to_owned(), port.to_owned()))
+            })
+            .collect()
     }
 
     /// A volume has one writer, so a second use would wait forever.
@@ -765,6 +833,17 @@ fn join(path: &str, name: &str) -> String {
         name.into()
     } else {
         format!("{path}.{name}")
+    }
+}
+
+/// What was written where a name belongs. Only text that looks like a name is
+/// repeated: `PASSWORD=…` in the wrong place must not end up in a log.
+fn shown(name: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    if name.len() <= 63 && name.bytes().all(plain) {
+        format!("{name:?}")
+    } else {
+        "what is written here".into()
     }
 }
 
@@ -882,13 +961,44 @@ fn directory(text: &str) -> Result<String, String> {
 /// Lowercase ASCII only, the form in which the cluster keeps a hostname.
 /// Another spelling of it would look like a change forever.
 fn hostname(text: &str) -> Result<String, String> {
-    if text.len() <= 242 && text.contains('.') && text.split('.').all(label) {
-        Ok(text.to_owned())
-    } else {
-        Err(format!(
-            "\"https\" must be a full hostname in lowercase, such as shop.example.com, not {text:?}"
-        ))
+    // Only names in another script may have two hyphens there.
+    let hyphens = |part: &str| part.get(2..4) == Some("--") && !part.starts_with("xn--");
+    if text.len() > 242
+        || !text.contains('.')
+        || !text.split('.').all(|part| label(part) && !hyphens(part))
+    {
+        return Err(format!(
+            "\"https\" must be a full hostname in lowercase, such as shop.example.com, not {}",
+            shown(text)
+        ));
     }
+    if number_address(text) {
+        return Err(format!(
+            "\"https\" must be a hostname, such as shop.example.com, not the address {text}"
+        ));
+    }
+    let below = |domain: &&str| {
+        text.strip_suffix(domain)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+    };
+    if let Some(domain) = RESERVED_DOMAINS.iter().copied().find(below) {
+        return Err(format!(
+            "{text:?} cannot be used: names that end in {domain} are reserved"
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+/// Whether programs read the name as an IPv4 address, such as `1.2.3.4`,
+/// `10.1` or `0x7f.1`.
+fn number_address(name: &str) -> bool {
+    let number = |part: &str| {
+        part.bytes().all(|byte| byte.is_ascii_digit())
+            || part.strip_prefix("0x").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+    };
+    name.split('.').count() <= 4 && name.split('.').all(number)
 }
 
 /// `registry/repository[:tag]@sha256:…`. A tag alone is refused with the line
@@ -898,6 +1008,17 @@ fn image(text: &str) -> Result<Image, String> {
         Some((name, digest)) => (name, Some(digest)),
         None => (text, None),
     };
+    // First, and without repeating the text: in `user:password@registry/web`
+    // the part before the @ is a login.
+    if let Some(digest) = digest.filter(|digest| !sha256(digest)) {
+        return Err(if digest.contains(['/', '@']) {
+            "an image cannot contain a login. Write it as \
+             ghcr.io/example/web:1.4@sha256:<digest>"
+        } else {
+            "after the @ of an image comes its digest: sha256: and 64 digits from 0 to 9 and a to f"
+        }
+        .into());
+    }
     let (repository, tag) = match name.rsplit_once(':') {
         Some((repository, tag)) if !tag.contains('/') => (repository, Some(tag)),
         _ => (name, None),
@@ -938,26 +1059,12 @@ fn image(text: &str) -> Result<Image, String> {
         ));
     }
     let suffix = tag.map(|tag| format!(":{tag}")).unwrap_or_default();
-    let digest = match digest {
-        None => {
-            return Err(format!(
-                "{text:?} can point to another image tomorrow. Add the digest and write: image: \
-                 {full}{suffix}@sha256:<digest>"
-            ))
-        }
-        Some(digest) => digest,
-    };
-    let valid = digest.strip_prefix("sha256:").is_some_and(|hash| {
-        hash.len() == 64
-            && hash
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    });
-    if !valid {
+    let Some(digest) = digest else {
         return Err(format!(
-            "the digest of {text:?} must be sha256: and 64 digits from 0 to 9 and a to f"
+            "{text:?} can point to another image tomorrow. Add the digest and write: image: \
+             {full}{suffix}@sha256:<digest>"
         ));
-    }
+    };
     if host.is_empty() {
         return Err(format!(
             "{text:?} does not name its registry. Write: image: {full}{suffix}@{digest}"
@@ -967,5 +1074,14 @@ fn image(text: &str) -> Result<Image, String> {
         repository: full,
         tag: tag.map(str::to_owned),
         digest: digest.to_owned(),
+    })
+}
+
+fn sha256(digest: &str) -> bool {
+    digest.strip_prefix("sha256:").is_some_and(|hash| {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     })
 }
