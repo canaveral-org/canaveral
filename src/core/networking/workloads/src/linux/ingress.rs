@@ -437,12 +437,17 @@ fn render(
 }
 
 impl ProjectNetworks<Linux> {
-    /// Reserve no extra address. The caller supplies the committed source
-    /// and exact routed generation of this publication.
+    /// Reserve no extra address. The caller supplies the committed source,
+    /// its assignment and the exact routed generation of this publication,
+    /// which control grants until `deadline`. That also restores a slice
+    /// lost to a reboot.
     pub fn ensure_ingress(
         &mut self,
         network: Network,
         subnet: Subnet,
+        assignment: AssignmentId,
+        attachment: AttachmentId,
+        deadline: Deadline,
         floors: &AuthorityFloors,
     ) -> Result<(), Error> {
         if let Some(existing) = self.active_subnet(network, floors)? {
@@ -453,9 +458,18 @@ impl ProjectNetworks<Linux> {
             };
         }
         self.routed_boundary(subnet)?;
+        // The caller may have waited for this controller since it checked.
+        if !deadline.valid_at(self.engine.now()?) {
+            return Err(Error::AuthorityFloor);
+        }
         match self.ingress_operation(
             network,
-            &Command::EnsureRouted(network, subnet),
+            &Command::EnsureAssigned {
+                network,
+                routed: Some(subnet),
+                assignment,
+                attachment,
+            },
             None,
             floors,
         )? {
@@ -495,11 +509,7 @@ impl ProjectNetworks<Linux> {
         assignment: AssignmentId,
         floors: &AuthorityFloors,
     ) -> Result<Option<Endpoint>, Error> {
-        self.refresh(floors)?;
-        if self.state.pending.contains_key(&network.project) {
-            self.recover_inventory(self.engine.now()?)?;
-        }
-        if self.authority_held || self.state.pending.contains_key(&network.project) {
+        if self.ingress_held(network.project, floors)? {
             return Err(Error::Engine);
         }
         let Some(project) = self.state.projects.get(&network.project) else {
@@ -678,54 +688,5 @@ impl ProjectNetworks<Linux> {
             }
         }
         self.cleanup_slice(network, subnet, Some(source), floors)
-    }
-
-    fn ingress_operation(
-        &mut self,
-        network: Network,
-        command: &Command,
-        target: Option<&NetNamespace>,
-        floors: &AuthorityFloors,
-    ) -> Result<Outcome, Error> {
-        self.refresh(floors)?;
-        let now = self.engine.now()?;
-        if self.state.pending.contains_key(&network.project) {
-            self.recover_inventory(now)?;
-        }
-        if self.authority_held
-            || self.state.pending.contains_key(&network.project)
-            || self
-                .state
-                .fences
-                .values()
-                .any(|(held, _)| held.project == network.project)
-        {
-            return Err(Error::AuthorityFloor);
-        }
-        let identity = target.map(NetNamespace::identity).transpose()?;
-        let (effect, committed, success) = self
-            .plan(command, identity, target, now)
-            .map_err(|_| Error::Engine)?;
-        let before = self.before(network.project);
-        let after = committed.installed();
-        self.state.pending.insert(
-            network.project,
-            Pending {
-                id: None,
-                effect: effect.clone(),
-                committed,
-                success,
-            },
-        );
-        self.save()?;
-        self.dispatch()?;
-        if self
-            .engine
-            .apply(self.state.root, &effect, before.as_ref(), &after, target)?
-            != Confirmation::Confirmed
-        {
-            return Err(Error::Engine);
-        }
-        self.complete(network.project)
     }
 }
