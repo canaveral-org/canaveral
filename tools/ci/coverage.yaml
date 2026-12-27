@@ -8036,6 +8036,26 @@ coverage:
           - canaveral_console::api::permanent::tests::a_new_spec_typed_as_json_is_checked_as_the_tool_checks_it
           - canaveral_console::model::text::permanent::tests::conditions_and_block_reasons_are_worded
   - capabilities:
+      - feature:console-services
+    checks:
+      - job: core/console
+        tests:
+          - services::the_services_of_a_project_are_listed_with_how_their_copies_do
+          - services::someone_who_is_not_an_admin_learns_who_sees_the_services
+          - services::a_service_shows_each_copy_and_the_last_error
+          - services::an_operator_reads_the_names_of_the_nodes
+          - services::a_member_sees_the_copies_and_who_reads_what_they_wrote
+          - services::copies_that_wait_for_different_reasons_are_told_apart
+          - services::a_copy_that_keeps_stopping_keeps_its_last_error
+          - services::a_copy_that_starts_for_the_first_time_has_no_last_error
+          - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
+          - services::a_service_says_which_volumes_it_uses
+          - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
+          - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
+          - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
+          - canaveral_console::model::services::tests::a_copy_that_its_node_lost_is_not_healthy
+          - canaveral_console::model::services::tests::output_from_before_a_stop_tells_a_broken_copy_from_a_new_one
+  - capabilities:
       - feature:console-queue
     checks:
       - job: core/console
@@ -12428,6 +12448,13 @@ coverage:
           - canaveral_container::runtime::tests::partial_replica_and_lost_engine_are_held
           - canaveral_container::runtime::tests::matching_object_stamp_is_required_to_clear_a_hold
   - capabilities:
+      - feature:container-stop-after-reboot-took-its-tasks
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
+          - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
+  - capabilities:
       - container-refusal:Ownership
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
@@ -13270,6 +13297,22 @@ coverage:
           - canaveral_network::tests::fresh_boot_and_absence_retire_both_installed_and_pending_generations
           - canaveral_network::tests::renewed_reservation_after_reboot_restores_only_the_empty_bridge
           - canaveral_network::tests::reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup
+          - canaveral_network::tests::interrupted_cleanup_finishes_after_a_reboot_took_the_network
+          - canaveral_network::tests::a_stale_fence_receipt_is_decided_again_after_an_upgrade
+          - canaveral_network::tests::a_detach_the_reboot_interrupted_is_acknowledged
+          - canaveral_network::tests::retired_evidence_covers_only_the_exact_handle
+          - canaveral_network::tests::a_stale_fence_never_reaches_a_network_installed_later
+          - canaveral_network::tests::a_lost_network_never_fences_an_assignment_that_is_live_elsewhere
+          - canaveral_network::tests::cleanup_finishes_after_the_slice_was_swept_and_replaced
+          - canaveral_network::tests::cleanup_settles_a_network_proven_gone_on_the_same_boot
+          - canaveral_network::tests::a_restored_network_never_fences_an_assignment_that_is_live_elsewhere
+          - canaveral_network::tests::a_lost_handle_is_settled_after_the_network_was_restored
+          - canaveral_network::tests::a_full_journal_never_replaces_a_recoverable_detach
+          - canaveral_network::tests::a_network_is_restored_after_a_reboot_during_any_operation
+          - canaveral_network::tests::a_failed_check_at_startup_is_repeated_by_the_next_command
+          - canaveral_network::tests::ingress_restores_its_slice_after_a_reboot
+          - canaveral_network::tests::ingress_repeats_a_failed_check_at_startup
+          - canaveral_network::tests::a_held_network_can_be_swept_once_a_reboot_took_it
           - canaveral_network::tests::same_boot_loss_and_newer_authority_never_restore_a_generation
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
@@ -13282,6 +13325,19 @@ coverage:
           - canaveral_network::flows::tests::large_drain_does_a_bounded_batch_and_keeps_remaining_flows_held
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
+  - capabilities:
+      - feature:project-network-receipts-of-finished-executions
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::forgetting_finished_operations_frees_the_journal
+          - canaveral_network::tests::a_detach_refused_by_a_full_journal_works_once_there_is_room
+          - canaveral_network::tests::a_held_detach_is_acknowledged_once_a_reboot_took_the_port
+          - canaveral_network::tests::an_unfinished_operation_keeps_its_receipt
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::queue_scan_skips_corrupt_and_misnamed_intents
+          - canaverald-bin::node_enrolment::executor::tests::retired_queue_row_cleanup_resumes_and_preserves_a_namespace_pin
   - capabilities:
       - feature:project-network-bounded-live-capacity-and-retirement
     checks:
@@ -15293,6 +15349,25 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::endpoint_projection::tests::project_endpoint_aliases_keep_only_unique_serving_labels_within_the_read_budget
+          - canaveral_domain::apply::endpoint_projection::tests::a_project_label_is_its_own_name_only_while_no_other_project_shares_it
+  - capabilities:
+      - feature:project-dns-readable-names
+      - feature:project-dns-readable-names-stay-in-their-project
+      - feature:project-dns-readable-names-with-a-previous-version-control
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::authenticated_project_endpoint_aliases_match_ready_sqlite_rows
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_readable_name_keeps_answering_while_one_of_its_replicas_is_replaced
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_renamed_service_answers_only_under_its_current_name
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_renamed_project_moves_its_names_and_a_withheld_label_keeps_the_others
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::readable_names_stay_in_their_project_and_withheld_ones_leave_technical_names
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_page_without_names_answers_only_technical_ones
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::project_answers_keep_possible_names_unavailable_and_impossible_ones_absent
+      - job: core/project-network-native
+        tests: [project_network_native::two_host_project_packets]
   - capabilities:
       - feature:project-dns-local-first-rotation
       - feature:project-dns-bounded-tcp-fallback

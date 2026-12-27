@@ -1098,10 +1098,12 @@ fn fresh_boot_and_absence_retire_both_installed_and_pending_generations() {
         run(&mut driver, 3, Command::Ensure(b)),
         Outcome::Refused(Refusal::Retired)
     );
-    assert_eq!(
+    // Its absence is proven, so the confirmed reservation can be built again.
+    engine.0.lock().unwrap().fail_project = None;
+    assert!(matches!(
         run(&mut driver, 5, assigned(&spec(b, 12), None)),
-        Outcome::Refused(Refusal::Stale)
-    );
+        Outcome::Ensured(_)
+    ));
 }
 
 fn assigned(spec: &AttachmentSpec, routed: Option<Subnet>) -> Command {
@@ -1216,6 +1218,771 @@ fn reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup() {
         run(&mut driver, 7, assigned(&next, Some(a))),
         Outcome::Refused(Refusal::Stale)
     );
+}
+
+#[test]
+fn interrupted_cleanup_finishes_after_a_reboot_took_the_network() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [first, second, next] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(100)),
+        ..spec(net, number)
+    });
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&first, Some(subnet)));
+    let mut handles = Vec::new();
+    for (id, spec, host) in [(2, &first, 66), (3, &second, 67)] {
+        let address = Ipv4Addr::new(10, 128, 0, host);
+        let command = Command::AttachRouted(spec.clone(), address);
+        let Outcome::Attached(handle, _) = run(&mut driver, id, command) else {
+            panic!("attachment {id} was not created")
+        };
+        handles.push(handle);
+    }
+    // The host loses power before either execution is fenced.
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, first.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 5, handles[0]), Outcome::Detached);
+    // A new permit may rebuild the bridge before the other one is clean.
+    assert_eq!(
+        run(&mut driver, 6, assigned(&next, Some(subnet))),
+        Outcome::Ensured(subnet)
+    );
+    assert_eq!(
+        run(&mut driver, 7, Command::Fence(net, second.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 8, handles[1]), Outcome::Detached);
+    // Neither the assignments nor the attachments can come back.
+    for (id, old) in [(9, &first), (10, &second)] {
+        assert_eq!(
+            run(&mut driver, id, assigned(old, Some(subnet))),
+            Outcome::Refused(Refusal::Retired)
+        );
+    }
+}
+
+#[test]
+fn a_stale_fence_receipt_is_decided_again_after_an_upgrade() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    let fence = Command::Fence(net, old.assignment);
+    run(&mut driver, 3, fence.clone());
+    // Earlier releases saved this refusal and replayed it forever.
+    driver.state.receipts.get_mut(&n(3)).unwrap().outcome = Outcome::Refused(Refusal::Stale);
+    driver.state.fenced.clear();
+    driver.save().unwrap();
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(run(&mut driver, 3, fence.clone()), Outcome::Fenced);
+    assert_eq!(run(&mut driver, 3, fence), Outcome::Fenced);
+    // A generation this host never had proves nothing.
+    assert_eq!(
+        run(
+            &mut driver,
+            4,
+            Command::Fence(generation(1, 4), old.assignment)
+        ),
+        Outcome::Refused(Refusal::Stale)
+    );
+}
+
+#[test]
+fn a_detach_the_reboot_interrupted_is_acknowledged() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    assert_eq!(
+        run(&mut driver, 3, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    engine.0.lock().unwrap().fail_project = Some(net);
+    assert_eq!(
+        detach(&mut driver, 4, handle),
+        Outcome::Refused(Refusal::Held)
+    );
+    drop(driver);
+    engine.0.lock().unwrap().fail_project = None;
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    // Earlier releases saved a refusal here and replayed it forever.
+    for refusal in [Refusal::Retired, Refusal::Stale] {
+        driver.state.receipts.get_mut(&n(4)).unwrap().outcome = Outcome::Refused(refusal);
+        driver.save().unwrap();
+        drop(driver);
+        driver = opened(&dir, &engine, &floors);
+        assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    }
+}
+
+#[test]
+fn retired_evidence_covers_only_the_exact_handle() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, spec(net, 11));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    let mut other_generation = handle;
+    other_generation.network = generation(1, 4);
+    let mut other_project = handle;
+    other_project.network = generation(2, 3);
+    let mut other_token = handle;
+    other_token.token = Uuid::from_u128(99);
+    for (id, forged) in [(3, other_generation), (4, other_project), (5, other_token)] {
+        assert_eq!(
+            detach(&mut driver, id, forged),
+            Outcome::Refused(Refusal::Stale)
+        );
+    }
+    assert_eq!(detach(&mut driver, 6, handle), Outcome::Detached);
+}
+
+#[test]
+fn a_stale_fence_never_reaches_a_network_installed_later() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let live = spec(net, 11);
+    let fence = Command::Fence(net, live.assignment);
+    let mut driver = opened(&dir, &engine, &floors);
+    let stale = Outcome::Refused(Refusal::Stale);
+    assert_eq!(run(&mut driver, 1, fence.clone()), stale);
+    run(&mut driver, 2, Command::Ensure(net));
+    assert_eq!(run(&mut driver, 1, fence.clone()), stale);
+    attach(&mut driver, 3, live);
+    assert_eq!(run(&mut driver, 1, fence), stale);
+    assert!(driver.state.fenced.is_empty());
+}
+
+#[test]
+fn a_lost_network_never_fences_an_assignment_that_is_live_elsewhere() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let (lost, other) = (generation(1, 3), generation(2, 3));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(lost));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 2, Command::Ensure(other));
+    let live = spec(other, 11);
+    attach(&mut driver, 3, live.clone());
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(lost, live.assignment)),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert!(driver.state.fenced.is_empty());
+    assert!(!driver
+        .attachment_absent(lost, live.assignment, &floors)
+        .unwrap());
+}
+
+/// The sweep and a newer generation both end the permission to restore the
+/// lost one. Neither takes away the proof that it is gone.
+#[test]
+fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [first, second, never] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(100)),
+        ..spec(net, number)
+    });
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&first, Some(subnet)));
+    for (id, spec, host) in [(2, &first, 66), (3, &second, 67)] {
+        let command = Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host));
+        assert!(matches!(
+            run(&mut driver, id, command),
+            Outcome::Attached(..)
+        ));
+    }
+    // The port is there, so an owner that lost its handle may not skip it.
+    assert!(!driver
+        .attachment_absent(net, first.assignment, &floors)
+        .unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, first.assignment)),
+        Outcome::Fenced
+    );
+    assert!(driver
+        .attachment_absent(net, first.assignment, &floors)
+        .unwrap());
+    assert_eq!(
+        run(
+            &mut driver,
+            5,
+            Command::EnsureRouted(generation(1, 4), subnet)
+        ),
+        Outcome::Ensured(subnet)
+    );
+    assert_eq!(
+        run(&mut driver, 6, Command::Fence(net, second.assignment)),
+        Outcome::Fenced
+    );
+    // Even an attach that never reached the journal is absent for good.
+    assert_eq!(
+        run(&mut driver, 7, Command::Fence(net, never.assignment)),
+        Outcome::Fenced
+    );
+    for old in [&second, &never] {
+        assert!(driver
+            .attachment_absent(net, old.assignment, &floors)
+            .unwrap());
+    }
+    // A generation this host never had proves nothing.
+    assert!(!driver
+        .attachment_absent(generation(1, 5), first.assignment, &floors)
+        .unwrap());
+}
+
+/// The engine proves the loss itself, so cleanup does not wait for a reboot.
+/// The same proof has always settled a fence that was already waiting.
+#[test]
+fn cleanup_settles_a_network_proven_gone_on_the_same_boot() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    let fence = Command::Fence(net, old.assignment);
+    // Without the proof the loss stays unexplained.
+    engine.0.lock().unwrap().unavailable = true;
+    assert_eq!(
+        run(&mut driver, 3, fence.clone()),
+        Outcome::Refused(Refusal::Held)
+    );
+    assert!(!driver
+        .attachment_absent(net, old.assignment, &floors)
+        .unwrap());
+    drop(driver);
+    engine.0.lock().unwrap().unavailable = false;
+    engine.0.lock().unwrap().projects.clear();
+    engine.0.lock().unwrap().removed.insert(net);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(run(&mut driver, 3, fence.clone()), Outcome::Fenced);
+    assert_eq!(run(&mut driver, 4, fence), Outcome::Fenced);
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+    assert_eq!(
+        run(&mut driver, 6, assigned(&old, None)),
+        Outcome::Refused(Refusal::Retired)
+    );
+}
+
+#[test]
+fn a_restored_network_never_fences_an_assignment_that_is_live_elsewhere() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let (net, other) = (generation(1, 3), generation(2, 3));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(matches!(
+        run(&mut driver, 2, assigned(&spec(net, 12), None)),
+        Outcome::Ensured(_)
+    ));
+    run(&mut driver, 3, Command::Ensure(other));
+    let live = spec(other, 11);
+    attach(&mut driver, 4, live.clone());
+    assert_eq!(
+        run(&mut driver, 5, Command::Fence(net, live.assignment)),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert!(driver.state.fenced.is_empty());
+}
+
+#[test]
+fn a_lost_handle_is_settled_after_the_network_was_restored() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let (old, next) = (spec(net, 11), spec(net, 12));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 3, assigned(&next, None));
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    assert!(driver
+        .attachment_absent(net, old.assignment, &floors)
+        .unwrap());
+    driver.journal.set_healthy(false);
+    assert!(driver
+        .attachment_absent(net, old.assignment, &floors)
+        .is_err());
+    driver.journal.set_healthy(true);
+    // An inventory saved without this network is read again too.
+    run(&mut driver, 7, Command::Recover);
+    driver.state.receipts.get_mut(&n(7)).unwrap().outcome = Outcome::Observed(Vec::new());
+    let Outcome::Observed(inventory) = run(&mut driver, 7, Command::Recover) else {
+        panic!("no inventory")
+    };
+    assert_eq!(inventory.len(), 1);
+    // A held inventory is no answer, so the same request reads it again.
+    attach(&mut driver, 5, next.clone());
+    let read = |driver: &mut ProjectNetworks<Fake>| {
+        let Outcome::Observed(inventory) = run(driver, 6, Command::Recover) else {
+            panic!("no inventory")
+        };
+        inventory[0].held
+    };
+    engine.0.lock().unwrap().unavailable = true;
+    assert!(read(&mut driver));
+    engine.0.lock().unwrap().unavailable = false;
+    assert!(!read(&mut driver));
+    assert!(!driver
+        .attachment_absent(net, next.assignment, &floors)
+        .unwrap());
+}
+
+#[test]
+fn a_full_journal_never_replaces_a_recoverable_detach() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, spec(net, 11));
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    driver.state.receipts.get_mut(&n(4)).unwrap().outcome = Outcome::Refused(Refusal::Retired);
+    let filler = driver.state.receipts[&n(1)].clone();
+    for id in 1000.. {
+        if driver.state.receipts.len() >= MAX_RECEIPTS {
+            break;
+        }
+        driver.state.receipts.insert(n(id), filler.clone());
+    }
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    // A new request still needs a slot, but its refusal is not final.
+    assert_eq!(
+        detach(&mut driver, 5, handle),
+        Outcome::Refused(Refusal::Capacity)
+    );
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+}
+
+/// Deadlines are renewed every few seconds, so a reboot often lands on an
+/// unfinished operation. It must not cost the host its network.
+#[test]
+fn a_network_is_restored_after_a_reboot_during_any_operation() {
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [old, late, next] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(10_000)),
+        ..spec(net, number)
+    });
+    let attach = |spec: &AttachmentSpec, host| {
+        Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host))
+    };
+    for interrupted in [
+        "ensure", "attach", "renew", "ready", "fence", "detach", "held", "remove",
+    ] {
+        let dir = directory();
+        let engine = Fake::default();
+        engine.0.lock().unwrap().routed = true;
+        let mut driver = opened(&dir, &engine, &floors);
+        let fail = |on: bool| engine.0.lock().unwrap().unavailable = on;
+        if interrupted == "ensure" {
+            fail(true);
+            run(&mut driver, 1, assigned(&old, Some(subnet)));
+        } else {
+            run(&mut driver, 1, assigned(&old, Some(subnet)));
+            let Outcome::Attached(handle, _) = run(&mut driver, 2, attach(&old, 66)) else {
+                panic!("not attached")
+            };
+            if interrupted == "remove" {
+                assert_eq!(detach(&mut driver, 3, handle), Outcome::Detached);
+            }
+            fail(true);
+            match interrupted {
+                "attach" => drop(run(&mut driver, 4, attach(&late, 67))),
+                "renew" => drop(
+                    driver
+                        .renew_deadline(handle, now(10_000), now(20_000), &floors)
+                        .unwrap(),
+                ),
+                "ready" => drop(run(&mut driver, 4, Command::Ready(handle, true))),
+                "fence" => drop(run(&mut driver, 4, Command::Fence(net, old.assignment))),
+                "detach" => drop(detach(&mut driver, 4, handle)),
+                "remove" => drop(run(&mut driver, 4, Command::Remove(net))),
+                _ => {
+                    driver.state.projects.values_mut().next().unwrap().held = true;
+                    driver.save().unwrap();
+                }
+            }
+        }
+        drop(driver);
+        fail(false);
+        lose_bridges_on_reboot(&engine);
+        let mut driver = opened(&dir, &engine, &floors);
+        // Only a removal says that the network should be gone.
+        let expected = if interrupted == "remove" {
+            Outcome::Refused(Refusal::Stale)
+        } else {
+            Outcome::Ensured(subnet)
+        };
+        assert_eq!(
+            run(&mut driver, 9, assigned(&next, Some(subnet))),
+            expected,
+            "{interrupted}"
+        );
+    }
+}
+
+/// The engine can still be starting when the host comes back.
+#[test]
+fn a_failed_check_at_startup_is_repeated_by_the_next_command() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    engine.0.lock().unwrap().unavailable = true;
+    let mut driver = opened(&dir, &engine, &floors);
+    let next = assigned(&spec(net, 12), None);
+    assert!(matches!(
+        driver.execute(n(3), next.clone(), None, &floors),
+        Err(Error::AuthorityFloor)
+    ));
+    engine.0.lock().unwrap().unavailable = false;
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+    assert!(matches!(run(&mut driver, 3, next), Outcome::Ensured(_)));
+}
+
+/// Control keeps an ingress address across a reboot, so its host must be able
+/// to build that slice again without any service.
+#[test]
+fn ingress_restores_its_slice_after_a_reboot() {
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let source = Ipv4Addr::new(10, 128, 0, 66);
+    let [old, next] = [11, 12].map(|attachment| AttachmentSpec {
+        attachment: Uuid::from_u128(attachment).try_into().unwrap(),
+        deadline: Some(now(10_000)),
+        ..spec(net, 11)
+    });
+    for interrupted in [true, false] {
+        let dir = directory();
+        let engine = Fake::default();
+        engine.0.lock().unwrap().routed = true;
+        let mut driver = opened(&dir, &engine, &floors);
+        engine.0.lock().unwrap().unavailable = interrupted;
+        let ensured = driver.ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors);
+        assert_eq!(ensured.is_err(), interrupted);
+        if !interrupted {
+            let attach = Command::AttachRouted(old.clone(), source);
+            driver
+                .ingress_operation(net, &attach, Some(&1), &floors)
+                .unwrap();
+        }
+        drop(driver);
+        engine.0.lock().unwrap().unavailable = false;
+        lose_bridges_on_reboot(&engine);
+        let mut driver = opened(&dir, &engine, &floors);
+        // The attachment that the reboot took stays retired.
+        if !interrupted {
+            assert!(driver
+                .ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors)
+                .is_err());
+        }
+        assert_eq!(
+            driver
+                .ingress_operation(net, &assigned(&next, Some(subnet)), None, &floors)
+                .unwrap(),
+            Outcome::Ensured(subnet)
+        );
+        let attach = Command::AttachRouted(
+            AttachmentSpec {
+                deadline: Some(Deadline {
+                    clock: Uuid::from_u128(193),
+                    ..now(10_000)
+                }),
+                ..next.clone()
+            },
+            source,
+        );
+        let Outcome::Attached(handle, address) = driver
+            .ingress_operation(net, &attach, Some(&2), &floors)
+            .unwrap()
+        else {
+            panic!("not attached")
+        };
+        assert_eq!(
+            (handle.assignment, handle.attachment, address),
+            (next.assignment, next.attachment, source)
+        );
+    }
+}
+
+/// A host may serve only ingress, which never sends a command.
+#[test]
+fn ingress_repeats_a_failed_check_at_startup() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::EnsureRouted(net, subnet));
+    assert!(!driver.ingress_held(net.project, &floors).unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    engine.0.lock().unwrap().unavailable = true;
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(driver.ingress_held(net.project, &floors).unwrap());
+    engine.0.lock().unwrap().unavailable = false;
+    assert!(!driver.ingress_held(net.project, &floors).unwrap());
+    assert!(driver.state.projects[&net.project].removed);
+    driver.journal.set_healthy(false);
+    assert!(matches!(
+        driver.ingress_held(net.project, &floors),
+        Err(Error::Journal)
+    ));
+}
+
+#[test]
+fn a_held_network_can_be_swept_once_a_reboot_took_it() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::EnsureRouted(net, subnet));
+    driver.state.projects.values_mut().next().unwrap().held = true;
+    driver.save().unwrap();
+    // While the bridge may exist, a held network is not touched.
+    assert!(!driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    // The sweep alone repeats a check that failed at startup.
+    engine.0.lock().unwrap().unavailable = true;
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(!driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    engine.0.lock().unwrap().unavailable = false;
+    assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+}
+
+/// A host starts far more executions than the journal has receipt slots.
+#[test]
+fn forgetting_finished_operations_frees_the_journal() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let old = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, old.clone());
+    let fence = Command::Fence(net, old.assignment);
+    assert_eq!(run(&mut driver, 32 + 8, fence), Outcome::Fenced);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    let next = Command::Attach(spec(net, 12));
+    let full = Outcome::Refused(Refusal::Capacity);
+    assert_eq!(run(&mut driver, 900 * 32 + 7, next.clone()), full);
+    driver.forget(|id| id.get() / 32 == 1000);
+    assert!(driver.state.receipts.is_empty());
+    assert!(matches!(
+        run(&mut driver, 1000 * 32 + 7, next),
+        Outcome::Attached(..)
+    ));
+    // What was retired stays so without its receipts, also after a restart.
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(driver.state.receipts.len(), 1);
+    assert_eq!(
+        run(&mut driver, 32 + 7, Command::Attach(old.clone())),
+        Outcome::Refused(Refusal::Expired)
+    );
+    assert_eq!(
+        run(&mut driver, 32 + 6, assigned(&old, None)),
+        Outcome::Refused(Refusal::Retired)
+    );
+}
+
+/// Cleanup repeats one operation ID, so a refusal for want of room must not
+/// outlive the shortage.
+#[test]
+fn a_detach_refused_by_a_full_journal_works_once_there_is_room() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let live = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, live.clone());
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    assert_eq!(
+        run(&mut driver, 32 + 8, Command::Fence(net, live.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(
+        detach(&mut driver, 32 + 10, handle),
+        Outcome::Refused(Refusal::Capacity)
+    );
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    driver.forget(|id| id.get() / 32 == 1);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+}
+
+/// Another execution's unfinished operation holds the project, but not the
+/// proof that this port is gone.
+#[test]
+fn a_held_detach_is_acknowledged_once_a_reboot_took_the_port() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let on = |on: bool| engine.0.lock().unwrap().unavailable = on;
+    let [live, other] = [11, 12].map(|number| AttachmentSpec {
+        deadline: Some(now(10_000)),
+        ..spec(net, number)
+    });
+    let late = AttachmentSpec {
+        deadline: Some(Deadline {
+            clock: Uuid::from_u128(193),
+            ..now(10_000)
+        }),
+        ..spec(net, 13)
+    };
+    let attach = |spec: &AttachmentSpec, host| {
+        Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host))
+    };
+    let held = Outcome::Refused(Refusal::Held);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&live, Some(subnet)));
+    let Outcome::Attached(handle, _) = run(&mut driver, 2, attach(&live, 66)) else {
+        panic!("not attached")
+    };
+    on(true);
+    assert_eq!(run(&mut driver, 3, attach(&other, 67)), held);
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    on(false);
+    // While the port may exist, the saved refusal stands.
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, assigned(&late, Some(subnet)));
+    on(true);
+    assert_eq!(run(&mut driver, 6, attach(&late, 68)), held);
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+}
+
+#[test]
+fn an_unfinished_operation_keeps_its_receipt() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let live = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, live.clone());
+    engine.0.lock().unwrap().unavailable = true;
+    let held = Outcome::Refused(Refusal::Held);
+    assert_eq!(detach(&mut driver, 3, handle), held);
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, live.assignment)),
+        held
+    );
+    driver.forget(|_| false);
+    assert_eq!(
+        driver.state.receipts.keys().copied().collect::<Vec<_>>(),
+        [n(3), n(4)]
+    );
+    drop(driver);
+    engine.0.lock().unwrap().unavailable = false;
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, Command::Recover);
+    assert_eq!(detach(&mut driver, 3, handle), Outcome::Detached);
 }
 
 #[test]
@@ -1729,7 +2496,7 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
     let client_address = server_address;
     let snapshot = driver.dns();
     let query = dns_query(&["web", "cvl"]);
-    let committed = |view: &DnsView, network, name: &EndpointName, now| {
+    let committed = |view: &DnsView, network, name: &ProjectName, now| {
         let answer = ProjectAnswer::Records(vec![server], Vec::new());
         match view.committed_answer(network, name, now, answer) {
             resolver::Lookup::Groups(groups) => Some(groups.local),
@@ -1761,9 +2528,12 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
             Vec::new()
         }
     };
-    let name = "web".to_owned().try_into().unwrap();
+    let name = ProjectName {
+        label: "web".to_owned().try_into().unwrap(),
+        project: None,
+    };
     assert_eq!(
-        snapshot.view().ready(network, &name, now(1)),
+        snapshot.view().ready(network, &name.label, now(1)),
         [server_address]
     );
     assert_eq!(addresses(answer(1)), server_address.octets());
@@ -2037,14 +2807,10 @@ fn member_fences_and_operations_silence_only_their_member() {
     // Whether a querier at `source` gets a reply at all.
     let replies = |driver: &ProjectNetworks<Fake>, source: Ipv4Addr| {
         matches!(
-            driver.dns().view().serve(
-                project,
-                source,
-                &query("api"),
-                now(1),
-                false,
-                |view, network, name, now| { Some(view.ready(network, name, now)) }
-            ),
+            driver
+                .dns()
+                .view()
+                .serve(project, source, &query("api"), now(1), false, local),
             DnsServe::Reply(..)
         )
     };
@@ -2242,6 +3008,19 @@ enum Answered {
     Dropped,
 }
 
+/// The local resolver's addresses for a name.
+fn local(
+    view: &DnsView,
+    network: Network,
+    name: &ProjectName,
+    now: Deadline,
+) -> Option<Vec<Ipv4Addr>> {
+    match view.local_answer(network, name, now) {
+        crate::resolver::Lookup::Groups(groups) => Some(groups.local),
+        _ => Some(Vec::new()),
+    }
+}
+
 /// The whole project zone policy as a member sees it, on the resolver path
 /// `poll_dns` uses: the querier's network, address and egress select the
 /// answer, the name and type select its records. Project names answer from
@@ -2282,14 +3061,11 @@ fn project_dns_answers_by_querier_zone_and_name() {
         let mut query = dns_query(&name.split('.').collect::<Vec<_>>());
         let end = query.len();
         query[end - 4..end - 2].copy_from_slice(&kind.to_be_bytes());
-        match driver.dns().view().serve(
-            network,
-            source,
-            &query,
-            now(1),
-            upstream,
-            |view, network, name, now| Some(view.ready(network, name, now)),
-        ) {
+        match driver
+            .dns()
+            .view()
+            .serve(network, source, &query, now(1), upstream, local)
+        {
             DnsServe::Reply(reply, _) => {
                 assert_eq!(reply[..2], query[..2], "{name}: reply id");
                 // A response to a standard query that echoes RD; AA and RA stay clear.
@@ -2545,7 +3321,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
 /// local resolver, `poll_dns`, still answers NXDOMAIN for any empty name.
 #[test]
 fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() {
-    use crate::resolver::{resolve_tcp, AddressGroups, Lookup, Rotation, NAMES_PER_CLIENT};
+    use crate::resolver::{resolve_tcp, Rotation, NAMES_PER_CLIENT};
     use std::cell::RefCell;
     let dir = directory();
     let engine = Fake::default();
@@ -2606,7 +3382,19 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     ];
     let foreign = Ipv4Addr::new(10, 128, 16, 2);
     // What the enrolled host executor knows about each name.
-    let published = |name: &EndpointName| match name.as_str() {
+    let service = |name: &str| EndpointName::try_from(name.to_owned()).unwrap();
+    let published = |name: &ProjectName| match name.label.as_str() {
+        // This project's label is `shop`. Another label is no project here.
+        _ if name
+            .project
+            .as_ref()
+            .is_some_and(|project| project.as_str() != "shop") =>
+        {
+            ProjectAnswer::Absent
+        }
+        // Readable names: the handle is attached as `svc-a`, never as `web`.
+        "web" => ProjectAnswer::Alias(service("svc-a"), vec![server], vec![foreign, remote[0]]),
+        "stolen" => ProjectAnswer::Alias(service("svc-b"), vec![server], vec![foreign]),
         "svc-a" => ProjectAnswer::Records(
             vec![server],
             vec![foreign, remote[0], server_address, remote[1]],
@@ -2624,12 +3412,9 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     };
     let snapshot = driver.dns();
     let rotation = RefCell::new(Rotation::default());
-    let lookup = |view: &DnsView, network, name: &EndpointName, now, local: bool| {
+    let lookup = |view: &DnsView, network, name: &ProjectName, now, local: bool| {
         if local {
-            Lookup::Groups(AddressGroups {
-                local: view.ready(network, name, now),
-                remote: Vec::new(),
-            })
+            view.local_answer(network, name, now)
         } else {
             view.committed_answer(network, name, now, published(name))
         }
@@ -2655,10 +3440,10 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
         let querier = view
             .endpoint(network, source, now(1))
             .map(|endpoint| endpoint.handle.attachment());
-        let answer = |view: &DnsView, network, name: &EndpointName, now| {
+        let answer = |view: &DnsView, network, name: &ProjectName, now| {
             let querier = querier.expect("only a live member is looked up");
             let found = lookup(view, network, name, now, local);
-            rotation.borrow_mut().answer(querier, name, found)
+            rotation.borrow_mut().answer(querier, &name.label, found)
         };
         if tcp {
             querier?;
@@ -2696,6 +3481,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 "svc-outside",
                 "svc-local",
                 "svc-lapsed",
+                "stolen",
             ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
@@ -2703,8 +3489,28 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                     "{label}.{zone} over TCP {tcp}"
                 );
             }
-            // Impossible names, and names that are no endpoint name at all.
-            for label in ["web", "canaveral-ingress", "svc-x-32", "1svc", "svc-"] {
+            // A readable name answers with the service's own attachment and
+            // its reachable remote replicas, with or without the project.
+            for label in ["web", "web.shop", "WEB.Shop"] {
+                assert_eq!(
+                    ask(client_address, &name(label), tcp, false),
+                    Some((0, vec![server_address, remote[0]])),
+                    "{label}.{zone} over TCP {tcp}"
+                );
+            }
+            // Impossible names, another project's label, and names that are
+            // no endpoint name at all.
+            for label in [
+                "ghost",
+                "canaveral-ingress",
+                "svc-x-32",
+                "1svc",
+                "svc-",
+                "web.other",
+                "svc-a.other",
+                "web.1shop",
+                "web.shop.shop",
+            ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
                     nxdomain,
@@ -2716,7 +3522,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 ask(client_address, &name("svc-a"), tcp, true),
                 Some((0, vec![server_address]))
             );
-            for label in ["svc-b", "svc-lapsed", "web"] {
+            for label in ["svc-b", "svc-lapsed", "web", "svc-a.shop"] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, true),
                     nxdomain,
@@ -2757,7 +3563,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     let unassigned = Ipv4Addr::from(u32::from(subnet.base) + 9);
     assert!(![client_address, server_address].contains(&unassigned));
     for source in [unassigned, subnet.gateway(), remote[0]] {
-        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.cnv"] {
+        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.shop.cnv"] {
             for tcp in [false, true] {
                 assert_eq!(ask(source, name, tcp, false), None, "{source} {name}");
             }

@@ -37,7 +37,7 @@ use mutation::prepare;
 use mutation::{mutation_access, LeaseGeneration, Plan};
 // Identity's names stay reachable under `apply` so sibling modules keep compiling
 // unchanged.
-pub(crate) use endpoint_projection::project_endpoint_aliases;
+pub(crate) use endpoint_projection::{project_endpoint_aliases, project_label};
 pub use identity::validate_setup_note;
 use identity::{check, check_watch, identify, project_member_name, Identity, Target};
 

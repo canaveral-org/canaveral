@@ -1,8 +1,6 @@
 use super::{liveness, project_endpoints, recovery, *};
 use canaveral_container::{self as containers, registry, ContainerRuntime};
-use canaveral_domain::network::{
-    disjoint_workload_range, HostProjectNetwork, ProjectEndpointSnapshot,
-};
+use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
@@ -254,6 +252,7 @@ struct Host {
     dns: network::DnsServer,
     publications: Arc<Mutex<BTreeMap<Uuid, Publication>>>,
     project_reads: Arc<Mutex<project_endpoints::Projects>>,
+    project_exchange: Arc<project_endpoints::Exchange>,
     mesh_prefixes: routed::Installed,
     settings: Arc<Settings>,
     io: Arc<tokio::runtime::Runtime>,
@@ -382,6 +381,16 @@ impl Networks {
             })
     }
 
+    fn attachment_absent(
+        &mut self,
+        network: network::Network,
+        assignment: network::AssignmentId,
+    ) -> Result<bool, Failure> {
+        self.controller
+            .attachment_absent(network, assignment, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     /// Hand the controller a changed floor, so the view DNS answers from is
     /// republished with it.
     fn set_floors(&mut self, floors: network::AuthorityFloors) {
@@ -392,18 +401,18 @@ impl Networks {
     }
 }
 
-/// The records for the service, or one replica of it, that a project name
-/// denotes (see [`project_endpoints::dns_target`]). Local results also
-/// require a live observation of their own task. `None` is SERVFAIL.
+/// What the querier's own project publishes under a name (see
+/// [`project_endpoints::published`]). Local results also require a live
+/// observation of their own task. `None` is SERVFAIL.
 fn published_dns(
     publications: &BTreeMap<Uuid, Publication>,
     projects: &project_endpoints::Projects,
     installed: &BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)>,
     node: NodeActor,
     network: network::Network,
-    (service, replica): (Uuid, Option<u16>),
+    name: &network::ProjectName,
     clock: network::Deadline,
-) -> Option<(Vec<network::AttachmentHandle>, Vec<Ipv4Addr>)> {
+) -> Option<network::ProjectAnswer> {
     let now = Instant(clock.millis.get().saturating_mul(1_000_000));
     let project = publications
         .values()
@@ -413,18 +422,17 @@ fn published_dns(
         .collection
         .project()?;
     let evidence = projects.by_project.get(&project)?;
-    project_endpoints::resolve(
+    project_endpoints::published(
         evidence,
         now,
         node,
-        service,
-        replica,
+        name,
         |row| {
             publications
                 .values()
                 .find(|entry| {
                     entry.network == network
-                        && entry.work.object.id == service
+                        && entry.work.object.id == row.service_id
                         && entry.work.replica == row.replica
                         && entry.work.permit.id == row.permit
                         && entry.local_until.is_some_and(|until| now < until)
@@ -455,7 +463,7 @@ fn start_dns(
     threads::Polling::start(&threads::DNS, move || {
         use std::sync::atomic::Ordering;
         let served = dns.poll_project_answers(|network, name, clock| {
-            project_endpoints::dns_answer(name.as_str(), |service, replica| {
+            project_endpoints::dns_answer(name, || {
                 let publications = publications.lock().ok()?;
                 let project_reads = project_reads.lock().ok()?;
                 let none = routed::Prefixes::new();
@@ -466,7 +474,7 @@ fn start_dns(
                         installed.unwrap_or(&none),
                         node,
                         network,
-                        (service, replica),
+                        name,
                         clock,
                     )
                 })
@@ -683,6 +691,7 @@ impl Worker {
             dns: network.dns_server(),
             publications: Arc::default(),
             project_reads: Arc::default(),
+            project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
             network: Arc::new(Mutex::new(Networks {
                 controller: network,
@@ -914,6 +923,10 @@ impl Host {
                 tracing::debug!(condition = "host_executor_prune_deferred", %error, "finished execution pruning deferred");
             }
         }
+        // On every scan, so a busy network or a crash only delays it.
+        if let Err(error) = self.forget_finished() {
+            tracing::debug!(condition = "host_executor_prune_deferred", %error, "finished network receipts kept");
+        }
         let now = std::time::Instant::now();
         if reaper.query.is_none() && !done.is_empty() && reaper.next.is_none_or(|next| now >= next)
         {
@@ -1094,7 +1107,7 @@ impl Host {
                 });
                 let evidence = projects.by_project.entry(project).or_default();
                 match result {
-                    Ok(snapshot) => evidence.set(snapshot, sent, received),
+                    Ok(page) => evidence.set(page, sent, received),
                     Err(error) => evidence.failed(sent, &error),
                 }
                 true
@@ -1106,8 +1119,9 @@ impl Host {
     async fn endpoint_request(
         &self,
         work: PermanentWork,
-    ) -> Result<ProjectEndpointSnapshot, Failure> {
-        project_endpoints::request(&self.member()?, self.queue.subject, work).await
+    ) -> Result<project_endpoints::Page, Failure> {
+        let (member, host) = (self.member()?, self.queue.subject);
+        project_endpoints::request(&member, host, work, &self.project_exchange).await
     }
 
     fn member(&self) -> Result<member::MemberState, Failure> {
@@ -1196,6 +1210,18 @@ impl Host {
             self.queue
                 .remove_execution_rows(intent, &["intent", "terminal-ack", "execution"])?;
         }
+        Ok(())
+    }
+
+    /// Frees the network receipts of executions that left the queue. The
+    /// journal is locked before the queue is read, so an execution that
+    /// arrives meanwhile cannot lose a receipt.
+    fn forget_finished(&self) -> Result<(), Failure> {
+        let mut network = self.network.try_lock().map_err(engine_unavailable)?;
+        let known = self.queue.known_permits()?;
+        network
+            .controller
+            .forget(|operation| known.contains(&(operation.get() / 32)));
         Ok(())
     }
 
@@ -1532,7 +1558,16 @@ impl Host {
                 subnet
             } else {
                 // Only new work reaches this path, after routed_binding
-                // confirmed the assignment and slice for this permit.
+                // confirmed the assignment and slice for this permit. Images
+                // may have taken long since, so the lease must still hold.
+                let lease = binding
+                    .report()
+                    .authority
+                    .ok_or_else(|| local("host_executor_lease_unavailable"))?;
+                let until = attachment_deadline(binding.report().origin.boot, lease.due)?;
+                if !until.valid_at(controller.clock().map_err(engine_unavailable)?) {
+                    return Err(local("host_executor_lease_unavailable"));
+                }
                 let command = network::Command::EnsureAssigned {
                     network: network_id,
                     routed: network_binding.map(|binding| binding.subnet),
@@ -2246,6 +2281,11 @@ impl Host {
         assignment: network::AssignmentId,
     ) -> Result<Option<network::AttachmentHandle>, Failure> {
         let unknown = || local("host_executor_attachment_inventory_unconfirmed");
+        // A reboot can take the network before the handle is saved. Cleanup
+        // fenced the assignment first, so no port can follow.
+        if self.networks()?.attachment_absent(network_id, assignment)? {
+            return Ok(None);
+        }
         let network::Outcome::Observed(inventory) =
             self.networks()?
                 .execute(operation, network::Command::Recover, None)?
@@ -2316,12 +2356,23 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 
     fn fence_network(&mut self) -> Result<(), Failure> {
-        let fence = self.host.networks()?.execute(
-            self.op(8),
-            network::Command::Fence(self.network_id, self.assignment),
-            None,
-        )?;
-        if fence != network::Outcome::Fenced {
+        let mut networks = self.host.networks()?;
+        let mut fence = |operation| {
+            networks.execute(
+                operation,
+                network::Command::Fence(self.network_id, self.assignment),
+                None,
+            )
+        };
+        // An earlier attempt may have been refused while a reboot had taken
+        // the network. This execution still owns the assignment, so a new
+        // operation decides against the network that is there now.
+        let stale = network::Outcome::Refused(network::Refusal::Stale);
+        let mut fenced = fence(self.op(8))?;
+        if fenced == stale {
+            fenced = fence(self.op(11))?;
+        }
+        if fenced != network::Outcome::Fenced {
             return Err(local("host_executor_network_fence_unconfirmed"));
         }
         Ok(())
