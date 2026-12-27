@@ -273,7 +273,7 @@ input!(FirstOwnerSetupPut {
 });
 input!(ProjectPut {
     name: String,
-    first_admin_id: Uuid
+    first_owner_id: Uuid
 });
 input!(ProjectMemberPut {
     organisation_member_id: Uuid,
@@ -426,12 +426,12 @@ async fn decode(
         (Project, &Method::PUT) => {
             let ProjectPut {
                 name: value,
-                first_admin_id,
+                first_owner_id,
             } = body(request).await?;
             Mutation::CreateProject {
                 project: ids.project()?,
                 name: name(value)?,
-                first_owner_id: first_admin_id,
+                first_owner_id,
             }
         }
         (Project, &Method::PATCH) => Mutation::EditProject {

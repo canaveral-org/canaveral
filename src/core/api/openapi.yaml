@@ -4912,13 +4912,14 @@ components:
     ProjectPut:
       additionalProperties: false
       properties:
-        firstAdminId:
+        firstOwnerId:
           $ref: '#/components/schemas/Id'
+          description: The membership ID of the project's first admin. The field keeps its name from the first release.
         name:
           $ref: '#/components/schemas/Name'
       required:
       - name
-      - firstAdminId
+      - firstOwnerId
       type: object
     ProjectRole:
       enum:

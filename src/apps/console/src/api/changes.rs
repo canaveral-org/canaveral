@@ -343,7 +343,7 @@ pub fn create_project(
         organisation,
         Uuid::new_v4(),
         ProjectPut {
-            first_admin_id: Uuid::new_v4(),
+            first_owner_id: Uuid::new_v4(),
             name,
         },
     );

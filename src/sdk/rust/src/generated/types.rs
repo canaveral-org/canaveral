@@ -5792,8 +5792,8 @@ impl Fits for ProjectPage {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectPut {
-    #[serde(rename = "firstAdminId")]
-    pub first_admin_id: Id,
+    #[serde(rename = "firstOwnerId")]
+    pub first_owner_id: Id,
     #[serde(rename = "name")]
     pub name: Name,
 }
@@ -5801,7 +5801,7 @@ pub struct ProjectPut {
 impl Fits for ProjectPut {
     fn fits(&self) -> bool {
         true
-            && self.first_admin_id.fits()
+            && self.first_owner_id.fits()
             && self.name.fits()
     }
 }

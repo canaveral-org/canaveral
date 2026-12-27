@@ -8924,13 +8924,13 @@ impl Validate for ProjectPage {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProjectPut {
-    pub first_admin_id: Id,
+    pub first_owner_id: Id,
     pub name: Name,
 }
 
 impl Validate for ProjectPut {
     fn validate(&self) -> Result<(), Invalid> {
-        self.first_admin_id.validate().map_err(|e| e.within("firstAdminId"))?;
+        self.first_owner_id.validate().map_err(|e| e.within("firstOwnerId"))?;
         self.name.validate().map_err(|e| e.within("name"))?;
         Ok(())
     }

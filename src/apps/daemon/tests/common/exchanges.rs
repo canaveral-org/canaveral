@@ -851,7 +851,7 @@ pub async fn accounts_and_tenancy(driver: &mut Driver, setup: &str) -> Actors {
                     project_path(),
                 )
                 .auth(&operator)
-                .body(json!({"name": "Web", "firstAdminId": PROJECT_OWNER})),
+                .body(json!({"name": "Web", "firstOwnerId": PROJECT_OWNER})),
             )
             .await,
         201,

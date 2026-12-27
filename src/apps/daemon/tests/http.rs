@@ -1848,7 +1848,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "createProject" => {
             ids.insert("projectId", id(906));
-            Some(json!({"name": "New project", "firstAdminId": id(907)}))
+            Some(json!({"name": "New project", "firstOwnerId": id(907)}))
         }
         "deleteProject" => {
             ids.insert("projectId", f.empty_project.project_id);
@@ -4288,7 +4288,7 @@ async fn watch_survives_project_creation_and_unrelated_membership_removal() {
             &path,
             owner,
             Some(json!({
-                "name": "New project", "firstAdminId": id(1234),
+                "name": "New project", "firstOwnerId": id(1234),
             })),
             None,
         )

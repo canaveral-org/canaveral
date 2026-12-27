@@ -1769,10 +1769,12 @@ components:
       additionalProperties: false
       required:
         - name
-        - firstAdminId
+        - firstOwnerId
       properties:
         name: {$ref: '#/components/schemas/Name'}
-        firstAdminId: {$ref: '#/components/schemas/Id'}
+        firstOwnerId:
+          description: The membership ID of the project's first admin. The field keeps its name from the first release.
+          $ref: '#/components/schemas/Id'
     ProjectMemberPut:
       type: object
       additionalProperties: false

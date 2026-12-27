@@ -329,7 +329,7 @@ impl Project {
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let admin = first_admin.unwrap_or_else(Uuid::new_v4);
-                let body = json!({"name": name, "firstAdminId": admin});
+                let body = json!({"name": name, "firstOwnerId": admin});
                 client
                     .create_project(org, id, Body::raw(body))
                     .untyped()

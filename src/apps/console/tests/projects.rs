@@ -175,7 +175,7 @@ async fn an_owner_creates_a_project(cx: &mut TestAppContext) {
     let create = request(&fixture, "createProject");
     assert_eq!(create.body["name"], "Example Shop");
     // The first admin's access gets an ID of its own.
-    let first_admin: Id = create.body["firstAdminId"]
+    let first_admin: Id = create.body["firstOwnerId"]
         .as_str()
         .unwrap()
         .parse()

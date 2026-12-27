@@ -170,7 +170,7 @@ async fn the_cli_replays_the_first_release_corpus() {
             "--id",
             &project,
             "--first-admin",
-            create["firstAdminId"].as_str().unwrap(),
+            create["firstOwnerId"].as_str().unwrap(),
         ])
         .await;
     assert_eq!(api.requests(), recorded(&["createProject"]));
@@ -444,6 +444,8 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     let publisher_id = "00000000-0000-0000-0000-000000000033";
     let no_permission = format!("{grants}/{member_id}/ingress-permission");
     let permission = format!("{grants}/{publisher_id}/ingress-permission");
+    let removed_id = "00000000-0000-0000-0000-000000000036";
+    let removed = format!("{grants}/{removed_id}/ingress-permission");
     let denied = format!("{orgs}/{other_project}/members");
     let api = read_server(move |path, query| {
         let mut organisation = body("listOrganisations")["items"][0].clone();
@@ -465,6 +467,8 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
         member["role"] = json!("member");
         let mut publisher = member.clone();
         publisher["id"] = json!(publisher_id);
+        let mut leaver = member.clone();
+        leaver["id"] = json!(removed_id);
         owner["id"] = json!("00000000-0000-0000-0000-000000000034");
         viewer["id"] = json!("00000000-0000-0000-0000-000000000035");
         match (path, query) {
@@ -489,10 +493,14 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
                 (200, preview_page(vec![owner, member], Some("more-members")))
             }
             (path, Some("cursor=more-members")) if path == grants => {
-                (200, preview_page(vec![publisher, viewer], None))
+                (200, preview_page(vec![publisher, leaver, viewer], None))
             }
             (path, None) if path == no_permission => (200, json!({"allowed":false})),
             (path, None) if path == permission => (200, json!({"allowed":true})),
+            (path, None) if path == removed => (
+                404,
+                json!({"code":"not_found","status":404,"title":"Not found"}),
+            ),
             (path, _) if path == denied => (
                 403,
                 json!({"code":"forbidden","status":403,"title":"Forbidden"}),
@@ -536,7 +544,7 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     );
     assert_eq!(rows[3]["loses"], json!(["Read container output"]));
     assert_eq!(rows[3]["gains"], json!(["Borrow environments"]));
-    assert_eq!(api.requests().len(), 11);
+    assert_eq!(api.requests().len(), 12);
     let text = session
         .run_with_output("text", &["upgrade-preview", "--organisation", &org])
         .await;
@@ -544,7 +552,7 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     let text = String::from_utf8(text.stderr).unwrap();
     assert!(text.contains("Second project"));
     assert!(text.contains("not checked: ask an admin of the project to run this"));
-    assert_eq!(api.requests().len(), 8);
+    assert_eq!(api.requests().len(), 9);
 }
 
 #[tokio::test(flavor = "multi_thread")]
