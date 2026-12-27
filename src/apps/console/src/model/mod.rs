@@ -12,6 +12,8 @@ pub mod history;
 pub mod live;
 pub mod palette;
 pub mod route;
+#[path = "../compute/model/services.rs"]
+pub mod services;
 pub mod session;
 pub mod specs;
 pub mod text;
