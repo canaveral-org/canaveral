@@ -190,6 +190,9 @@ impl Table {
                 .body(Full::new(Bytes::copy_from_slice(token.as_bytes())))
                 .expect("fixed response headers");
         }
+        if !self.names.get(&name).is_some_and(|grant| grant.redirect) {
+            return refused();
+        }
         Response::builder()
             .status(StatusCode::PERMANENT_REDIRECT)
             .header(CONNECTION, "close")

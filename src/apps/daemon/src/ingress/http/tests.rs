@@ -296,6 +296,24 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
     }
 }
 
+#[tokio::test]
+async fn shared_http_without_the_redirect_answers_only_the_authority() {
+    let mut fixture = Fixture::new();
+    fixture.projection.hostname_http[0].redirect = false;
+    let table = fixture.table();
+    let handle = |path: &str| {
+        table
+            .answer(
+                fixture.clock.as_ref(),
+                fixture.addresses[0],
+                &request(Method::GET, NAME, path),
+            )
+            .status()
+    };
+    assert_eq!(handle(&format!("{CHALLENGE_PATH}{TOKEN}")), StatusCode::OK);
+    assert_eq!(handle("/items"), StatusCode::NOT_FOUND);
+}
+
 #[tokio::test(start_paused = true)]
 async fn shared_http_bounds_headers_slow_reads_and_keep_alive() {
     let fixture = Fixture::new();

@@ -928,6 +928,42 @@ async fn worker_fails_an_attempt_refused_for_its_hostname_once() {
     fixture.store.shutdown().await.unwrap();
 }
 
+#[tokio::test]
+async fn worker_records_the_reason_the_authority_gave() {
+    let limited = Fixture::start().await;
+    let authority = Authority::default();
+    authority.0.lock().unwrap().create_error =
+        Some(AuthorityError::Refused(Failure::AuthorityLimited));
+    for _ in 0..5 {
+        limited.tick(&authority).await.unwrap();
+    }
+    let status = limited.status().await;
+    assert_eq!(status.failure_reason, Some(Failure::AuthorityLimited));
+    assert_eq!(
+        status.next_attempt_at,
+        Some(AT + canaveral_domain::HOSTNAME_ORDER_RETRY_SECONDS)
+    );
+    assert_eq!(authority.0.lock().unwrap().creates, 1);
+    limited.store.shutdown().await.unwrap();
+
+    let unreachable = Fixture::start().await;
+    let authority = Authority::default();
+    for _ in 0..3 {
+        unreachable.tick(&authority).await.unwrap();
+    }
+    let initial = unreachable.projection(None).await;
+    unreachable.projection(Some(initial.revision)).await;
+    unreachable.tick(&authority).await.unwrap();
+    authority.0.lock().unwrap().inspect_error =
+        Some(AuthorityError::Refused(Failure::PortUnreachable));
+    unreachable.tick(&authority).await.unwrap();
+    assert_eq!(
+        unreachable.status().await.failure_reason,
+        Some(Failure::PortUnreachable)
+    );
+    unreachable.store.shutdown().await.unwrap();
+}
+
 #[test]
 fn route_retries_back_off_a_refused_hostname() {
     let route = Object {

@@ -391,12 +391,15 @@ impl<C: OrderControl> Scheduler<'_, C> {
 
         // Reconcile the exact persisted URL before creating a CSR or deciding
         // whether any external request is needed, including after failover.
-        let observation = match authority.inspect(&locator, &claim.hostname).await {
-            Ok(observation) => observation,
-            Err(error) if rejected(error) => Observation {
-                phase: Phase::Invalid,
-                challenge: None,
-            },
+        let (observation, refusal) = match authority.inspect(&locator, &claim.hostname).await {
+            Ok(observation) => (observation, None),
+            Err(error) if rejected(error) => (
+                Observation {
+                    phase: Phase::Invalid,
+                    challenge: None,
+                },
+                Some(error),
+            ),
             Err(error) => return Err(error),
         };
         match plan::reconcile(order.state, observation.phase, order.challenge.is_some()) {
@@ -439,7 +442,10 @@ impl<C: OrderControl> Scheduler<'_, C> {
             Reconcile::ConfirmFinalised => {
                 self.update(claim, order, Update::ConfirmFinalised).await
             }
-            Reconcile::Fail(reason) => self.update(claim, order, Update::Fail { reason }).await,
+            Reconcile::Fail(reason) => {
+                let reason = refusal.map_or(reason, |error| explained(reason, error));
+                self.update(claim, order, Update::Fail { reason }).await
+            }
             Reconcile::Wait => Ok(()),
         }
     }
@@ -472,14 +478,18 @@ impl<C: OrderControl> Scheduler<'_, C> {
             }
             // The local hostname check refuses before any request, so the
             // authority holds no order for this attempt: fail it as refused.
-            Err(AuthorityError::Rejected | AuthorityError::InvalidHostname) => {
+            Err(
+                error @ (AuthorityError::Rejected
+                | AuthorityError::Refused(_)
+                | AuthorityError::InvalidHostname),
+            ) => {
                 let mut dispatched = order.clone();
                 dispatched.revision = expected_revision;
                 self.update(
                     claim,
                     &dispatched,
                     Update::Fail {
-                        reason: Failure::OrderRejected,
+                        reason: explained(Failure::OrderRejected, error),
                     },
                 )
                 .await
@@ -583,15 +593,13 @@ impl<C: OrderControl> Scheduler<'_, C> {
         };
         match authority.finalise(locator, &request, authorize).await {
             Ok(Phase::Valid) => self.update(claim, order, Update::ConfirmFinalised).await,
-            Ok(Phase::Invalid) | Err(AuthorityError::Rejected) => {
-                self.update(
-                    claim,
-                    order,
-                    Update::Fail {
-                        reason: Failure::FinalisationRejected,
-                    },
-                )
-                .await
+            Ok(Phase::Invalid) => {
+                let reason = Failure::FinalisationRejected;
+                self.update(claim, order, Update::Fail { reason }).await
+            }
+            Err(error @ (AuthorityError::Rejected | AuthorityError::Refused(_))) => {
+                let reason = explained(Failure::FinalisationRejected, error);
+                self.update(claim, order, Update::Fail { reason }).await
             }
             Ok(_) => Ok(()),
             Err(error) => Err(error),

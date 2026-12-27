@@ -119,7 +119,7 @@ pub async fn validate_published_challenge(
             commit(
                 revision,
                 HostnameOrderUpdate::Fail {
-                    reason: HostnameOrderFailure::ValidationRejected,
+                    reason: explained(HostnameOrderFailure::ValidationRejected, error),
                 },
             )
             .await
