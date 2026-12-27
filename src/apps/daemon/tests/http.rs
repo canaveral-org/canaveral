@@ -80,6 +80,8 @@ mod ingress_cases;
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
 mod recovery_key_routes;
+#[path = "http/secrets.rs"]
+mod secret_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -367,6 +369,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
                     Ok(
@@ -1666,7 +1669,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
-        "permanent_key" => 997,
+        "permanent_key" | "secret_key" => 997,
         "multi_org_member" => 998,
         _ => 995,
     })
@@ -1731,6 +1734,19 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "bindDatabase" => {
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"serviceId":id(995)}))
+        }
+        "createSecret" => {
+            let resource = volume_actor_id(actor);
+            ids.insert("resourceId", resource);
+            Some(secret_cases::body(&format!("secret-{resource}")))
+        }
+        "replaceSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"valueBase64": "YW5vdGhlcg=="}))
+        }
+        "deleteSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
         }
         "createVolume" => {
             ids.insert("resourceId", volume_actor_id(actor));
@@ -2408,6 +2424,10 @@ async fn tenant_matrix() {
                 }
             }
         }
+        let secrets = template.contains("/secrets");
+        if secrets {
+            secret_cases::seed_matrix(&mut f, name == "createSecret").await;
+        }
         let volumes = template.contains("/volumes");
         if volumes {
             let owner = session_actor(f.auth("project_owner"));
@@ -2584,7 +2604,9 @@ async fn tenant_matrix() {
                             f.auth("project_owner")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_owner"),
+                        _ if kind.is_some() || volumes || databases || secrets => {
+                            f.auth("project_owner")
+                        }
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {

@@ -1,38 +1,185 @@
+//! The key that seals service secrets, and the only code that opens one.
+//!
+//! The key is a file on the control node, outside the replicated state. The
+//! state names it by an identifier, and a key that does not match that
+//! identifier is never used.
+
 use std::{
     fmt,
-    fs::File,
-    io::{Read, Write},
-    os::{
-        fd::{AsFd, BorrowedFd},
-        unix::fs::MetadataExt,
-    },
-    path::Path,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    sync::Arc,
 };
 
+use canaveral_domain::{
+    Actor, Applied, Command, CommandV2, ErrorCode, Fingerprint, Mutation, Outcome, Query,
+    QueryKind, SealedSecret, SecretsKeyId, StorageResult, Store, StoreError, View,
+    MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
+};
+use canaveral_store::SqliteStore;
+use canaverald::{SecretCustody, SecretIntent};
 use ring::{
     aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305},
     hkdf::{Salt, HKDF_SHA256},
+    hmac,
 };
+use tokio::sync::Mutex;
 use uuid::Uuid;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::private_file;
 
-const KEY_FILE: &str = "service-secrets-wrapping-key";
 const KEY_FILE_PREFIX: &[u8] = b"canaveral-service-secrets-key-v1\0";
 const KEY_LEN: usize = 32;
-const KEY_ID_LEN: usize = 32;
-const NONCE_LEN: usize = 12;
-const ENVELOPE_VERSION: u8 = 1;
-const HEADER_LEN: usize = 1 + KEY_ID_LEN + NONCE_LEN;
+const HEADER_LEN: usize = SealedSecret::HEADER_BYTES;
+const KEY_ID_END: usize = 1 + SealedSecret::KEY_ID_BYTES;
 const PURPOSE: &[u8] = b"canaveral-service-secrets-custody-v1";
+const INTENT_PURPOSE: &[u8] = b"canaveral-secret-intent-v1\0";
+
+/// The key of this control node, checked against the committed identifier
+/// before every use.
+pub(crate) struct Custody {
+    store: Arc<SqliteStore>,
+    key_file: PathBuf,
+    ready: Mutex<Option<WrappingKey>>,
+}
+
+impl Custody {
+    pub(crate) fn new(store: Arc<SqliteStore>, key_file: PathBuf) -> Self {
+        Self {
+            store,
+            key_file,
+            ready: Mutex::new(None),
+        }
+    }
+
+    async fn committed(&self) -> StorageResult<Option<SecretsKeyId>> {
+        let query = Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::SecretsKey,
+        };
+        match self.store.read(query).await? {
+            Ok(view) => match view.value {
+                View::SecretsKey(key_id) => Ok(key_id),
+                _ => Err(StoreError::Corrupt),
+            },
+            Err(_) => Err(StoreError::Corrupt),
+        }
+    }
+
+    /// Use the key whose identifier is committed. The first secret of an
+    /// installation creates and commits it.
+    async fn seal_intent(
+        &self,
+        intent: &SecretIntent<'_>,
+    ) -> Result<(SealedSecret, Fingerprint), ErrorCode> {
+        // Held to the end, so two first requests cannot make two keys.
+        let mut ready = self.ready.lock().await;
+        let committed = match self.committed().await.map_err(unavailable)? {
+            Some(key_id) => key_id,
+            // Nothing to replace in an installation that never sealed a value.
+            None if intent.revision != 1 => return Err(ErrorCode::NotFound),
+            None => self.register().await?,
+        };
+        let key = match ready.take() {
+            Some(key) if key.id == committed => key,
+            _ => WrappingKey::load(&self.key_file)
+                .ok()
+                .filter(|key| key.id == committed)
+                .ok_or_else(|| {
+                    tracing::error!(
+                        condition = "secrets_key_unavailable",
+                        "this control node does not have the key of this installation's secrets"
+                    );
+                    ErrorCode::SecretsKeyUnavailable
+                })?,
+        };
+        let key = ready.insert(key);
+        let context = SecretContext {
+            installation_id: self.store.identity().installation_id,
+            project_id: intent.project.project_id,
+            secret_id: intent.secret_id,
+            value_revision: intent.revision,
+        };
+        let sealed = key
+            .seal(context, intent.value)
+            .map_err(|error| match error {
+                CustodyError::ValueSize => ErrorCode::InvalidRequest,
+                _ => ErrorCode::Internal,
+            })?;
+        Ok((sealed, key.fingerprint(intent)))
+    }
+
+    /// Write the key and sync it, then commit its identifier. The commit names
+    /// the leader and the voters it was decided under, and apply keeps the
+    /// first identifier, so two leaders cannot both succeed.
+    async fn register(&self) -> Result<SecretsKeyId, ErrorCode> {
+        let replicated = self.store.local_raft_role_term().is_some();
+        let leader = if replicated {
+            Some(self.store.leader_command_authority().await)
+        } else {
+            None
+        };
+        // Another control node would not have the key, and losing this one
+        // would lose every secret.
+        if !self.store.is_sole_voter().await.map_err(unavailable)? {
+            return Err(ErrorCode::SecretsSingleControl);
+        }
+        let key = WrappingKey::load_or_create(&self.key_file).map_err(|_| {
+            tracing::error!(
+                condition = "secrets_key_unavailable",
+                "could not create or read the secrets key file"
+            );
+            ErrorCode::SecretsKeyUnavailable
+        })?;
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::RegisterSecretsKey { key_id: key.id },
+        });
+        let outcome = match leader {
+            Some(leader) => {
+                self.store
+                    .propose_leader_command(leader.map_err(unavailable)?, command)
+                    .await
+                    .map_err(unavailable)?
+                    .outcome
+            }
+            None => self.store.propose(command).await.map_err(unavailable)?,
+        };
+        match outcome {
+            Outcome::V1(Applied::Empty) => self
+                .committed()
+                .await
+                .map_err(unavailable)?
+                .ok_or(ErrorCode::Unavailable),
+            _ => Err(ErrorCode::Unavailable),
+        }
+    }
+}
+
+fn unavailable(error: StoreError) -> ErrorCode {
+    match error {
+        StoreError::Corrupt => ErrorCode::Internal,
+        _ => ErrorCode::Unavailable,
+    }
+}
+
+impl SecretCustody for Custody {
+    fn seal<'a>(&'a self, intent: SecretIntent<'a>) -> canaverald::Sealing<'a> {
+        Box::pin(async move { self.seal_intent(&intent).await })
+    }
+}
 
 #[derive(Clone, Copy)]
-pub(crate) struct SecretContext {
-    pub installation_id: Uuid,
-    pub project_id: Uuid,
-    pub secret_id: Uuid,
-    pub value_revision: u64,
+struct SecretContext {
+    installation_id: Uuid,
+    project_id: Uuid,
+    secret_id: Uuid,
+    value_revision: u64,
 }
 
 impl SecretContext {
@@ -50,20 +197,20 @@ impl SecretContext {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum CustodyError {
+enum CustodyError {
     KeyUnavailable,
     KeyMismatch,
+    ValueSize,
     InvalidEnvelope,
     SealFailed,
 }
 
-pub(crate) struct SecretValue(Zeroizing<Vec<u8>>);
-
-impl SecretValue {
-    pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.0
-    }
-}
+/// An opened value. It is erased when dropped and never printed.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Delivery to services opens values")
+)]
+struct SecretValue(Zeroizing<Vec<u8>>);
 
 impl fmt::Debug for SecretValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -71,38 +218,18 @@ impl fmt::Debug for SecretValue {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum FileDeliveryError {
-    Custody(CustodyError),
-    FileUnavailable,
-}
-
-pub(crate) struct SecretFile(File);
-
-impl AsFd for SecretFile {
-    fn as_fd(&self) -> BorrowedFd<'_> {
-        self.0.as_fd()
-    }
-}
-
-impl fmt::Debug for SecretFile {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("SecretFile([redacted])")
-    }
-}
-
-pub(crate) struct WrappingKey {
+struct WrappingKey {
     cipher: LessSafeKey,
-    id: [u8; KEY_ID_LEN],
+    id: SecretsKeyId,
+    intents: hmac::Key,
 }
 
 impl WrappingKey {
-    /// Load the provisioned key from the daemon's private node state directory.
-    /// The file contains the purpose marker followed by 32 independent random bytes.
-    pub(crate) fn load(state_dir: &Path) -> Result<Self, CustodyError> {
+    /// Load the key file: the purpose marker followed by 32 random bytes,
+    /// owned by this user and readable by nobody else.
+    fn load(path: &Path) -> Result<Self, CustodyError> {
         let unavailable = |_| CustodyError::KeyUnavailable;
-        let mut file =
-            private_file::open_owned_credential(&state_dir.join(KEY_FILE)).map_err(unavailable)?;
+        let mut file = private_file::open_owned_credential(path).map_err(unavailable)?;
         let mut bytes = Zeroizing::new([0; KEY_FILE_PREFIX.len() + KEY_LEN]);
         let mut trailing = Zeroizing::new([0]);
         file.read_exact(&mut bytes[..]).map_err(unavailable)?;
@@ -111,119 +238,138 @@ impl WrappingKey {
         {
             return Err(CustodyError::KeyUnavailable);
         }
+        Self::derive(&bytes[KEY_FILE_PREFIX.len()..]).ok_or(CustodyError::KeyUnavailable)
+    }
 
-        let key = Salt::new(HKDF_SHA256, PURPOSE).extract(&bytes[KEY_FILE_PREFIX.len()..]);
-        let cipher = key
-            .expand(&[b"aead"], &CHACHA20_POLY1305)
-            .map(UnboundKey::from)
-            .map_err(|_| CustodyError::KeyUnavailable)?;
-        let mut id = [0; KEY_ID_LEN];
+    /// Load the key, or create it where no file exists. A file that exists and
+    /// cannot be used stays as it is: it may be the only copy of a key.
+    fn load_or_create(path: &Path) -> Result<Self, CustodyError> {
+        let missing = private_file::open_owned_credential(path)
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+        if missing {
+            let mut bytes = Zeroizing::new([0; KEY_FILE_PREFIX.len() + KEY_LEN]);
+            let (prefix, key) = bytes.split_at_mut(KEY_FILE_PREFIX.len());
+            prefix.copy_from_slice(KEY_FILE_PREFIX);
+            getrandom::fill(key).map_err(|_| CustodyError::KeyUnavailable)?;
+            private_file::write_durable(path, &bytes[..], false)
+                .map_err(|_| CustodyError::KeyUnavailable)?;
+        }
+        Self::load(path)
+    }
+
+    /// Every use has its own key, and the identifier gives none of them away.
+    fn derive(secret: &[u8]) -> Option<Self> {
+        let key = Salt::new(HKDF_SHA256, PURPOSE).extract(secret);
+        let cipher = key.expand(&[b"aead"], &CHACHA20_POLY1305).ok()?;
+        let mut id = [0; SealedSecret::KEY_ID_BYTES];
         key.expand(&[b"key-id"], HKDF_SHA256)
             .and_then(|material| material.fill(&mut id))
-            .map_err(|_| CustodyError::KeyUnavailable)?;
-
-        Ok(Self {
-            cipher: LessSafeKey::new(cipher),
-            id,
+            .ok()?;
+        let intents = key.expand(&[b"fingerprint"], hmac::HMAC_SHA256).ok()?;
+        Some(Self {
+            cipher: LessSafeKey::new(UnboundKey::from(cipher)),
+            id: SecretsKeyId(id),
+            intents: intents.into(),
         })
     }
 
-    /// V1 is version, key identifier, nonce, ciphertext and authentication tag.
-    pub(crate) fn seal(
-        &self,
-        context: SecretContext,
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>, CustodyError> {
-        let mut nonce = [0; NONCE_LEN];
-        getrandom::fill(&mut nonce).map_err(|_| CustodyError::SealFailed)?;
+    /// Seal the value behind its length, padded so that the size of the
+    /// result says little about it.
+    fn seal(&self, context: SecretContext, value: &[u8]) -> Result<SealedSecret, CustodyError> {
+        if value.is_empty() || value.len() > MAX_SECRET_VALUE_BYTES {
+            return Err(CustodyError::ValueSize);
+        }
+        let length = u32::try_from(value.len()).map_err(|_| CustodyError::ValueSize)?;
+        let used = SealedSecret::LENGTH_BYTES + value.len();
+        let mut padded = Zeroizing::new(vec![0; used.next_multiple_of(SECRET_PADDING_BYTES)]);
+        padded[..SealedSecret::LENGTH_BYTES].copy_from_slice(&length.to_be_bytes());
+        padded[SealedSecret::LENGTH_BYTES..used].copy_from_slice(value);
 
-        let mut envelope =
-            Vec::with_capacity(HEADER_LEN + plaintext.len() + self.cipher.algorithm().tag_len());
-        envelope.push(ENVELOPE_VERSION);
-        envelope.extend_from_slice(&self.id);
+        let mut nonce = [0; SealedSecret::NONCE_BYTES];
+        getrandom::fill(&mut nonce).map_err(|_| CustodyError::SealFailed)?;
+        let mut envelope = Vec::with_capacity(HEADER_LEN + padded.len() + SealedSecret::TAG_BYTES);
+        envelope.push(SealedSecret::FORMAT);
+        envelope.extend_from_slice(&self.id.0);
         envelope.extend_from_slice(&nonce);
         let aad = context.associated_data(&envelope);
-
-        let mut ciphertext = Zeroizing::new(plaintext.to_vec());
         let tag = self
             .cipher
             .seal_in_place_separate_tag(
                 Nonce::assume_unique_for_key(nonce),
                 Aad::from(aad),
-                &mut ciphertext,
+                &mut padded,
             )
             .map_err(|_| CustodyError::SealFailed)?;
-        envelope.extend_from_slice(&ciphertext);
+        envelope.extend_from_slice(&padded);
         envelope.extend_from_slice(tag.as_ref());
-        Ok(envelope)
+        SealedSecret::new(envelope).ok_or(CustodyError::SealFailed)
     }
 
-    pub(crate) fn open(
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Delivery to services opens values")
+    )]
+    fn open(
         &self,
         context: SecretContext,
-        envelope: &[u8],
+        sealed: &SealedSecret,
     ) -> Result<SecretValue, CustodyError> {
-        let Some((header, ciphertext)) = envelope.split_first_chunk::<HEADER_LEN>() else {
-            return Err(CustodyError::InvalidEnvelope);
-        };
-        if header[0] != ENVELOPE_VERSION || ciphertext.len() < self.cipher.algorithm().tag_len() {
-            return Err(CustodyError::InvalidEnvelope);
-        }
-        if header[1..1 + KEY_ID_LEN] != self.id {
+        if sealed.key_id() != self.id {
             return Err(CustodyError::KeyMismatch);
         }
-        let nonce = Nonce::try_assume_unique_for_key(&header[1 + KEY_ID_LEN..])
+        let (header, ciphertext) = sealed.as_bytes().split_at(HEADER_LEN);
+        let nonce = Nonce::try_assume_unique_for_key(&header[KEY_ID_END..])
             .map_err(|_| CustodyError::InvalidEnvelope)?;
         let aad = context.associated_data(header);
-
         let mut bytes = Zeroizing::new(ciphertext.to_vec());
-        let length = self
+        let padded = self
             .cipher
             .open_in_place(nonce, Aad::from(aad), &mut bytes)
-            .map_err(|_| CustodyError::InvalidEnvelope)?
-            .len();
-        bytes[length..].zeroize();
-        bytes.truncate(length);
-        Ok(SecretValue(bytes))
+            .map_err(|_| CustodyError::InvalidEnvelope)?;
+        let value = padded
+            .split_first_chunk::<{ SealedSecret::LENGTH_BYTES }>()
+            .and_then(|(length, rest)| {
+                rest.get(..usize::try_from(u32::from_be_bytes(*length)).ok()?)
+            })
+            .ok_or(CustodyError::InvalidEnvelope)?;
+        Ok(SecretValue(Zeroizing::new(value.to_vec())))
     }
 
-    /// Prepare a read-only descriptor for an already authorized service start.
-    /// The caller supplies the authorized record context and a private host
-    /// runtime directory on volatile storage.
-    pub(crate) fn materialize_file(
-        &self,
-        context: SecretContext,
-        envelope: &[u8],
-        runtime_dir: &Path,
-    ) -> Result<SecretFile, FileDeliveryError> {
-        let value = self
-            .open(context, envelope)
-            .map_err(FileDeliveryError::Custody)?;
-        let unavailable = |_| FileDeliveryError::FileUnavailable;
-        private_file::private_state_dir(runtime_dir).map_err(unavailable)?;
-        let temp = tempfile::NamedTempFile::new_in(runtime_dir).map_err(unavailable)?;
-        let reader = private_file::open_owned_credential(temp.path()).map_err(unavailable)?;
-        let (mut writer, path) = temp.into_parts();
-        path.close().map_err(unavailable)?;
-
-        // Verify both descriptors refer to the unlinked inode before writing
-        // any secret bytes. Closing the last descriptor releases the file.
-        let written = writer.metadata().map_err(unavailable)?;
-        let read = reader.metadata().map_err(unavailable)?;
-        if written.nlink() != 0 || (written.dev(), written.ino()) != (read.dev(), read.ino()) {
-            return Err(FileDeliveryError::FileUnavailable);
+    /// What a retry of the same request has in common with it. The key keeps
+    /// anybody who reads the state from testing guesses against it, and the
+    /// secret and the operation keep equal values from looking equal.
+    fn fingerprint(&self, intent: &SecretIntent<'_>) -> Fingerprint {
+        let mut tag = hmac::Context::with_key(&self.intents);
+        tag.update(INTENT_PURPOSE);
+        for id in [
+            intent.project.organisation_id,
+            intent.project.project_id,
+            intent.secret_id,
+            intent.operation_id,
+        ] {
+            tag.update(id.as_bytes());
         }
-        writer.write_all(value.as_bytes()).map_err(unavailable)?;
-        Ok(SecretFile(reader))
+        tag.update(&intent.revision.to_be_bytes());
+        for part in [intent.name.unwrap_or_default().as_bytes(), intent.value] {
+            tag.update(&(part.len() as u64).to_be_bytes());
+            tag.update(part);
+        }
+        let mut bytes = [0; 32];
+        bytes.copy_from_slice(tag.sign().as_ref());
+        Fingerprint::from_keyed_tag(bytes)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use canaveral_domain::{secret_object, testing::journal, Operation, ProjectScope, Resource};
+    use canaveral_store::{CompactionOptions, OpenOptions, StartupOptions};
     use std::{
         fs,
         os::unix::fs::{symlink, PermissionsExt},
+        time::Duration,
     };
 
     const CONTEXT: SecretContext = SecretContext {
@@ -233,17 +379,70 @@ mod tests {
         value_revision: 4,
     };
     const VALUE: &[u8] = b"synthetic service secret\x00\xff";
+    /// The project of the first-release journal.
+    const PROJECT: ProjectScope = ProjectScope {
+        organisation_id: Uuid::from_u128(0x1000),
+        project_id: Uuid::from_u128(0x2000),
+    };
 
-    fn private_scratch() -> tempfile::TempDir {
-        tempfile::Builder::new()
-            .permissions(fs::Permissions::from_mode(0o700))
-            .tempdir()
-            .unwrap()
+    fn key_path(dir: &Path) -> PathBuf {
+        dir.join("secrets-key")
     }
 
     fn write_key(dir: &Path, byte: u8) {
         let contents = [KEY_FILE_PREFIX, &[byte; KEY_LEN]].concat();
-        private_file::write_durable(&dir.join(KEY_FILE), &contents, true).unwrap();
+        private_file::write_durable(&key_path(dir), &contents, true).unwrap();
+    }
+
+    fn load(dir: &Path) -> Result<WrappingKey, CustodyError> {
+        WrappingKey::load(&key_path(dir))
+    }
+
+    fn intent(value: &[u8]) -> SecretIntent<'_> {
+        SecretIntent {
+            project: PROJECT,
+            secret_id: Uuid::from_u128(3),
+            operation_id: Uuid::from_u128(5),
+            revision: 1,
+            name: Some("token"),
+            value,
+        }
+    }
+
+    async fn open_store(dir: &Path) -> Arc<SqliteStore> {
+        let path = dir.join("store.sqlite3");
+        let identity = OpenOptions {
+            installation_id: Some(journal::INSTALLATION_ID),
+            node_id: Some(journal::NODE_ID),
+        };
+        // Every entry triggers a snapshot, so the tests read those too.
+        let compaction = CompactionOptions {
+            entries: Some(1),
+            // Asks again when an entry applied while a snapshot was built.
+            bytes: Some(1),
+            retained_entries: 0,
+        };
+        Arc::new(if path.exists() {
+            let options = StartupOptions {
+                identity: identity.into(),
+                compaction,
+            };
+            SqliteStore::open(path, options).await.unwrap()
+        } else {
+            let options = StartupOptions {
+                identity,
+                compaction,
+            };
+            SqliteStore::create(path, options).await.unwrap()
+        })
+    }
+
+    async fn close(custody: Custody) {
+        Arc::try_unwrap(custody.store)
+            .unwrap_or_else(|_| panic!("the store is still in use"))
+            .shutdown()
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -251,104 +450,66 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write_key(dir.path(), 5);
         let (sealed, second) = {
-            let key = WrappingKey::load(dir.path()).unwrap();
+            let key = load(dir.path()).unwrap();
             (
                 key.seal(CONTEXT, VALUE).unwrap(),
                 key.seal(CONTEXT, VALUE).unwrap(),
             )
         };
-        assert_eq!(sealed[0], ENVELOPE_VERSION);
-        assert_eq!(sealed[1..1 + KEY_ID_LEN], second[1..1 + KEY_ID_LEN]);
+        assert_eq!(sealed.key_id(), second.key_id());
         assert_ne!(
-            sealed[1 + KEY_ID_LEN..HEADER_LEN],
-            second[1 + KEY_ID_LEN..HEADER_LEN]
+            sealed.as_bytes()[KEY_ID_END..],
+            second.as_bytes()[KEY_ID_END..]
         );
-        assert!(!sealed.windows(VALUE.len()).any(|window| window == VALUE));
+        assert!(!contains(sealed.as_bytes(), VALUE));
 
-        let key = WrappingKey::load(dir.path()).unwrap();
+        let key = load(dir.path()).unwrap();
         let value = key.open(CONTEXT, &sealed).unwrap();
-        assert_eq!(value.as_bytes(), VALUE);
+        assert_eq!(value.0.as_slice(), VALUE);
         assert_eq!(format!("{value:?}"), "SecretValue([redacted])");
-        let empty = key.seal(CONTEXT, &[]).unwrap();
-        assert!(key.open(CONTEXT, &empty).unwrap().as_bytes().is_empty());
     }
 
     #[test]
-    fn materialized_secret_is_anonymous_read_only_and_redacted() {
-        let dir = private_scratch();
+    fn a_sealed_size_tells_apart_only_buckets_of_lengths() {
+        let dir = tempfile::tempdir().unwrap();
         write_key(dir.path(), 5);
-        let key = WrappingKey::load(dir.path()).unwrap();
-        let sealed = key.seal(CONTEXT, VALUE).unwrap();
-        let runtime_dir = dir.path().join("runtime");
-        let mut file = key
-            .materialize_file(CONTEXT, &sealed, &runtime_dir)
-            .unwrap();
-
-        assert_eq!(format!("{file:?}"), "SecretFile([redacted])");
-        let metadata = file.0.metadata().unwrap();
-        assert_eq!(metadata.mode() & 0o7777, 0o600);
-        assert_eq!(metadata.nlink(), 0);
-        let flags = rustix::fs::fcntl_getfl(file.as_fd()).unwrap();
-        assert_eq!(
-            flags & rustix::fs::OFlags::ACCMODE,
-            rustix::fs::OFlags::RDONLY
-        );
-        assert!(rustix::io::fcntl_getfd(file.as_fd())
-            .unwrap()
-            .contains(rustix::io::FdFlags::CLOEXEC));
-        let mut actual = Vec::new();
-        file.0.read_to_end(&mut actual).unwrap();
-        assert_eq!(actual, VALUE);
-        assert!(fs::read_dir(&runtime_dir).unwrap().next().is_none());
-        drop(file);
-        assert!(fs::read_dir(&runtime_dir).unwrap().next().is_none());
-    }
-
-    #[test]
-    fn file_materialization_refuses_a_mismatched_project_or_nonprivate_directory() {
-        let dir = private_scratch();
-        write_key(dir.path(), 5);
-        let key = WrappingKey::load(dir.path()).unwrap();
-        let sealed = key.seal(CONTEXT, VALUE).unwrap();
-        let runtime_dir = dir.path().join("runtime");
-        let other_project = SecretContext {
-            project_id: Uuid::from_u128(6),
-            ..CONTEXT
+        let key = load(dir.path()).unwrap();
+        let first = SECRET_PADDING_BYTES - SealedSecret::LENGTH_BYTES;
+        let size = |length| {
+            let value = vec![7; length];
+            let sealed = key.seal(CONTEXT, &value).unwrap();
+            assert_eq!(key.open(CONTEXT, &sealed).unwrap().0.as_slice(), value);
+            sealed.as_bytes().len()
         };
-        assert_eq!(
-            key.materialize_file(other_project, &sealed, &runtime_dir)
-                .unwrap_err(),
-            FileDeliveryError::Custody(CustodyError::InvalidEnvelope),
-        );
-        assert!(!runtime_dir.exists());
-
-        fs::create_dir(&runtime_dir).unwrap();
-        fs::set_permissions(&runtime_dir, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(
-            key.materialize_file(CONTEXT, &sealed, &runtime_dir)
-                .unwrap_err(),
-            FileDeliveryError::FileUnavailable,
-        );
-        assert!(fs::read_dir(&runtime_dir).unwrap().next().is_none());
+        assert_eq!(size(1), size(first));
+        assert_eq!(size(first) + SECRET_PADDING_BYTES, size(first + 1));
+        assert!(size(MAX_SECRET_VALUE_BYTES) > MAX_SECRET_VALUE_BYTES);
+        for length in [0, MAX_SECRET_VALUE_BYTES + 1] {
+            assert_eq!(
+                key.seal(CONTEXT, &vec![7; length]).unwrap_err(),
+                CustodyError::ValueSize
+            );
+        }
     }
 
     #[test]
     fn exact_record_and_envelope_are_authenticated() {
         let dir = tempfile::tempdir().unwrap();
         write_key(dir.path(), 5);
-        let key = WrappingKey::load(dir.path()).unwrap();
+        let key = load(dir.path()).unwrap();
         let sealed = key.seal(CONTEXT, VALUE).unwrap();
+        let other = Uuid::from_u128(6);
         for context in [
             SecretContext {
-                installation_id: Uuid::from_u128(6),
+                installation_id: other,
                 ..CONTEXT
             },
             SecretContext {
-                project_id: Uuid::from_u128(6),
+                project_id: other,
                 ..CONTEXT
             },
             SecretContext {
-                secret_id: Uuid::from_u128(6),
+                secret_id: other,
                 ..CONTEXT
             },
             SecretContext {
@@ -361,84 +522,288 @@ mod tests {
                 CustodyError::InvalidEnvelope
             );
         }
-        for offset in [0, HEADER_LEN - 1, HEADER_LEN, sealed.len() - 1] {
-            let mut changed = sealed.clone();
+        for (offset, refusal) in [
+            (1, CustodyError::KeyMismatch),
+            (KEY_ID_END, CustodyError::InvalidEnvelope),
+            (HEADER_LEN, CustodyError::InvalidEnvelope),
+            (sealed.as_bytes().len() - 1, CustodyError::InvalidEnvelope),
+        ] {
+            let mut changed = sealed.as_bytes().to_vec();
             changed[offset] ^= 1;
-            assert_eq!(
-                key.open(CONTEXT, &changed).unwrap_err(),
-                CustodyError::InvalidEnvelope
-            );
+            let changed = SealedSecret::new(changed).unwrap();
+            assert_eq!(key.open(CONTEXT, &changed).unwrap_err(), refusal);
         }
-        for length in [HEADER_LEN - 1, HEADER_LEN, sealed.len() - 1] {
-            assert_eq!(
-                key.open(CONTEXT, &sealed[..length]).unwrap_err(),
-                CustodyError::InvalidEnvelope
-            );
-        }
-    }
-
-    #[test]
-    fn missing_or_mismatched_key_fails_closed() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(KEY_FILE);
-        assert!(matches!(
-            WrappingKey::load(dir.path()),
-            Err(CustodyError::KeyUnavailable)
-        ));
-        assert!(!path.exists());
-        write_key(dir.path(), 5);
-        let key = WrappingKey::load(dir.path()).unwrap();
-        let mut sealed = key.seal(CONTEXT, VALUE).unwrap();
-
-        write_key(dir.path(), 6);
-        let other_key = WrappingKey::load(dir.path()).unwrap();
-        assert_eq!(
-            other_key.open(CONTEXT, &sealed).unwrap_err(),
-            CustodyError::KeyMismatch
-        );
-        sealed[1..1 + KEY_ID_LEN].copy_from_slice(&other_key.id);
-        assert_eq!(
-            other_key.open(CONTEXT, &sealed).unwrap_err(),
-            CustodyError::InvalidEnvelope
-        );
     }
 
     #[test]
     fn key_file_requires_exact_purpose_length_and_permissions() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(KEY_FILE);
-        let hostname_file = dir.path().join("hostname-wrapping-key");
-        private_file::write_durable(&hostname_file, &[5; KEY_LEN], false).unwrap();
-        assert!(matches!(
-            WrappingKey::load(dir.path()),
-            Err(CustodyError::KeyUnavailable)
-        ));
-
+        let path = key_path(dir.path());
+        let refused = || {
+            let before = fs::read(&path).ok();
+            assert!(matches!(
+                load(dir.path()),
+                Err(CustodyError::KeyUnavailable)
+            ));
+            // Nor is a file that cannot be used ever replaced.
+            if before.is_some() {
+                assert!(WrappingKey::load_or_create(&path).is_err());
+                assert_eq!(fs::read(&path).ok(), before);
+            }
+        };
+        refused();
         for bytes in [
             vec![5; KEY_LEN],
             [KEY_FILE_PREFIX, &[5; KEY_LEN - 1]].concat(),
             [KEY_FILE_PREFIX, &[5; KEY_LEN + 1]].concat(),
         ] {
             private_file::write_durable(&path, &bytes, true).unwrap();
-            assert!(matches!(
-                WrappingKey::load(dir.path()),
-                Err(CustodyError::KeyUnavailable)
-            ));
+            refused();
         }
         write_key(dir.path(), 5);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(
-            WrappingKey::load(dir.path()),
-            Err(CustodyError::KeyUnavailable)
-        ));
+        refused();
 
         write_key(dir.path(), 5);
         let renamed = dir.path().join("key-target");
         fs::rename(&path, &renamed).unwrap();
-        symlink(renamed, path).unwrap();
-        assert!(matches!(
-            WrappingKey::load(dir.path()),
-            Err(CustodyError::KeyUnavailable)
-        ));
+        symlink(renamed, &path).unwrap();
+        refused();
+    }
+
+    #[test]
+    fn a_fingerprint_names_the_request_and_confirms_no_guess() {
+        let dir = tempfile::tempdir().unwrap();
+        write_key(dir.path(), 5);
+        let key = load(dir.path()).unwrap();
+        let expected = key.fingerprint(&intent(VALUE));
+        assert_eq!(key.fingerprint(&intent(VALUE)), expected);
+        let other = Uuid::from_u128(6);
+        for changed in [
+            intent(b"another value"),
+            SecretIntent {
+                project: ProjectScope {
+                    project_id: other,
+                    ..PROJECT
+                },
+                ..intent(VALUE)
+            },
+            SecretIntent {
+                secret_id: other,
+                ..intent(VALUE)
+            },
+            SecretIntent {
+                operation_id: other,
+                ..intent(VALUE)
+            },
+            SecretIntent {
+                revision: 2,
+                ..intent(VALUE)
+            },
+            SecretIntent {
+                name: Some("other"),
+                ..intent(VALUE)
+            },
+        ] {
+            assert_ne!(key.fingerprint(&changed), expected);
+        }
+        assert_ne!(Fingerprint::of(VALUE), expected);
+        // Somebody with the state but another key learns nothing from it.
+        write_key(dir.path(), 6);
+        let other_key = load(dir.path()).unwrap();
+        assert_ne!(other_key.fingerprint(&intent(VALUE)), expected);
+    }
+
+    #[tokio::test]
+    async fn the_first_secret_makes_one_key_and_a_lost_one_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = key_path(dir.path());
+        let custody = Custody::new(open_store(dir.path()).await, path.clone());
+        // A replace has nothing to replace and makes no key.
+        let replace = SecretIntent {
+            revision: 2,
+            name: None,
+            ..intent(VALUE)
+        };
+        assert_eq!(
+            custody.seal(replace).await.unwrap_err(),
+            ErrorCode::NotFound
+        );
+        assert!(!path.exists());
+
+        let (one, two) = tokio::join!(custody.seal(intent(VALUE)), custody.seal(intent(VALUE)));
+        let ((one, first), (two, second)) = (one.unwrap(), two.unwrap());
+        assert_eq!((one.key_id(), first), (two.key_id(), second));
+        assert_eq!(custody.committed().await.unwrap(), Some(one.key_id()));
+        let mode = fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o7777, 0o600);
+        close(custody).await;
+
+        // Gone after a restart: refused, and no other key takes its place.
+        let saved = dir.path().join("saved");
+        fs::rename(&path, &saved).unwrap();
+        let custody = Custody::new(open_store(dir.path()).await, path.clone());
+        let refused = ErrorCode::SecretsKeyUnavailable;
+        assert_eq!(custody.seal(intent(VALUE)).await.unwrap_err(), refused);
+        assert!(!path.exists());
+        write_key(dir.path(), 5);
+        assert_eq!(custody.seal(intent(VALUE)).await.unwrap_err(), refused);
+
+        fs::rename(&saved, &path).unwrap();
+        let (sealed, again) = custody.seal(intent(VALUE)).await.unwrap();
+        assert_eq!((sealed.key_id(), again), (one.key_id(), first));
+        close(custody).await;
+    }
+
+    fn contains(bytes: &[u8], needle: &[u8]) -> bool {
+        bytes.windows(needle.len()).any(|window| window == needle)
+    }
+
+    /// Every form this codebase could write a value in.
+    fn forms(value: &[u8]) -> Vec<Vec<u8>> {
+        let decimal = serde_json::to_string(value).unwrap();
+        vec![
+            value.to_vec(),
+            STANDARD.encode(value).into_bytes(),
+            value
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+                .into_bytes(),
+            decimal.trim_matches(['[', ']']).as_bytes().to_vec(),
+        ]
+    }
+
+    /// The database, its write-ahead log, the Raft log and the snapshots.
+    fn assert_absent_below(dir: &Path, needles: &[Vec<u8>]) -> usize {
+        let mut scanned = 0;
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                scanned += assert_absent_below(&path, needles);
+                continue;
+            }
+            let bytes = fs::read(&path).unwrap();
+            for needle in needles {
+                assert!(!contains(&bytes, needle), "{} has it", path.display());
+            }
+            scanned += 1;
+        }
+        scanned
+    }
+
+    #[derive(Clone, Default)]
+    struct Logs(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl io::Write for Logs {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn no_value_reaches_the_store_its_logs_or_its_snapshots() {
+        let logs = Logs::default();
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _logs = tracing::subscriber::set_default(subscriber);
+        // With one subscriber alone, a log line that another test's thread reaches
+        // first is off for this thread too.
+        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new());
+
+        let dir = tempfile::tempdir().unwrap();
+        let custody = Custody::new(open_store(dir.path()).await, key_path(dir.path()));
+        let steps = journal::first_release_journal();
+        let at = steps.last().unwrap().at;
+        journal::record_transcript(&*custody.store, &steps).await;
+
+        // Printable, so that a JSON string of it is a form of its own too.
+        let mut random = [0; 24];
+        getrandom::fill(&mut random).unwrap();
+        let value: Vec<u8> = random.iter().map(|byte| b'a' + byte % 26).collect();
+        let (sealed, fingerprint) = custody.seal(intent(&value)).await.unwrap();
+        let object = secret_object(PROJECT, Uuid::from_u128(3));
+        let command = |sealed: SealedSecret, fingerprint| {
+            Command::V2(CommandV2 {
+                actor: journal::owner_session(),
+                at,
+                operation: Some(Operation {
+                    id: Uuid::from_u128(5),
+                    fingerprint,
+                }),
+                if_match: None,
+                mutation: Mutation::CreateSecret {
+                    object,
+                    name: "token".into(),
+                    sealed,
+                },
+            })
+        };
+        let created = custody
+            .store
+            .propose(command(sealed.clone(), fingerprint))
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                &created,
+                Outcome::V1(Applied::Resource(Resource::Secret(_)))
+            ),
+            "{created:?}"
+        );
+        // A retry seals to other bytes and still gets the first answer. The
+        // same operation with another value does not.
+        let (again, same) = custody.seal(intent(&value)).await.unwrap();
+        assert_ne!(again, sealed);
+        let retried = custody.store.propose(command(again, same)).await.unwrap();
+        assert_eq!(retried, created);
+        let (other, changed) = custody.seal(intent(b"another value")).await.unwrap();
+        assert_eq!(
+            custody
+                .store
+                .propose(command(other, changed))
+                .await
+                .unwrap(),
+            Applied::Rejected(ErrorCode::OperationConflict).into()
+        );
+
+        let last = custody.store.health().await.unwrap().last_applied.unwrap();
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while custody.store.health().await.unwrap().snapshot_last_index < Some(last) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("no snapshot holds the secret");
+        let needles = forms(&value);
+        assert!(assert_absent_below(dir.path(), &needles) > 1);
+        close(custody).await;
+
+        // A restart reads it all back, and the key still opens the value.
+        let custody = Custody::new(open_store(dir.path()).await, key_path(dir.path()));
+        assert_eq!(custody.committed().await.unwrap(), Some(sealed.key_id()));
+        let context = SecretContext {
+            installation_id: journal::INSTALLATION_ID,
+            project_id: PROJECT.project_id,
+            secret_id: object.id,
+            value_revision: 1,
+        };
+        let key = load(dir.path()).unwrap();
+        assert_eq!(key.open(context, &sealed).unwrap().0.as_slice(), value);
+        close(custody).await;
+        assert_absent_below(dir.path(), &needles);
+        let logs = logs.0.lock().unwrap();
+        assert!(!logs.is_empty());
+        for needle in &needles {
+            assert!(!contains(&logs, needle), "the log has it");
+        }
     }
 }

@@ -701,6 +701,7 @@ dependencies = [
 name = "canaveral-domain-storage"
 version = "0.10.0"
 dependencies = [
+ "base64 0.22.1",
  "canaveral-domain-cluster",
  "canaveral-domain-foundation",
  "serde",

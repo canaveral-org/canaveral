@@ -42,6 +42,8 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    /// Seals the values of project secrets. Without it they are refused.
+    pub secrets: Option<Arc<dyn crate::SecretCustody>>,
 }
 
 impl Diagnostics<SqliteStore> {
@@ -64,6 +66,7 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            secrets: None,
         }
     }
 

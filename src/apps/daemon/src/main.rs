@@ -18,7 +18,6 @@ mod registry_fixture;
 #[cfg(unix)]
 mod remote_placement;
 #[cfg(unix)]
-#[allow(dead_code, reason = "Custody is not wired into the daemon yet")]
 mod service_secrets;
 
 #[cfg(unix)]

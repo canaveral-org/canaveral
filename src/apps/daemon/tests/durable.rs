@@ -6,6 +6,8 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[path = "durable/secrets.rs"]
+mod secrets;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -1419,9 +1421,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (59, 47));
+    assert_eq!((schema, raft), (60, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP47");
+    assert_eq!(snapshot, "CNVSNP48");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2576,6 +2578,16 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
+        secrets::assert_refused_with_several_voters(
+            &client,
+            token,
+            organisation,
+            [follower.address, leader.address],
+        )
+        .await;
+    }
+    for work in [&control, &hosts[0], &hosts[1]] {
+        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
     }
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
@@ -3670,7 +3682,7 @@ fn assert_absent(name: &str, bytes: &[u8], needles: &[Vec<u8>]) {
             !bytes
                 .windows(needle.len())
                 .any(|window| window == needle.as_slice()),
-            "{name} holds private recovery key material"
+            "{name} holds secret material"
         );
     }
 }

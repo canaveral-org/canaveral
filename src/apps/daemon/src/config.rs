@@ -119,6 +119,9 @@ pub struct Settings {
     /// Operator-provisioned 32-byte wrapping key for managed certificates.
     #[arg(long, env = "CANAVERAL_CORE_ACME_WRAPPING_KEY_FILE")]
     pub acme_wrapping_key_file: Option<PathBuf>,
+    /// Key that seals project secrets. The first secret creates it.
+    #[arg(long, env = "CANAVERAL_CORE_SERVICE_SECRETS_KEY_FILE")]
+    pub service_secrets_key_file: Option<PathBuf>,
 
     #[arg(long, env = "CANAVERAL_CORE_REGISTRY_IMPORTS")]
     pub registry_imports: Option<PathBuf>,

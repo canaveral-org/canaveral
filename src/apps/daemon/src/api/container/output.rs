@@ -467,6 +467,7 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                secrets: None,
             }),
         )
         .await

@@ -35,6 +35,7 @@ pub(super) struct ResolvedServe {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -188,6 +189,10 @@ impl ResolvedServe {
             .acme_wrapping_key_file
             .or(file.acme_wrapping_key_file)
             .unwrap_or_else(|| state.join("hostname-wrapping-key"));
+        let service_secrets_key_file = flags
+            .service_secrets_key_file
+            .or(file.service_secrets_key_file)
+            .unwrap_or_else(|| state.join("service-secrets-wrapping-key"));
         let installation_name = flags
             .installation_name
             .or(file.installation_name)
@@ -233,6 +238,7 @@ impl ResolvedServe {
             acme_directory,
             acme_enabled,
             acme_wrapping_key_file,
+            service_secrets_key_file,
             control,
             ordinary_renewal,
             protected_host_failover,
@@ -355,6 +361,7 @@ pub(super) struct Control {
     acme_directory: canaverald::acme::Directory,
     acme_enabled: bool,
     acme_wrapping_key_file: PathBuf,
+    service_secrets_key_file: PathBuf,
     control: bool,
     ordinary_renewal: OrdinaryRenewal,
     protected_host_failover: Option<bool>,
@@ -391,6 +398,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -576,6 +584,7 @@ pub(super) async fn compose(
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -642,6 +651,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         acme_directory,
         acme_enabled,
         acme_wrapping_key_file,
+        service_secrets_key_file,
         control,
         ordinary_renewal,
         protected_host_failover,
@@ -795,6 +805,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.acme_directory = acme_directory;
+                diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
+                    Arc::clone(&store),
+                    service_secrets_key_file,
+                )));
                 if replication.is_some() {
                     let directory = state.clone();
                     diagnostics =
@@ -1003,6 +1017,10 @@ mod tests {
         assert_eq!(
             resolved.acme_wrapping_key_file,
             PathBuf::from("/nonexistent/state/hostname-wrapping-key")
+        );
+        assert_eq!(
+            resolved.service_secrets_key_file,
+            PathBuf::from("/nonexistent/state/service-secrets-wrapping-key")
         );
         assert!(!resolved.ordinary_renewal.enabled());
         assert_eq!(resolved.protected_host_failover, None);

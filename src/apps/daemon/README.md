@@ -88,6 +88,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
 | `max_connections_per_prefix` | 64 per IPv4 /24 or IPv6 /64, loopback exempt |
@@ -130,6 +131,12 @@ the installation. A marker without its matching database stops startup.
 **A copy of the state directory is a secret.** It holds private keys, such as
 `control-ca.json`, `node-enrolment.json` and `mesh-key.json`, and
 credentials. Stop the daemon, copy the whole directory and encrypt the copy.
+
+The key that seals project secrets is in it too, so a copy opens every secret.
+To keep the two apart, set `service_secrets_key_file` to a path outside the
+state directory before you create the first secret, and back the key up
+separately. Without the key no secret can be read again. Only the control node
+that created it has it.
 
 ## Upgrade
 
