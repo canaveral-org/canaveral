@@ -818,3 +818,38 @@ impl Fixture {
             .reply("listServices", FakeResponse::new(200, services()));
     }
 }
+
+impl Fixture {
+    /// Every read of every screen, `times` over, for Ada Example as an
+    /// operator who owns Example Lab. A test that goes through all the
+    /// screens needs no more than this.
+    pub fn answer_every_read(&self, times: usize) {
+        for _ in 0..times {
+            self.answer_operator();
+            self.answer_nodes();
+            self.answer_node();
+            self.answer_owner_reads();
+            self.answer_project();
+            self.answer_vms();
+            self.answer_queue(true);
+            self.answer_routes();
+            self.answer_databases();
+            for (operation, body) in [
+                ("getOrganisation", organisation()),
+                ("getSetupAudit", setup_audit()["items"][0].clone()),
+                ("getProjectKey", project_keys()["items"][0].clone()),
+                ("getVm", builder()),
+                ("getRoute", web()),
+                ("getHostname", hostname()),
+                ("getIngressPublication", publication()),
+                ("getEphemeral", waiting_request()),
+                (
+                    "explainEphemeral",
+                    json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+            ] {
+                self.api.reply(operation, FakeResponse::new(200, body));
+            }
+        }
+    }
+}

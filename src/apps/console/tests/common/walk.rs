@@ -1,0 +1,416 @@
+//! Walks a screen or a dialog the way a person with only a keyboard does, and
+//! reads it the way a screen reader does. It returns what is wrong in words,
+//! so one run names every problem of a screen.
+
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::{
+    px,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    AnyWindowHandle, AppContext as _, TestAppContext,
+};
+use serde_json::Value;
+
+/// More Tab stops than any screen has.
+const MOST_STOPS: usize = 300;
+
+/// Roles that a person acts on. Each needs a name and a way to reach it.
+const CONTROLS: &[&str] = &[
+    "Button",
+    "CheckBox",
+    "ComboBox",
+    "DefaultButton",
+    "Link",
+    "ListBoxOption",
+    "MenuItem",
+    "MultilineTextInput",
+    "NumberInput",
+    "PasswordInput",
+    "RadioButton",
+    "SearchInput",
+    "Slider",
+    "SpinButton",
+    "Switch",
+    "Tab",
+    "TextInput",
+    "TreeItem",
+];
+
+/// Controls that share one Tab stop with the others of their group: the arrow
+/// keys move between them.
+const GROUPED: &[&str] = &[
+    "ListBoxOption",
+    "MenuItem",
+    "RadioButton",
+    "Tab",
+    "TreeItem",
+];
+
+/// Controls that are on or off, and have to say which.
+const STATEFUL: &[&str] = &["CheckBox", "RadioButton", "Switch"];
+
+/// A node of the tree that a screen reader gets.
+#[derive(Clone, Debug)]
+pub struct Node {
+    pub id: String,
+    pub role: String,
+    pub name: String,
+    /// The id of the element, for a test that acts on it.
+    pub element: String,
+    parent: Option<String>,
+    actions: Vec<String>,
+    has_state: bool,
+}
+
+impl Node {
+    fn is_control(&self) -> bool {
+        CONTROLS.contains(&self.role.as_str())
+    }
+
+    /// A disabled control offers nothing to do.
+    fn is_enabled(&self) -> bool {
+        self.actions
+            .iter()
+            .any(|action| action == "Click" || action == "Focus")
+    }
+
+    fn describe(&self) -> String {
+        format!("{} \"{}\" ({})", self.role, self.name, self.element)
+    }
+}
+
+/// The tree of the last frame, in reading order.
+pub struct Tree {
+    pub nodes: Vec<Node>,
+    pub focus: Option<String>,
+    /// The row that a group with the focus marks.
+    marked: Option<String>,
+    tab_stops: usize,
+}
+
+impl Tree {
+    pub fn read(cx: &mut TestAppContext, window: AnyWindowHandle) -> Self {
+        let json: Value = serde_json::from_str(&super::spoken(cx, window)).unwrap();
+        let mut nodes = Vec::new();
+        collect(
+            &json["nodes"],
+            json["root"].as_str().unwrap(),
+            None,
+            &mut nodes,
+        );
+        let id = |key: &str| {
+            let short = json[key].as_str()?;
+            Some(json["nodes"][short]["accesskit_id"].as_str()?.to_owned())
+        };
+        Self {
+            nodes,
+            focus: id("gpui_focus"),
+            marked: id("active_descendant_focus"),
+            tab_stops: json["frame"]["tab_stop_count"].as_u64().unwrap_or(0) as usize,
+        }
+    }
+
+    pub fn node(&self, id: &str) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.id == id)
+    }
+
+    pub fn focused(&self) -> Option<&Node> {
+        self.node(self.focus.as_deref()?)
+    }
+
+    fn within(&self, node: &Node, ancestor: &str) -> bool {
+        let mut parent = node.parent.as_deref();
+        while let Some(id) = parent {
+            if id == ancestor {
+                return true;
+            }
+            parent = self.node(id).and_then(|node| node.parent.as_deref());
+        }
+        false
+    }
+
+    /// The dialog on top, which holds the keyboard until it closes.
+    pub fn dialog(&self) -> Option<&Node> {
+        self.nodes
+            .iter()
+            .rev()
+            .find(|node| node.role == "Dialog" || node.role == "AlertDialog")
+    }
+
+    /// What a person can use now: the whole window, or the dialog on top.
+    fn usable(&self) -> Vec<&Node> {
+        match self.dialog() {
+            None => self.nodes.iter().collect(),
+            Some(dialog) => {
+                let inside = |node: &&Node| self.within(node, &dialog.id);
+                self.nodes.iter().filter(inside).collect()
+            }
+        }
+    }
+}
+
+fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>) {
+    let node = &nodes[short];
+    let aria = &node["aria"];
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let id = text(&node["accesskit_id"]);
+    out.push(Node {
+        id: id.clone(),
+        role: text(&aria["role"]),
+        name: text(&aria["label"]),
+        element: text(&node["element_id"]),
+        parent: parent.map(str::to_owned),
+        actions: aria["on_action"]
+            .as_array()
+            .map(|actions| actions.iter().map(text).collect())
+            .unwrap_or_default(),
+        has_state: aria.get("toggled").is_some() || aria.get("selected").is_some(),
+    });
+    for child in node["children"].as_array().into_iter().flatten() {
+        collect(nodes, child.as_str().unwrap(), Some(&id), out);
+    }
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    cx.update_window(window, |_, window, cx| {
+        window.press(key, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Why the control with the focus cannot be seen, if it cannot.
+fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let size = window.viewport_size();
+        let focused = window
+            .elements()
+            .into_iter()
+            .filter(|element| element.focused() == Some(true))
+            .max_by_key(|element| element.path().len());
+        let Some(focused) = focused else {
+            return Some("nothing on the screen has the focus".to_owned());
+        };
+        let bounds = focused.bounds();
+        // A group of rows can be taller than the window. Its row is marked.
+        let fits = bounds.size.height <= size.height;
+        let outside = bounds.top() < px(-1.)
+            || bounds.left() < px(-1.)
+            || bounds.right() > size.width + px(1.)
+            || bounds.bottom() > size.height + px(1.);
+        (!focused.visible() || (fits && outside)).then(|| {
+            format!(
+                "the focus is out of sight at {bounds:?} on {:?}",
+                focused.label()
+            )
+        })
+    })
+    .unwrap()
+}
+
+/// Presses `key` until the focus is back where the walk began. Returns the
+/// stops in order, the rows that the arrow keys mark in a tree on the way, and
+/// what is wrong with them.
+fn round(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    key: &str,
+) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let mut problems = Vec::new();
+    let mut rows = Vec::new();
+    let mut stops: Vec<String> = Vec::new();
+    for _ in 0..MOST_STOPS {
+        press(cx, window, key);
+        let tree = Tree::read(cx, window);
+        let Some(focused) = tree.focused().cloned() else {
+            let before = stops.last().and_then(|id| tree.node(id));
+            problems.push(format!(
+                "{key} after {} goes to something a screen reader does not get",
+                before.map_or_else(|| "the start".to_owned(), Node::describe)
+            ));
+            return (stops, rows, problems);
+        };
+        if stops.first() == Some(&focused.id) {
+            return (stops, rows, problems);
+        }
+        if stops.contains(&focused.id) {
+            problems.push(format!("{key} is trapped at {}", focused.describe()));
+            return (stops, rows, problems);
+        }
+        if let Some(hidden) = hidden_focus(cx, window) {
+            problems.push(format!("{key} to {}: {hidden}", focused.describe()));
+        }
+        if key == "tab" && focused.role == "Tree" {
+            rows.extend(arrow_through(cx, window));
+        }
+        stops.push(focused.id);
+    }
+    problems.push(format!("{key} does not come back to where it started"));
+    (stops, rows, problems)
+}
+
+/// The rows that Down marks, from the first of a tree to its last. In a tree
+/// the arrow keys only move.
+fn arrow_through(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    let mut rows = Vec::new();
+    press(cx, window, "home");
+    while let Some(row) = Tree::read(cx, window).marked {
+        if rows.contains(&row) {
+            break;
+        }
+        rows.push(row);
+        press(cx, window, "down");
+    }
+    press(cx, window, "home");
+    rows
+}
+
+/// Everything wrong with what is on the screen now, or in the dialog on top.
+/// Leaves the focus on the first Tab stop.
+pub fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    let tree = Tree::read(cx, window);
+    let mut problems = Vec::new();
+    if let Some(dialog) = tree.dialog() {
+        if dialog.name.trim().is_empty() {
+            problems.push("the dialog has no name".to_owned());
+        }
+    }
+    for node in tree.usable() {
+        if node.is_control() && node.name.trim().is_empty() {
+            problems.push(format!("{} has no name", node.describe()));
+        }
+        if STATEFUL.contains(&node.role.as_str()) && !node.has_state {
+            problems.push(format!("{} does not say its state", node.describe()));
+        }
+        // What can be clicked has to say what it is.
+        if !node.is_control() && node.actions.iter().any(|action| action == "Click") {
+            problems.push(format!(
+                "{} can be clicked but has no role",
+                node.describe()
+            ));
+        }
+    }
+    problems.extend(same_name(&tree));
+
+    let (stops, rows, found) = round(cx, window, "tab");
+    problems.extend(found);
+    let tree = Tree::read(cx, window);
+    for node in tree.usable() {
+        if node.is_control()
+            && node.is_enabled()
+            && !rows.contains(&node.id)
+            && !reachable(&tree, node, &stops)
+        {
+            problems.push(format!("Tab does not reach {}", node.describe()));
+        }
+    }
+    if tree.dialog().is_none() && tree.tab_stops > stops.len() {
+        problems.push(format!(
+            "{} of {} Tab stops are reached",
+            stops.len(),
+            tree.tab_stops
+        ));
+    }
+    problems.extend(out_of_order(&tree, &stops));
+
+    // Back again, from the first stop, meets the same stops the other way.
+    // In a dialog the first step back, around to the last stop, is enough.
+    let back = if tree.dialog().is_some() {
+        press(cx, window, "shift-tab");
+        Vec::from_iter(Tree::read(cx, window).focus)
+    } else {
+        let (back, _, found) = round(cx, window, "shift-tab");
+        problems.extend(found);
+        back
+    };
+    if !stops.iter().rev().take(back.len().max(1)).eq(&back)
+        || (tree.dialog().is_none() && back.len() != stops.len())
+    {
+        problems.push("Shift-Tab does not go back the way Tab came".to_owned());
+    }
+    problems
+}
+
+/// Whether one of `stops` is the control or its group's one Tab stop.
+fn reachable(tree: &Tree, node: &Node, stops: &[String]) -> bool {
+    if stops.contains(&node.id) {
+        return true;
+    }
+    GROUPED.contains(&node.role.as_str())
+        && stops.iter().filter_map(|stop| tree.node(stop)).any(|stop| {
+            tree.within(node, &stop.id) || (stop.role == node.role && stop.parent == node.parent)
+        })
+}
+
+/// Two controls of one kind and name cannot be told apart without seeing them.
+fn same_name(tree: &Tree) -> Vec<String> {
+    let mut seen: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    for node in tree.usable() {
+        if node.is_control() && !node.name.is_empty() {
+            // Options are told apart by the name of their group.
+            let group = match GROUPED.contains(&node.role.as_str()) {
+                true => node.parent.as_deref().unwrap_or_default(),
+                false => "",
+            };
+            *seen.entry((&node.role, &node.name, group)).or_default() += 1;
+        }
+    }
+    let mut twice: Vec<_> = seen
+        .into_iter()
+        .filter(|(_, count)| *count > 1)
+        .map(|((role, name, _), count)| format!("{count} times {role} \"{name}\""))
+        .collect();
+    twice.sort();
+    twice
+}
+
+/// The stops follow the reading order, starting anywhere in it once.
+fn out_of_order(tree: &Tree, stops: &[String]) -> Vec<String> {
+    let place = |id: &String| tree.nodes.iter().position(|node| node.id == *id);
+    let places: Vec<_> = stops.iter().filter_map(place).collect();
+    let turns = (0..places.len())
+        .filter(|&index| places[index] > places[(index + 1) % places.len()])
+        .count();
+    if turns <= 1 {
+        return Vec::new();
+    }
+    let names: Vec<_> = stops
+        .iter()
+        .filter_map(|id| tree.node(id))
+        .map(Node::describe)
+        .collect();
+    vec![format!("Tab jumps around: {}", names.join(", "))]
+}
+
+/// Presses Tab until the control with this name and element has the focus.
+/// Returns whether it was reached.
+pub fn go_to(cx: &mut TestAppContext, window: AnyWindowHandle, target: &Node) -> bool {
+    let mut seen = HashSet::new();
+    for _ in 0..MOST_STOPS {
+        let tree = Tree::read(cx, window);
+        if let Some(focused) = tree.focused() {
+            if focused.element == target.element && focused.name == target.name {
+                return true;
+            }
+            if !seen.insert(focused.id.clone()) {
+                return false;
+            }
+        }
+        press(cx, window, "tab");
+    }
+    false
+}
+
+/// The buttons a person can press in the content of the screen.
+pub fn buttons(tree: &Tree) -> Vec<Node> {
+    let Some(main) = tree.nodes.iter().find(|node| node.role == "Main") else {
+        return Vec::new();
+    };
+    tree.nodes
+        .iter()
+        .filter(|node| node.role == "Button" && node.is_enabled() && tree.within(node, &main.id))
+        .cloned()
+        .collect()
+}

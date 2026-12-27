@@ -7,6 +7,7 @@
 use std::{thread, time::Duration};
 
 mod fixture;
+pub mod walk;
 
 use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role,
+    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
@@ -77,6 +77,7 @@ pub struct Shell {
     forward: FocusHandle,
     content: FocusHandle,
     _appearance: Subscription,
+    _focus: Subscription,
     _session: Subscription,
 }
 
@@ -103,6 +104,12 @@ impl Shell {
             forward: cx.focus_handle(),
             content,
             _appearance: kit::theme::follow_system(window, cx),
+            // What had the focus can go away, such as the button that opened
+            // another screen. Without a focus no key would reach the window.
+            _focus: cx.on_focus_lost(window, |shell, window, cx| {
+                let nearest = window.focus_lost_restore_target(cx);
+                window.focus(nearest.as_ref().unwrap_or(&shell.content), cx);
+            }),
             _session: observing,
         }
     }
@@ -222,17 +229,10 @@ impl Shell {
                     ))
                     .child(div().pl_2().child(kit::title(route.title()))),
             )
-            .child(
-                div()
-                    .id("content")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_6()
-                    .pt_6()
-                    .pb_6()
-                    .child(self.content(route, cx)),
-            )
+            .child(kit::scrolling(
+                SharedString::from(format!("{route:?}")),
+                self.content(route, cx),
+            ))
             .child(kit::announcement("screen", route.title()))
     }
 }

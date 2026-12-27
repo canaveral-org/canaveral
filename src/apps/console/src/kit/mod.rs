@@ -14,6 +14,7 @@ use gpui_kit::{
         label::Label,
         live_region::LiveRegion,
         radio::{Radio, RadioGroup},
+        scroll::ScrollableElement as _,
         sidebar::{Sidebar, SidebarFooter, SidebarGroup, SidebarMenu, SidebarMenuItem},
         ActiveTheme as _, Disableable as _, StyledExt as _, WindowExt as _,
     },
@@ -115,6 +116,21 @@ pub fn icon_button(
         .disabled(!enabled)
         .track_focus(focus)
         .on_click(on_click)
+}
+
+/// The content of a screen, which scrolls when it is taller than the window.
+/// A control that the keyboard moves to is brought into view. `id` keeps the
+/// place in one screen apart from the place in another.
+pub fn scrolling(id: impl Into<ElementId>, content: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex_1()
+        .min_h_0()
+        .px_6()
+        .pt_6()
+        .pb_6()
+        .child(content)
+        .overflow_y_scrollbar()
+        .id(id)
 }
 
 /// The title of a screen.
