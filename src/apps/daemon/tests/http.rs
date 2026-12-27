@@ -6242,7 +6242,7 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
 async fn service_image_and_environment_are_checked_shown_and_edited() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let path = format!("{}/services/{}", f.project_path(), id(496));
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
@@ -6299,7 +6299,7 @@ async fn service_image_and_environment_are_checked_shown_and_edited() {
         .await
         .assert_status(201);
     // Whoever may read the service reads the values too.
-    for reader in ["project_owner", "viewer"] {
+    for reader in ["project_admin", "viewer"] {
         let shown = server
             .send(Method::GET, &path, f.auth(reader), None, None)
             .await
