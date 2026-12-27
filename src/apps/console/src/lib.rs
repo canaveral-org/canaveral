@@ -5,21 +5,31 @@
 pub mod api;
 pub mod bridge;
 pub mod canvas;
+pub mod desktop;
 pub mod kit;
 pub mod model;
 pub mod screens;
 pub mod shell;
 
+use std::process;
+
 use gpui_kit::{px, size, App, TitlebarOptions, WindowOptions};
 
-use model::text::APP_NAME;
+use model::text::{self, APP_NAME};
 use shell::Shell;
 
 /// Opens the platform, shows the window and runs until the application quits.
 pub fn run() {
+    let started = desktop::explain_failed_start();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
+            started();
+            if !desktop::has_desktop(cx) {
+                eprintln!("{}", text::NO_DESKTOP);
+                process::exit(1);
+            }
+            cx.set_app_identity(desktop::APP_ID, APP_NAME);
             init(api::Connection::from_environment(), cx);
             // The application is its one window.
             cx.on_window_closed(|cx, _| {
@@ -33,8 +43,7 @@ pub fn run() {
                 // Without its window the application has nothing to show and no
                 // way to be closed.
                 if let Err(error) = window.await {
-                    eprintln!("{APP_NAME} could not open its window: {error:#}");
-                    cx.update(|cx| cx.quit());
+                    desktop::give_up(&format!("{error:#}"), cx).await;
                 }
             })
             .detach();
@@ -57,6 +66,7 @@ pub fn window_options() -> WindowOptions {
             title: Some(APP_NAME.into()),
             ..Default::default()
         }),
+        app_id: Some(desktop::APP_ID.into()),
         window_min_size: Some(size(px(720.), px(480.))),
         ..Default::default()
     }

@@ -245,10 +245,11 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .key_context(CONTEXT)
             .on_action(cx.listener(|shell, GoTo(route), window, cx| {
                 shell.go_to(*route, window, cx);
@@ -264,8 +265,15 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .child(self.navigation(cx))
-            .child(self.screen(cx))
+            .children(kit::title_bar(text::APP_NAME, window))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation(cx))
+                    .child(self.screen(cx)),
+            )
     }
 }
 

@@ -7683,6 +7683,8 @@ coverage:
         tests:
           - window::opens_one_named_window
           - window::opens_signed_out
+          - window::draws_a_title_bar_only_where_the_desktop_draws_none
+          - canaveral_console::model::text::tests::a_missing_graphics_driver_is_named
   - capabilities:
       - feature:console-navigation
     checks:

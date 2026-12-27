@@ -13,8 +13,8 @@ use canaveral_console::{
 use common::{settle, Fixture};
 use gpui_kit::{
     test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, App, AppContext as _, Entity, Modifiers, Role, TestAppContext,
-    VisualTestContext, Window,
+    AnyWindowHandle, App, AppContext as _, Decorations, Entity, Modifiers, Role, TestAppContext,
+    Tiling, VisualTestContext, Window,
 };
 
 /// Opens the window, signed out, once the session has been read.
@@ -76,6 +76,25 @@ async fn opens_one_named_window(cx: &mut TestAppContext) {
         .titlebar
         .and_then(|titlebar| titlebar.title);
     assert_eq!(title.as_deref(), Some(text::APP_NAME));
+}
+
+#[gpui_kit::test]
+async fn draws_a_title_bar_only_where_the_desktop_draws_none(cx: &mut TestAppContext) {
+    let (window, _) = open(cx).await;
+    let has_bar = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.refresh();
+            window.render_frame(cx);
+            let bar = "title-bar".into();
+            let mut elements = window.elements().into_iter();
+            elements.any(|element| element.path().last() == Some(&bar))
+        })
+        .unwrap()
+    };
+    assert!(!has_bar(cx));
+    let tiling = Tiling::default();
+    cx.simulate_window_decorations_change(window, Decorations::Client { tiling });
+    assert!(has_bar(cx));
 }
 
 #[gpui_kit::test]

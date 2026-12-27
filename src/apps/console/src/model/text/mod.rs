@@ -37,6 +37,8 @@ use super::{
 };
 
 pub const APP_NAME: &str = "Canaveral Console";
+pub const NO_DESKTOP: &str =
+    "Canaveral Console could not reach a desktop to open its window on. Start it from a desktop session.";
 pub const NAVIGATION: &str = "Screens";
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";
@@ -263,6 +265,18 @@ pub fn wording_paragraphs(wording: &Wording) -> Vec<String> {
     vec![wording.what.to_string(), wording.then.to_string()]
 }
 
+/// Why the application has no window, from GPUI's error, and what to do.
+pub fn no_window(error: &str) -> &'static str {
+    // GPUI has no kind of error for this. It says "No GPU adapters found", or
+    // "No GPU adapter found that can configure the display surface".
+    if error.contains("No GPU adapter") {
+        "Canaveral Console found no graphics driver that works. On Ubuntu or Debian, install the \
+         package mesa-vulkan-drivers or the driver of your graphics card, and start it again."
+    } else {
+        "Canaveral Console could not open its window."
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use canaveral_sdk::types::{Account, Me};
@@ -289,6 +303,17 @@ mod tests {
             }
             assert!(!account_unavailable(&session).is_empty());
         }
+    }
+
+    #[test]
+    fn a_missing_graphics_driver_is_named() {
+        for error in [
+            "No GPU adapters found",
+            "No GPU adapter found that can configure the display surface",
+        ] {
+            assert!(no_window(error).contains("graphics driver"));
+        }
+        assert!(!no_window("Too many windows").contains("graphics driver"));
     }
 
     #[test]
