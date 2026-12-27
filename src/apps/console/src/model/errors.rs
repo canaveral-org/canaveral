@@ -387,7 +387,7 @@ pub fn describe_member_change(error: &Error) -> Wording {
 /// The text for a failed change to someone's project access.
 pub fn describe_project_access_change(error: &Error) -> Wording {
     match error.code() {
-        Some(ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
+        Some(ErrorCode::LastAdmin | ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
         _ => describe_change(error),
     }
 }
@@ -643,6 +643,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This still contains other things.",
             "Remove what it contains first.",
         ),
+        LastAdmin => LAST_PROJECT_ADMIN,
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
