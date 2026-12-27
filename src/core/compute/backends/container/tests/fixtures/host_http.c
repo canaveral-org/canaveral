@@ -103,17 +103,22 @@ static enum lookup_result query(const char *config_path, const char *name,
         return LOOKUP_NO_ADDRESS;
     unsigned char question[128] = {0x43, 0x4e, 1, 0, 0, 1};
     size_t size = 12;
-    const char *zone = strchr(name, '.');
+    const char *zone = strrchr(name, '.');
     // The project zone is `cvl`; `cnv` is the previous release's zone, which
     // the project resolver still answers for one release.
     if (zone == NULL || (strcmp(zone, ".cvl") && strcmp(zone, ".cnv"))
-        || zone - name > 63 || zone == name)
+        || strlen(name) > 100)
         return LOOKUP_NO_ADDRESS;
-    size_t label = (size_t)(zone - name);
-    question[size++] = (unsigned char)label;
-    memcpy(question + size, name, label);
-    size += label;
-    const unsigned char suffix[] = {3, zone[1], zone[2], zone[3], 0, 0, 1, 0, 1};
+    for (const char *label = name; label != NULL;) {
+        const char *dot = strchr(label, '.');
+        size_t length = dot == NULL ? strlen(label) : (size_t)(dot - label);
+        if (length == 0 || length > 63) return LOOKUP_NO_ADDRESS;
+        question[size++] = (unsigned char)length;
+        memcpy(question + size, label, length);
+        size += length;
+        label = dot == NULL ? NULL : dot + 1;
+    }
+    const unsigned char suffix[] = {0, 0, 1, 0, 1};
     memcpy(question + size, suffix, sizeof suffix);
     size += sizeof suffix;
     int fd = socket(AF_INET, SOCK_DGRAM, 0);

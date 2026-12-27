@@ -696,7 +696,7 @@ async fn run(case: Case) {
         (
             Mutation::CreateProject {
                 project,
-                name: "Executor project".into(),
+                name: "Executor".into(),
                 first_owner_id: Uuid::new_v4(),
             },
             None,
@@ -1325,7 +1325,7 @@ async fn run(case: Case) {
                     command: Some(vec!["/hello".into()]),
                     args: Some(vec![
                         "steady".into(),
-                        format!("svc-{}.{}", object.id, canaveral_network::PROJECT_ZONE),
+                        format!("hello.{}", canaveral_network::PROJECT_ZONE),
                         STEADY_SECONDS.to_string(),
                     ]),
                 }],
@@ -1360,8 +1360,9 @@ async fn run(case: Case) {
     // namespace through the client's whole life and cleanup. An operation
     // or a fence for the client takes only the client out of project DNS,
     // so the resolver must never go silent for the server. It asks in the
-    // previous release's `cnv` zone, which the resolver still answers, while
-    // the client uses the `cvl` project zone.
+    // previous release's `cnv` zone, which the resolver still answers, and by
+    // the technical name, while the client uses the `cvl` project zone and
+    // the readable name with and without its project.
     let server_dns = local.path().join("server-dns.log");
     let server_watch = DnsWatch::start(
         &root,
@@ -1460,7 +1461,7 @@ async fn run(case: Case) {
                         DnsWatch::start(
                             &root,
                             &local.path().join("queue").join(generation.to_string()),
-                            &format!("svc-{}.{}", object.id, canaveral_network::PROJECT_ZONE),
+                            &format!("hello.executor.{}", canaveral_network::PROJECT_ZONE),
                             "client-dns",
                             "watch-attached",
                             STEADY_SECONDS + 30,

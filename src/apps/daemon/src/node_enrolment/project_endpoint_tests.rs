@@ -1,5 +1,7 @@
 use super::*;
+use crate::node_enrolment::{executor, member};
 use crate::remote_placement::submit_at;
+use canaveral_network::ProjectAnswer;
 
 const RESOURCES: Resources = Resources {
     cpu_millicores: 100,
@@ -121,6 +123,64 @@ async fn offer_service(
     }
 }
 
+/// Control as it was before readable names: it decodes only the version 1
+/// request, and closes the connection on any other without a reply.
+async fn serve_version_1(
+    listener: TcpListener,
+    store: Arc<SqliteStore>,
+    authority: Authority,
+    undecodable: Arc<AtomicU64>,
+) {
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+    enum Frame {
+        PlacementV1 { request: Version1 },
+    }
+    #[derive(Deserialize)]
+    #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+    enum Version1 {
+        ProjectEndpoints {
+            nonce: Uuid,
+            consumer: PermanentWork,
+        },
+    }
+    let cluster = Arc::new(cluster_for(&store, true).await.unwrap());
+    let acceptor = Authority::listener(cluster.clone(), authority.server_key().unwrap()).unwrap();
+    loop {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut stream = acceptor.accept(socket).await.unwrap();
+        let Ok(Frame::PlacementV1 {
+            request: Version1::ProjectEndpoints { nonce, consumer },
+        }) = read_frame(&mut stream, REQUEST_LIMIT).await
+        else {
+            undecodable.fetch_add(1, Ordering::AcqRel);
+            continue;
+        };
+        let leaf = stream.get_ref().1.peer_certificates().unwrap()[0].clone();
+        let (subject, _) = cluster.authenticate(&leaf).unwrap();
+        let roster = store
+            .applied_control_snapshot()
+            .await
+            .unwrap()
+            .unwrap()
+            .membership;
+        let reply = endpoints_control::reply(
+            &store,
+            Some(roster),
+            authority.node,
+            subject,
+            nonce,
+            consumer,
+            endpoints_control::Format::V1,
+        )
+        .await
+        .unwrap();
+        let reply = Reply::PlacementV1 { reply };
+        let limit = placement::PROJECT_ENDPOINT_REPLY_BYTES;
+        write_frame(&mut stream, &reply, limit).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     let RenewalFixture {
@@ -205,7 +265,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         (
             Mutation::CreateProject {
                 project,
-                name: "Alias project".into(),
+                name: "Shop".into(),
                 first_owner_id: Uuid::new_v4(),
             },
             None,
@@ -361,6 +421,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
                     recipient,
                     snapshot,
                     aliases,
+                    project_label,
                 },
         } = fetch(placement::Request::ProjectEndpointsV2 { nonce, consumer }).await
         else {
@@ -375,6 +436,9 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
             consumer.object.collection.project().unwrap()
         );
         assert_eq!(aliases, BTreeMap::from([("web".into(), ready.object.id)]));
+        // `Shop` is a label in lower case. `Other project` is none.
+        assert_eq!(project_label.is_some(), consumer == waiting);
+        assert_eq!(project_label.unwrap_or("shop".into()), "shop");
         let [row] = snapshot.endpoints.as_slice() else {
             panic!("expected one ready replica");
         };
@@ -407,6 +471,153 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         );
         assert_eq!(legacy, snapshot);
     }
+
+    // This version's host, against this control and against one that knows
+    // only the version 1 exchange. Every page after the first needs a newer
+    // committed revision, or it proves no progress.
+    let subject = host.subject;
+    let checkpoint = control_proof::current(&store).await.unwrap();
+    let member = |name: &str, endpoint| {
+        let state_dir = directory.path().join(name);
+        crate::private_file::private_state_dir(&state_dir).unwrap();
+        member::MemberState::enrolled_fixture(
+            &state_dir,
+            &key,
+            host.clone(),
+            &checkpoint,
+            vec![endpoint],
+        )
+    };
+    let advance = async || {
+        propose(
+            store.as_ref(),
+            None,
+            operator,
+            Mutation::CreateProject {
+                project: ProjectScope {
+                    project_id: Uuid::new_v4(),
+                    ..project
+                },
+                name: "Unrelated".into(),
+                first_owner_id: Uuid::new_v4(),
+            },
+            Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(b"advance the committed revision"),
+            }),
+        )
+        .await
+        .unwrap();
+    };
+    let address = async |work| {
+        let (_, address) = store.host_project_networks(node, Some(work)).await.unwrap();
+        vec![address.unwrap()]
+    };
+    let technical = |work: PermanentWork| format!("svc-{}", work.object.id);
+    let alias = async |work| {
+        let attached = technical(work).try_into().unwrap();
+        ProjectAnswer::Alias(attached, Vec::new(), address(work).await)
+    };
+    let current = member("current", endpoint);
+    let (mut shop, mut elsewhere) = (
+        executor::ReadingHost::default(),
+        executor::ReadingHost::default(),
+    );
+    for _ in 0..2 {
+        shop.read(&current, subject, waiting).await.unwrap();
+        elsewhere.read(&current, subject, foreign).await.unwrap();
+        advance().await;
+    }
+    assert_eq!(shop.answer("web"), alias(web).await);
+    assert_eq!(shop.answer("web.shop"), alias(web).await);
+    // The other project has its own `web` and nothing of this one, by any name.
+    assert_eq!(elsewhere.answer("web"), alias(foreign).await);
+    assert_ne!(address(web).await, address(foreign).await);
+    assert_eq!(shop.answer("web.other"), ProjectAnswer::Absent);
+    for name in ["web.shop", "nothing.shop"] {
+        assert_eq!(elsewhere.answer(name), ProjectAnswer::Unavailable);
+    }
+    assert_eq!(
+        elsewhere.answer(&technical(web)),
+        ProjectAnswer::Records(Vec::new(), Vec::new())
+    );
+    // The offered service is not ready, so its name is withheld.
+    assert_eq!(shop.answer("waiting"), ProjectAnswer::Unavailable);
+
+    // The label moves to the other project. While both have it neither
+    // answers to it, and at no step does it lead from one to the other.
+    let rename = async |project, name: &str| {
+        let applied = settle(
+            &store,
+            Command::V2(CommandV2 {
+                actor: operator,
+                at: now(),
+                if_match: Some(1),
+                operation: Some(Operation {
+                    id: Uuid::new_v4(),
+                    fingerprint: Fingerprint::of(name.as_bytes()),
+                }),
+                mutation: Mutation::EditProject {
+                    project,
+                    name: name.into(),
+                },
+            }),
+        )
+        .await;
+        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    };
+    rename(other, "SHOP").await;
+    shop.read(&current, subject, waiting).await.unwrap();
+    elsewhere.read(&current, subject, foreign).await.unwrap();
+    for (host, own) in [(&shop, web), (&elsewhere, foreign)] {
+        assert_eq!(host.answer("web.shop"), ProjectAnswer::Unavailable);
+        assert_eq!(host.answer("web"), alias(own).await);
+    }
+    rename(project, "Store").await;
+    elsewhere.read(&current, subject, foreign).await.unwrap();
+    assert_eq!(elsewhere.answer("web.shop"), alias(foreign).await);
+    assert_eq!(shop.answer("web.shop"), ProjectAnswer::Unavailable);
+    shop.read(&current, subject, waiting).await.unwrap();
+    assert_eq!(shop.answer("web.shop"), ProjectAnswer::Absent);
+    assert_eq!(shop.answer("web.store"), alias(web).await);
+    assert_eq!(elsewhere.answer("web.store"), ProjectAnswer::Absent);
+    advance().await;
+
+    let legacy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let legacy_endpoint = legacy_listener.local_addr().unwrap();
+    let undecodable = Arc::new(AtomicU64::new(0));
+    let legacy = tokio::spawn(serve_version_1(
+        legacy_listener,
+        store.clone(),
+        authority,
+        undecodable.clone(),
+    ));
+    let previous = member("previous", legacy_endpoint);
+    let mut shop = executor::ReadingHost::default();
+    for _ in 0..3 {
+        shop.read(&previous, subject, waiting).await.unwrap();
+        advance().await;
+    }
+    let records = ProjectAnswer::Records(Vec::new(), address(web).await);
+    assert_eq!(shop.answer(&technical(web)), records);
+    assert_eq!(shop.answer("web"), ProjectAnswer::Unavailable);
+    // It was asked for names once, not on every read.
+    assert_eq!(undecodable.load(Ordering::Acquire), 1);
+    // The upgraded control is noticed at the next retry.
+    shop.retry_names();
+    shop.read(&current, subject, waiting).await.unwrap();
+    assert_eq!(shop.answer("web"), alias(web).await);
+    // A control that cannot be reached says nothing about its version.
+    legacy.abort();
+    let _ = legacy.await;
+    assert!(matches!(
+        shop.read(&previous, subject, waiting).await,
+        Err(Failure::Network)
+    ));
+    advance().await;
+    shop.read(&current, subject, waiting).await.unwrap();
+    assert_eq!(shop.answer("web"), alias(web).await);
+
     stop.send(()).unwrap();
     server.await.unwrap();
     Arc::try_unwrap(store)
