@@ -2,7 +2,8 @@
 
 use super::super::{
     Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
-    Port, PortType, Provider, Refusal, Registry, Side, SubmissionId, Tone, Zoom,
+    Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Side, SubmissionId, Tone,
+    Zoom,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -30,12 +31,14 @@ const PORTS: &[Port] = &[
     },
 ];
 
+type Submission = (SubmissionId, BlockId, &'static str, PortType);
 type Answer = Option<Result<(), Refusal>>;
 
 #[derive(Default)]
 pub(super) struct ReadoutState {
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
+    pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) submission: RefCell<Option<SubmissionId>>,
     pub(super) panic_in_overview: Cell<bool>,
     pub(super) warning: Cell<bool>,
@@ -103,6 +106,16 @@ impl Provider for Readout {
 
     fn submit_connection(&self, request: ConnectionRequest<'_>) -> Result<(), Refusal> {
         self.0.submission.replace(Some(request.id));
+        Ok(())
+    }
+
+    fn submit_removal(
+        &self,
+        id: RemovalSubmissionId,
+        line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        let described = (line.id, line.block, line.port.name, line.peer_type);
+        self.0.removal.replace(Some((id, described)));
         Ok(())
     }
 }

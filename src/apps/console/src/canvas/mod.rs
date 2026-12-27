@@ -59,7 +59,7 @@ mod view;
 
 pub use graph::{
     BlockPosition, BlockView, Canvas, Connection, ConnectionId, ConnectionState, Endpoint,
-    SubmissionId,
+    RemovalDraftId, RemovalState, RemovalSubmissionId, SubmissionId,
 };
 pub use provider::{
     Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,

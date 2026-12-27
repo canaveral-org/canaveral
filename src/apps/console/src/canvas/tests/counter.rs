@@ -2,7 +2,8 @@
 
 use super::super::{
     Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
-    Port, PortType, Provider, Refusal, Registry, Side, SubmissionId, Tone, Zoom,
+    Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Side, SubmissionId, Tone,
+    Zoom,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -18,6 +19,7 @@ pub(super) struct CounterState {
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) submissions: RefCell<Vec<Submission>>,
+    pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
 }
 
 pub(super) struct Counter(Rc<CounterState>);
@@ -89,12 +91,25 @@ impl Provider for Counter {
     }
 
     fn submit_connection(&self, request: ConnectionRequest<'_>) -> Result<(), Refusal> {
-        self.0.submissions.borrow_mut().push((
-            request.id,
-            request.block,
-            request.port.name,
-            request.peer_type,
-        ));
+        self.0.submissions.borrow_mut().push(submission(&request));
         Ok(())
     }
+
+    fn submit_removal(
+        &self,
+        id: RemovalSubmissionId,
+        line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        self.0.removal.replace(Some((id, submission(&line))));
+        Ok(())
+    }
+}
+
+fn submission(request: &ConnectionRequest<'_>) -> Submission {
+    (
+        request.id,
+        request.block,
+        request.port.name,
+        request.peer_type,
+    )
 }

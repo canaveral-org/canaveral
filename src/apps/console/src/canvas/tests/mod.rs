@@ -1,6 +1,7 @@
 mod counter;
 mod geometry;
 mod readout;
+mod removal;
 mod view;
 
 use super::*;
