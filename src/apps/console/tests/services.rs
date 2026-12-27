@@ -392,6 +392,59 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
     expect(&spoken(cx, window), &[&format!("{NODE_TWO} at /data")]);
 }
 
+#[gpui_kit::test]
+async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (tag, shown) in [(Some("1.29"), ":1.29"), (None, "")] {
+        let fixture = Fixture::signed_in();
+        let mut service = one_copy("ready", 0);
+        let mut image =
+            json!({ "registry": "docker.io", "repository": "library/nginx", "digest": digest });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image;
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        let tree = spoken(cx, window);
+        expect(
+            &tree,
+            &[&format!("docker.io/library/nginx{shown}@{digest}")],
+        );
+        assert!(!tree.contains("Image ID"), "{tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut TestAppContext) {
+    let public = json!({ "registry": "docker.io", "repository": "library/nginx",
+        "digest": format!("sha256:{}", "a".repeat(64)) });
+    let imported = json!({ "id": common::IMAGE });
+    for (reason, image, advice) in [
+        (
+            "images_unresolved",
+            &public,
+            "that everyone may download it",
+        ),
+        (
+            "images_unresolved",
+            &imported,
+            "that the operator has added the image",
+        ),
+        (
+            "host_outdated",
+            &public,
+            "Ask the operator to update Canaveral on the nodes.",
+        ),
+    ] {
+        let fixture = Fixture::signed_in();
+        let steps = Some(vec![blocked(0, reason)]);
+        let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), steps);
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image.clone();
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        expect(&spoken(cx, window), &[advice]);
+    }
+}
+
 /// A healthy service with one copy.
 fn healthy() -> Value {
     one_copy("ready", 0)
