@@ -38,7 +38,11 @@ pub fn run() {
                 }
             })
             .detach();
-            let window = gpui_kit::open_window(window_options(), cx, Shell::build);
+            let options = WindowOptions {
+                window_bounds: desktop::window_bounds(cx),
+                ..window_options()
+            };
+            let window = gpui_kit::open_window(options, cx, Shell::build);
             cx.spawn(async move |cx| {
                 // Without its window the application has nothing to show and no
                 // way to be closed.

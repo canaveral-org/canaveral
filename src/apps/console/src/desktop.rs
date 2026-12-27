@@ -3,7 +3,7 @@
 
 use std::{io::IsTerminal as _, panic, process, time::Duration};
 
-use gpui_kit::{App, AsyncApp, SystemNotification};
+use gpui_kit::{px, size, App, AsyncApp, Bounds, Pixels, Size, SystemNotification, WindowBounds};
 
 use crate::model::text;
 
@@ -34,6 +34,28 @@ pub(crate) fn has_desktop(cx: &App) -> bool {
     !cfg!(target_os = "linux") || cx.graphical_environment().is_some()
 }
 
+/// Where the window opens on Linux: Wayland tells GPUI no main display, so its
+/// own choice is a size that is larger than many screens.
+pub(crate) fn window_bounds(cx: &App) -> Option<WindowBounds> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let screens = cx.displays().into_iter();
+    let screens = screens.map(|display| display.bounds().size);
+    Some(WindowBounds::Windowed(Bounds::centered(
+        None,
+        window_size(screens),
+        cx,
+    )))
+}
+
+/// A size that fits every screen, with room for the desktop's own bars.
+fn window_size(screens: impl Iterator<Item = Size<Pixels>>) -> Size<Pixels> {
+    screens.fold(size(px(1280.), px(800.)), |fitting, screen| {
+        fitting.min(&(screen * 0.85))
+    })
+}
+
 /// Says why there is no window, and ends the application. It was perhaps
 /// started from the list of applications, where nobody sees the terminal's
 /// text, so then the desktop shows it.
@@ -52,4 +74,22 @@ pub(crate) async fn give_up(error: &str, cx: &mut AsyncApp) -> ! {
         cx.background_executor().timer(NOTICE).await;
     }
     process::exit(1);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_fits_the_smallest_screen() {
+        let laptop = size(px(1366.), px(768.));
+        let monitor = size(px(3840.), px(2160.));
+        assert_eq!(
+            window_size([monitor].into_iter()),
+            size(px(1280.), px(800.))
+        );
+        let fitting = window_size([monitor, laptop].into_iter());
+        assert!(fitting.width < laptop.width && fitting.height < laptop.height);
+        assert_eq!(window_size([].into_iter()), size(px(1280.), px(800.)));
+    }
 }

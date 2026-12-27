@@ -267,9 +267,8 @@ pub fn wording_paragraphs(wording: &Wording) -> Vec<String> {
 
 /// Why the application has no window, from GPUI's error, and what to do.
 pub fn no_window(error: &str) -> &'static str {
-    // GPUI has no kind of error for this. It says "No GPU adapters found", or
-    // "No GPU adapter found that can configure the display surface".
-    if error.contains("No GPU adapter") {
+    // GPUI has no kind of error for this, only these texts.
+    if error.contains("No GPU adapter") || error.contains("Failed to create surface") {
         "Canaveral Console found no graphics driver that works. On Ubuntu or Debian, install the \
          package mesa-vulkan-drivers or the driver of your graphics card, and start it again."
     } else {
@@ -310,6 +309,7 @@ mod tests {
         for error in [
             "No GPU adapters found",
             "No GPU adapter found that can configure the display surface",
+            "Failed to create surface: Failed to create surface for any enabled backend: {}",
         ] {
             assert!(no_window(error).contains("graphics driver"));
         }
