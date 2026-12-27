@@ -363,6 +363,9 @@
       "sdk",
       "foundation"
     ],
+    "core/console-daemon": [
+      "foundation"
+    ],
     "core/sdk": [
       "sdk"
     ]
