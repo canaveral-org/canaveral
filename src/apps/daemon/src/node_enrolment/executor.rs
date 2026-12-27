@@ -983,6 +983,8 @@ mod output;
 mod probes;
 #[cfg(any(target_os = "linux", test))]
 mod project_endpoints;
+#[cfg(test)]
+pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
