@@ -1827,6 +1827,164 @@ fn a_held_network_can_be_swept_once_a_reboot_took_it() {
     assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
 }
 
+/// A host starts far more executions than the journal has receipt slots.
+#[test]
+fn forgetting_finished_operations_frees_the_journal() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let old = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, old.clone());
+    let fence = Command::Fence(net, old.assignment);
+    assert_eq!(run(&mut driver, 32 + 8, fence), Outcome::Fenced);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    let next = Command::Attach(spec(net, 12));
+    let full = Outcome::Refused(Refusal::Capacity);
+    assert_eq!(run(&mut driver, 900 * 32 + 7, next.clone()), full);
+    driver.forget(|id| id.get() / 32 == 1000);
+    assert!(driver.state.receipts.is_empty());
+    assert!(matches!(
+        run(&mut driver, 1000 * 32 + 7, next),
+        Outcome::Attached(..)
+    ));
+    // What was retired stays so without its receipts, also after a restart.
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(driver.state.receipts.len(), 1);
+    assert_eq!(
+        run(&mut driver, 32 + 7, Command::Attach(old.clone())),
+        Outcome::Refused(Refusal::Expired)
+    );
+    assert_eq!(
+        run(&mut driver, 32 + 6, assigned(&old, None)),
+        Outcome::Refused(Refusal::Retired)
+    );
+}
+
+/// Cleanup repeats one operation ID, so a refusal for want of room must not
+/// outlive the shortage.
+#[test]
+fn a_detach_refused_by_a_full_journal_works_once_there_is_room() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let live = spec(net, 11);
+    let (handle, _) = attach(&mut driver, 32 + 7, live.clone());
+    let filler = driver.state.receipts[&n(1)].clone();
+    for permit in 2.. {
+        if driver.state.receipts.len() == MAX_RECEIPTS {
+            break;
+        }
+        driver
+            .state
+            .receipts
+            .insert(n(permit * 32 + 7), filler.clone());
+    }
+    assert_eq!(
+        run(&mut driver, 32 + 8, Command::Fence(net, live.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(
+        detach(&mut driver, 32 + 10, handle),
+        Outcome::Refused(Refusal::Capacity)
+    );
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    driver.forget(|id| id.get() / 32 == 1);
+    assert_eq!(detach(&mut driver, 32 + 10, handle), Outcome::Detached);
+}
+
+/// Another execution's unfinished operation holds the project, but not the
+/// proof that this port is gone.
+#[test]
+fn a_held_detach_is_acknowledged_once_a_reboot_took_the_port() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let on = |on: bool| engine.0.lock().unwrap().unavailable = on;
+    let [live, other] = [11, 12].map(|number| AttachmentSpec {
+        deadline: Some(now(10_000)),
+        ..spec(net, number)
+    });
+    let late = AttachmentSpec {
+        deadline: Some(Deadline {
+            clock: Uuid::from_u128(193),
+            ..now(10_000)
+        }),
+        ..spec(net, 13)
+    };
+    let attach = |spec: &AttachmentSpec, host| {
+        Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host))
+    };
+    let held = Outcome::Refused(Refusal::Held);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&live, Some(subnet)));
+    let Outcome::Attached(handle, _) = run(&mut driver, 2, attach(&live, 66)) else {
+        panic!("not attached")
+    };
+    on(true);
+    assert_eq!(run(&mut driver, 3, attach(&other, 67)), held);
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    on(false);
+    // While the port may exist, the saved refusal stands.
+    assert_eq!(detach(&mut driver, 4, handle), held);
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, assigned(&late, Some(subnet)));
+    on(true);
+    assert_eq!(run(&mut driver, 6, attach(&late, 68)), held);
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+}
+
+#[test]
+fn an_unfinished_operation_keeps_its_receipt() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let live = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, live.clone());
+    engine.0.lock().unwrap().unavailable = true;
+    let held = Outcome::Refused(Refusal::Held);
+    assert_eq!(detach(&mut driver, 3, handle), held);
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, live.assignment)),
+        held
+    );
+    driver.forget(|_| false);
+    assert_eq!(
+        driver.state.receipts.keys().copied().collect::<Vec<_>>(),
+        [n(3), n(4)]
+    );
+    drop(driver);
+    engine.0.lock().unwrap().unavailable = false;
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 5, Command::Recover);
+    assert_eq!(detach(&mut driver, 3, handle), Outcome::Detached);
+}
+
 #[test]
 fn same_boot_loss_and_newer_authority_never_restore_a_generation() {
     let floors = AuthorityFloors::empty();
