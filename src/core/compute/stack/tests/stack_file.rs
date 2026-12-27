@@ -334,6 +334,8 @@ fn yaml_that_hides_what_a_file_says_is_refused() {
         problems("stack: shop"),
         ["1: a stack needs at least one service"]
     );
-    assert!(problems(&"[".repeat(5000))[0].contains("nested too deeply"));
+    let nested = |depth| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+    assert!(problems(&nested(20))[0].contains("nested too deeply"));
+    assert!(read(&nested(5000)).is_err());
     assert!(problems(&" ".repeat(300_000))[0].contains("larger than 256 KiB"));
 }
