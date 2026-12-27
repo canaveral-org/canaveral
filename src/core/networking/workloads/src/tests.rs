@@ -2338,7 +2338,7 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
     let client_address = server_address;
     let snapshot = driver.dns();
     let query = dns_query(&["web", "cvl"]);
-    let committed = |view: &DnsView, network, name: &EndpointName, now| {
+    let committed = |view: &DnsView, network, name: &ProjectName, now| {
         let answer = ProjectAnswer::Records(vec![server], Vec::new());
         match view.committed_answer(network, name, now, answer) {
             resolver::Lookup::Groups(groups) => Some(groups.local),
@@ -2370,9 +2370,12 @@ fn dns_answers_from_the_published_view_while_a_renewal_holds_the_controller() {
             Vec::new()
         }
     };
-    let name = "web".to_owned().try_into().unwrap();
+    let name = ProjectName {
+        label: "web".to_owned().try_into().unwrap(),
+        project: None,
+    };
     assert_eq!(
-        snapshot.view().ready(network, &name, now(1)),
+        snapshot.view().ready(network, &name.label, now(1)),
         [server_address]
     );
     assert_eq!(addresses(answer(1)), server_address.octets());
@@ -2646,14 +2649,10 @@ fn member_fences_and_operations_silence_only_their_member() {
     // Whether a querier at `source` gets a reply at all.
     let replies = |driver: &ProjectNetworks<Fake>, source: Ipv4Addr| {
         matches!(
-            driver.dns().view().serve(
-                project,
-                source,
-                &query("api"),
-                now(1),
-                false,
-                |view, network, name, now| { Some(view.ready(network, name, now)) }
-            ),
+            driver
+                .dns()
+                .view()
+                .serve(project, source, &query("api"), now(1), false, local),
             DnsServe::Reply(..)
         )
     };
@@ -2851,6 +2850,19 @@ enum Answered {
     Dropped,
 }
 
+/// The local resolver's addresses for a name.
+fn local(
+    view: &DnsView,
+    network: Network,
+    name: &ProjectName,
+    now: Deadline,
+) -> Option<Vec<Ipv4Addr>> {
+    match view.local_answer(network, name, now) {
+        crate::resolver::Lookup::Groups(groups) => Some(groups.local),
+        _ => Some(Vec::new()),
+    }
+}
+
 /// The whole project zone policy as a member sees it, on the resolver path
 /// `poll_dns` uses: the querier's network, address and egress select the
 /// answer, the name and type select its records. Project names answer from
@@ -2891,14 +2903,11 @@ fn project_dns_answers_by_querier_zone_and_name() {
         let mut query = dns_query(&name.split('.').collect::<Vec<_>>());
         let end = query.len();
         query[end - 4..end - 2].copy_from_slice(&kind.to_be_bytes());
-        match driver.dns().view().serve(
-            network,
-            source,
-            &query,
-            now(1),
-            upstream,
-            |view, network, name, now| Some(view.ready(network, name, now)),
-        ) {
+        match driver
+            .dns()
+            .view()
+            .serve(network, source, &query, now(1), upstream, local)
+        {
             DnsServe::Reply(reply, _) => {
                 assert_eq!(reply[..2], query[..2], "{name}: reply id");
                 // A response to a standard query that echoes RD; AA and RA stay clear.
@@ -3154,7 +3163,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
 /// local resolver, `poll_dns`, still answers NXDOMAIN for any empty name.
 #[test]
 fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() {
-    use crate::resolver::{resolve_tcp, AddressGroups, Lookup, Rotation, NAMES_PER_CLIENT};
+    use crate::resolver::{resolve_tcp, Rotation, NAMES_PER_CLIENT};
     use std::cell::RefCell;
     let dir = directory();
     let engine = Fake::default();
@@ -3215,7 +3224,19 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     ];
     let foreign = Ipv4Addr::new(10, 128, 16, 2);
     // What the enrolled host executor knows about each name.
-    let published = |name: &EndpointName| match name.as_str() {
+    let service = |name: &str| EndpointName::try_from(name.to_owned()).unwrap();
+    let published = |name: &ProjectName| match name.label.as_str() {
+        // This project's label is `shop`. Another label is no project here.
+        _ if name
+            .project
+            .as_ref()
+            .is_some_and(|project| project.as_str() != "shop") =>
+        {
+            ProjectAnswer::Absent
+        }
+        // Readable names: the handle is attached as `svc-a`, never as `web`.
+        "web" => ProjectAnswer::Alias(service("svc-a"), vec![server], vec![foreign, remote[0]]),
+        "stolen" => ProjectAnswer::Alias(service("svc-b"), vec![server], vec![foreign]),
         "svc-a" => ProjectAnswer::Records(
             vec![server],
             vec![foreign, remote[0], server_address, remote[1]],
@@ -3233,12 +3254,9 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     };
     let snapshot = driver.dns();
     let rotation = RefCell::new(Rotation::default());
-    let lookup = |view: &DnsView, network, name: &EndpointName, now, local: bool| {
+    let lookup = |view: &DnsView, network, name: &ProjectName, now, local: bool| {
         if local {
-            Lookup::Groups(AddressGroups {
-                local: view.ready(network, name, now),
-                remote: Vec::new(),
-            })
+            view.local_answer(network, name, now)
         } else {
             view.committed_answer(network, name, now, published(name))
         }
@@ -3264,10 +3282,10 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
         let querier = view
             .endpoint(network, source, now(1))
             .map(|endpoint| endpoint.handle.attachment());
-        let answer = |view: &DnsView, network, name: &EndpointName, now| {
+        let answer = |view: &DnsView, network, name: &ProjectName, now| {
             let querier = querier.expect("only a live member is looked up");
             let found = lookup(view, network, name, now, local);
-            rotation.borrow_mut().answer(querier, name, found)
+            rotation.borrow_mut().answer(querier, &name.label, found)
         };
         if tcp {
             querier?;
@@ -3305,6 +3323,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 "svc-outside",
                 "svc-local",
                 "svc-lapsed",
+                "stolen",
             ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
@@ -3312,8 +3331,28 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                     "{label}.{zone} over TCP {tcp}"
                 );
             }
-            // Impossible names, and names that are no endpoint name at all.
-            for label in ["web", "canaveral-ingress", "svc-x-32", "1svc", "svc-"] {
+            // A readable name answers with the service's own attachment and
+            // its reachable remote replicas, with or without the project.
+            for label in ["web", "web.shop", "WEB.Shop"] {
+                assert_eq!(
+                    ask(client_address, &name(label), tcp, false),
+                    Some((0, vec![server_address, remote[0]])),
+                    "{label}.{zone} over TCP {tcp}"
+                );
+            }
+            // Impossible names, another project's label, and names that are
+            // no endpoint name at all.
+            for label in [
+                "ghost",
+                "canaveral-ingress",
+                "svc-x-32",
+                "1svc",
+                "svc-",
+                "web.other",
+                "svc-a.other",
+                "web.1shop",
+                "web.shop.shop",
+            ] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, false),
                     nxdomain,
@@ -3325,7 +3364,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
                 ask(client_address, &name("svc-a"), tcp, true),
                 Some((0, vec![server_address]))
             );
-            for label in ["svc-b", "svc-lapsed", "web"] {
+            for label in ["svc-b", "svc-lapsed", "web", "svc-a.shop"] {
                 assert_eq!(
                     ask(client_address, &name(label), tcp, true),
                     nxdomain,
@@ -3366,7 +3405,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
     let unassigned = Ipv4Addr::from(u32::from(subnet.base) + 9);
     assert!(![client_address, server_address].contains(&unassigned));
     for source in [unassigned, subnet.gateway(), remote[0]] {
-        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.cnv"] {
+        for name in ["svc-a.cvl", "svc-lapsed.cvl", "web.cvl", "web.shop.cnv"] {
             for tcp in [false, true] {
                 assert_eq!(ask(source, name, tcp, false), None, "{source} {name}");
             }
