@@ -1529,8 +1529,10 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
-            output_session,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
     }

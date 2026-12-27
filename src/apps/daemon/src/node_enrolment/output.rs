@@ -36,6 +36,12 @@ pub(super) struct Answer {
     pub(super) tail: Tail,
 }
 
+/// What a node asked for: `OutputPollV2` when it can serve a session.
+pub(super) struct Poll {
+    pub(super) retained: Vec<Slot>,
+    pub(super) session: bool,
+}
+
 pub(super) async fn serve(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
     store: &impl Store,
@@ -43,8 +49,7 @@ pub(super) async fn serve(
     controller: NodeActor,
     node: NodeActor,
     organisation_id: Uuid,
-    retained: Vec<Slot>,
-    session: bool,
+    Poll { retained, session }: Poll,
 ) -> Result<(), Failure> {
     let ends = tokio::time::Instant::now() + SESSION;
     let allowed = |slot: Slot| {
@@ -218,8 +223,10 @@ mod tests {
                     NODE,
                     NODE,
                     organisation_id,
-                    vec![],
-                    true,
+                    Poll {
+                        retained: vec![],
+                        session: true,
+                    },
                 )
                 .await
             },
@@ -361,8 +368,10 @@ mod tests {
                     node,
                     node,
                     target_org,
-                    vec![],
-                    false
+                    Poll {
+                        retained: vec![],
+                        session: false
+                    }
                 ),
                 async {
                     let Reply::OutputOfferV1 { reads, .. } =
@@ -410,8 +419,10 @@ mod tests {
             node,
             node,
             Uuid::from_u128(6),
-            vec![slot],
-            false,
+            Poll {
+                retained: vec![slot],
+                session: false
+            }
         )
         .await
         .is_err());
