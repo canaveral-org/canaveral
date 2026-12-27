@@ -2222,6 +2222,7 @@ coverage:
         tests:
           - exchanges::upgrade_preview_pages_and_names_projects_the_caller_cannot_check
           - exchanges::upgrade_preview_names_organisations_whose_projects_cannot_be_listed
+          - exchanges::upgrade_preview_reports_organisations_and_projects_it_cannot_see
           - exchanges::upgrade_preview_recognises_an_upgraded_daemon_without_any_grants
           - exchanges::upgrade_preview_reports_unknown_roles_and_propagates_other_errors
   - capabilities:
@@ -16286,6 +16287,7 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::project_permissions::legacy_viewer_uses_member_access_without_invalidating_its_watch
+          - http::project_permissions::earlier_role_words_grant_the_current_roles
           - http::project_permissions::role_history_lists_committed_changes_for_project_admins_only
           - http::capability_routes::lease_keys_and_open_sessions_follow_current_owner_access
 

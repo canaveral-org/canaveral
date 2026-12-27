@@ -4922,6 +4922,7 @@ components:
       - firstOwnerId
       type: object
     ProjectRole:
+      description: Admins build and manage access. Members use what is there. Requests from an earlier client may still say owner for admin and viewer for member.
       enum:
       - admin
       - member
