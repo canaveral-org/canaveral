@@ -411,8 +411,8 @@ async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppCon
 #[gpui_kit::test]
 async fn an_image_that_cannot_be_fetched_says_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    let steps = vec![blocked(0, "images_unresolved"), blocked(1, "host_outdated")];
-    let mut service = running_service(SERVICE, "example-api", 2, Vec::new(), Some(steps));
+    let steps = vec![blocked(0, "images_unresolved")];
+    let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), Some(steps));
     service["spec"]["workload"]["config"]["containers"][0]["image"] =
         common::found_image(json!([]))["image"].clone();
     let why = "docker.io/library/nginx: the registry says this image does not exist.";
@@ -420,15 +420,64 @@ async fn an_image_that_cannot_be_fetched_says_why(cx: &mut TestAppContext) {
         "reason": "registry_resolution_unconfirmed", "message": why }]);
     let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
     let tree = spoken(cx, window);
-    expect(
-        &tree,
-        &[
-            why,
-            "The installation keeps asking the image's registry.",
-            "This service uses settings that the Canaveral version on your machines doesn't know yet.",
-        ],
-    );
+    expect(&tree, &[why]);
     assert!(!tree.contains("registry_resolution_unconfirmed"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
+    let digest = format!("sha256:{}", "a".repeat(64));
+    for (tag, shown) in [(Some("1.29"), ":1.29"), (None, "")] {
+        let fixture = Fixture::signed_in();
+        let mut service = one_copy("ready", 0);
+        let mut image =
+            json!({ "registry": "docker.io", "repository": "library/nginx", "digest": digest });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image;
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        let tree = spoken(cx, window);
+        expect(
+            &tree,
+            &[&format!(
+                "docker.io/library/nginx{shown} (sha256:{})",
+                "a".repeat(12)
+            )],
+        );
+        assert!(!tree.contains("Image ID"), "{tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_service_that_waits_for_an_image_or_an_update_says_what_helps(cx: &mut TestAppContext) {
+    let public = json!({ "registry": "docker.io", "repository": "library/nginx",
+        "digest": format!("sha256:{}", "a".repeat(64)) });
+    let imported = json!({ "id": common::IMAGE });
+    for (reason, image, advice) in [
+        (
+            "images_unresolved",
+            &public,
+            "that everyone may download it",
+        ),
+        (
+            "images_unresolved",
+            &imported,
+            "that the operator has added the image",
+        ),
+        (
+            "host_outdated",
+            &public,
+            "Ask the operator to update Canaveral on the nodes.",
+        ),
+    ] {
+        let fixture = Fixture::signed_in();
+        let steps = Some(vec![blocked(0, reason)]);
+        let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), steps);
+        service["spec"]["workload"]["config"]["containers"][0]["image"] = image.clone();
+        let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+        expect(&spoken(cx, window), &[advice]);
+    }
 }
 
 /// A healthy service with one copy.

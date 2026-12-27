@@ -6261,7 +6261,7 @@ impl canaverald::ImageRegistry for FixtureImages {
         image: &'a canaveral_domain::ImageName,
     ) -> canaverald::ImageInspection<'a> {
         use canaveral_container::registry::{
-            ImageProblem, ImageSummary, PlatformSummary, PullError,
+            ImageProblem, ImageSummary, ImageVolumes, PlatformSummary, PullError,
         };
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let platform = |architecture, problems| PlatformSummary {
@@ -6277,7 +6277,9 @@ impl canaverald::ImageRegistry for FixtureImages {
             "library/missing" => return Box::pin(async { Err(PullError::NotFound) }),
             "library/windows" => return Box::pin(async { Err(PullError::Platform) }),
             "library/offline" => return Box::pin(async { Err(PullError::Transport) }),
-            "library/stateful" => vec![ImageProblem::ImageVolumes(vec!["/data".into()])],
+            "library/stateful" => vec![ImageProblem::ImageVolumes(ImageVolumes::new([
+                "/data".into()
+            ]))],
             _ => vec![ImageProblem::RunsAsRoot],
         };
         Box::pin(async move {
@@ -6324,13 +6326,13 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
     };
     get("viewer", "app:1").await.code(ErrorCode::Forbidden);
     for name in ["", "App", "127.0.0.1/app", "localhost/app", "app:1/../x"] {
-        get("project_owner", name)
+        get("project_admin", name)
             .await
             .code(ErrorCode::ImageNameInvalid);
     }
     let asked = || images.0.load(std::sync::atomic::Ordering::Relaxed);
     assert_eq!(asked(), 0, "a refused caller or name reaches no registry");
-    let found = get("project_owner", "app:1").await.json();
+    let found = get("project_admin", "app:1").await.json();
     assert_eq!(
         found["image"],
         json!({"registry": "docker.io", "repository": "library/app", "tag": "1",
@@ -6350,7 +6352,7 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
         ("windows", ErrorCode::ImageUnsupported),
         ("offline", ErrorCode::ImageRegistryUnavailable),
     ] {
-        get("project_owner", image).await.code(code);
+        get("project_admin", image).await.code(code);
     }
     // Without a registry client, as on a node that serves no workloads.
     let plain = serve_with_images(&f, None).await;
@@ -6358,7 +6360,7 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
         .send(
             Method::GET,
             &path("app:1"),
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             None,
             None,
         )
@@ -6372,7 +6374,7 @@ async fn service_cli_creates_a_service_from_an_image_name() {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
@@ -6442,7 +6444,7 @@ async fn service_cli_creates_a_service_from_an_image_name() {
 async fn service_image_and_environment_are_checked_shown_and_edited() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let path = format!("{}/services/{}", f.project_path(), id(496));
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
@@ -6499,7 +6501,7 @@ async fn service_image_and_environment_are_checked_shown_and_edited() {
         .await
         .assert_status(201);
     // Whoever may read the service reads the values too.
-    for reader in ["project_owner", "viewer"] {
+    for reader in ["project_admin", "viewer"] {
         let shown = server
             .send(Method::GET, &path, f.auth(reader), None, None)
             .await

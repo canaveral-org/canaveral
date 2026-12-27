@@ -278,7 +278,7 @@ paths:
       description: Asks the image's registry for its digest and what it needs, without downloading it. Answers are kept for a minute. A project may ask about 20 times a minute; more get 429 with rate_limited and Retry-After in seconds, as does a registry that limits this installation.
       x-authorization:
         - action: write_permanent
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []

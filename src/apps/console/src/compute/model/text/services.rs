@@ -4,8 +4,8 @@
 use canaveral_sdk::types::{
     EnvironmentVariable, Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer,
     PermanentHealthCheck, PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
-    PermanentServiceConfig, PermanentServiceConfigArchitecture, PermanentState,
-    PlacementBlockReason, RegistryImageRef, ServiceImage, ServiceResource,
+    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, RegistryImageRef,
+    ServiceImage, ServiceResource,
 };
 
 use super::permanent;
@@ -240,10 +240,12 @@ fn amounts(amounts: &PermanentResourceAmounts) -> String {
     parts.join(", ")
 }
 
-fn from_registry(config: &PermanentServiceConfig) -> bool {
-    let registry =
-        |one: &PermanentContainer| matches!(one.image, ServiceImage::RegistryImageRef(_));
-    config.containers.iter().all(registry)
+/// Whether a container names its image in a registry.
+fn public_image(service: &ServiceResource) -> bool {
+    let containers = &service.spec.workload.config.containers;
+    containers
+        .iter()
+        .any(|container| matches!(container.image, ServiceImage::RegistryImageRef(_)))
 }
 
 /// What stands in the way of copies that no node can take, and what lifts it:
@@ -263,11 +265,12 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     "The service is made for {}. It needs a node with that processor.",
                     architecture(&config.architecture)
                 ),
-                ImagesUnresolved if from_registry(config) => {
-                    "The installation keeps asking the image's registry. The service starts by itself once the image is there.".into()
-                }
+                ImagesUnresolved if public_image(service) => format!(
+                    "Check the name and digest of the image, that everyone may download it, and that it exists for {}. The installation keeps trying.",
+                    architecture(&config.architecture)
+                ),
                 HostOutdated => {
-                    "This service uses settings that the Canaveral version on your machines doesn't know yet. It starts once a machine is updated.".into()
+                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
                 }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",

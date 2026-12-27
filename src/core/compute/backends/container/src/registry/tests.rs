@@ -577,6 +577,31 @@ fn inspection_describes_each_platform_without_a_layer() {
     });
 }
 
+/// What a person can do differs: fix the name, make the image public, wait, or
+/// try again later.
+#[test]
+fn a_registry_refusal_keeps_its_reason() {
+    run(async {
+        for (status, expected) in [
+            (404, PullError::NotFound),
+            (403, PullError::Authentication),
+            (429, PullError::RateLimited),
+            (500, PullError::Status),
+        ] {
+            let registry = fixture::Registry::spawn(move |mut stream| {
+                if fixture::request(&mut stream).is_some() {
+                    let _ = fixture::reply(&mut stream, status, &[], &[]);
+                }
+            });
+            let dir = stage();
+            let client = client(1, &dir, PullLimits::default());
+            let reference = reference(&registry);
+            error(client.resolve(&reference).await, expected);
+            error(client.inspect(&reference).await, expected);
+        }
+    });
+}
+
 #[test]
 fn every_problem_is_listed_and_the_launch_rule_agrees() {
     let member = |change: &dyn Fn(&mut Value)| {
@@ -618,12 +643,40 @@ fn every_problem_is_listed_and_the_launch_rule_agrees() {
             member["volumes"] = json!([{"id": Uuid::from_u128(7), "destination": path}]);
         })
     };
-    let missing = ImageProblem::ImageVolumes(vec!["/data".into()]);
+    let missing = ImageProblem::ImageVolumes(ImageVolumes::new(["/data".into()]));
     assert!(missing.detail().contains("Add a volume there"));
     let missing = Some(missing);
     assert_eq!(stateful.launch_problem(&plain), missing);
     assert_eq!(stateful.launch_problem(&mounted("/other")), missing);
     assert_eq!(stateful.launch_problem(&mounted("/data")), None);
+
+    // An image can list as many directories as fit in its configuration. The
+    // answer, which is kept in memory, stays small.
+    let volumes: serde_json::Map<_, _> =
+        (0..50_000).map(|n| (format!("/v{n}"), json!({}))).collect();
+    let long = config(
+        json!({"Entrypoint": ["/app"], "Volumes": {("/".to_owned() + &"d".repeat(900_000)): {}}}),
+    );
+    for (image, more, unusable) in [
+        (
+            config(json!({"Entrypoint": ["/app"], "Volumes": volumes})),
+            true,
+            false,
+        ),
+        (long, false, true),
+    ] {
+        for problem in [
+            image.problems().unwrap().1.remove(0),
+            image.launch_problem(&plain).unwrap(),
+        ] {
+            assert!(problem.detail().len() < 1_000, "{}", problem.detail().len());
+            let ImageProblem::ImageVolumes(volumes) = problem else {
+                panic!("{problem:?}")
+            };
+            assert!(volumes.paths.len() <= 8);
+            assert_eq!((volumes.more, volumes.unusable), (more, unusable));
+        }
+    }
 
     // A command of the service replaces one that names no full path.
     let relative = config(json!({"Cmd": ["app"]}));
