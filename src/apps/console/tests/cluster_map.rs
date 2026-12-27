@@ -60,7 +60,7 @@ async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
     let (window, _) = on_map(cx, &fixture).await;
     let tree = spoken(cx, window);
     // It reported ten hours before the others, and it is what answered.
-    let whole = "Birch. Runs the cluster, takes no apps · 8 CPUs · 16 GB. Healthy";
+    let whole = "Birch. Runs the cluster · 8 CPUs · 16 GB. Healthy. Takes no apps";
     assert_spoken(
         &tree,
         &[

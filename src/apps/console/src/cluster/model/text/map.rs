@@ -18,9 +18,7 @@ pub const MEMORY: &str = "Memory";
 pub const DISK: &str = "Disk";
 /// What the rings count.
 pub const RESERVED: &str = "Rings show what is reserved";
-/// A machine that only runs the cluster.
-pub const ONLY_CONTROL: &str = "Runs the cluster, takes no apps";
-/// The same, below its name.
+/// A machine that only runs the cluster, where the others have their rings.
 pub const NO_APPS: &str = "Takes no apps";
 pub const REMOVING: &str = "Being removed";
 /// A machine whose budget for apps is nothing.
@@ -93,9 +91,7 @@ pub const CONTROL: &str = "Runs the cluster";
 /// What a machine is, such as "Runs the cluster · 8 CPUs · 16 GB".
 pub fn about(machine: &Machine) -> String {
     let mut parts = Vec::new();
-    if machine.only_control {
-        parts.push(ONLY_CONTROL.to_owned());
-    } else if machine.control {
+    if machine.control {
         parts.push(CONTROL.to_owned());
     }
     if machine.cpus > 0 {
@@ -151,7 +147,9 @@ pub fn tile_name(item: &Tile) -> String {
 pub fn machine_name(machine: &Machine, work_known: bool) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
     parts.push(condition(machine.condition).unwrap_or_else(|| "Healthy".into()));
-    if !machine.only_control {
+    if machine.only_control {
+        parts.push(NO_APPS.into());
+    } else {
         for (name, share) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
             if let Some(share) = share {
                 parts.push(format!("{name} {}% reserved", share.percent()));

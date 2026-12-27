@@ -338,6 +338,14 @@ impl MapView {
             .gap(px(14.))
             .child(self.title(machine, false, cx))
             .when(!machine.only_control, |this| this.child(gauges))
+            .when(machine.only_control, |this| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(kit::colors(cx).quiet)
+                        .child(words::NO_APPS),
+                )
+            })
             .when(!machine.only_control || !machine.tiles.is_empty(), |this| {
                 this.child(self.tiles(&machine.tiles, known, gone, cx))
             })
