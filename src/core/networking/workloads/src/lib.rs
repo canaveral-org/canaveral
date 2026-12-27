@@ -248,8 +248,9 @@ pub struct DetachProof {
 pub enum Command {
     Ensure(Network),
     EnsureRouted(Network, Subnet),
-    /// The enrolled worker confirmed this slice for a new execution with
-    /// control. A restart can keep the reservation across a host reboot.
+    /// The enrolled worker confirmed this slice with control, for a new
+    /// execution or an ingress address. A restart can keep the reservation
+    /// across a host reboot.
     EnsureAssigned {
         network: Network,
         routed: Option<Subnet>,
@@ -1409,6 +1410,55 @@ impl<E: Engine> ProjectNetworks<E> {
             self.recover_inventory(self.engine.now()?)?;
         }
         Ok(self.authority_held || self.state.pending.contains_key(&project))
+    }
+
+    /// Apply one ingress change. Its owner reads the endpoint back instead of
+    /// replaying an operation, so it has no receipt.
+    #[cfg(any(target_os = "linux", test))]
+    fn ingress_operation(
+        &mut self,
+        network: Network,
+        command: &Command,
+        target: Option<&E::Target>,
+        floors: &AuthorityFloors,
+    ) -> Result<Outcome, Error> {
+        if self.ingress_held(network.project, floors)?
+            || self
+                .state
+                .fences
+                .values()
+                .any(|(held, _)| held.project == network.project)
+        {
+            return Err(Error::AuthorityFloor);
+        }
+        let now = self.engine.now()?;
+        let identity = target
+            .map(|target| self.engine.target_identity(target))
+            .transpose()?;
+        let (effect, committed, success) = self
+            .plan(command, identity, target, now)
+            .map_err(|_| Error::Engine)?;
+        let before = self.before(network.project);
+        let after = committed.installed();
+        self.state.pending.insert(
+            network.project,
+            Pending {
+                id: None,
+                effect: effect.clone(),
+                committed,
+                success,
+            },
+        );
+        self.save()?;
+        self.dispatch()?;
+        if self
+            .engine
+            .apply(self.state.root, &effect, before.as_ref(), &after, target)?
+            != Confirmation::Confirmed
+        {
+            return Err(Error::Engine);
+        }
+        self.complete(network.project)
     }
 
     fn recover_inventory(&mut self, now: Deadline) -> Result<(), Error> {

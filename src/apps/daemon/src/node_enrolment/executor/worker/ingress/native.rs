@@ -261,6 +261,18 @@ fn spec(controller: &Controller, network: network::Network, id: u128) -> network
     }
 }
 
+fn ensure(controller: &mut Controller, network: network::Network, subnet: network::Subnet) {
+    controller
+        .ensure_ingress(
+            network,
+            subnet,
+            Uuid::from_u128(901).try_into().unwrap(),
+            Uuid::from_u128(902).try_into().unwrap(),
+            &network_floors(),
+        )
+        .unwrap();
+}
+
 fn attach(
     controller: &mut Controller,
     network: network::Network,
@@ -463,13 +475,9 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     let first_slice = subnet([10, 128, 0, 0]);
     let second_slice = subnet([10, 128, 0, 64]);
     let foreign_slice = subnet([10, 128, 16, 0]);
-    local.ensure_ingress(project, first_slice, &floors).unwrap();
-    remote
-        .ensure_ingress(project, second_slice, &floors)
-        .unwrap();
-    local
-        .ensure_ingress(foreign, foreign_slice, &floors)
-        .unwrap();
+    ensure(&mut local, project, first_slice);
+    ensure(&mut remote, project, second_slice);
+    ensure(&mut local, foreign, foreign_slice);
 
     let source = Ipv4Addr::new(10, 128, 0, 2);
     let local_address = Ipv4Addr::new(10, 128, 0, 3);
@@ -1777,10 +1785,8 @@ async fn revocation_trial(with_vm: bool) {
     let project = make_network(1);
     let first_slice = subnet([10, 128, 0, 0]);
     let second_slice = subnet([10, 128, 0, 64]);
-    local.ensure_ingress(project, first_slice, &floors).unwrap();
-    remote
-        .ensure_ingress(project, second_slice, &floors)
-        .unwrap();
+    ensure(&mut local, project, first_slice);
+    ensure(&mut remote, project, second_slice);
     let local_address = Ipv4Addr::new(10, 128, 0, 3);
     let remote_address = Ipv4Addr::new(10, 128, 0, 66);
     let (remote_guest, _) = attach(&mut remote, project, remote_address, 13);

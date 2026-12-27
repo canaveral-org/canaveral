@@ -817,11 +817,18 @@ impl LinuxPlatform {
                     self.discard_gate(state, row_key)?;
                     Self::detach(state, row, controller, floors)?;
                 }
+                let attachment = Uuid::new_v4();
+                let attachment_id = attachment.try_into().map_err(network_error)?;
                 controller
-                    .ensure_ingress(row.network, row.subnet, floors)
+                    .ensure_ingress(
+                        row.network,
+                        row.subnet,
+                        row.assignment,
+                        attachment_id,
+                        floors,
+                    )
                     .map_err(network_error)?;
                 let namespace = Arc::new(network::NetNamespace::ingress().map_err(network_error)?);
-                let attachment = Uuid::new_v4();
                 let service = "canaveral-ingress"
                     .to_owned()
                     .try_into()
@@ -831,7 +838,7 @@ impl LinuxPlatform {
                     .map_err(network_error)?;
                 let spec = network::AttachmentSpec {
                     network: row.network,
-                    attachment: attachment.try_into().map_err(network_error)?,
+                    attachment: attachment_id,
                     assignment: row.assignment,
                     service,
                     replica,

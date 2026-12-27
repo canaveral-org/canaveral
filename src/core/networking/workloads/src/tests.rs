@@ -1710,6 +1710,52 @@ fn a_failed_check_at_startup_is_repeated_by_the_next_command() {
     assert!(matches!(run(&mut driver, 3, next), Outcome::Ensured(_)));
 }
 
+/// Control keeps an ingress address across a reboot, so its host must be able
+/// to build that slice again without any service.
+#[test]
+fn ingress_restores_its_slice_after_a_reboot() {
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let source = Ipv4Addr::new(10, 128, 0, 66);
+    let [old, next] = [11, 12].map(|attachment| AttachmentSpec {
+        attachment: Uuid::from_u128(attachment).try_into().unwrap(),
+        deadline: Some(now(10_000)),
+        ..spec(net, 11)
+    });
+    for interrupted in [true, false] {
+        let dir = directory();
+        let engine = Fake::default();
+        engine.0.lock().unwrap().routed = true;
+        let mut driver = opened(&dir, &engine, &floors);
+        engine.0.lock().unwrap().unavailable = interrupted;
+        let ensured = driver.ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors);
+        assert_eq!(ensured.is_err(), interrupted);
+        if !interrupted {
+            let attach = Command::AttachRouted(old.clone(), source);
+            driver
+                .ingress_operation(net, &attach, Some(&1), &floors)
+                .unwrap();
+        }
+        drop(driver);
+        engine.0.lock().unwrap().unavailable = false;
+        lose_bridges_on_reboot(&engine);
+        let mut driver = opened(&dir, &engine, &floors);
+        // The attachment that the reboot took stays retired.
+        if !interrupted {
+            assert!(driver
+                .ingress_operation(net, &assigned(&old, Some(subnet)), None, &floors)
+                .is_err());
+        }
+        assert_eq!(
+            driver
+                .ingress_operation(net, &assigned(&next, Some(subnet)), None, &floors)
+                .unwrap(),
+            Outcome::Ensured(subnet)
+        );
+    }
+}
+
 /// A host may serve only ingress, which never sends a command.
 #[test]
 fn ingress_repeats_a_failed_check_at_startup() {
