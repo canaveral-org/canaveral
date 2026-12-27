@@ -598,6 +598,10 @@
       "release-cli",
       "foundation"
     ],
+    "core/console-app": [
+      "console",
+      "release"
+    ],
     "core/lease-proofs": [
       "lease-model"
     ],

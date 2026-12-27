@@ -8078,6 +8078,22 @@ coverage:
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-app-bundle
+    checks:
+      - job: core/console-app
+        tests:
+          - console-app::a bundle is complete, signed with the hardened runtime and runs
+          - console-app::a bundle that would not run on a supported Mac is refused
+          - console-app::a changed bundle is refused
+      - job: core/tools
+        tests:
+          - release::the Console version is a plain version of its own
+          - release::the build number counts the commits of main
+          - release::Info.plist escapes what it is given
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
+  - capabilities:
       - feature:release-reproducible-packages
     checks:
       - job: core/tools
