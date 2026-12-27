@@ -13883,7 +13883,7 @@
             "sessionBearer": []
           }
         ],
-        "summary": "Create a project with the caller as first owner",
+        "summary": "Create a project with the caller as first admin",
         "x-authorization": [
           {
             "action": "manage_projects",

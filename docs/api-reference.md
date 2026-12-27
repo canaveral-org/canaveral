@@ -388,7 +388,7 @@ Messages: to the API none, from the API none.
 
 ### `createProject`
 
-Create a project with the caller as first owner
+Create a project with the caller as first admin
 
 `PUT /organisations/{organisationId}/projects/{projectId}`
 
