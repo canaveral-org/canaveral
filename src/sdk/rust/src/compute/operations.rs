@@ -7,7 +7,7 @@
 
 #![cfg_attr(rustfmt, rustfmt::skip)]
 
-use crate::generated::options::{GetServiceOptions, ListOptions};
+use crate::generated::options::{GetServiceMetricsOptions, GetServiceOptions, ListOptions};
 
 crate::operations::operations! {
     /// Get ephemeral queue.
@@ -130,6 +130,12 @@ crate::operations::operations! {
     manage_service: MANAGE_SERVICE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::PermanentManagement]
         -> crate::types::ServiceResource;
+    /// Read the measured use of each copy of a service.
+    ///
+    /// `getServiceMetrics`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics`
+    get_service_metrics: GET_SERVICE_METRICS
+        (organisation_id, project_id, resource_id) query [options: GetServiceMetricsOptions]
+        -> crate::types::ServiceMetrics;
     /// List VM resources.
     ///
     /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`

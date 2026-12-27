@@ -1,11 +1,12 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations and the service output read. They run on the
+//! The six service operations, the service output read and the metrics read. They run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
+mod metrics;
 mod output;
 
 use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
@@ -39,6 +40,7 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageService,
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
+    (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
 ];
 
 /// Endpoints served outside `query` and `mutation`: none.
@@ -57,6 +59,10 @@ pub(super) async fn query<S: Store>(
         Endpoint::PermanentList(PermanentKind::Service) => Read::List,
         Endpoint::PermanentItem(PermanentKind::Service) => {
             Read::Response(output::get(state, actor, endpoint.object(ids)?, query).await?)
+        }
+        Endpoint::ServiceMetrics => {
+            let service = Endpoint::PermanentItem(PermanentKind::Service).object(ids)?;
+            Read::Response(metrics::get(state, actor, service, query).await?)
         }
         _ => return Ok(None),
     }))

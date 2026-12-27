@@ -33,6 +33,7 @@ pub(crate) use lab_proof10::{
 };
 mod member;
 pub(crate) mod mesh;
+pub(crate) mod metrics;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -272,6 +273,11 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    MetricsV1 {
+        part: canaverald::metrics::Part,
+        /// The machine's own clock, in Unix seconds.
+        now: u64,
+    },
 }
 
 impl Request {
@@ -286,7 +292,8 @@ impl Request {
             | Self::MeshV2 { .. }
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
-            | Self::OutputPollV1 { .. } => Err(crypto_error()),
+            | Self::OutputPollV1 { .. }
+            | Self::MetricsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -356,6 +363,12 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    MetricsOfferV1 {
+        /// Send every measurement after this moment, now.
+        after: u64,
+        /// And call again after this long.
+        seconds: u64,
     },
 }
 

@@ -219,6 +219,47 @@ paths:
         "429": {$ref: "#/components/responses/Problem429"}
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    get:
+      operationId: getServiceMetrics
+      x-domain-binding: "QueryKind::ServiceOutput"
+      summary: Read the measured use of each copy of a service
+      description: What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.
+      x-authorization:
+        - action: read_service_output
+          actors: [project_owner, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - in: query
+          name: step
+          description: Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.
+          schema: {type: integer, minimum: 10, maximum: 60}
+        - in: query
+          name: since
+          description: With step, return only points that start at or after this moment.
+          schema: {$ref: '#/components/schemas/Timestamp'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ServiceMetrics'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/management:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -422,6 +463,28 @@ components:
           type: array
           items: {$ref: "#/components/schemas/ServiceReplicaOutput"}
           maxItems: 32
+    ServiceMetrics:
+      type: object
+      additionalProperties: false
+      required: [now, copies]
+      properties:
+        now: {$ref: "#/components/schemas/Timestamp"}
+        copies:
+          type: array
+          maxItems: 32
+          items: {$ref: "#/components/schemas/ServiceCopyMetrics"}
+    ServiceCopyMetrics:
+      type: object
+      additionalProperties: false
+      required: [replica, state]
+      properties:
+        replica: {type: integer, minimum: 0, maximum: 31}
+        nodeId: {$ref: "#/components/schemas/Id"}
+        state: {$ref: "#/components/schemas/MetricsState"}
+        reason: {$ref: "#/components/schemas/MetricsReason"}
+        message: {type: string, description: What a person should know when state is not current.}
+        latest: {$ref: "#/components/schemas/MetricsSample"}
+        points: {$ref: "#/components/schemas/MetricsPoints"}
     ServiceReplicaOutput:
       oneOf:
         - type: object

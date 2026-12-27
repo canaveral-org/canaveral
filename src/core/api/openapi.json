@@ -4963,6 +4963,149 @@
         ],
         "type": "object"
       },
+      "MetricsPoints": {
+        "additionalProperties": false,
+        "description": "Parallel lists for a chart. Item n covers stepSeconds from start + n * stepSeconds. Null is a gap that was not measured.",
+        "properties": {
+          "cpuMillicores": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "diskBytes": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "memoryBytes": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "networkReceiveBytesPerSecond": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "networkSendBytesPerSecond": {
+            "items": {
+              "maximum": 9007199254740991,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "maxItems": 361,
+            "type": "array"
+          },
+          "start": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "stepSeconds": {
+            "maximum": 60,
+            "minimum": 10,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "stepSeconds",
+          "cpuMillicores",
+          "memoryBytes",
+          "networkReceiveBytesPerSecond",
+          "networkSendBytesPerSecond"
+        ],
+        "type": "object"
+      },
+      "MetricsReason": {
+        "description": "Why the numbers are outdated or absent. More reasons can be added.",
+        "enum": [
+          "starting",
+          "not_measured",
+          "unsupported_platform",
+          "unreachable",
+          "not_received",
+          "not_placed"
+        ]
+      },
+      "MetricsSample": {
+        "additionalProperties": false,
+        "description": "One measurement. A value that could not be measured is absent, never zero.",
+        "properties": {
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "cpuMillicores": {
+            "description": "Processor use averaged over the interval. 1000 is one core fully busy.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "diskBytes": {
+            "description": "Used space on the disk that holds Canaveral's data. Machines only.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "memoryBytes": {
+            "description": "Memory in use, without cache that the system can drop.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "networkReceiveBytesPerSecond": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "networkSendBytesPerSecond": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "type": "object"
+      },
+      "MetricsState": {
+        "description": "current is at most 60 seconds old, outdated is older, and none has no newest value.",
+        "enum": [
+          "current",
+          "outdated",
+          "none"
+        ]
+      },
       "Name": {
         "maxLength": 128,
         "minLength": 1,
@@ -5535,6 +5678,80 @@
           "logicalCpus",
           "memoryBytes",
           "reportedAt"
+        ],
+        "type": "object"
+      },
+      "NodeMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "capacity": {
+            "additionalProperties": false,
+            "properties": {
+              "cpuMillicores": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "diskBytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "memoryBytes": {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "required": [
+              "cpuMillicores",
+              "memoryBytes"
+            ],
+            "type": "object"
+          },
+          "latest": {
+            "$ref": "#/components/schemas/MetricsSample"
+          },
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "points": {
+            "$ref": "#/components/schemas/MetricsPoints"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MetricsReason"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MetricsState"
+          }
+        },
+        "required": [
+          "nodeId",
+          "now",
+          "state",
+          "capacity"
+        ],
+        "type": "object"
+      },
+      "NodeMetricsList": {
+        "additionalProperties": false,
+        "properties": {
+          "nodes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeMetrics"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "nodes"
         ],
         "type": "object"
       },
@@ -7591,6 +7808,40 @@
         ],
         "type": "object"
       },
+      "ServiceCopyMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "latest": {
+            "$ref": "#/components/schemas/MetricsSample"
+          },
+          "message": {
+            "description": "What a person should know when state is not current.",
+            "type": "string"
+          },
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "points": {
+            "$ref": "#/components/schemas/MetricsPoints"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/MetricsReason"
+          },
+          "replica": {
+            "maximum": 31,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/MetricsState"
+          }
+        },
+        "required": [
+          "replica",
+          "state"
+        ],
+        "type": "object"
+      },
       "ServiceMemberOutput": {
         "additionalProperties": false,
         "properties": {
@@ -7610,6 +7861,26 @@
           "member",
           "stdout",
           "stderr"
+        ],
+        "type": "object"
+      },
+      "ServiceMetrics": {
+        "additionalProperties": false,
+        "properties": {
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/ServiceCopyMetrics"
+            },
+            "maxItems": 32,
+            "type": "array"
+          },
+          "now": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "now",
+          "copies"
         ],
         "type": "object"
       },
@@ -11127,6 +11398,81 @@
         "x-domain-binding": "Mutation::EditMe"
       }
     },
+    "/node-metrics": {
+      "get": {
+        "description": "The newest measured use of every machine in one answer, without pages. The answering control node keeps these numbers in memory only.",
+        "operationId": "listNodeMetrics",
+        "parameters": [
+          {
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMetricsList"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the measured use of every machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeMetrics"
+      }
+    },
     "/nodes": {
       "get": {
         "description": "Each active control node with a published CA carries one entry in the cluster trust bundle.",
@@ -11715,6 +12061,86 @@
         ],
         "x-domain-binding": "Mutation::SetIngressAddresses"
       }
+    },
+    "/nodes/{nodeId}/metrics": {
+      "get": {
+        "description": "What the machine really uses now and used in the last hour. getNodeUsage reads what is reserved on it.",
+        "operationId": "getNodeMetrics",
+        "parameters": [
+          {
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeMetrics"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Read the measured use of one machine",
+        "x-authorization": [
+          {
+            "action": "read_node",
+            "actors": [
+              "operator"
+            ],
+            "scope": "visible"
+          }
+        ],
+        "x-domain-binding": "NodeLocal::NodeMetrics"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/nodeId"
+        }
+      ]
     },
     "/nodes/{nodeId}/placement": {
       "parameters": [
@@ -19089,6 +19515,112 @@
         ],
         "x-domain-binding": "Mutation::ManagePermanent"
       }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics": {
+      "get": {
+        "description": "What every copy really uses now and used in the last hour. A change of the service starts new copies, whose numbers start again.",
+        "operationId": "getServiceMetrics",
+        "parameters": [
+          {
+            "description": "Also return points for a chart, one per 10 or 60 seconds, over at most the last hour. Only 10 and 60 are accepted. Omit it to read only the newest values.",
+            "in": "query",
+            "name": "step",
+            "schema": {
+              "maximum": 60,
+              "minimum": 10,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "With step, return only points that start at or after this moment.",
+            "in": "query",
+            "name": "since",
+            "schema": {
+              "$ref": "#/components/schemas/Timestamp"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceMetrics"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read the measured use of each copy of a service",
+        "x-authorization": [
+          {
+            "action": "read_service_output",
+            "actors": [
+              "project_owner",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceOutput"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ]
     },
     "/organisations/{organisationId}/projects/{projectId}/vms": {
       "get": {

@@ -1365,6 +1365,29 @@ pub fn register_get_node_defaults<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::GetNodeDefaults), call);
 }
 
+/// `getNodeMetrics`: GET /nodes/{nodeId}/metrics.
+pub trait GetNodeMetrics: Send + Sync {
+    fn get_node_metrics(&self, cx: &Context, params: GetNodeMetricsParams) -> impl Future<Output = Result<GetNodeMetricsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getNodeMetrics`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_node_metrics<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetNodeMetrics + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_node_metrics(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetNodeMetrics), call);
+}
+
 /// `getNodeUsage`: GET /nodes/{nodeId}/usage.
 pub trait GetNodeUsage: Send + Sync {
     fn get_node_usage(&self, cx: &Context, params: GetNodeUsageParams) -> impl Future<Output = Result<GetNodeUsageResponse, Problem>> + Send;
@@ -1662,6 +1685,29 @@ pub fn register_get_service<R: Registrar + ?Sized>(registrar: &mut R, handler: A
         })
     });
     registrar.add(operation(OperationId::GetService), call);
+}
+
+/// `getServiceMetrics`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics.
+pub trait GetServiceMetrics: Send + Sync {
+    fn get_service_metrics(&self, cx: &Context, params: GetServiceMetricsParams) -> impl Future<Output = Result<GetServiceMetricsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getServiceMetrics`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_service_metrics<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetServiceMetrics + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_service_metrics(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetServiceMetrics), call);
 }
 
 /// `getSetupAudit`: GET /organisations/{organisationId}/setup-credentials/{setupId}.
@@ -2004,6 +2050,29 @@ pub fn register_list_join_tokens<R: Registrar + ?Sized>(registrar: &mut R, handl
         })
     });
     registrar.add(operation(OperationId::ListJoinTokens), call);
+}
+
+/// `listNodeMetrics`: GET /node-metrics.
+pub trait ListNodeMetrics: Send + Sync {
+    fn list_node_metrics(&self, cx: &Context, params: ListNodeMetricsParams) -> impl Future<Output = Result<ListNodeMetricsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listNodeMetrics`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_node_metrics<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListNodeMetrics + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_node_metrics(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListNodeMetrics), call);
 }
 
 /// `listNodes`: GET /nodes.
@@ -3078,9 +3147,9 @@ pub fn register_access<R: Registrar + ?Sized, H: AccessApi + 'static>(registrar:
 
 /// Every `cluster` operation the API registers: implement each trait and
 /// pass the handler to [`register_cluster`].
-pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeUsage + GetRecoveryKey + ListJoinTokens + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement {}
+pub trait ClusterApi: CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeMetrics + GetNodeUsage + GetRecoveryKey + ListJoinTokens + ListNodeMetrics + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement {}
 
-impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeUsage + GetRecoveryKey + ListJoinTokens + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement> ClusterApi for T {}
+impl<T: ?Sized + CreateJoinToken + EditInstallation + EditNode + ExplainPlacement + GetControlSet + GetInstallation + GetInstallationDiagnostics + GetJoinMaterial + GetNode + GetNodeDefaults + GetNodeMetrics + GetNodeUsage + GetRecoveryKey + ListJoinTokens + ListNodeMetrics + ListNodes + ManageControlMembership + RegisterRecoveryKey + RemoveNode + RevokeJoinToken + RotateNodeIdentity + RotateRecoveryKey + SetNodeDefaults + SetNodePlacement> ClusterApi for T {}
 
 /// Registers every `cluster` operation of `handler`.
 pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3094,9 +3163,11 @@ pub fn register_cluster<R: Registrar + ?Sized, H: ClusterApi + 'static>(registra
     register_get_join_material(registrar, Arc::clone(&handler));
     register_get_node(registrar, Arc::clone(&handler));
     register_get_node_defaults(registrar, Arc::clone(&handler));
+    register_get_node_metrics(registrar, Arc::clone(&handler));
     register_get_node_usage(registrar, Arc::clone(&handler));
     register_get_recovery_key(registrar, Arc::clone(&handler));
     register_list_join_tokens(registrar, Arc::clone(&handler));
+    register_list_node_metrics(registrar, Arc::clone(&handler));
     register_list_nodes(registrar, Arc::clone(&handler));
     register_manage_control_membership(registrar, Arc::clone(&handler));
     register_register_recovery_key(registrar, Arc::clone(&handler));
@@ -3126,9 +3197,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 
 /// Every `container` operation the API registers: implement each trait and
 /// pass the handler to [`register_container`].
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + ListServices + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + ManageService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + ListServices + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + ManageService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3136,6 +3207,7 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_delete_service(registrar, Arc::clone(&handler));
     register_edit_service(registrar, Arc::clone(&handler));
     register_get_service(registrar, Arc::clone(&handler));
+    register_get_service_metrics(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
 }

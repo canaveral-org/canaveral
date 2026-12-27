@@ -3884,6 +3884,84 @@ impl Fits for Me {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricsPoints {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: Vec<Option<u64>>,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<Vec<Option<u64>>>,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: Vec<Option<u64>>,
+    #[serde(rename = "networkReceiveBytesPerSecond")]
+    pub network_receive_bytes_per_second: Vec<Option<u64>>,
+    #[serde(rename = "networkSendBytesPerSecond")]
+    pub network_send_bytes_per_second: Vec<Option<u64>>,
+    #[serde(rename = "start")]
+    pub start: Timestamp,
+    #[serde(rename = "stepSeconds")]
+    pub step_seconds: u64,
+}
+
+impl Fits for MetricsPoints {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+            && self.network_receive_bytes_per_second.fits()
+            && self.network_send_bytes_per_second.fits()
+            && self.start.fits()
+            && self.step_seconds.fits()
+    }
+}
+
+string_enum! {
+    MetricsReason {
+        Starting => "starting",
+        NotMeasured => "not_measured",
+        UnsupportedPlatform => "unsupported_platform",
+        Unreachable => "unreachable",
+        NotReceived => "not_received",
+        NotPlaced => "not_placed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricsSample {
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "cpuMillicores", default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u64>,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(rename = "memoryBytes", default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+    #[serde(rename = "networkReceiveBytesPerSecond", default, skip_serializing_if = "Option::is_none")]
+    pub network_receive_bytes_per_second: Option<u64>,
+    #[serde(rename = "networkSendBytesPerSecond", default, skip_serializing_if = "Option::is_none")]
+    pub network_send_bytes_per_second: Option<u64>,
+}
+
+impl Fits for MetricsSample {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+            && self.network_receive_bytes_per_second.fits()
+            && self.network_send_bytes_per_second.fits()
+    }
+}
+
+string_enum! {
+    MetricsState {
+        Current => "current",
+        Outdated => "outdated",
+        None => "none",
+    }
+}
+
 pub type Name = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4407,6 +4485,72 @@ impl Fits for NodeInventoryVirtualisation {
             && self.nested.fits()
             && self.windows_uefi.fits()
             && self.windows_vtpm.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetrics {
+    #[serde(rename = "capacity")]
+    pub capacity: NodeMetricsCapacity,
+    #[serde(rename = "latest", default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+    #[serde(rename = "points", default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    #[serde(rename = "state")]
+    pub state: MetricsState,
+}
+
+impl Fits for NodeMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.capacity.fits()
+            && self.latest.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.now.fits()
+            && self.points.fits()
+            && self.reason.fits()
+            && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetricsCapacity {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+}
+
+impl Fits for NodeMetricsCapacity {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetricsList {
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<NodeMetrics>,
+}
+
+impl Fits for NodeMetricsList {
+    fn fits(&self) -> bool {
+        true
+            && self.nodes.fits()
     }
 }
 
@@ -6129,6 +6273,37 @@ impl Fits for SecretRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceCopyMetrics {
+    #[serde(rename = "latest", default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "points", default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+    #[serde(rename = "state")]
+    pub state: MetricsState,
+}
+
+impl Fits for ServiceCopyMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.latest.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.points.fits()
+            && self.reason.fits()
+            && self.replica.fits()
+            && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceMemberOutput {
     #[serde(rename = "member")]
     pub member: String,
@@ -6144,6 +6319,22 @@ impl Fits for ServiceMemberOutput {
             && self.member.fits()
             && self.stderr.fits()
             && self.stdout.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceMetrics {
+    #[serde(rename = "copies")]
+    pub copies: Vec<ServiceCopyMetrics>,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+}
+
+impl Fits for ServiceMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.copies.fits()
+            && self.now.fits()
     }
 }
 
@@ -7743,6 +7934,10 @@ pub fn round_trip(
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "Me" => again::<Me>(value),
+        "MetricsPoints" => again::<MetricsPoints>(value),
+        "MetricsReason" => again::<MetricsReason>(value),
+        "MetricsSample" => again::<MetricsSample>(value),
+        "MetricsState" => again::<MetricsState>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),
@@ -7774,6 +7969,9 @@ pub fn round_trip(
         "NodeInventoryHealth" => again::<NodeInventoryHealth>(value),
         "NodeInventoryPlatform" => again::<NodeInventoryPlatform>(value),
         "NodeInventoryVirtualisation" => again::<NodeInventoryVirtualisation>(value),
+        "NodeMetrics" => again::<NodeMetrics>(value),
+        "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
+        "NodeMetricsList" => again::<NodeMetricsList>(value),
         "NodePage" => again::<NodePage>(value),
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
@@ -7876,7 +8074,9 @@ pub fn round_trip(
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
         "SecretRef" => again::<SecretRef>(value),
+        "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
+        "ServiceMetrics" => again::<ServiceMetrics>(value),
         "ServicePage" => again::<ServicePage>(value),
         "ServiceReplicaOutput" => again::<ServiceReplicaOutput>(value),
         "ServiceReplicaOutputVariant1" => again::<ServiceReplicaOutputVariant1>(value),

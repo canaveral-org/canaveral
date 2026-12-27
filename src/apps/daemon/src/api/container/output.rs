@@ -86,7 +86,7 @@ pub(super) async fn get<S: Store>(
 }
 
 /// The service under `kind`, which names the access the caller needs.
-async fn read<S: Store>(
+pub(super) async fn read<S: Store>(
     state: &State<S>,
     actor: Actor,
     kind: QueryKind,
@@ -111,9 +111,9 @@ fn unavailable(service: &PermanentResource) -> Vec<ReplicaOutput> {
         .collect()
 }
 
-type Routes = BTreeMap<u16, (NodeActor, Slot)>;
+pub(super) type Routes = BTreeMap<u16, (NodeActor, Slot)>;
 
-async fn placement_routes<S: Store>(
+pub(super) async fn placement_routes<S: Store>(
     state: &State<S>,
     object: Object,
     service: &PermanentResource,
@@ -467,6 +467,7 @@ mod tests {
                 control_set: None,
                 membership: None,
                 output: Some(relay.clone()),
+                metrics: Arc::default(),
             }),
         )
         .await

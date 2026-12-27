@@ -15,8 +15,9 @@ use crate::{
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, metrics::Part,
+    serve_ports, ApiPorts, Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits,
+    ListenConfig, LossBootstrap,
 };
 use std::{
     env,
@@ -629,8 +630,11 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         monitor,
         signals,
     } = role;
+    let metrics = canaverald::metrics::Local::default();
     tokio::select! {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
+        () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
+        () = node_enrolment::metrics::send(state.clone(), &metrics, Part::Machine) => Err(local("machine metrics stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -756,6 +760,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         #[cfg(not(target_os = "linux"))]
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
+        let hub = Arc::clone(&enrolment.metrics);
+        let metrics = canaverald::metrics::Local::default();
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -794,6 +800,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.metrics = Arc::clone(&hub);
                 diagnostics.acme_directory = acme_directory;
                 if replication.is_some() {
                     let directory = state.clone();
@@ -906,6 +913,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             let result = tokio::select! {
                 _ = monitor.run(&store, Some(path.as_path()), replication.is_some(), ordinary_renewal.enabled()) => Err(local("local status monitor stopped")),
                 result = control_plane => result,
+                () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
+                // Other control nodes answer the API too.
+                () = node_enrolment::metrics::send(state.clone(), &metrics, Part::Machine), if replication.is_some() => Err(local("machine metrics stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),

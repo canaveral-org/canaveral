@@ -921,6 +921,8 @@ mod recovery;
 mod threads;
 
 #[cfg(target_os = "linux")]
+mod usage;
+#[cfg(target_os = "linux")]
 mod worker;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 pub(crate) use worker::FixtureControl;

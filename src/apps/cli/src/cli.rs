@@ -35,6 +35,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "cluster/usage.rs"]
+mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -206,6 +208,11 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    #[command(
+        about = "Show what machines and services really use, now and in the last hour",
+        args_conflicts_with_subcommands = true
+    )]
+    Usage(usage::Usage),
     Permanent {
         #[arg(long)]
         organisation: Uuid,
@@ -805,6 +812,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => command.run(&api, organisation, project).await?,
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
             organisation,
             project,

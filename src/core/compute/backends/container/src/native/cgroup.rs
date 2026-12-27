@@ -1,7 +1,6 @@
 use crate::{Error, Execution, Limits};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -256,10 +255,7 @@ impl Cgroups {
     }
 
     pub(super) fn replica(root: Uuid, execution: Execution) -> String {
-        let mut hash = Sha256::new();
-        hash.update(root.as_bytes());
-        hash.update(execution.owner());
-        format!("r-{:x}", hash.finalize())
+        execution.group(root)
     }
 
     pub(super) fn prepare(&self, root: Uuid, execution: Execution) -> Result<File, Error> {
