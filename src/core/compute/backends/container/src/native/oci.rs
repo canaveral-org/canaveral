@@ -42,14 +42,33 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
 
-/// What the process finds around it. A container keeps the one it was
-/// created with, so a host that was updated still knows its own containers.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(super) enum Surroundings {
+// SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
+const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
+
+// The kernel loads a protocol's module when a process first asks for it, so
+// an open socket() call lets any workload add code to the host's kernel.
+// (type, protocols): TCP and MPTCP streams, and UDP datagrams. Go asks for
+// MPTCP whenever it listens. Zero selects the type's default.
+const INTERNET_SOCKETS: [(u64, &[u64]); 2] = [(1, &[0, 6, 262]), (2, &[0, 17])];
+
+/// The descriptions that this release may find on a host, oldest first. A
+/// host knows its own containers by comparing the stored description byte for
+/// byte with one it writes itself, so a change to it needs an entry here.
+/// Containers are created with the newest alone. Drop an entry once no
+/// supported upgrade starts from a release that wrote it.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum Rendering {
+    /// Checks only the address family of an internet socket.
+    AnyProtocol,
+    /// Limits internet sockets to TCP and UDP.
+    TcpAndUdp,
     /// Any port can be listened on, and `/run` is writable memory.
-    Current,
-    /// Up to 0.10: ports from 1024, and `/run` as the image has it.
-    Earlier,
+    LowPorts,
+}
+
+impl Rendering {
+    pub(super) const CURRENT: Self = Self::LowPorts;
+    pub(super) const ALL: [Self; 3] = [Self::LowPorts, Self::TcpAndUdp, Self::AnyProtocol];
 }
 
 pub(super) fn spec(
@@ -58,7 +77,7 @@ pub(super) fn spec(
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
-    surroundings: Surroundings,
+    rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
     render(
         member,
@@ -67,8 +86,29 @@ pub(super) fn spec(
         network,
         directories,
         std::env::consts::ARCH,
-        surroundings,
+        rendering,
     )
+}
+
+fn internet_socket_rules(rendering: Rendering) -> Vec<serde_json::Value> {
+    let mut rules = Vec::new();
+    for family in [2, 10] {
+        let family = json!({"index":0,"value":family,"op":"SCMP_CMP_EQ"});
+        if rendering < Rendering::TcpAndUdp {
+            rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[family]}));
+            continue;
+        }
+        for (kind, protocols) in INTERNET_SOCKETS {
+            for protocol in protocols {
+                rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
+                    family,
+                    {"index":1,"value":SOCKET_TYPE_MASK,"valueTwo":kind,"op":"SCMP_CMP_MASKED_EQ"},
+                    {"index":2,"value":protocol,"op":"SCMP_CMP_EQ"}
+                ]}));
+            }
+        }
+    }
+    rules
 }
 
 #[cfg(test)]
@@ -81,7 +121,6 @@ fn matches_spec(
     actual: &[u8],
     architecture: &str,
 ) -> Result<bool, Error> {
-    let surroundings = Surroundings::Current;
     Ok(actual
         == render(
             member,
@@ -90,7 +129,7 @@ fn matches_spec(
             network,
             directories,
             architecture,
-            surroundings,
+            Rendering::CURRENT,
         )?)
 }
 
@@ -101,7 +140,7 @@ fn render(
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
     arch: &str,
-    surroundings: Surroundings,
+    rendering: Rendering,
 ) -> Result<Vec<u8>, Error> {
     if !attached_volumes::matches(member, directories) {
         return Err(Error::PrivateDirectory);
@@ -282,7 +321,7 @@ fn render(
         json!({"destination":"/dev","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","mode=755","size=65536k"]}),
         json!({"destination":"/tmp","type":"tmpfs","source":"tmpfs","options":["nosuid","noexec","nodev","mode=1777","size=65536k"]}),
     ];
-    if surroundings == Surroundings::Current {
+    if rendering >= Rendering::LowPorts {
         // Most servers keep a process ID or socket here. The image's own
         // directories in it are copied, with who may write to them. Its pages
         // count against the container's memory limit, like those of /tmp.
@@ -350,10 +389,6 @@ fn render(
                     {"names":["clone3"],"action":"SCMP_ACT_ERRNO","errnoRet":LINUX_ENOSYS},
                     {"names":["socket","socketpair"],"action":"SCMP_ACT_ALLOW",
                      "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]},
-                    {"names":["socket"],"action":"SCMP_ACT_ALLOW",
-                     "args":[{"index":0,"value":2,"op":"SCMP_CMP_EQ"}]},
-                    {"names":["socket"],"action":"SCMP_ACT_ALLOW",
-                     "args":[{"index":0,"value":10,"op":"SCMP_CMP_EQ"}]},
                     {"names":["prctl"],"action":"SCMP_ACT_ALLOW",
                      "args":[{"index":0,"value":15,"op":"SCMP_CMP_EQ"}]},
                     {"names":["prctl"],"action":"SCMP_ACT_ALLOW",
@@ -365,12 +400,21 @@ fn render(
         },
         "annotations": {OWNER: owner, "canaveral.network": annotation}
     });
-    if surroundings == Surroundings::Current {
+    if rendering >= Rendering::LowPorts {
         // The namespace is the project network's own, or the container's.
         // Only what runs in it can listen there, so a low port needs no
         // privilege. This gives the process no capability.
         value["linux"]["sysctl"] = json!({"net.ipv4.ip_unprivileged_port_start": "0"});
     }
+    let rules = value["linux"]["seccomp"]["syscalls"]
+        .as_array_mut()
+        .expect("seccomp rules are a list");
+    // Directly after the AF_UNIX rule, where the previous release had them.
+    let unix = rules
+        .iter()
+        .position(|rule| rule["names"][0] == "socket")
+        .expect("the AF_UNIX rule is present");
+    rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -405,6 +449,7 @@ mod tests {
     use super::*;
     use crate::Limits;
     use serde_json::Value;
+    use sha2::{Digest, Sha256};
 
     fn member() -> ContainerSpec {
         ContainerSpec {
@@ -433,7 +478,7 @@ mod tests {
                 "execution-fixture",
                 None,
                 &[],
-                Surroundings::Current,
+                Rendering::CURRENT,
             )
             .unwrap(),
         )
@@ -469,7 +514,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Surroundings::Current,
+            Rendering::CURRENT,
         )
         .unwrap();
         let doc: Value = serde_json::from_slice(&actual).unwrap();
@@ -517,7 +562,7 @@ mod tests {
                 owner,
                 Some(&network),
                 &directories,
-                Surroundings::Current,
+                Rendering::CURRENT,
             )
             .unwrap(),
         )
@@ -569,7 +614,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Surroundings::Current
+            Rendering::CURRENT
         )
         .is_err());
         invalid.secrets.clear();
@@ -580,7 +625,7 @@ mod tests {
             owner,
             None,
             &directories,
-            Surroundings::Current
+            Rendering::CURRENT
         )
         .is_err());
 
@@ -601,25 +646,80 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(
-                &invalid,
-                cgroup,
-                owner,
-                None,
-                &bindings,
-                Surroundings::Current
-            )
-            .is_err());
+            assert!(spec(&invalid, cgroup, owner, None, &bindings, Rendering::CURRENT).is_err());
         }
+    }
+
+    /// A changed fingerprint means that a host no longer knows the containers
+    /// it already runs. Add a rendering instead of editing one.
+    #[test]
+    fn every_rendering_keeps_its_exact_bytes() {
+        let render = |rendering| {
+            render(
+                &member(),
+                "/canaveral-fixture/r-fixture/member",
+                "execution-fixture",
+                None,
+                &[],
+                "x86_64",
+                rendering,
+            )
+            .unwrap()
+        };
+        for (rendering, fingerprint) in [
+            (
+                Rendering::AnyProtocol,
+                "9c5d8ed82735391fad5d2efbd6a4f8bb99ce49ff2705c78eda01a94e44ea2ba4",
+            ),
+            (
+                Rendering::TcpAndUdp,
+                "dabf6bb6be69d4a0249b118c92c5336716dd30129688ebc9917a913ca29d1c63",
+            ),
+            (
+                Rendering::LowPorts,
+                "e03197221fd6066d4cbeda2b9f65d19bd74870369fdca1ccdd53ee4ca5131a33",
+            ),
+        ] {
+            assert_eq!(
+                format!("{:x}", Sha256::digest(render(rendering))),
+                fingerprint,
+                "{rendering:?}"
+            );
+        }
+        let newest = Rendering::ALL.iter().max();
+        assert_eq!(newest, Some(&Rendering::CURRENT));
+    }
+
+    #[test]
+    fn only_a_new_container_gets_low_ports_and_a_writable_run() {
+        let render = |rendering| -> Value {
+            let document = spec(&member(), "/group", "owner", None, &[], rendering);
+            serde_json::from_slice(&document.unwrap()).unwrap()
+        };
+        let mut current = render(Rendering::LowPorts);
+        assert_eq!(
+            current["linux"]["sysctl"],
+            json!({"net.ipv4.ip_unprivileged_port_start": "0"})
+        );
+        let run = current["mounts"].as_array_mut().unwrap().remove(3);
+        assert_eq!(
+            (&run["destination"], &run["type"]),
+            (&json!("/run"), &json!("tmpfs"))
+        );
+        let options = run["options"].as_array().unwrap();
+        for option in ["nosuid", "noexec", "nodev", "size=65536k"] {
+            assert!(options.contains(&json!(option)), "{option}");
+        }
+        current["linux"].as_object_mut().unwrap().remove("sysctl");
+        // Nothing else changes: same user, root, capabilities and calls.
+        assert_eq!(current, render(Rendering::TcpAndUdp));
     }
 
     #[test]
     fn oci_golden() {
-        // The golden file is what a host wrote before it was updated.
-        let earlier = |arch| actual_in(arch, Surroundings::Earlier);
         let expected: Value =
             serde_json::from_str(include_str!("../../tests/fixtures/oci.json")).unwrap();
-        assert_eq!(earlier("x86_64"), expected);
+        assert_eq!(actual_for("x86_64"), expected);
         let mut arm_expected = expected;
         arm_expected["linux"]["seccomp"]["architectures"] = json!(["SCMP_ARCH_AARCH64"]);
         let arm_syscalls = arm_expected["linux"]["seccomp"]["syscalls"][0]["names"]
@@ -630,15 +730,11 @@ mod tests {
             .position(|name| name == "unlinkat")
             .unwrap();
         arm_syscalls.truncate(last_common + 1);
-        assert_eq!(earlier("aarch64"), arm_expected);
+        assert_eq!(actual_for("aarch64"), arm_expected);
         assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
     }
 
     fn actual_for(arch: &str) -> Value {
-        actual_in(arch, Surroundings::Current)
-    }
-
-    fn actual_in(arch: &str, surroundings: Surroundings) -> Value {
         serde_json::from_slice(
             &render(
                 &member(),
@@ -647,7 +743,7 @@ mod tests {
                 None,
                 &[],
                 arch,
-                surroundings,
+                Rendering::CURRENT,
             )
             .unwrap(),
         )
@@ -676,7 +772,7 @@ mod tests {
             owner,
             Some(&network),
             &[],
-            Surroundings::Current,
+            Rendering::CURRENT,
         )
         .unwrap();
         let document: Value = serde_json::from_slice(&attached).unwrap();
@@ -708,28 +804,6 @@ mod tests {
     }
 
     #[test]
-    fn only_a_new_container_gets_low_ports_and_a_writable_run() {
-        let mut current = actual_in("x86_64", Surroundings::Current);
-        let earlier = actual_in("x86_64", Surroundings::Earlier);
-        assert_eq!(
-            current["linux"]["sysctl"],
-            json!({"net.ipv4.ip_unprivileged_port_start": "0"})
-        );
-        let run = current["mounts"].as_array_mut().unwrap().remove(3);
-        assert_eq!(
-            (&run["destination"], &run["type"]),
-            (&json!("/run"), &json!("tmpfs"))
-        );
-        let options = run["options"].as_array().unwrap();
-        for option in ["nosuid", "noexec", "nodev", "size=65536k"] {
-            assert!(options.contains(&json!(option)), "{option}");
-        }
-        current["linux"].as_object_mut().unwrap().remove("sysctl");
-        // Nothing else changes: same user, root, capabilities and calls.
-        assert_eq!(current, earlier);
-    }
-
-    #[test]
     fn x86_fork_uses_current_profile() {
         let member = member();
         let cgroup = "/canaveral-fixture/r-fixture/member";
@@ -741,7 +815,7 @@ mod tests {
             None,
             &[],
             "x86_64",
-            Surroundings::Current,
+            Rendering::CURRENT,
         )
         .unwrap();
         assert!(matches_spec(&member, cgroup, owner, None, &[], &current, "x86_64").unwrap());
@@ -918,11 +992,7 @@ mod tests {
                     .unwrap()
                     .contains(&Value::from(forbidden))));
             }
-            for (name, wanted) in [
-                ("socket", vec![1, 2, 10]),
-                ("socketpair", vec![1]),
-                ("prctl", vec![15, 16, 39]),
-            ] {
+            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39])] {
                 let mut selected = Vec::new();
                 for rule in &allow {
                     if rule["names"]
@@ -941,6 +1011,38 @@ mod tests {
                 }
                 assert_eq!(selected, wanted, "{name}");
             }
+            // An internet socket must be a TCP, MPTCP or UDP one.
+            let mut sockets = Vec::new();
+            for rule in &allow {
+                if !rule["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&Value::from("socket"))
+                {
+                    continue;
+                }
+                match rule["args"].as_array().unwrap().as_slice() {
+                    [family] => assert_eq!(family["value"], 1, "only AF_UNIX is unrestricted"),
+                    [family, kind, protocol] => {
+                        assert_eq!(kind["op"], "SCMP_CMP_MASKED_EQ");
+                        assert_eq!(kind["value"], 0xfff7_f7ff_u64);
+                        assert_eq!(protocol["op"], "SCMP_CMP_EQ");
+                        sockets.push(
+                            [&family["value"], &kind["valueTwo"], &protocol["value"]]
+                                .map(|value| value.as_u64().unwrap()),
+                        );
+                    }
+                    other => panic!("unexpected socket rule {other:?}"),
+                }
+            }
+            let expected: Vec<_> = [2, 10]
+                .into_iter()
+                .flat_map(|family| {
+                    [[1, 0], [1, 6], [1, 262], [2, 0], [2, 17]]
+                        .map(|[kind, protocol]| [family, kind, protocol])
+                })
+                .collect();
+            assert_eq!(sockets, expected);
         }
     }
 }

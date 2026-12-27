@@ -257,6 +257,113 @@
               "index": 0,
               "op": "SCMP_CMP_EQ",
               "value": 2
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 0
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 2
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 6
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 2
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 262
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 2
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 2
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 0
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 2
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 2
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 17
             }
           ],
           "names": [
@@ -270,6 +377,113 @@
               "index": 0,
               "op": "SCMP_CMP_EQ",
               "value": 10
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 0
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 10
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 6
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 10
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 1
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 262
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 10
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 2
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 0
+            }
+          ],
+          "names": [
+            "socket"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 10
+            },
+            {
+              "index": 1,
+              "op": "SCMP_CMP_MASKED_EQ",
+              "value": 4294440959,
+              "valueTwo": 2
+            },
+            {
+              "index": 2,
+              "op": "SCMP_CMP_EQ",
+              "value": 17
             }
           ],
           "names": [
@@ -316,6 +530,9 @@
           ]
         }
       ]
+    },
+    "sysctl": {
+      "net.ipv4.ip_unprivileged_port_start": "0"
     }
   },
   "mounts": [
@@ -346,6 +563,19 @@
         "nosuid",
         "noexec",
         "nodev",
+        "mode=1777",
+        "size=65536k"
+      ],
+      "source": "tmpfs",
+      "type": "tmpfs"
+    },
+    {
+      "destination": "/run",
+      "options": [
+        "nosuid",
+        "noexec",
+        "nodev",
+        "tmpcopyup",
         "mode=1777",
         "size=65536k"
       ],

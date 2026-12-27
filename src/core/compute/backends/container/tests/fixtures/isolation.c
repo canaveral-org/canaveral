@@ -158,6 +158,21 @@ int main(int argc, char **argv) {
     if (!denied(unshare(CLONE_NEWNS))) return 10;
     if (!denied(mount("tmpfs", "/tmp", "tmpfs", 0, "size=4096"))) return 11;
     if (!denied(socket(AF_VSOCK, SOCK_STREAM, 0))) return 12;
+    // A protocol other than TCP and UDP would load its kernel module.
+    if (!denied(socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP))) return 35;
+    if (!denied(socket(AF_INET6, SOCK_SEQPACKET | SOCK_CLOEXEC, IPPROTO_SCTP))) return 35;
+    if (!denied(socket(AF_INET, SOCK_DCCP, IPPROTO_DCCP))) return 35;
+    if (!denied(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDPLITE))) return 35;
+    const int flags = SOCK_CLOEXEC | SOCK_NONBLOCK;
+    const int allowed[][2] = {
+        {SOCK_STREAM, 0}, {SOCK_STREAM | flags, IPPROTO_TCP},
+        {SOCK_DGRAM | SOCK_CLOEXEC, 0}, {SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_UDP},
+    };
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(*allowed); ++i) {
+        int internet = socket(AF_INET, allowed[i][0], allowed[i][1]);
+        if (internet < 0) return 36;
+        close(internet);
+    }
     int root = open("/was-writable", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (root != -1 || errno != EROFS) return 13;
     int kcore = open("/proc/kcore", O_RDONLY);
@@ -171,8 +186,8 @@ int main(int argc, char **argv) {
     if (!denied(mknod("/tmp/unwanted-device", S_IFCHR | 0600, 0))) return 15;
     if (!pids_limited()) return 16;
     if (!tmpfs_limited("/tmp/write-budget")) return 17;
-    if (!tmpfs_limited("/run/write-budget")) return 35;
-    if (!low_port()) return 36;
+    if (!tmpfs_limited("/run/write-budget")) return 37;
+    if (!low_port()) return 38;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;

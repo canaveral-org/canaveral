@@ -4,7 +4,7 @@ pub use disk::ImageDiskBudget;
 mod cgroup;
 use crate::attached_volumes::DirectoryBindings;
 use crate::attached_volumes::DirectoryMount;
-use crate::oci::{self, Surroundings};
+use crate::oci;
 use crate::registry::PulledImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
@@ -266,7 +266,7 @@ impl Engine for Native {
             .filter(|member| !member.volumes.is_empty())
             .map(|member| {
                 let id = target.object(&member.name);
-                let spec = self.member_spec(target, member, &id)?;
+                let spec = self.member_spec(target, member, &id, oci::Rendering::CURRENT)?;
                 Ok((member.name.clone(), Sha256::digest(spec).into()))
             })
             .collect()
@@ -594,15 +594,47 @@ fn matches_member_spec(
     actual: &[u8],
     recorded: Option<&[u8; 32]>,
     cleanup: bool,
-    render: impl Fn(Surroundings) -> Result<Vec<u8>, Error>,
+    render: impl FnOnce() -> Result<Vec<u8>, Error>,
 ) -> Result<bool, Error> {
     if let (true, Some(expected)) = (cleanup, recorded) {
         let digest: [u8; 32] = Sha256::digest(actual).into();
         return Ok(digest == *expected);
     }
     // A live start and older journal entries require the original bindings.
-    // One created before an update of this host keeps its earlier spec.
-    Ok(actual == render(Surroundings::Current)? || actual == render(Surroundings::Earlier)?)
+    Ok(actual == render()?)
+}
+
+/// Whether `actual` is a description of this member that this release or an
+/// earlier one wrote. Without the earlier ones, an upgraded host would read
+/// its own running containers as foreign and never stop or remove them.
+fn matches_rendered_spec(
+    actual: &[u8],
+    recorded: Option<&[u8; 32]>,
+    cleanup: bool,
+    render: impl Fn(oci::Rendering) -> Result<Vec<u8>, Error>,
+) -> Result<bool, Error> {
+    for rendering in oci::Rendering::ALL {
+        if matches_member_spec(actual, recorded, cleanup, || render(rendering))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+#[test]
+fn containers_of_an_earlier_release_stay_owned_after_an_upgrade() {
+    let render = |rendering: oci::Rendering| Ok(format!("{rendering:?}").into_bytes());
+    for cleanup in [false, true] {
+        for owned in ["LowPorts", "TcpAndUdp", "AnyProtocol"] {
+            assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
+        }
+        assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());
+    }
+    // A recorded digest still decides cleanup alone.
+    let recorded: [u8; 32] = Sha256::digest(b"recorded").into();
+    assert!(matches_rendered_spec(b"recorded", Some(&recorded), true, render).unwrap());
+    assert!(!matches_rendered_spec(b"AnyProtocol", Some(&recorded), true, render).unwrap());
 }
 
 #[cfg(test)]
@@ -611,12 +643,10 @@ fn only_cleanup_may_use_an_exact_recorded_directory_spec() {
     let owned = br#"{"mounts":[{"destination":"/config","source":"/original"}]}"#;
     let changed = br#"{"mounts":[{"destination":"/config","source":"/other"}]}"#;
     let recorded: [u8; 32] = Sha256::digest(owned).into();
-    let unavailable = |_| Err(Error::PrivateDirectory);
+    let unavailable = || Err(Error::PrivateDirectory);
     assert!(matches_member_spec(owned, Some(&recorded), true, unavailable).unwrap());
     // A mismatched digest cannot fall back to a newly rendered spec.
-    assert!(
-        !matches_member_spec(changed, Some(&recorded), true, |_| Ok(changed.to_vec())).unwrap()
-    );
+    assert!(!matches_member_spec(changed, Some(&recorded), true, || Ok(changed.to_vec())).unwrap());
     assert!(matches!(
         matches_member_spec(owned, Some(&recorded), false, unavailable),
         Err(Error::PrivateDirectory)
@@ -625,27 +655,7 @@ fn only_cleanup_may_use_an_exact_recorded_directory_spec() {
         matches_member_spec(owned, None, true, unavailable),
         Err(Error::PrivateDirectory)
     ));
-    assert!(matches_member_spec(owned, None, true, |_| Ok(owned.to_vec())).unwrap());
-}
-
-#[cfg(test)]
-#[test]
-fn a_container_from_before_an_update_is_still_owned() {
-    let render = |surroundings| {
-        Ok(match surroundings {
-            Surroundings::Current => b"current".to_vec(),
-            Surroundings::Earlier => b"earlier".to_vec(),
-        })
-    };
-    for cleanup in [false, true] {
-        for (actual, owned) in [("current", true), ("earlier", true), ("other", false)] {
-            assert_eq!(
-                matches_member_spec(actual.as_bytes(), None, cleanup, render).unwrap(),
-                owned,
-                "{actual}"
-            );
-        }
-    }
+    assert!(matches_member_spec(owned, None, true, || Ok(owned.to_vec())).unwrap());
 }
 
 fn labels(target: &Target<'_>) -> BTreeMap<String, String> {
@@ -859,11 +869,11 @@ impl Native {
         if !owned {
             return Ok(false);
         }
-        matches_member_spec(
+        matches_rendered_spec(
             &spec.value,
             target.directory_spec_digests.get(&member.name),
             cleanup,
-            |surroundings| self.member_spec_in(target, member, id, surroundings),
+            |rendering| self.member_spec(target, member, id, rendering),
         )
     }
 
@@ -872,16 +882,7 @@ impl Native {
         target: &Target<'_>,
         member: &ContainerSpec,
         id: &str,
-    ) -> Result<Vec<u8>, Error> {
-        self.member_spec_in(target, member, id, Surroundings::Current)
-    }
-
-    fn member_spec_in(
-        &self,
-        target: &Target<'_>,
-        member: &ContainerSpec,
-        id: &str,
-        surroundings: Surroundings,
+        rendering: oci::Rendering,
     ) -> Result<Vec<u8>, Error> {
         oci::spec(
             member,
@@ -889,7 +890,7 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
-            surroundings,
+            rendering,
         )
     }
 
@@ -1218,7 +1219,7 @@ impl Native {
                 }),
                 spec: Some(w::Any {
                     type_url: oci::SPEC_TYPE.into(),
-                    value: self.member_spec(target, member, &id)?,
+                    value: self.member_spec(target, member, &id, oci::Rendering::CURRENT)?,
                 }),
                 snapshotter: SNAPSHOTTER.into(),
                 snapshot_key: id,
