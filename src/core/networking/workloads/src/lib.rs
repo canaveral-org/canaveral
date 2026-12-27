@@ -834,13 +834,7 @@ impl<E: Engine> ProjectNetworks<E> {
             | Command::Remove(network) => network.project,
             _ => unreachable!("commands without a project handled above"),
         };
-        if self.state.pending.contains_key(&project_id)
-            || self
-                .state
-                .fences
-                .values()
-                .any(|(network, _)| network.project == project_id)
-        {
+        if self.blocked(project_id) {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Held));
         }
         match command {
@@ -890,6 +884,23 @@ impl<E: Engine> ProjectNetworks<E> {
             return Ok(Outcome::Refused(Refusal::Held));
         }
         self.complete(project_id)
+    }
+
+    /// Drop the receipts of operations whose owner finished for good and will
+    /// never replay them. Unfinished operations keep theirs, and everything
+    /// retired or fenced stays so. The next journal write saves it, so freeing
+    /// room can never hold the host. Until then a restart brings them back.
+    pub fn forget(&mut self, keep: impl Fn(OperationId) -> bool) {
+        let unfinished: BTreeSet<_> = self
+            .state
+            .pending
+            .values()
+            .filter_map(|pending| pending.id)
+            .chain(self.state.fences.keys().copied())
+            .collect();
+        self.state
+            .receipts
+            .retain(|id, _| keep(*id) || unfinished.contains(id));
     }
 
     /// Whether `assignment` certainly has no port on `network`, for an owner
@@ -974,15 +985,30 @@ impl<E: Engine> ProjectNetworks<E> {
         proof.retired == handle && self.retired_attachment(|known| known == handle)
     }
 
+    /// Whether an unfinished operation holds this project.
+    fn blocked(&self, project: ProjectId) -> bool {
+        self.state.pending.contains_key(&project)
+            || self
+                .state
+                .fences
+                .values()
+                .any(|(network, _)| network.project == project)
+    }
+
     /// A saved answer that says nothing final. A cleanup refusal stops being
     /// final once evidence settles it, and earlier releases saved some after a
-    /// reboot. An inventory is only true when it is read.
+    /// reboot. A detach refused for want of room, or behind another operation,
+    /// was never tried. An inventory is only true when it is read.
     fn undecided(&self, command: &Command, saved: &Outcome) -> bool {
         match (command, saved) {
             (
                 Command::Fence(network, assignment),
                 Outcome::Refused(Refusal::Stale | Refusal::Capacity),
             ) => self.no_port(*network, *assignment),
+            (Command::Detach(..), Outcome::Refused(Refusal::Capacity)) => true,
+            (Command::Detach(handle, proof), Outcome::Refused(Refusal::Held)) => {
+                !self.blocked(handle.network.project) || self.detached(*handle, *proof)
+            }
             (Command::Detach(handle, proof), Outcome::Refused(_)) => self.detached(*handle, *proof),
             (Command::Recover, Outcome::Observed(_)) => true,
             _ => false,
