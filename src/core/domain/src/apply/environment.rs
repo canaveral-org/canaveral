@@ -26,6 +26,7 @@ mod preemption;
 mod queue;
 mod records;
 pub(crate) use records::memory_assignment_ids;
+pub(super) use records::{generation_counter, is_generation_counter};
 
 use hold::*;
 // Shadows the Identity `grant` that `super::*` brings in.

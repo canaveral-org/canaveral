@@ -37,7 +37,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
     let mut counters = BTreeSet::from([
         RecordKey::PermanentPermitSequence,
         RecordKey::IngressSequence,
-        RecordKey::ProjectNetworkSequence,
+        network::network_sequence_counter(),
     ]);
     let mut nodes = Vec::new();
     let mut projects = Vec::new();
@@ -55,7 +55,10 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
             },
             RecordKey::VolumeCopy(key) => volumes.push(key.get()),
             RecordKey::PermanentRuns(object) => services.push(object),
-            RecordKey::IngressProjectionRevision(_) | RecordKey::EphemeralGeneration(_) => {
+            RecordKey::IngressProjectionRevision(_) => {
+                counters.insert(key);
+            }
+            key if environment::is_generation_counter(&key) => {
                 counters.insert(key);
             }
             _ => {}
@@ -71,7 +74,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
         }));
         counters.extend(storage::node_counters(id));
     }
-    counters.extend(projects.into_iter().map(RecordKey::EphemeralGeneration));
+    counters.extend(projects.into_iter().map(environment::generation_counter));
     for key in counters {
         let raised = |value: u64| {
             value
@@ -80,7 +83,9 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
                 .ok_or(StoreError::Corrupt)
         };
         let record = match (&key, tx.get(&key)?) {
-            (RecordKey::EphemeralGeneration(_), None) => Record::EphemeralGeneration(margin),
+            (key, None) if environment::is_generation_counter(key) => {
+                Record::EphemeralGeneration(margin)
+            }
             (_, None) => Record::ExecutionRevision(margin),
             (_, Some(Record::EphemeralGeneration(value))) => {
                 Record::EphemeralGeneration(raised(value)?)
