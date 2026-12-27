@@ -1726,7 +1726,11 @@ fn a_held_network_can_be_swept_once_a_reboot_took_it() {
     assert!(!driver.cleanup_slice(net, subnet, None, &floors).unwrap());
     drop(driver);
     lose_bridges_on_reboot(&engine);
+    // The sweep alone repeats a check that failed at startup.
+    engine.0.lock().unwrap().unavailable = true;
     let mut driver = opened(&dir, &engine, &floors);
+    assert!(!driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    engine.0.lock().unwrap().unavailable = false;
     assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
 }
 

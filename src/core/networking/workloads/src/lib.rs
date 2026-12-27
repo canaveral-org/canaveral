@@ -671,12 +671,7 @@ impl<E: Engine> ProjectNetworks<E> {
     ) -> Result<Outcome, Error> {
         self.journal.healthy()?;
         self.refresh(floors)?;
-        // The check that settles a boot change can fail while the host is
-        // still starting. No single command may depend on another to repeat it.
-        let now = self.engine.now()?;
-        if self.state.boot != now.clock {
-            self.recover_inventory(now)?;
-        }
+        let rechecked = self.recheck_boot()?;
         let authority_held = self.authority_held
             && !matches!(
                 command,
@@ -774,7 +769,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 Command::Observe(network) => Some(network),
                 _ => None,
             };
-            if only.is_none() {
+            if only.is_none() && !rechecked {
                 self.recover_inventory(now)?;
             }
             let mut inventories = Vec::new();
@@ -901,6 +896,7 @@ impl<E: Engine> ProjectNetworks<E> {
     ) -> Result<bool, Error> {
         self.journal.healthy()?;
         self.refresh(floors)?;
+        self.recheck_boot()?;
         Ok(self.no_port(network, assignment))
     }
 
@@ -1387,6 +1383,17 @@ impl<E: Engine> ProjectNetworks<E> {
             .retain(|assignment| !floors.fenced_assignments.contains(assignment));
     }
 
+    /// The check that settles a boot change can fail while the host is still
+    /// starting, so everything that needs it repeats it. Says whether it ran.
+    fn recheck_boot(&mut self) -> Result<bool, Error> {
+        let now = self.engine.now()?;
+        let changed = self.state.boot != now.clock;
+        if changed {
+            self.recover_inventory(now)?;
+        }
+        Ok(changed)
+    }
+
     fn recover_inventory(&mut self, now: Deadline) -> Result<(), Error> {
         let rebooted = self.state.boot != now.clock;
         let ids: BTreeSet<_> = self
@@ -1739,7 +1746,9 @@ impl<E: Engine> ProjectNetworks<E> {
         address: Option<Ipv4Addr>,
         floors: &AuthorityFloors,
     ) -> Result<bool, Error> {
+        self.journal.healthy()?;
         self.refresh(floors)?;
+        self.recheck_boot()?;
         if self.authority_held || self.state.pending.contains_key(&network.project) {
             return Ok(false);
         }
