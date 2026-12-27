@@ -64,8 +64,10 @@ an SSH port forward.
 | `database`, `volume` | Storage (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
-Run `canaveral <command> --help` for arguments. `--output json` gives machine
-output. Changes to an existing resource take its `--version` or
+Run `canaveral <command> --help` for arguments. A terminal shows tables. In a
+pipe or a file the same command writes JSON, and `--json` writes it on one line
+everywhere. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
+colors off. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
 `--cursor`.
 

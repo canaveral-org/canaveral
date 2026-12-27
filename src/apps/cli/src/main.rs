@@ -3,24 +3,31 @@
 mod cli;
 
 use clap::Parser;
-use cli::{Args, Failure, Output};
-use std::process::ExitCode;
+use cli::{render::Format, Args, Failure, Output};
+use std::{
+    io::{ErrorKind, Write},
+    process::ExitCode,
+};
 
 #[tokio::main]
 async fn main() -> ExitCode {
-    let args = Args::parse();
-    let output = args.output;
+    let mut args = Args::parse();
+    if args.json {
+        args.output = Output::Json;
+    }
+    let (output, view) = (args.output, args.view());
     match cli::run(args).await {
         Ok(None) => ExitCode::SUCCESS,
         Ok(Some(value)) => {
-            match output {
-                Output::Json => println!("{value}"),
-                Output::Text => println!(
-                    "{}",
-                    serde_json::to_string_pretty(&value).expect("JSON value")
-                ),
+            let text = view.render(&value, Format::detect(output));
+            match std::io::stdout().write_all(text.as_bytes()) {
+                // The reader of a pipe, such as head, has seen enough.
+                Err(error) if error.kind() != ErrorKind::BrokenPipe => {
+                    eprintln!("could not print the result");
+                    ExitCode::from(2)
+                }
+                _ => ExitCode::SUCCESS,
             }
-            ExitCode::SUCCESS
         }
         Err(failure) => {
             if matches!(output, Output::Json) {

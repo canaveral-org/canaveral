@@ -1,4 +1,8 @@
-use super::{resources::Page, Api, Failure};
+use super::{
+    render::{Cell, Listing},
+    resources::Page,
+    Api, Failure,
+};
 use canaveral_sdk::types::{DatabaseBinding, DatabaseEngine, DatabaseSpec};
 use clap::{Subcommand, ValueEnum};
 use serde_json::Value;
@@ -37,7 +41,23 @@ pub(super) enum Command {
     },
 }
 
+static DATABASES: Listing = Listing {
+    columns: &[
+        ("NAME", |database| Cell::of(&database["spec"]["name"])),
+        ("ENGINE", |database| Cell::of(&database["spec"]["engine"])),
+        ("CONNECTED SERVICE ID", |database| {
+            Cell::of(&database["serviceId"])
+        }),
+        ("ID", |database| Cell::of(&database["id"])),
+    ],
+    empty: "No databases in this project.",
+};
+
 impl Command {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&DATABASES)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {

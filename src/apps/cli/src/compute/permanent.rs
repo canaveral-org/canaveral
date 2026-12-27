@@ -1,4 +1,8 @@
-use super::{resources::Page, Api, Failure};
+use super::{
+    render::{self, Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure,
+};
 use canaveral_sdk::{
     types::{
         PermanentManager, PermanentManagerDirect, PermanentManagerStack, PlacementBlockReason,
@@ -11,6 +15,7 @@ use clap::{Subcommand, ValueEnum};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -90,6 +95,164 @@ pub(super) enum Command {
     },
 }
 
+static SERVICES: Listing = Listing {
+    columns: &[
+        ("NAME", |service| Cell::of(&service["spec"]["name"])),
+        ("READY", |service| {
+            let (ready, wanted) = copies(service);
+            let tone = match ready {
+                _ if ready == wanted => Tone::Good,
+                0 => Tone::Bad,
+                _ => Tone::Waiting,
+            };
+            Cell::toned(format!("{ready}/{wanted}"), tone)
+        }),
+        ("STATUS", status),
+        ("VERSION", |service| Cell::of(&service["version"])),
+        ("ID", |service| Cell::of(&service["id"])),
+    ],
+    empty: "No services in this project.",
+};
+
+static VMS: Listing = Listing {
+    columns: &[
+        ("NAME", |vm| Cell::of(&vm["spec"]["name"])),
+        ("STATUS", status),
+        ("VERSION", |vm| Cell::of(&vm["version"])),
+        ("ID", |vm| Cell::of(&vm["id"])),
+    ],
+    empty: "No VMs in this project.",
+};
+
+static ROUTES: Listing = Listing {
+    columns: &[
+        ("NAME", |route| Cell::of(&route["spec"]["name"])),
+        ("LISTENS ON", |route| {
+            let listener = &route["spec"]["workload"]["config"]["listener"];
+            Cell::new(match listener["hostname"].as_str() {
+                Some(name) => format!("https://{name}"),
+                None => format!("{} {}", render::words(&listener["kind"]), listener["port"]),
+            })
+        }),
+        ("STATUS", |route| {
+            let ingress = &route["ingressRoutes"][0];
+            match ingress["state"].as_str() {
+                Some("serving") => Cell::toned("serving", Tone::Good),
+                Some(_) => Cell::toned(render::words(&ingress["reason"]), Tone::Waiting),
+                None => status(route),
+            }
+        }),
+        ("VERSION", |route| Cell::of(&route["version"])),
+        ("ID", |route| Cell::of(&route["id"])),
+    ],
+    empty: "No routes in this project.",
+};
+
+/// The state in the latest report of each copy that the resource still wants.
+fn reported(resource: &Value) -> BTreeMap<u64, &str> {
+    let wanted = wanted(resource);
+    let mut latest = BTreeMap::new();
+    for report in resource["observed"].as_array().into_iter().flatten() {
+        let (Some(copy), Some(permit), Some(state)) = (
+            report["replica"].as_u64(),
+            report["permitId"].as_u64(),
+            report["state"].as_str(),
+        ) else {
+            continue;
+        };
+        let seen = latest.entry(copy).or_insert((permit, state));
+        if copy < wanted && permit >= seen.0 {
+            *seen = (permit, state);
+        }
+    }
+    latest.retain(|copy, _| *copy < wanted);
+    latest
+        .into_iter()
+        .map(|(copy, (_, state))| (copy, state))
+        .collect()
+}
+
+fn wanted(resource: &Value) -> u64 {
+    resource["spec"]["workload"]["config"]["replicas"]
+        .as_u64()
+        .unwrap_or(1)
+}
+
+/// How many copies of a service are ready, and how many it wants.
+fn copies(service: &Value) -> (u64, u64) {
+    let ready = reported(service)
+        .values()
+        .filter(|state| **state == "ready")
+        .count();
+    (ready as u64, wanted(service))
+}
+
+/// What a resource does now, or why it does not run yet.
+fn status(resource: &Value) -> Cell {
+    if resource["state"] == "deleting" {
+        return Cell::toned("deleting", Tone::Waiting);
+    }
+    let conditions = resource["conditions"].as_array();
+    let blocked = conditions
+        .into_iter()
+        .flatten()
+        .find(|condition| condition["type"] == "placement_blocked");
+    if let Some(blocked) = blocked {
+        let why = why_blocked(blocked["reason"].as_str().unwrap_or("unknown"));
+        return Cell::toned(format!("waits: {why}"), Tone::Bad);
+    }
+    if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
+        return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
+    }
+    let reported = reported(resource);
+    let state = ["uncertain", "stopped", "not_ready", "starting"]
+        .into_iter()
+        .find(|state| reported.values().any(|reported| reported == state));
+    match state {
+        Some(state @ ("uncertain" | "stopped")) => {
+            Cell::toned(render::words(&json!(state)), Tone::Bad)
+        }
+        Some(state) => Cell::toned(render::words(&json!(state)), Tone::Waiting),
+        None if (reported.len() as u64) < wanted(resource) => {
+            Cell::toned("not reported yet", Tone::Waiting)
+        }
+        None => Cell::toned("ready", Tone::Good),
+    }
+}
+
+/// Why the installation cannot place a workload, in the words of the Console.
+fn why_blocked(reason: &str) -> String {
+    use PlacementBlockReason::*;
+    let text = match PlacementBlockReason::from(reason) {
+        NoEligibleHost => "no node can take it",
+        TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
+        PlatformUnsupported => "no node runs its platform",
+        RoleMissing => "no node has the host role it needs",
+        HostJoining => "the node is still joining",
+        HostRemoved => "the node was removed",
+        HostFenced => "the node is fenced",
+        HostDraining => "the node is draining",
+        HostNotEnrolled => "the node is not enrolled",
+        MeshAdmissionMissing => "the node is not admitted to the mesh",
+        ProjectNetworkPoolExhausted => "the project's network addresses are used up",
+        ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
+        ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
+        HostProjectNetworkLimit => "the node holds as many project networks as it may",
+        ProjectNetworkCleanupPending => {
+            "the project's network on the node is still being cleaned up"
+        }
+        VolumeHostMismatch => "its volumes are on another node",
+        CapacityHeld => "the capacity it needs is held",
+        ArchitectureMismatch => "no node has its architecture",
+        InsufficientBudget => "no node has enough of its budget free",
+        ImageSourceNotAllowed => "its image source is not allowed",
+        ImagesUnresolved => "its images are not resolved yet",
+        VolumeUnavailable => "a volume it needs is unavailable",
+        Unknown(other) => return other.replace('_', " "),
+    };
+    text.into()
+}
+
 pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
     use std::io::Read;
     let file =
@@ -105,6 +268,14 @@ pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
 }
 
 impl Command {
+    pub(super) fn listing(&self, kind: Kind) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(match kind {
+            Kind::Vm => &VMS,
+            Kind::Service => &SERVICES,
+            Kind::Route => &ROUTES,
+        })
+    }
+
     pub(super) async fn run(
         self,
         api: &Api,
@@ -358,6 +529,67 @@ fn validate_response(value: &Value, kind: Kind, list: bool) -> Result<(), Failur
 mod tests {
     use super::*;
     use clap::Parser;
+
+    #[test]
+    fn service_rows_count_ready_copies_and_say_why_one_waits() {
+        let style = render::Style::default();
+        let show = |services: &[Value]| {
+            render::View::Listing(&SERVICES).render(
+                &json!({"items": services, "nextCursor": null}),
+                render::Format::Person(style),
+            )
+        };
+        let service = |observed: Value, conditions: Value| {
+            json!({"id": "1", "version": 4, "state": "desired", "observed": observed,
+                "conditions": conditions,
+                "spec": {"name": "web", "workload": {"config": {"replicas": 2}}}})
+        };
+        let report = |copy: u64, permit: u64, state: &str| json!({"replica": copy, "permitId": permit, "state": state});
+        // The last report of a copy counts, and a copy that scaling removed
+        // does not.
+        let moved = json!([
+            report(0, 1, "ready"),
+            report(1, 5, "ready"),
+            report(1, 2, "stopped"),
+            report(2, 3, "stopped")
+        ]);
+        let failed = json!([
+            report(0, 1, "ready"),
+            report(1, 6, "stopped"),
+            report(1, 2, "ready")
+        ]);
+        let blocked = json!([{"type": "readiness_pending", "reason": "x"},
+            {"type": "placement_blocked", "reason": "insufficient_budget"}]);
+        let shown = show(&[
+            service(moved, json!([])),
+            service(failed, json!([])),
+            service(json!([]), blocked),
+            service(json!([]), json!([])),
+        ]);
+        let rows: Vec<Vec<_>> = shown
+            .lines()
+            .map(|line| {
+                line.split("  ")
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(rows[0], ["NAME", "READY", "STATUS", "VERSION", "ID"]);
+        assert_eq!(rows[1], ["web", "2/2", "ready", "4", "1"]);
+        assert_eq!(rows[2], ["web", "1/2", "stopped", "4", "1"]);
+        assert_eq!(
+            rows[3],
+            [
+                "web",
+                "0/2",
+                "waits: no node has enough of its budget free",
+                "4",
+                "1"
+            ]
+        );
+        assert_eq!(rows[4], ["web", "0/2", "not reported yet", "4", "1"]);
+    }
 
     #[test]
     fn logs_command_escapes_untrusted_service_output() {

@@ -99,6 +99,63 @@ async fn openapi_prints_the_served_contract() {
     assert_eq!(problem["code"], "unauthenticated");
 }
 
+/// A pipe gets the JSON that it always got, `--json` is short for
+/// `--output json`, and only a request puts a table in a pipe.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pipe_gets_json_unless_it_asks_for_a_table() {
+    let page = serde_json::json!({
+        "items": [{"id": "00000000-0000-0000-0000-000000000001", "name": "Shop", "state": "active",
+            "ownerSetup": "complete", "projectCount": 2, "memberCount": 3}],
+        "nextCursor": null, "watchCursor": "7",
+    });
+    let served = page.clone();
+    let routes = Router::new().route(
+        "/api/v1/organisations",
+        get(move || async move { axum::Json(served) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let signed_in = directory.path().join("session.json");
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(signed_in.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let run = |options: &'static [&'static str]| {
+        let (api, signed_in) = (api.clone(), signed_in.clone());
+        async move {
+            let output = tokio::task::spawn_blocking(move || {
+                Command::new(env!("CARGO_BIN_EXE_canaveral"))
+                    .args(["--api", &api, "org", "list"])
+                    .args(options)
+                    .env_clear()
+                    .env("CANAVERAL_CORE_SESSION_FILE", signed_in)
+                    .output()
+                    .unwrap()
+            })
+            .await
+            .unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(output.status.success(), "{errors}");
+            String::from_utf8(output.stdout).unwrap()
+        }
+    };
+    let pretty = serde_json::to_string_pretty(&page).unwrap() + "\n";
+    assert_eq!(run(&[]).await, pretty);
+    assert_eq!(run(&["--output", "text"]).await, pretty);
+    assert_eq!(run(&["--output", "json"]).await, format!("{page}\n"));
+    assert_eq!(run(&["--json"]).await, format!("{page}\n"));
+    assert_eq!(
+        run(&["--output", "table"]).await,
+        "NAME  STATE   PROJECTS  MEMBERS  ID\n\
+         Shop  active  2         3        00000000-0000-0000-0000-000000000001\n"
+    );
+}
+
 /// `node drain` and `node undrain` send the versioned placement PUT with
 /// the given Operation-Id, and print the current node the API returns.
 #[tokio::test(flavor = "multi_thread")]

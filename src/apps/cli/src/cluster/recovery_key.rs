@@ -78,6 +78,11 @@ pub(super) enum RecoveryKey {
 }
 
 impl RecoveryKey {
+    /// Whether the result is a file for another program, not something to read.
+    pub(super) fn prints_document(&self) -> bool {
+        matches!(self, Self::Approve { .. })
+    }
+
     /// Run a subcommand that needs no installation, before any profile,
     /// session or connection is opened: signing an approval happens on the
     /// operator's offline machine. `None` for every other subcommand.

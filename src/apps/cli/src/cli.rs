@@ -9,6 +9,7 @@ use canaveral_sdk::{
     Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use render::View;
 use serde_json::{json, Value};
 use std::{
     fmt,
@@ -33,6 +34,7 @@ mod output;
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
 #[path = "storage/volume.rs"]
@@ -40,7 +42,11 @@ mod volume;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
+    /// Tables on a terminal, and indented JSON in a pipe or a file
     Text,
+    /// Tables, also in a pipe or a file
+    Table,
+    /// JSON on one line, for scripts
     Json,
 }
 
@@ -49,6 +55,13 @@ pub enum Output {
 pub struct Args {
     #[arg(long, global = true, value_enum, default_value = "text")]
     pub output: Output,
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "output",
+        help = "Short for --output json"
+    )]
+    pub json: bool,
     #[arg(
         long,
         global = true,
@@ -224,6 +237,32 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Key,
     },
+}
+
+impl Args {
+    /// How a person sees the result of the command.
+    pub fn view(&self) -> View {
+        let listing = match &self.command {
+            Operation::Openapi => return View::Document,
+            Operation::RecoveryKey { command } if command.prints_document() => {
+                return View::Document
+            }
+            Operation::Node { command } => command.listing(),
+            Operation::JoinToken { command } => command.listing(),
+            Operation::Environment { command, .. } => command.listing(),
+            Operation::Org { command } => command.listing(),
+            Operation::Member {
+                project, command, ..
+            } => command.listing(project.is_some()),
+            Operation::Project { command, .. } => command.listing(),
+            Operation::Database { command, .. } => command.listing(),
+            Operation::Volume { command, .. } => command.listing(),
+            Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Key { command, .. } => command.listing(),
+            _ => None,
+        };
+        listing.map_or(View::Fields, View::Listing)
+    }
 }
 
 /// A refusal as the API reported it, or as the CLI reports one that it found

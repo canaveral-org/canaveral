@@ -1,4 +1,7 @@
-use super::{token, Api, Failure};
+use super::{
+    render::{self, Cell, Listing, Tone},
+    token, Api, Failure,
+};
 use crate::local;
 use canaveral_sdk::{
     types::KeyAction, Body, CredentialKind, ErrorCode, ListGrantCandidatesOptions, ListOptions,
@@ -20,6 +23,85 @@ impl From<Page> for ListOptions {
         Self { cursor, limit }
     }
 }
+
+static ORGANISATIONS: Listing = Listing {
+    columns: &[
+        ("NAME", |org| Cell::of(&org["name"])),
+        ("STATE", |org| match org["state"].as_str() {
+            Some("active") if org["ownerSetup"] == "pending" => {
+                Cell::toned("waits for its owner", Tone::Waiting)
+            }
+            Some("active") => Cell::toned("active", Tone::Good),
+            _ => Cell::new(render::words(&org["state"])),
+        }),
+        ("PROJECTS", |org| Cell::of(&org["projectCount"])),
+        ("MEMBERS", |org| Cell::of(&org["memberCount"])),
+        ("ID", |org| Cell::of(&org["id"])),
+    ],
+    empty: "No organisations. Create one with: canaveral org create NAME --self-owner",
+};
+
+static ORGANISATION_MEMBERS: Listing = Listing {
+    columns: &[
+        ("NAME", |member| match &member["displayName"] {
+            Value::Null => Cell::toned("not set up yet", Tone::Waiting),
+            name => Cell::of(name),
+        }),
+        ("ROLE", |member| Cell::of(&member["role"])),
+        ("ID", |member| Cell::of(&member["id"])),
+    ],
+    empty: "No members.",
+};
+
+static PROJECT_MEMBERS: Listing = Listing {
+    columns: &[
+        ("NAME", |member| Cell::of(&member["displayName"])),
+        ("ROLE", |member| match member["role"].as_str() {
+            Some("owner") => Cell::new("admin"),
+            _ => Cell::of(&member["role"]),
+        }),
+        ("ORGANISATION MEMBER ID", |member| {
+            Cell::of(&member["organisationMemberId"])
+        }),
+        ("ID", |member| Cell::of(&member["id"])),
+    ],
+    empty: "No members.",
+};
+
+static CANDIDATES: Listing = Listing {
+    columns: &[
+        ("NAME", |candidate| Cell::of(&candidate["displayName"])),
+        ("ORGANISATION MEMBER ID", |candidate| {
+            Cell::of(&candidate["membershipId"])
+        }),
+    ],
+    empty: "Everyone in the organisation already has a role in this project.",
+};
+
+static PROJECTS: Listing = Listing {
+    columns: &[
+        ("NAME", |project| Cell::of(&project["name"])),
+        ("CREATED", |project| {
+            Cell::new(render::when(&project["createdAt"]))
+        }),
+        ("ID", |project| Cell::of(&project["id"])),
+    ],
+    empty: "No projects that you can see.",
+};
+
+static KEYS: Listing = Listing {
+    columns: &[
+        ("NAME", |key| Cell::of(&key["name"])),
+        ("ALLOWS", |key| {
+            let actions = key["actions"].as_array().into_iter().flatten();
+            let actions: Vec<_> = actions.filter_map(Value::as_str).collect();
+            Cell::new(actions.join(", "))
+        }),
+        ("CREATED", |key| Cell::new(render::when(&key["createdAt"]))),
+        ("ID", |key| Cell::of(&key["id"])),
+    ],
+    empty: "No keys.",
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 pub(super) enum State {
@@ -59,6 +141,10 @@ pub(super) enum Org {
 }
 
 impl Org {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&ORGANISATIONS)
+    }
+
     pub async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
         match self {
@@ -183,6 +269,15 @@ pub(super) enum Member {
 }
 
 impl Member {
+    pub(super) fn listing(&self, in_project: bool) -> Option<&'static Listing> {
+        match self {
+            Self::List(_) if in_project => Some(&PROJECT_MEMBERS),
+            Self::List(_) => Some(&ORGANISATION_MEMBERS),
+            Self::Candidates(_) => Some(&CANDIDATES),
+            _ => None,
+        }
+    }
+
     pub async fn run(
         self,
         api: &Api,
@@ -311,6 +406,10 @@ pub(super) enum Project {
 }
 
 impl Project {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&PROJECTS)
+    }
+
     pub async fn run(self, api: &Api, org: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
@@ -369,6 +468,10 @@ pub(super) enum Key {
 }
 
 impl Key {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(&KEYS)
+    }
+
     pub async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
