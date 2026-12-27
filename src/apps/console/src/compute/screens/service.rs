@@ -290,6 +290,8 @@ impl ServiceScreen {
             ..Form::default()
         };
         self.open(change, form, Some(done), window, cx);
+        // The note says which service it is, with what is lost.
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     /// Reads the nodes for an operator, and what the copies wrote before they

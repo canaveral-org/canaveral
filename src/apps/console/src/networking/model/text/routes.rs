@@ -7,7 +7,7 @@ use canaveral_sdk::types::{
     PermanentRouteConfigBackend, PermanentRouteConfigListener, RouteResource,
 };
 
-use super::permanent;
+use super::{nodes::Names, permanent};
 use crate::model::{format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
@@ -17,7 +17,7 @@ pub const NEW: &str = "New route";
 pub const NEW_INTRO: &str = "A route takes traffic for an HTTPS hostname or a TCP port and sends it to a service or an ephemeral request of the project.";
 pub const NEW_JSON_TITLE: &str = "New route from JSON";
 pub const EDIT_TITLE: &str = "Edit route";
-pub const EDIT_INTRO: &str = "Saving sends the whole spec on the version shown. Fields that this form does not show are kept as they are.";
+pub const EDIT_INTRO: &str = "What this form does not show stays as it is.";
 pub const EDIT_JSON_TITLE: &str = "Edit route as JSON";
 pub const DELETE_TITLE: &str = "Delete route";
 pub const DELETE_INTRO: &str = "The route is marked for deletion. The installation removes it once its hostname claim or publication is withdrawn.";
@@ -29,7 +29,7 @@ pub const ADDRESS: &str = "Hostname (HTTPS) or port (TCP)";
 pub const BACKEND: &str = "Sends to";
 pub const SERVICE: &str = "A service";
 pub const ENVIRONMENT: &str = "An ephemeral request";
-pub const TARGET: &str = "Service or ephemeral request ID";
+pub const TARGET: &str = "Name of the service, or ID of the ephemeral request";
 pub const PORT: &str = "Port: a service's port name, or a port number";
 pub const AUDIENCE: &str = "Audience";
 
@@ -101,10 +101,11 @@ pub fn listener(route: &RouteResource) -> String {
     }
 }
 
-pub fn backend(route: &RouteResource) -> String {
+/// Where a route sends, with the names of the project's `services`.
+pub fn backend(route: &RouteResource, services: &Names) -> String {
     match &route.spec.workload.config.backend {
         PermanentRouteConfigBackend::Service(service) => {
-            format!("service {}, port {}", service.service_id, service.port)
+            format!("{}, port {}", services.of(service.service_id), service.port)
         }
         PermanentRouteConfigBackend::Environment(environment) => format!(
             "ephemeral request {}, port {}",
@@ -167,17 +168,17 @@ fn route_publication(route: &RouteResource) -> Option<String> {
 }
 
 /// The API leaves the publication out of a list, so a row does not tell it.
-pub fn row_detail(route: &RouteResource) -> String {
+pub fn row_detail(route: &RouteResource, services: &Names) -> String {
     format!(
         "{}, to {}, {}",
         listener(route),
-        backend(route),
+        backend(route, services),
         permanent::state(&route.state)
     )
 }
 
-pub fn row_name(route: &RouteResource) -> String {
-    format!("{}, {}", route.spec.name, row_detail(route))
+pub fn row_name(route: &RouteResource, services: &Names) -> String {
+    format!("{}, {}", route.spec.name, row_detail(route, services))
 }
 
 pub fn open(route: &RouteResource) -> String {
@@ -185,25 +186,20 @@ pub fn open(route: &RouteResource) -> String {
 }
 
 /// Every part of a route, under a plain label.
-pub fn details(route: &RouteResource) -> Vec<(&'static str, String)> {
+pub fn details(route: &RouteResource, services: &Names) -> Vec<(&'static str, String)> {
     let mut details = vec![
         (super::NAME, route.spec.name.clone()),
         (permanent::STATE, permanent::state(&route.state)),
         (LISTENER, listener(route)),
-        (BACKEND, backend(route)),
+        (BACKEND, backend(route, services)),
         (AUDIENCE, audience(&route.spec.workload.config.audience)),
     ];
     details.extend(route_publication(route).map(|state| (PUBLICATION_SECTION, state)));
+    details.extend(permanent::management(
+        &route.managed_by,
+        route.drift.as_ref(),
+    ));
     details.extend([
-        (permanent::MANAGED_BY, permanent::manager(&route.managed_by)),
-        (
-            permanent::DRIFT,
-            route
-                .drift
-                .as_ref()
-                .map(permanent::manager)
-                .unwrap_or_else(|| NONE.into()),
-        ),
         (
             permanent::CONDITIONS,
             permanent::conditions(&route.conditions),

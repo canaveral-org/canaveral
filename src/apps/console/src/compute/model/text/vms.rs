@@ -45,9 +45,9 @@ pub const GAPS_SECTION: &str = "Not offered yet";
 /// offer it yet.
 pub fn gaps() -> Vec<String> {
     vec![
-        "No operation of the API starts or stops a virtual machine, so there is no Start or Stop here.".into(),
-        "The installation does not start permanent virtual machines yet: it keeps what is described here.".into(),
-        "Permanent virtual machines have no capability routes yet, so there is no screen, terminal or logs here.".into(),
+        "A virtual machine is saved here, but the installation does not run it yet.".into(),
+        "Starting and stopping one is not possible yet.".into(),
+        "Its screen, terminal and logs are not available yet.".into(),
     ]
 }
 
@@ -130,7 +130,7 @@ fn ids(ids: impl Iterator<Item = canaveral_sdk::types::Id>) -> String {
 /// Every part of a virtual machine, under a plain label.
 pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     let config = &vm.spec.workload.config;
-    vec![
+    let mut details = vec![
         (super::NAME, vm.spec.name.clone()),
         (permanent::STATE, permanent::state(&vm.state)),
         (ARCHITECTURE, architecture(&config.architecture)),
@@ -144,18 +144,14 @@ pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
             VOLUMES_LABEL,
             ids(config.volumes.iter().map(|item| item.id)),
         ),
-        (permanent::MANAGED_BY, permanent::manager(&vm.managed_by)),
-        (
-            permanent::DRIFT,
-            vm.drift
-                .as_ref()
-                .map(permanent::manager)
-                .unwrap_or_else(|| NONE.into()),
-        ),
+    ];
+    details.extend(permanent::management(&vm.managed_by, vm.drift.as_ref()));
+    details.extend([
         (permanent::CONDITIONS, permanent::conditions(&vm.conditions)),
         (permanent::REPLICAS, permanent::replicas(&vm.observed)),
         (permanent::VERSION, vm.version.to_string()),
         (permanent::GENERATION, vm.generation.to_string()),
         (permanent::ID, vm.id.to_string()),
-    ]
+    ]);
+    details
 }

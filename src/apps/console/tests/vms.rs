@@ -130,9 +130,9 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Example Builder, Desired, x86-64, reported ready",
+        "Example Builder, Saved, x86-64, reported ready",
         // A block reason is worded, not given as a code.
-        "Example Mac, Desired, ARM64 (aarch64), placement blocked, no node has its architecture",
+        "Example Mac, Saved, ARM64 (aarch64), placement blocked, no node has its architecture",
         "Open virtual machine Example Builder",
         words::NEW,
         shared::NEW_JSON,
@@ -176,7 +176,7 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
         "Example Builder",
         &format!("Linux from image {IMAGE}"),
         "Replica 0 is ready, after 1 restarts.",
-        "Direct changes",
+        shared::DIRECT,
         BUILDER,
         shared::EDIT_JSON,
         shared::MANAGE,

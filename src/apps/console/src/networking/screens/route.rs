@@ -25,7 +25,7 @@ use crate::{
 use super::{
     change_dialog::{self, Change, ChangeDialog, Done, Form},
     permanent::{self, field, Reload},
-    routes::{route_choices, route_fields, route_form},
+    routes::{route_choices, route_fields, route_form, service_names, target_id, Services},
     Navigate,
 };
 
@@ -41,11 +41,12 @@ pub struct RouteScreen {
     id: Id,
     session: Entity<Session>,
     route: Entity<Live<WithSpec<RouteResource>>>,
+    services: Services,
     ingress: Option<Ingress>,
     _ingress_observing: Option<Subscription>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl RouteScreen {
@@ -58,6 +59,7 @@ impl RouteScreen {
     ) -> Self {
         let session = Session::global(cx);
         let route = live::route(organisation, project, id, cx);
+        let services = live::services(organisation, project, cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),
@@ -65,12 +67,14 @@ impl RouteScreen {
                     this.follow(cx);
                     cx.notify();
                 }),
+                cx.observe(&services, |_, _, cx| cx.notify()),
             ],
             organisation,
             project,
             id,
             session,
             route,
+            services,
             ingress: None,
             _ingress_observing: None,
             navigate,
@@ -177,7 +181,11 @@ impl RouteScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let fill = specs::route_fill(&read.resource.spec);
+        let mut fill = specs::route_fill(&read.resource.spec);
+        if let Ok(id) = fill.target.parse() {
+            fill.target = service_names(&self.services, cx).of(id);
+        }
+        let services = self.services.clone();
         let form = route_choices(&fill);
         let (place, version, reload) = (self.place(), read.resource.version, self.reload());
         let spec = read.spec;
@@ -187,7 +195,8 @@ impl RouteScreen {
             route_fields(fill),
             shared::SAVE,
             Box::new(move |values, cx| {
-                let entry = specs::route(&route_form(values))?;
+                let target = target_id(&values.text[2], &services, cx);
+                let entry = specs::route(&route_form(values, &target))?;
                 let reload = reload.clone();
                 api::edit_route(place, version, &spec, &entry, move |cx| reload(cx), cx)
             }),
@@ -239,6 +248,7 @@ impl RouteScreen {
             (self.navigate.clone(), Route::Routes),
         );
         self.open(change, Form::default(), Some(done), window, cx);
+        change_dialog::takes_away(&self.dialog, read.resource.spec.name, cx);
     }
 
     /// Opens the dialog that claims the route's hostname, on the route's
@@ -308,6 +318,7 @@ impl RouteScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::takes_away(&self.dialog, status.hostname, cx);
     }
 
     /// Opens the dialog that publishes the TCP port, on the route's
@@ -353,6 +364,9 @@ impl RouteScreen {
             }),
         );
         self.open(change, Form::default(), None, window, cx);
+        if let Some(read) = self.loaded(cx) {
+            change_dialog::takes_away(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     fn actions(&self, name: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -564,6 +578,7 @@ impl Render for RouteScreen {
             None => None,
         };
         let route = self.route.clone();
+        let services = service_names(&self.services, cx);
         let details = kit::live(
             "route-data",
             self.route.read(cx).state(),
@@ -573,7 +588,12 @@ impl Render for RouteScreen {
             },
             move |_, _, cx| route.update(cx, |live, cx| live.reload(cx)),
             |read| {
-                kit::fields("route-fields", words::details(&read.resource), cx).into_any_element()
+                kit::fields(
+                    "route-fields",
+                    words::details(&read.resource, &services),
+                    cx,
+                )
+                .into_any_element()
             },
             cx,
         );

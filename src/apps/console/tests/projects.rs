@@ -256,8 +256,13 @@ async fn a_project_that_is_not_empty_is_not_deleted(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, shell) = on_website(cx, &fixture).await;
+    // The screen carries the project's name, and so does the dialog.
+    let named = |tree: &str| tree.matches(r#": "Example Website""#).count();
+    let before = named(&spoken(cx, window));
     click(cx, window, "delete-project");
-    assert!(spoken(cx, window).contains(words::DELETE_INTRO));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::DELETE_INTRO));
+    assert_eq!(named(&tree), before + 1, "{tree}");
     fixture.api.reply(
         "deleteProject",
         FakeResponse::problem(409, "parent_not_empty"),
@@ -625,6 +630,9 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
         fixture
             .api
             .reply("listHostnameClaims", FakeResponse::new(200, empty.clone()));
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, empty.clone()));
         visit(cx, window, &shell, route);
         assert!(request(&fixture, operation).path.contains(DOCS));
         assert!(spoken(cx, window).contains("Project, Example Docs"));
@@ -653,4 +661,43 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     click(cx, window, format!("open-{DOCS}"));
     visit(cx, window, &shell, Route::VirtualMachines);
     assert!(spoken(cx, window).contains("Project, Example Docs"));
+}
+
+#[gpui_kit::test]
+async fn someone_with_access_is_not_offered_it_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    // The installation offers Grace Example too, who has access.
+    let mut candidates = common::grant_candidates();
+    let mut grace = candidates["items"][0].clone();
+    grace["membershipId"] = json!(common::GRACE);
+    grace["displayName"] = json!("Grace Example");
+    candidates["items"].as_array_mut().unwrap().push(grace);
+    fixture
+        .api
+        .reply("listGrantCandidates", FakeResponse::new(200, candidates));
+    let (window, _) = on_website(cx, &fixture).await;
+    let named = |tree: &str| tree.matches(r#""label": "Grace Example""#).count();
+    let before = named(&spoken(cx, window));
+    click(cx, window, "grant-access");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(r#""label": "Lin Example""#), "{tree}");
+    assert_eq!(named(&tree), before, "{tree}");
+}
+
+#[gpui_kit::test]
+async fn with_access_for_everyone_nobody_is_offered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let mut candidates = common::grant_candidates();
+    let grace = &mut candidates["items"][0];
+    grace["membershipId"] = json!(common::GRACE);
+    grace["displayName"] = json!("Grace Example");
+    fixture
+        .api
+        .reply("listGrantCandidates", FakeResponse::new(200, candidates));
+    let (window, _) = on_website(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::CANDIDATES_EMPTY), "{tree}");
+    assert!(!tree.contains(words::GRANT), "{tree}");
 }

@@ -116,7 +116,6 @@ pub const NOT_LOADED: Wording = w(
 /// A name field was left empty.
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
-/// The first owner of a new organisation is not an account ID.
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -433,6 +432,12 @@ pub const ROOM_INVALID: Wording = w(
     "Write a number with MB, GB or TB, such as 8 GB, or 0.",
 );
 
+/// A new project key that may do nothing.
+pub const KEY_ACTION_MISSING: Wording = w(
+    "The key may not do anything yet.",
+    "Tick at least one thing that it may do.",
+);
+
 /// A form that needs one of its choices made, such as a role.
 pub const CHOICE_MISSING: Wording = w("A choice is needed.", "Choose one of the options.");
 
@@ -523,8 +528,8 @@ pub const HOSTNAME_MISSING: Wording = w(
 
 /// A backend whose service or ephemeral request ID is not a UUID.
 pub const BACKEND_ID_INVALID: Wording = w(
-    "The backend ID is not a UUID.",
-    "Enter the ID of a service, or of an ephemeral request, of this project.",
+    "This project has no service with that name.",
+    "Enter the name of a service, or the ID of an ephemeral request, of this project.",
 );
 
 /// A backend without a port.
