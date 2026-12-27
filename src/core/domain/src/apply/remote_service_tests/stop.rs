@@ -148,6 +148,22 @@ fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
     }
 }
 
+/// Whether the node that holds `work` may run it.
+fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+    let View::PermanentExecution(view) = read_as(
+        tx,
+        Actor::Node(work.node()),
+        QueryKind::PermanentExecution {
+            object: work.object,
+            replica: work.replica,
+        },
+    )
+    .unwrap() else {
+        panic!("no execution");
+    };
+    view.permit == Some(work.permit) && view.runnable
+}
+
 fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
@@ -179,6 +195,7 @@ fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
         report(&mut tx, work, 2, RemoteResult::Started);
     }
     assert_eq!(works.map(|work| work.node()), [HOST, SECOND, HOST]);
+    assert!(works.iter().all(|&work| runnable(&tx, work)));
     (tx, object, owner, works)
 }
 
@@ -219,7 +236,7 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     // No replica may run or serve from this commit on, and each host still
     // gets its own work back so that it can end it.
     for work in works {
-        assert!(!execution(&tx, object, work.replica).runnable);
+        assert!(!runnable(&tx, work));
         assert!(
             container::readiness::ready(&tx, object, work.replica, asked)
                 .ok()
@@ -299,7 +316,11 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     assert_eq!(only(&edited), only(&stopped));
     assert_eq!(held(&tx, object), 0);
 
-    // The images stay pinned, so the start does not ask the registry.
+    // The images stay pinned, so the start does not ask the registry. A host
+    // first confirms that the project's old network there is gone.
+    for host in [HOST, SECOND] {
+        confirm_network_cleanup(&mut tx, object, host);
+    }
     let started = start(&mut tx, owner, object, 52);
     assert_eq!(started.generation, before.generation);
     assert!(
@@ -312,7 +333,7 @@ fn a_stop_ends_every_replica_and_a_start_brings_the_same_service_back() {
     for replica in 0..2 {
         let next = work(&tx, object, replica);
         assert!(next.permit.id > works[2].permit.id);
-        assert!(execution(&tx, object, replica).runnable);
+        assert!(runnable(&tx, next));
     }
     assert!(!shown(&tx, owner, object)
         .conditions
@@ -354,13 +375,14 @@ fn a_start_while_stopping_replaces_the_old_replicas_after_they_ended() {
     assert_eq!(work(&tx, object, 2).permit.generation, 2);
     for old in &works[..2] {
         assert_eq!(work(&tx, object, old.replica), *old);
-        assert!(!execution(&tx, object, old.replica).runnable);
+        assert!(!runnable(&tx, *old));
         report(&mut tx, *old, 3, RemoteResult::Absent);
     }
     drive(&mut tx, object);
     for replica in 0..3 {
-        assert_eq!(work(&tx, object, replica).permit.generation, 2);
-        assert!(execution(&tx, object, replica).runnable);
+        let next = work(&tx, object, replica);
+        assert_eq!(next.permit.generation, 2);
+        assert!(runnable(&tx, next));
     }
     assert_eq!(held(&tx, object), 3);
 }
@@ -551,7 +573,15 @@ fn a_stop_releases_the_volume_only_after_its_cleanup_and_keeps_the_data() {
         ),
         Applied::Rejected(ErrorCode::VolumeReferenced)
     );
+    confirm_network_cleanup(&mut f.tx, object, SECOND);
     start(&mut f.tx, owner, object, 62);
+    // The volume keeps the service on its node, which has to be in contact.
+    assert!(matches!(
+        steps(&f.tx, owner, object)[..],
+        [RemotePlacementStep::Blocked { .. }]
+    ));
+    attest(&mut f.tx, SECOND);
+    assert_eq!(steps(&f.tx, owner, object), [PENDING]);
     drive(&mut f.tx, object);
     let next = self::work(&f.tx, object, 0);
     assert_eq!(next.node(), SECOND);

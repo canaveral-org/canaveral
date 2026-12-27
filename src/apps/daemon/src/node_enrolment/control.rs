@@ -4816,6 +4816,7 @@ mod tests {
         spec: PermanentSpec,
         images: &ServiceImages,
     ) {
+        use crate::remote_placement::submit;
         let slow = Object {
             id: Uuid::from_u128(1),
             ..template
@@ -4954,6 +4955,9 @@ mod tests {
         let scaled = execution(other, 0).await.unwrap();
         assert!(scaled.retiring_replica.is_none());
         assert!(scaled.permit.is_some());
+        let hosts: std::collections::BTreeSet<_> = [&placed, &second]
+            .map(|slot| slot.permit.unwrap().node)
+            .into();
         // Stopped, started and stopped again through the same loop. Only the
         // edits change what it does, however often it runs in between.
         let mut version = scaled.resource.version;
@@ -4984,6 +4988,26 @@ mod tests {
                 stopped
             );
             version = view.resource.version;
+            // As its hosts do once the project's last replica there is gone.
+            for &host in &hosts {
+                let (networks, _) = store.host_project_networks(host, None).await.unwrap();
+                for network in networks.iter().filter(|network| network.slice.empty) {
+                    let released = submit(
+                        store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project: network.project,
+                            node: host,
+                            generation: network.slice.generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(released, Applied::Empty);
+                }
+            }
         }
         change(Some(version), Mutation::DeletePermanent { object: other }).await;
         for _ in 0..16 {
