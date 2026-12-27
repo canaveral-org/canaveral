@@ -761,8 +761,8 @@ fn a_version_without_renewals_in_memory_recovers_by_fencing() {
     assert!(previous.state.projects[&id.project].held);
     run(&mut previous, 4, Command::Fence(id, requested.assignment));
     assert!(!previous.state.projects[&id.project].held);
-    let next = spec(id, 13);
-    attach(&mut previous, 5, next);
+    detach(&mut previous, 5, handle);
+    attach(&mut previous, 6, spec(id, 13));
 }
 
 #[test]
