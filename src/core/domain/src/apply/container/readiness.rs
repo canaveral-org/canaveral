@@ -14,10 +14,12 @@ fn save(plan: &mut Plan, permit: ReportPermit, health: Health) {
 pub(in crate::apply) fn require_ready(
     reader: &impl Reader,
     object: Object,
+    replica: u16,
     value: &PermanentResource,
     permit: ReportPermit,
 ) -> Decision<()> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    let slot = slot_resource(reader, object, value, replica)?;
+    let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Ok(());
     };
     if !runs(reader, object)?.get(&permit.id).is_some_and(running)
@@ -87,7 +89,8 @@ pub(in crate::apply) fn report(
     work: PermanentWork,
     report: ServiceProbeReport,
 ) -> Decision<()> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    let slot = slot_resource(reader, work.object, value, work.replica)?.into_owned();
+    let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Err(ErrorCode::InvalidRequest.into());
     };
     let check = probe_check(service, report)?;
@@ -214,7 +217,7 @@ pub(in crate::apply) fn endpoints(
     let mut more = false;
     // Lazy, so the page stops reading replicas once it is full and never
     // pays for host eligibility, which endpoints do not carry.
-    'replicas: for ready in ready_replicas(reader, object, &value, service, now) {
+    'replicas: for ready in ready_replicas(reader, object, &value, service.replicas, now) {
         let (replica, work, valid_until) = ready?;
         for port in &ports {
             let cursor = ServiceEndpointCursor {
@@ -254,12 +257,8 @@ fn ready_replica(
     object: Object,
     replica: u16,
     value: &PermanentResource,
-    service: &ServiceSpec,
     now: Timestamp,
 ) -> Decision<Option<(PermanentWork, Timestamp)>> {
-    if replica >= service.replicas {
-        return Ok(None);
-    }
     let Some(permit) = report_permit(reader, object, replica)? else {
         return Ok(None);
     };
@@ -269,6 +268,9 @@ fn ready_replica(
         Err(error) => return Err(error),
     }
     let view = execution(reader, Identity::Node(permit.node), object, replica)?;
+    let PermanentConfig::Service(service) = &view.resource.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
     let work = PermanentWork {
         object,
         replica,
@@ -322,7 +324,7 @@ pub(in crate::apply) fn ready_set(
     let PermanentConfig::Service(service) = &value.spec.workload else {
         return Err(StoreError::Corrupt.into());
     };
-    ready_replicas(reader, object, value, service, now)
+    ready_replicas(reader, object, value, service.replicas, now)
         .map(|ready| {
             let (replica, work, valid_until) = ready?;
             with_host(reader, object, replica, work, valid_until)
@@ -336,11 +338,11 @@ fn ready_replicas<'a, R: Reader>(
     reader: &'a R,
     object: Object,
     value: &'a PermanentResource,
-    service: &'a ServiceSpec,
+    slots: u16,
     now: Timestamp,
 ) -> impl Iterator<Item = Decision<(u16, PermanentWork, Timestamp)>> + 'a {
-    (0..service.replicas).filter_map(move |replica| {
-        ready_replica(reader, object, replica, value, service, now)
+    (0..slots).filter_map(move |replica| {
+        ready_replica(reader, object, replica, value, now)
             .map(|ready| ready.map(|(work, valid_until)| (replica, work, valid_until)))
             .transpose()
     })
@@ -353,11 +355,10 @@ fn ready_in(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<Option<ReadyReplica>> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    if value.spec.kind() != PermanentKind::Service {
         return Err(StoreError::Corrupt.into());
-    };
-    let Some((work, valid_until)) = ready_replica(reader, object, replica, value, service, now)?
-    else {
+    }
+    let Some((work, valid_until)) = ready_replica(reader, object, replica, value, now)? else {
         return Ok(None);
     };
     with_host(reader, object, replica, work, valid_until).map(Some)

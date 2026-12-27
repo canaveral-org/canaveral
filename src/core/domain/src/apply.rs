@@ -40,6 +40,7 @@ use mutation::{mutation_access, LeaseGeneration, Plan};
 pub(crate) use endpoint_projection::project_endpoint_aliases;
 pub use identity::validate_setup_note;
 use identity::{check, check_watch, identify, project_member_name, Identity, Target};
+pub(crate) use permanent::slot_resource;
 
 pub fn ingress_limits(reader: &impl Reader) -> StorageResult<IngressLimits> {
     network::limits(reader)
