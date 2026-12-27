@@ -28,7 +28,7 @@ fn main() {
             session,
             size: (800, 600),
             scale,
-            keys: Vec::new(),
+            steps: Vec::new(),
         })
         .unwrap();
         let pixels = scale as u32;

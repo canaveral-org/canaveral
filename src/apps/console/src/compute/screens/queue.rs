@@ -8,8 +8,8 @@ use canaveral_sdk::types::{
     EphemeralPolicy, EphemeralQueue, EphemeralRequest, Id, OrganisationRole,
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -45,7 +45,7 @@ pub struct QueueScreen {
 impl QueueScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let choice = cx.new(ProjectChoice::new);
+        let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| {

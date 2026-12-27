@@ -187,7 +187,7 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
         "getOrganisationEphemeralPolicy",
         FakeResponse::new(200, common::ephemeral_policy(6)),
     );
-    click(cx, window, format!("project-{DOCS}"));
+    common::choose(cx, window, "project-choice", "Example Docs");
     settle(cx);
     assert!(request(&fixture, "listEphemeral").path.contains(DOCS));
     assert!(spoken(cx, window).contains(words::EMPTY));
@@ -221,7 +221,7 @@ async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppCo
         "getProjectEphemeralPolicy",
         FakeResponse::problem(403, "forbidden"),
     );
-    click(cx, window, format!("organisation-{WORKS}"));
+    common::choose(cx, window, "organisation-choice", "Example Works");
     settle(cx);
     assert_eq!(count(&fixture, "getOrganisationEphemeralPolicy"), 1);
     let tree = spoken(cx, window);
