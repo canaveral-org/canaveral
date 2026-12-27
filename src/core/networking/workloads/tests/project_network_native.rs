@@ -596,6 +596,33 @@ mod linux {
         );
     }
 
+    /// A datagram from the host arrives when root sent it, and not when an
+    /// ordinary user of the host did.
+    fn host_users_are_refused(guest: &Guest, address: Ipv4Addr) {
+        let datagram = format!("printf owned-fixture > /dev/udp/{address}/{UDP}");
+        for (identity, arrives) in [
+            (
+                &["--reuid=65534", "--regid=65534", "--clear-groups"][..],
+                false,
+            ),
+            (&[], true),
+        ] {
+            let mut receiver = listen(Some(guest), address.into());
+            // The kernel may report the refusal to the sender, or not.
+            let _ = Process::new("/usr/bin/setpriv")
+                .args(identity)
+                .args(["/bin/bash", "-c", &datagram])
+                .status()
+                .unwrap();
+            assert_eq!(
+                receiver.wait().unwrap().code() == Some(42),
+                arrives,
+                "datagram from the host as {identity:?}"
+            );
+        }
+        println!("native packet proof: only root on the host can send into a project");
+    }
+
     fn send_client(source: &str, destination: &str) {
         let socket = UdpSocket::bind(SocketAddr::new(source.parse().unwrap(), 0)).unwrap();
         socket
@@ -914,6 +941,8 @@ mod linux {
         assert!(a_web.ping(a_addr), "local delivery to the attached address");
         assert_eq!(lab.run(Command::Ready(a_handle, true)), Outcome::Updated);
         assert_eq!(lab.run(Command::Ready(b_handle, true)), Outcome::Updated);
+
+        host_users_are_refused(&a_web, a_addr);
 
         let resolved = lab.dns(&client, a_net.gateway(), "web.cvl");
         assert_eq!(resolved, a_addr.to_string());
