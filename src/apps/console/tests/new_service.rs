@@ -13,8 +13,8 @@ use canaveral_sdk::{
     types::Id,
 };
 use common::{
-    click, click_far, found_image, open, press, retype, running_service, settle, spoken, value,
-    visit, Fixture, LAB, PROJECT, SERVICE,
+    click, click_far, found_image, open, press, press_far, retype, running_service, settle, spoken,
+    value, visit, Fixture, LAB, PROJECT, SERVICE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -123,6 +123,14 @@ fn made() -> FakeResponse {
     FakeResponse::new(201, service)
 }
 
+/// What the screen of the new service and the list ask for.
+fn answer_new_service(fixture: &Fixture) {
+    fixture.answer_services();
+    let starting = running_service(SERVICE, "shop", 1, Vec::new(), Some(Vec::new()));
+    let answer = FakeResponse::new(200, starting);
+    fixture.api.reply("getService", answer);
+}
+
 #[gpui_kit::test]
 async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -181,11 +189,7 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
 
     retype(cx, window, &rows[0][0], "LOG_LEVEL");
     fixture.api.reply("createService", made());
-    fixture.answer_services();
-    let starting = running_service(SERVICE, "shop", 1, Vec::new(), Some(Vec::new()));
-    fixture
-        .api
-        .reply("getService", FakeResponse::new(200, starting));
+    answer_new_service(&fixture);
     click_far(cx, window, "create");
     // Drawing the form once more goes to the service.
     spoken(cx, window);
@@ -309,6 +313,7 @@ async fn an_image_that_cannot_start_is_not_created(cx: &mut TestAppContext) {
     assert!(sent(&fixture, "createService").is_empty());
     fill(cx, window, &screen, 5, "/bin/app --port 8080");
     fixture.api.reply("createService", made());
+    answer_new_service(&fixture);
     click_far(cx, window, "create");
     let created = &sent(&fixture, "createService")[0].body;
     assert_eq!(
@@ -331,11 +336,7 @@ async fn a_lost_answer_does_not_make_the_service_twice(cx: &mut TestAppContext) 
 
     // Someone who goes elsewhere before the answer comes stays there.
     let answer = fixture.api.reply_later("createService");
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("retry", cx);
-    })
-    .unwrap();
+    press_far(cx, window, "retry");
     cx.run_until_parked();
     fixture.answer_services();
     cx.update_window(window, |_, window, cx| {
