@@ -527,25 +527,9 @@ pub(super) fn plan_cluster_vm(
             ErrorCode::AssignmentAlreadyReserved,
         ));
     }
-    let fences = crate::persistence::mesh_fences(reader)?;
     let mut candidates = Vec::new();
     for (node, ledger) in mutation::placement_nodes(reader)? {
-        let actor = NodeActor {
-            node_id: node.id,
-            incarnation: node.cluster.incarnation,
-        };
-        if !cluster_vm_host(&node)
-            || node.inventory.platform != HostPlatform::Linux
-            || !fences.allows(actor, &node.cluster.identity.mesh_public_key)
-        {
-            continue;
-        }
-        let recent = crate::cluster_records::host_contact::vm_host_recent(
-            &OwnerView::reader(reader),
-            actor,
-            at,
-        )?;
-        if recent {
+        if cluster_vm_ready(reader, &node, at)? {
             let request = vm
                 .spec
                 .placement_for(vm.project, &node)
@@ -560,6 +544,25 @@ pub(super) fn plan_cluster_vm(
         }
     }
     Ok(crate::cluster::summarize(candidates.into_iter()))
+}
+
+/// Whether a node may take a cluster virtual machine, apart from its room:
+/// a Linux VM host outside the control set, in the mesh and heard from
+/// recently.
+pub(super) fn cluster_vm_ready(reader: &impl Reader, node: &Node, at: Timestamp) -> Decision<bool> {
+    let actor = NodeActor {
+        node_id: node.id,
+        incarnation: node.cluster.incarnation,
+    };
+    Ok(cluster_vm_host(node)
+        && node.inventory.platform == HostPlatform::Linux
+        && crate::persistence::mesh_fences(reader)?
+            .allows(actor, &node.cluster.identity.mesh_public_key)
+        && crate::cluster_records::host_contact::vm_host_recent(
+            &OwnerView::reader(reader),
+            actor,
+            at,
+        )?)
 }
 
 pub(super) fn cluster_vm_offer(

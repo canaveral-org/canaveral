@@ -1591,6 +1591,21 @@ impl Validate for GetProjectParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetProjectWorkQueueParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for GetProjectWorkQueueParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetRecoveryKeyParams {
 }
 
@@ -1738,6 +1753,17 @@ impl Validate for GetVolumeRecoveryParams {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
         self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetWorkQueueParams {
+}
+
+impl Validate for GetWorkQueueParams {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -5577,6 +5603,29 @@ impl GetVolumeRecoveryResponse {
     }
 }
 
+/// The successes of `getProjectWorkQueue`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetProjectWorkQueueResponse {
+    /// 200
+    Ok(WorkQueue),
+}
+
+impl GetProjectWorkQueueResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `listSetupAudit`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListSetupAuditResponse {
@@ -5711,6 +5760,29 @@ impl WatchResourcesResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::SwitchingProtocols => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getWorkQueue`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetWorkQueueResponse {
+    /// 200
+    Ok(WorkQueue),
+}
+
+impl GetWorkQueueResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

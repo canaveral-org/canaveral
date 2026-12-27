@@ -3884,6 +3884,44 @@ impl Fits for Me {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MissingRoom {
+    #[serde(rename = "heldBy")]
+    pub held_by: Vec<WorkRef>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<MissingRoomMissing>,
+}
+
+impl Fits for MissingRoom {
+    fn fits(&self) -> bool {
+        true
+            && self.held_by.fits()
+            && self.missing.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MissingRoomMissing {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "diskBytes")]
+    pub disk_bytes: u64,
+    #[serde(rename = "gpuMemoryBytes")]
+    pub gpu_memory_bytes: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+}
+
+impl Fits for MissingRoomMissing {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.gpu_memory_bytes.fits()
+            && self.memory_bytes.fits()
+    }
+}
+
 pub type Name = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -6116,6 +6154,35 @@ impl Fits for RouteWrite {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningWork {
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<RunningWorkUntil>,
+    #[serde(rename = "work")]
+    pub work: WorkRef,
+}
+
+impl Fits for RunningWork {
+    fn fits(&self) -> bool {
+        true
+            && self.node_id.fits()
+            && self.until.fits()
+            && self.work.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningWorkUntil {
+}
+
+impl Fits for RunningWorkUntil {
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SecretRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -7206,6 +7273,90 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitingWork {
+    #[serde(rename = "position", default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<u64>,
+    #[serde(rename = "reason")]
+    pub reason: WaitingWorkReason,
+    #[serde(rename = "room", default, skip_serializing_if = "Option::is_none")]
+    pub room: Option<WaitingWorkRoom>,
+    #[serde(rename = "since", default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<WaitingWorkSince>,
+    #[serde(rename = "work")]
+    pub work: WorkRef,
+}
+
+impl Fits for WaitingWork {
+    fn fits(&self) -> bool {
+        true
+            && self.position.fits()
+            && self.reason.fits()
+            && self.room.fits()
+            && self.since.fits()
+            && self.work.fits()
+    }
+}
+
+string_enum! {
+    WaitingWorkReason {
+        Turn => "turn",
+        NotReady => "not_ready",
+        Limit => "limit",
+        Room => "room",
+        TooLarge => "too_large",
+        Machine => "machine",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitingWorkRoom {
+    #[serde(rename = "heldBy")]
+    pub held_by: Vec<WorkRef>,
+    #[serde(rename = "missing", default, skip_serializing_if = "Option::is_none")]
+    pub missing: Option<WaitingWorkRoomMissing>,
+}
+
+impl Fits for WaitingWorkRoom {
+    fn fits(&self) -> bool {
+        true
+            && self.held_by.fits()
+            && self.missing.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitingWorkRoomMissing {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "diskBytes")]
+    pub disk_bytes: u64,
+    #[serde(rename = "gpuMemoryBytes")]
+    pub gpu_memory_bytes: u64,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+}
+
+impl Fits for WaitingWorkRoomMissing {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.gpu_memory_bytes.fits()
+            && self.memory_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WaitingWorkSince {
+}
+
+impl Fits for WaitingWorkSince {
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WatchCheckpoint {
     #[serde(rename = "cursor")]
     pub cursor: Cursor,
@@ -7486,6 +7637,67 @@ union! {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkQueue {
+    #[serde(rename = "running")]
+    pub running: Vec<RunningWork>,
+    #[serde(rename = "truncated")]
+    pub truncated: bool,
+    #[serde(rename = "waiting")]
+    pub waiting: Vec<WaitingWork>,
+}
+
+impl Fits for WorkQueue {
+    fn fits(&self) -> bool {
+        true
+            && self.running.fits()
+            && self.truncated.fits()
+            && self.waiting.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WorkRef {
+    #[serde(rename = "id", default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Id>,
+    #[serde(rename = "kind")]
+    pub kind: WorkRefKind,
+    #[serde(rename = "name", default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(rename = "organisationId")]
+    pub organisation_id: Id,
+    #[serde(rename = "projectId", default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<Id>,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+    #[serde(rename = "resources")]
+    pub resources: ResourceAmounts,
+}
+
+impl Fits for WorkRef {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.name.fits()
+            && self.organisation_id.fits()
+            && self.project_id.fits()
+            && self.replica.fits()
+            && self.resources.fits()
+    }
+}
+
+string_enum! {
+    WorkRefKind {
+        App => "app",
+        Vm => "vm",
+        Sandbox => "sandbox",
+        Desktop => "desktop",
+        Browser => "browser",
+        Simulator => "simulator",
+    }
+}
+
 /// Decodes `value` as the type named `name`, says whether the decoded value
 /// fits the contract and encodes it again, for the tests. `None` when no type
 /// has the name.
@@ -7743,6 +7955,8 @@ pub fn round_trip(
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "Me" => again::<Me>(value),
+        "MissingRoom" => again::<MissingRoom>(value),
+        "MissingRoomMissing" => again::<MissingRoomMissing>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),
@@ -7875,6 +8089,8 @@ pub fn round_trip(
         "RouteSpec" => again::<RouteSpec>(value),
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
+        "RunningWork" => again::<RunningWork>(value),
+        "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretRef" => again::<SecretRef>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
         "ServicePage" => again::<ServicePage>(value),
@@ -7940,6 +8156,11 @@ pub fn round_trip(
         "VolumeResource" => again::<VolumeResource>(value),
         "VolumeSpec" => again::<VolumeSpec>(value),
         "VolumeState" => again::<VolumeState>(value),
+        "WaitingWork" => again::<WaitingWork>(value),
+        "WaitingWorkReason" => again::<WaitingWorkReason>(value),
+        "WaitingWorkRoom" => again::<WaitingWorkRoom>(value),
+        "WaitingWorkRoomMissing" => again::<WaitingWorkRoomMissing>(value),
+        "WaitingWorkSince" => again::<WaitingWorkSince>(value),
         "WatchCheckpoint" => again::<WatchCheckpoint>(value),
         "WatchDelete" => again::<WatchDelete>(value),
         "WatchMessage" => again::<WatchMessage>(value),
@@ -7953,6 +8174,9 @@ pub fn round_trip(
         "WatchSubjectKind" => again::<WatchSubjectKind>(value),
         "WatchUpsert" => again::<WatchUpsert>(value),
         "WatchUpsertResource" => again::<WatchUpsertResource>(value),
+        "WorkQueue" => again::<WorkQueue>(value),
+        "WorkRef" => again::<WorkRef>(value),
+        "WorkRefKind" => again::<WorkRefKind>(value),
         _ => return None,
     })
 }

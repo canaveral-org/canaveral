@@ -6036,3 +6036,6 @@ fn ephemeral_generation_events_stage_lease_credentials_in_the_same_commit() {
         "272fd9b7a89ba419968bce728508b2545178db75e14f72d4afbfe866d5f0cb00"
     );
 }
+
+#[path = "ephemeral_tests/work_queue.rs"]
+mod work_queue;

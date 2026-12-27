@@ -266,6 +266,21 @@ pub(in crate::apply) fn replica_steps(
     Ok(steps)
 }
 
+/// Whether control may place the service at all: this installation runs it,
+/// its registry is allowed and its images are pinned.
+pub(in crate::apply) fn ready(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    object: Object,
+    value: &PermanentResource,
+) -> Decision<bool> {
+    Ok(
+        permanent::protection(reader, object)? == PermanentProtection::Local
+            && registry_allowed(reader, quota, value.project)?
+            && storage::pinned_images(reader, object, value.generation)?.is_some(),
+    )
+}
+
 fn host_step(
     reader: &impl Reader,
     holds: &impl PlacementHolds,

@@ -149,6 +149,15 @@ enum Operation {
     Placement(installation::Placement),
     /// Count the waiting ephemeral requests of the installation.
     Queue,
+    /// Show what runs, what waits and why, and what would make room.
+    ///
+    /// Without a project this shows the whole cluster, for operators.
+    Work {
+        #[arg(long, requires = "project")]
+        organisation: Option<Uuid>,
+        #[arg(long, requires = "organisation")]
+        project: Option<Uuid>,
+    },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
         #[arg(long)]
@@ -771,6 +780,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
+        Operation::Work {
+            organisation: Some(organisation),
+            project: Some(project),
+        } => {
+            api.send(client.get_project_work_queue(organisation, project))
+                .await?
+        }
+        Operation::Work { .. } => api.send(client.get_work_queue()).await?,
         Operation::Environment {
             organisation,
             project,

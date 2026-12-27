@@ -4863,3 +4863,6 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+#[path = "remote_service_tests/work_queue.rs"]
+mod work_queue;
