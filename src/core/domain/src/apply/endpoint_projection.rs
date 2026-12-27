@@ -189,6 +189,81 @@ pub(crate) fn project_endpoint_aliases(
         resource_kind: PermanentKind::Service,
     };
     let mut names = BTreeMap::new();
+    let complete = every_row(reader, collection, |object, record| {
+        let Record::Resource(Resource::Permanent(value)) = record else {
+            return Err(StoreError::Corrupt);
+        };
+        if value.project != snapshot.project
+            || value.id != object.id
+            || value.spec.kind() != PermanentKind::Service
+        {
+            return Err(StoreError::Corrupt);
+        }
+        if valid_alias(&value.spec.name) {
+            names
+                .entry(value.spec.name)
+                .and_modify(|id| *id = None)
+                .or_insert(Some(value.id));
+        }
+        Ok(())
+    })?;
+    if !complete {
+        return Ok(BTreeMap::new());
+    }
+    Ok(names
+        .into_iter()
+        .filter_map(|(name, id)| id.filter(|id| serving.contains(id)).map(|id| (name, id)))
+        .collect())
+}
+
+/// The DNS label of `project`: its name in lower case, when that is a label
+/// no other project of the organisation has. A name that would need more
+/// than lower case is withheld, never rewritten, and so is one whose
+/// uniqueness the read budget cannot prove. Services keep their own names.
+pub(crate) fn project_label(
+    reader: &impl Reader,
+    project: ProjectScope,
+) -> StorageResult<Option<String>> {
+    let collection = Collection::Projects {
+        organisation_id: project.organisation_id,
+    };
+    let own = RecordKey::Subject(Subject::Object(obj(collection, project.project_id)));
+    let label = match reader.get(&own)? {
+        Some(Record::Resource(Resource::Project(value))) => label_of(&value.name),
+        Some(Record::Tombstone) | None => None,
+        Some(_) => return Err(StoreError::Corrupt),
+    };
+    let Some(label) = label else {
+        return Ok(None);
+    };
+    let mut unique = true;
+    let complete = every_row(reader, collection, |object, record| {
+        match record {
+            Record::Resource(Resource::Project(value)) => {
+                unique &=
+                    object.id == project.project_id || !value.name.eq_ignore_ascii_case(&label);
+            }
+            Record::Tombstone => {}
+            _ => return Err(StoreError::Corrupt),
+        }
+        Ok(())
+    })?;
+    Ok((complete && unique).then_some(label))
+}
+
+fn label_of(name: &str) -> Option<String> {
+    let label = name.to_ascii_lowercase();
+    (canaveral_domain_foundation::label(&label) && label.as_bytes()[0].is_ascii_lowercase())
+        .then_some(label)
+}
+
+/// Visit the rows of `collection` within the endpoint budget, and return
+/// whether that was all of them.
+fn every_row(
+    reader: &impl Reader,
+    collection: Collection,
+    mut visit: impl FnMut(Object, Record) -> StorageResult<()>,
+) -> StorageResult<bool> {
     let mut after = None;
     let mut remaining = MAX_PROJECT_ENDPOINTS;
     while remaining > 0 {
@@ -197,34 +272,14 @@ pub(crate) fn project_endpoint_aliases(
         let count = rows.len();
         for (object, record) in rows {
             after = Some(object.id);
-            let Record::Resource(Resource::Permanent(value)) = record else {
-                return Err(StoreError::Corrupt);
-            };
-            if value.project != snapshot.project
-                || value.id != object.id
-                || value.spec.kind() != PermanentKind::Service
-            {
-                return Err(StoreError::Corrupt);
-            }
-            if valid_alias(&value.spec.name) {
-                names
-                    .entry(value.spec.name)
-                    .and_modify(|id| *id = None)
-                    .or_insert(Some(value.id));
-            }
+            visit(object, record)?;
         }
         if count < limit {
-            break;
+            return Ok(true);
         }
         remaining -= count;
     }
-    if remaining == 0 && reader.next_object_id(collection, after)?.is_some() {
-        return Ok(BTreeMap::new());
-    }
-    Ok(names
-        .into_iter()
-        .filter_map(|(name, id)| id.filter(|id| serving.contains(id)).map(|id| (name, id)))
-        .collect())
+    Ok(reader.next_object_id(collection, after)?.is_none())
 }
 
 fn valid_alias(name: &str) -> bool {
@@ -338,6 +393,83 @@ mod tests {
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
         put_dns_service(&mut tx, project, 1_000_000, "web");
         assert!(project_endpoint_aliases(&tx, &snapshot).unwrap().is_empty());
+    }
+
+    fn put_project(tx: &mut MemoryTransaction, project: ProjectScope, name: &str) {
+        let collection = Collection::Projects {
+            organisation_id: project.organisation_id,
+        };
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(collection, project.project_id))),
+            Record::Resource(Resource::Project(Project {
+                id: project.project_id,
+                project,
+                name: name.into(),
+                created_at: 1,
+                version: 1,
+            })),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_project_label_is_its_own_name_only_while_no_other_project_shares_it() {
+        let own = project();
+        let sibling = |id: u128| ProjectScope {
+            project_id: Uuid::from_u128(id),
+            ..own
+        };
+        let mut tx = MemoryTransaction::default();
+        assert_eq!(project_label(&tx, own).unwrap(), None);
+        for (name, label) in [
+            ("shop", Some("shop")),
+            ("Web-Shop2", Some("web-shop2")),
+            ("My shop", None),
+            ("shop.example", None),
+            ("2shop", None),
+            ("-shop", None),
+            ("shop-", None),
+            ("sh\u{f6}p", None),
+            (&"s".repeat(63), Some(&*"s".repeat(63))),
+            (&"s".repeat(64), None),
+        ] {
+            put_project(&mut tx, own, name);
+            assert_eq!(project_label(&tx, own).unwrap().as_deref(), label, "{name}");
+        }
+
+        // Another organisation's project never matters. One of the same
+        // organisation withholds the label from both, whatever its case,
+        // until either is renamed or deleted.
+        put_project(&mut tx, own, "Shop");
+        let foreign = ProjectScope {
+            organisation_id: Uuid::from_u128(9),
+            project_id: Uuid::from_u128(10),
+        };
+        put_project(&mut tx, foreign, "shop");
+        assert_eq!(project_label(&tx, own).unwrap().as_deref(), Some("shop"));
+        put_project(&mut tx, sibling(11), "SHOP");
+        assert_eq!(project_label(&tx, own).unwrap(), None);
+        assert_eq!(project_label(&tx, sibling(11)).unwrap(), None);
+        put_project(&mut tx, sibling(11), "Store");
+        assert_eq!(project_label(&tx, own).unwrap().as_deref(), Some("shop"));
+        put_project(&mut tx, sibling(11), "shop");
+        let collection = Collection::Projects {
+            organisation_id: own.organisation_id,
+        };
+        tx.put(
+            RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(11)))),
+            Record::Tombstone,
+        )
+        .unwrap();
+        assert_eq!(project_label(&tx, own).unwrap().as_deref(), Some("shop"));
+
+        // Exactly the budget is still proof. One project more is not.
+        for id in 0..MAX_PROJECT_ENDPOINTS - 2 {
+            put_project(&mut tx, sibling(100 + id as u128), "Another");
+        }
+        assert_eq!(project_label(&tx, own).unwrap().as_deref(), Some("shop"));
+        put_project(&mut tx, sibling(1_000_000), "Another");
+        assert_eq!(project_label(&tx, own).unwrap(), None);
     }
 
     fn project() -> ProjectScope {

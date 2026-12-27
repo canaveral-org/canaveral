@@ -3,7 +3,7 @@ mod routed;
 
 use crate::link::Link;
 use crate::policy::{self, Filter, Port};
-use crate::resolver::{AddressGroups, Lookup, Rotation};
+use crate::resolver::{Lookup, Rotation};
 use crate::*;
 use std::ffi::{c_int, c_ulong};
 use std::fs::File;
@@ -1404,12 +1404,8 @@ impl ProjectNetworks<Linux> {
     /// project. Kernel fencing does not depend on it.
     pub fn poll_dns(&mut self, floors: &AuthorityFloors) -> Result<usize, Error> {
         self.refresh(floors)?;
-        self.dns_server().poll_using(|view, network, name, now| {
-            Lookup::Groups(AddressGroups {
-                local: view.ready(network, name, now),
-                remote: Vec::new(),
-            })
-        })
+        self.dns_server()
+            .poll_using(|view, network, name, now| view.local_answer(network, name, now))
     }
 }
 
@@ -1450,17 +1446,23 @@ impl DnsServer {
             Deadline,
         ) -> Option<(Vec<AttachmentHandle>, Vec<Ipv4Addr>)>,
     ) -> Result<usize, Error> {
-        self.poll_project_answers(|network, name, now| match published(network, name, now) {
-            Some((handles, remote)) => ProjectAnswer::Records(handles, remote),
-            None => ProjectAnswer::Unavailable,
+        self.poll_project_answers(|network, name, now| {
+            if name.project.is_some() {
+                return ProjectAnswer::Absent;
+            }
+            match published(network, &name.label, now) {
+                Some((handles, remote)) => ProjectAnswer::Records(handles, remote),
+                None => ProjectAnswer::Unavailable,
+            }
         })
     }
 
-    /// [`Self::poll_project`] for a caller that can also prove a name
-    /// absent: [`ProjectAnswer::Absent`] is NXDOMAIN.
+    /// [`Self::poll_project`] for a caller that knows its project's label and
+    /// readable names, and can prove a name absent:
+    /// [`ProjectAnswer::Absent`] is NXDOMAIN.
     pub fn poll_project_answers(
         &self,
-        mut published: impl FnMut(Network, &EndpointName, Deadline) -> ProjectAnswer,
+        mut published: impl FnMut(Network, &ProjectName, Deadline) -> ProjectAnswer,
     ) -> Result<usize, Error> {
         self.poll_using(|view, network, name, now| {
             view.committed_answer(network, name, now, published(network, name, now))
@@ -1469,7 +1471,7 @@ impl DnsServer {
 
     fn poll_using(
         &self,
-        mut lookup: impl FnMut(&DnsView, Network, &EndpointName, Deadline) -> Lookup,
+        mut lookup: impl FnMut(&DnsView, Network, &ProjectName, Deadline) -> Lookup,
     ) -> Result<usize, Error> {
         let mut sockets = self.sockets.lock().map_err(|_| Error::Engine)?;
         let Sockets {
@@ -1511,7 +1513,7 @@ impl DnsServer {
                     match crate::resolver::resolve_tcp(query, |name| {
                         rotation.answer(
                             handle.attachment(),
-                            name,
+                            &name.label,
                             lookup(&view, *network, name, clock),
                         )
                     }) {
@@ -1556,7 +1558,7 @@ impl DnsServer {
                     now,
                     self.upstream.is_some(),
                     |view, network, name, clock| {
-                        rotation.answer(client, name, lookup(view, network, name, clock))
+                        rotation.answer(client, &name.label, lookup(view, network, name, clock))
                     },
                 ) {
                     DnsServe::Reply(reply, deadline) => {
