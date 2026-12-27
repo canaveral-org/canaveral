@@ -92,13 +92,13 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the image and variables that schema 60 added.
+/// The same for the image and variables that schema 61 added.
 #[tokio::test]
 async fn service_image_and_environment_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{EnvironmentVariable, RegistryImageRef, ServiceImage};
 
     edits_replay_the_rule_of_the_original_entry(
-        "service_edit",
+        "admins_build",
         before_gate::SCHEMA_VERSION,
         |container| {
             container.image = ServiceImage::Registry(RegistryImageRef {
@@ -111,7 +111,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     )
     .await;
     edits_replay_the_rule_of_the_original_entry(
-        "service_edit",
+        "admins_build",
         before_gate::SCHEMA_VERSION,
         |container| {
             container.environment = Some(vec![EnvironmentVariable {

@@ -849,7 +849,8 @@ impl SqliteStore {
             .await
     }
 
-    /// The opt-in node read, with aliases derived inside the same snapshot.
+    /// The opt-in node read, with the service aliases and the project's own
+    /// label derived inside the same snapshot.
     pub async fn read_project_endpoints_with_aliases(
         &self,
         expected: Revision,
@@ -858,10 +859,12 @@ impl SqliteStore {
     ) -> canaveral_domain::ReadResult<(
         canaveral_domain::network::ProjectEndpointSnapshot,
         canaveral_domain::network::ProjectEndpointAliases,
+        Option<String>,
     )> {
         self.read_project_endpoints_scoped(expected, caller, consumer, |rows, snapshot| {
             let aliases = canaveral_domain::network::project_endpoint_aliases(rows, &snapshot)?;
-            Ok((snapshot, aliases))
+            let label = canaveral_domain::network::project_label(rows, snapshot.project)?;
+            Ok((snapshot, aliases, label))
         })
         .await
     }

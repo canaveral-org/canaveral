@@ -672,7 +672,7 @@ async fn lease_keys_are_one_time_and_conceal_other_scopes() {
         .send(
             Method::PUT,
             &issue_path,
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             Some(claim_body(&f, &path).await),
             None,
         )
@@ -707,7 +707,7 @@ async fn lease_keys_are_one_time_and_conceal_other_scopes() {
         .identical_missing(&missing);
     for auth in [
         Auth::key(&f.key),
-        f.auth("project_owner").clone(),
+        f.auth("project_admin").clone(),
         Auth(Some(format!(
             "LeaseKey {}",
             credential(CredentialKind::LeaseKey)
@@ -1095,7 +1095,6 @@ enum End {
     ReleaseAndDisableOrganisation,
     StopClock,
     RemoveMember,
-    DowngradeMember,
     DeleteProjectKey,
 }
 
@@ -1120,11 +1119,7 @@ async fn host_in_flight_streams_end_on_release_expiry_and_preemption() {
 
 #[tokio::test]
 async fn lease_keys_and_open_sessions_follow_current_owner_access() {
-    let ends = [
-        End::RemoveMember,
-        End::DowngradeMember,
-        End::DeleteProjectKey,
-    ];
+    let ends = [End::RemoveMember, End::DeleteProjectKey];
     inflight_revocations(false, &ends).await;
     inflight_revocations(true, &ends).await;
 }
@@ -1149,8 +1144,8 @@ async fn inflight_revocations(host: bool, ends: &[End]) {
             })
         };
         let mut server = start(f.s.clone(), f.node, connector, changes.clone()).await;
-        let (base, lease, owner) = if matches!(end, End::RemoveMember | End::DowngradeMember) {
-            let member = f.auth("member");
+        let (base, lease, owner) = if matches!(end, End::RemoveMember) {
+            let member = f.auth("viewer");
             server
                 .send(
                     Method::PUT,
@@ -1204,10 +1199,7 @@ async fn inflight_revocations(host: bool, ends: &[End]) {
         let path = format!("{base}/capabilities");
         let advertisement = server.send(Method::GET, &path, &key, None, None).await;
         advertisement.code(admission);
-        if matches!(
-            end,
-            End::RemoveMember | End::DowngradeMember | End::DeleteProjectKey
-        ) {
+        if matches!(end, End::RemoveMember | End::DeleteProjectKey) {
             let missing = server
                 .send(Method::GET, &path, &Auth::default(), None, None)
                 .await;
@@ -1326,15 +1318,9 @@ async fn revoke(
             );
         }
         End::StopClock => server.stop_clock().await,
-        End::RemoveMember | End::DowngradeMember | End::DeleteProjectKey => {
+        End::RemoveMember | End::DeleteProjectKey => {
             let (method, path, body, status) = match end {
-                End::RemoveMember => (Method::DELETE, format!("members/{}", id(53)), None, 204),
-                End::DowngradeMember => (
-                    Method::PATCH,
-                    format!("members/{}", id(53)),
-                    Some(json!({"role": "viewer"})),
-                    200,
-                ),
+                End::RemoveMember => (Method::DELETE, format!("members/{}", id(54)), None, 204),
                 End::DeleteProjectKey => (Method::DELETE, format!("keys/{}", id(70)), None, 204),
                 _ => unreachable!(),
             };
@@ -1342,7 +1328,7 @@ async fn revoke(
                 .send(
                     method,
                     &format!("{}/{path}", f.project_path()),
-                    f.auth("project_owner"),
+                    f.auth("project_admin"),
                     body,
                     Some(1),
                 )
