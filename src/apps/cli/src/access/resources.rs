@@ -126,6 +126,8 @@ pub(super) enum Role {
     #[value(hide = true)]
     Owner,
     Member,
+    #[value(hide = true)]
+    Viewer,
 }
 impl Role {
     fn text(self, in_project: bool) -> Result<&'static str, Failure> {
@@ -135,10 +137,11 @@ impl Role {
                     "admin requires --project. Use owner for an organisation",
                 ));
             }
-            Self::Owner if in_project => return Err(local("use admin for a project")),
+            Self::Owner if in_project => "admin",
             Self::Owner => "owner",
             Self::Admin => "admin",
             Self::Member => "member",
+            Self::Viewer => return Err(local("The viewer role no longer exists. Use member")),
         })
     }
 }
@@ -178,6 +181,8 @@ pub(super) enum Member {
     },
     /// List organisation members who could be granted a role in --project.
     Candidates(Page),
+    /// List role changes for a project, newest first.
+    History(Page),
 }
 
 impl Member {
@@ -269,10 +274,15 @@ impl Member {
                 client.list_grant_candidates(project, options).untyped()
             }
             (Self::Candidates(_), None) => return Err(local("candidates require --project")),
+            (Self::History(page), Some(project)) => client
+                .list_project_role_changes(organisation, project, page.into())
+                .untyped(),
+            (Self::History(_), None) => return Err(local("history requires --project")),
         };
         match api.send(call).await {
             Err(Failure::Api(refusal))
-                if project_change && refusal.code == ErrorCode::LastAdmin =>
+                if project_change
+                    && matches!(refusal.code, ErrorCode::LastAdmin | ErrorCode::LastOwner) =>
             {
                 Err(Failure::LastProjectAdmin(refusal))
             }
@@ -439,8 +449,9 @@ mod tests {
     fn member_role_options_depend_on_scope() {
         for (spelling, project, organisation) in [
             ("admin", Some("admin"), None),
-            ("owner", None, Some("owner")),
+            ("owner", Some("admin"), Some("owner")),
             ("member", Some("member"), Some("member")),
+            ("viewer", None, None),
         ] {
             let role = Role::from_str(spelling, false).unwrap();
             assert_eq!(role.text(true).ok(), project);

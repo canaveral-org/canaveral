@@ -2198,6 +2198,7 @@ coverage:
       - cli:member
       - cli:member create
       - cli:member list
+      - cli:member history
       - cli:member show
       - cli:member update
       - cli:member delete
@@ -2213,6 +2214,7 @@ coverage:
           - http::cli_edits_and_reads_resources
           - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
+          - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
       - cli:upgrade-preview
     checks:

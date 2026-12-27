@@ -175,7 +175,7 @@ enum Operation {
     Member {
         #[arg(long)]
         organisation: Uuid,
-        #[arg(long)]
+        #[arg(long, global = true)]
         project: Option<Uuid>,
         #[command(subcommand)]
         command: resources::Member,
