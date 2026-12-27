@@ -1561,6 +1561,13 @@ fn a_lost_handle_is_settled_after_the_network_was_restored() {
         .attachment_absent(net, old.assignment, &floors)
         .is_err());
     driver.journal.set_healthy(true);
+    // An inventory saved without this network is read again too.
+    run(&mut driver, 7, Command::Recover);
+    driver.state.receipts.get_mut(&n(7)).unwrap().outcome = Outcome::Observed(Vec::new());
+    let Outcome::Observed(inventory) = run(&mut driver, 7, Command::Recover) else {
+        panic!("no inventory")
+    };
+    assert_eq!(inventory.len(), 1);
     // A held inventory is no answer, so the same request reads it again.
     attach(&mut driver, 5, next.clone());
     let read = |driver: &mut ProjectNetworks<Fake>| {
@@ -1672,6 +1679,55 @@ fn a_network_is_restored_after_a_reboot_during_any_operation() {
             "{interrupted}"
         );
     }
+}
+
+/// The engine can still be starting when the host comes back.
+#[test]
+fn a_failed_check_at_startup_is_repeated_by_the_next_command() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    engine.0.lock().unwrap().unavailable = true;
+    let mut driver = opened(&dir, &engine, &floors);
+    let next = assigned(&spec(net, 12), None);
+    assert!(matches!(
+        driver.execute(n(3), next.clone(), None, &floors),
+        Err(Error::AuthorityFloor)
+    ));
+    engine.0.lock().unwrap().unavailable = false;
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+    assert!(matches!(run(&mut driver, 3, next), Outcome::Ensured(_)));
+}
+
+#[test]
+fn a_held_network_can_be_swept_once_a_reboot_took_it() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::EnsureRouted(net, subnet));
+    driver.state.projects.values_mut().next().unwrap().held = true;
+    driver.save().unwrap();
+    // While the bridge may exist, a held network is not touched.
+    assert!(!driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
 }
 
 #[test]

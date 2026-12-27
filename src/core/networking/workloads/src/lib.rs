@@ -671,6 +671,12 @@ impl<E: Engine> ProjectNetworks<E> {
     ) -> Result<Outcome, Error> {
         self.journal.healthy()?;
         self.refresh(floors)?;
+        // The check that settles a boot change can fail while the host is
+        // still starting. No single command may depend on another to repeat it.
+        let now = self.engine.now()?;
+        if self.state.boot != now.clock {
+            self.recover_inventory(now)?;
+        }
         let authority_held = self.authority_held
             && !matches!(
                 command,
@@ -1748,7 +1754,8 @@ impl<E: Engine> ProjectNetworks<E> {
             .cloned();
         if let Some(known) = &known {
             if known.network != network
-                || known.held
+                // A removed network is proven gone, whatever held it before.
+                || (known.held && !known.removed)
                 || (known.subnet.routed() && known.subnet != subnet)
             {
                 return Ok(false);
