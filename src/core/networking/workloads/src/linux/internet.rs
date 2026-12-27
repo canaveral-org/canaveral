@@ -1,0 +1,592 @@
+//! The node's internet connection for the services that ask for one: a link
+//! between the mesh namespace and the host's, its rules on both sides, and
+//! the few host settings it needs. Nothing here touches a project's own
+//! rules or the mesh links.
+
+use super::*;
+use crate::internet_rules::{
+    docker_exceptions, firewall_blocks, host_table, mesh_table, way, Handoff, Internet,
+    InternetBlock, Iptables, Way, HOST_LINK, LINK, ROUTES, TABLE,
+};
+use serde_json::Value;
+
+/// The route protocol Canaveral marks its own routes with.
+const ROUTE_PROTOCOL: &str = "99";
+const RECORD: &str = "internet.json";
+
+pub struct InternetTools {
+    pub ip: Tool,
+    pub nft: Tool,
+    pub nsenter: Tool,
+    /// Present on machines with Docker, whose user chain needs an exception.
+    pub iptables: Option<Tool>,
+}
+
+/// The cards on which this module turned forwarding on. The setting lasts
+/// until a reboot, and so does the record's meaning.
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    boot: Uuid,
+    forwarding: BTreeSet<String>,
+}
+
+/// A table as it was rendered and as the kernel listed it right after.
+type Installed = Option<(String, String)>;
+
+pub struct InternetPath {
+    tools: InternetTools,
+    mesh: routed::RoutedNamespace,
+    owner: String,
+    mac: String,
+    record: PathBuf,
+    boot: Uuid,
+    host_rules: Installed,
+    mesh_rules: Installed,
+}
+
+impl InternetPath {
+    /// `state` is a private directory that outlives a restart of the caller.
+    pub fn new(
+        tools: InternetTools,
+        namespace: NetNamespace,
+        owner: Uuid,
+        state: &Path,
+    ) -> Result<Self, Error> {
+        Self::build(tools, namespace, owner, state, false)
+    }
+
+    #[cfg(feature = "native-fixture")]
+    pub fn new_fixture(
+        tools: InternetTools,
+        namespace: NetNamespace,
+        owner: Uuid,
+        state: &Path,
+    ) -> Result<Self, Error> {
+        Self::build(tools, namespace, owner, state, true)
+    }
+
+    fn build(
+        tools: InternetTools,
+        namespace: NetNamespace,
+        owner: Uuid,
+        state: &Path,
+        fixture: bool,
+    ) -> Result<Self, Error> {
+        for tool in [&tools.ip, &tools.nft, &tools.nsenter]
+            .into_iter()
+            .chain(&tools.iptables)
+        {
+            tool.verify()?;
+        }
+        Ok(Self {
+            tools,
+            mesh: routed::RoutedNamespace::new(namespace, LINK.into(), fixture)?,
+            owner: format!("canaveral-internet:{owner}"),
+            mac: creation_mac(&format!("{:x}", Sha256::digest(owner.as_bytes()))),
+            record: state.join(RECORD),
+            boot: boot_id()?,
+            host_rules: None,
+            mesh_rules: None,
+        })
+    }
+
+    /// Create or repair the connection and decide again where it may lead.
+    /// `probes` are the public addresses the way out is decided for, and
+    /// `denied` the node and control addresses no workload may reach. A
+    /// connection that is not open forwards nothing, also after an error.
+    pub fn open(&mut self, probes: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
+        let result = self.reconcile(probes, denied);
+        if result.is_err() {
+            let _ = self.close();
+        }
+        result
+    }
+
+    /// Stop all traffic at once and undo the changes outside the link.
+    pub fn close(&mut self) -> Result<(), Error> {
+        // The link goes first: it needs neither nftables nor a read-back.
+        let links = self.host_links()?;
+        let down = if self.owned(&links)? {
+            self.tools
+                .ip
+                .run(&["link", "set", "dev", HOST_LINK, "down"], None)
+                .map(drop)
+        } else {
+            Ok(())
+        };
+        let exceptions = self.docker(None);
+        let forwarding = self.restore_forwarding(None);
+        down.and(exceptions).and(forwarding)
+    }
+
+    /// Remove the connection and everything that belongs to it.
+    pub fn remove(&mut self) -> Result<(), Error> {
+        self.close()?;
+        self.remove_link()?;
+        self.host_rules = None;
+        self.mesh_rules = None;
+        let script = format!("table inet {TABLE}\ndelete table inet {TABLE}\n");
+        if self.owned_table(&self.host_ruleset()?)? {
+            self.tools.nft.run(&["-f", "-"], Some(script.as_bytes()))?;
+        }
+        if self.owned_table(&self.mesh_ruleset()?)? {
+            self.mesh_run(&self.tools.nft, &["-f", "-"], Some(script.as_bytes()))?;
+        }
+        Ok(())
+    }
+
+    fn reconcile(&mut self, probes: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
+        let ruleset = self.host_ruleset()?;
+        self.owned_table(&ruleset)?;
+        self.owned_table(&self.mesh_ruleset()?)?;
+        let links = self.host_links()?;
+        let handoff = match self.ready_handoff(&links)? {
+            Some(handoff) => handoff,
+            None => {
+                self.remove_link()?;
+                let routes = self.tools.ip.run(&crate::range::ROUTE_LIST, None)?;
+                let handoff = Handoff::free(&routes)?;
+                // Both sides drop everything before the link exists.
+                self.install_mesh(denied)?;
+                self.install_host(handoff, None, denied, false)?;
+                self.create_link(handoff)?;
+                handoff
+            }
+        };
+        self.install_mesh(denied)?;
+        // Without this the kernel answers no route question for the link.
+        write_setting(&forwarding(HOST_LINK), "1")?;
+        let answers: Vec<_> = probes
+            .iter()
+            .map(|probe| {
+                let probe = probe.to_string();
+                let from = handoff.inside().to_string();
+                self.tools
+                    .ip
+                    .run(
+                        &[
+                            "-j", "-4", "route", "get", &probe, "from", &from, "iif", HOST_LINK,
+                        ],
+                        None,
+                    )
+                    .ok()
+            })
+            .collect();
+        let decided = way(&answers, &self.host_links()?, self.mesh.fixture);
+        let decided = match decided {
+            Ok(way) if self.firewall_admits(&ruleset, &way)? => Ok(way),
+            Ok(_) => Err(InternetBlock::Firewall),
+            Err(block) => Err(block),
+        };
+        let way = decided.as_ref().ok();
+        if way.is_none() {
+            self.docker(None)?;
+        }
+        // A card that forwarded before, or that someone else made forward
+        // since, is not ours to guard or to restore.
+        let guard = match way {
+            Some(way) => {
+                read_setting("/proc/sys/net/ipv4/ip_forward")? != "1"
+                    && (read_setting(&forwarding(&way.name))? != "1"
+                        || self.read_record()?.forwarding.contains(&way.name))
+            }
+            None => false,
+        };
+        self.install_host(handoff, way, denied, guard)?;
+        self.restore_forwarding(way.filter(|_| guard).map(|way| way.name.as_str()))?;
+        if let Some(way) = way {
+            if guard {
+                let mut record = self.read_record()?;
+                if record.forwarding.insert(way.name.clone()) {
+                    self.write_record(&record)?;
+                }
+            }
+            write_setting(&forwarding(&way.name), "1")?;
+        }
+        Ok(match decided {
+            Ok(_) => Internet::Open,
+            Err(block) => Internet::Closed(block),
+        })
+    }
+
+    fn mesh_run(&self, tool: &Tool, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+        self.mesh.run_tool(&self.tools.nsenter, tool, args, input)
+    }
+
+    fn mesh_ip(&self, args: &[&str]) -> Result<Vec<u8>, Error> {
+        self.mesh_run(&self.tools.ip, args, None)
+    }
+
+    fn host_links(&self) -> Result<Vec<Link>, Error> {
+        parse(&self.tools.ip.run(&["-j", "-d", "link", "show"], None)?)
+    }
+
+    fn mesh_links(&self) -> Result<Vec<Link>, Error> {
+        parse(&self.mesh_ip(&["-j", "-d", "link", "show"])?)
+    }
+
+    fn host_ruleset(&self) -> Result<Value, Error> {
+        parse(&self.tools.nft.run(&["-j", "list", "ruleset"], None)?)
+    }
+
+    fn mesh_ruleset(&self) -> Result<Value, Error> {
+        parse(&self.mesh_run(&self.tools.nft, &["-j", "list", "ruleset"], None)?)
+    }
+
+    /// Whether the table exists. A foreign table with its name is refused.
+    fn owned_table(&self, ruleset: &Value) -> Result<bool, Error> {
+        let entries = ruleset["nftables"].as_array().ok_or(Error::Engine)?;
+        let mut tables = entries
+            .iter()
+            .filter_map(|entry| entry.get("table"))
+            .filter(|table| table["family"] == "inet" && table["name"] == TABLE);
+        match tables.next() {
+            None => Ok(false),
+            Some(table) if table["comment"] == self.owner.as_str() => Ok(true),
+            Some(_) => Err(Error::Engine),
+        }
+    }
+
+    /// Whether the host's end of the link exists. A foreign link with its
+    /// name is refused.
+    fn owned(&self, links: &[Link]) -> Result<bool, Error> {
+        match links.iter().find(|link| link.ifname == HOST_LINK) {
+            None => Ok(false),
+            Some(link)
+                if link.is_kind("veth")
+                    && (link.ifalias.as_deref() == Some(&self.owner)
+                        || link.matches_creation(HOST_LINK, "veth", &self.mac)) =>
+            {
+                Ok(true)
+            }
+            Some(_) => Err(Error::Engine),
+        }
+    }
+
+    /// The addresses of a complete link. Anything less is built again.
+    fn ready_handoff(&self, links: &[Link]) -> Result<Option<Handoff>, Error> {
+        let ready = |links: &[Link], name: &str| {
+            links.iter().any(|link| {
+                link.ifname == name
+                    && link.is_kind("veth")
+                    && link.is_up()
+                    && link.ifalias.as_deref() == Some(&self.owner)
+            })
+        };
+        if !self.owned(links)? || !ready(links, HOST_LINK) || !ready(&self.mesh_links()?, LINK) {
+            return Ok(None);
+        }
+        let address = |bytes: Vec<u8>| -> Result<Option<Ipv4Addr>, Error> {
+            let interfaces: Vec<Value> = parse(&bytes)?;
+            let [interface] = interfaces.as_slice() else {
+                return Ok(None);
+            };
+            Ok(match interface["addr_info"].as_array().map(Vec::as_slice) {
+                Some([only]) if only["prefixlen"] == 30 => {
+                    only["local"].as_str().and_then(|local| local.parse().ok())
+                }
+                _ => None,
+            })
+        };
+        let show = |link| ["-j", "-4", "addr", "show", "dev", link];
+        let host = address(self.tools.ip.run(&show(HOST_LINK), None)?)?;
+        let Some(handoff) = host.and_then(Handoff::of_host) else {
+            return Ok(None);
+        };
+        let inside = address(self.mesh_ip(&show(LINK))?)?;
+        Ok(
+            (inside == Some(handoff.inside()) && self.mesh_routes_match(handoff)?)
+                .then_some(handoff),
+        )
+    }
+
+    fn mesh_routes_match(&self, handoff: Handoff) -> Result<bool, Error> {
+        // A table without routes does not exist, which `ip` reports as an
+        // error.
+        let Ok(routes) = self.mesh_ip(&["-N", "-j", "-4", "route", "show", "table", ROUTES]) else {
+            return Ok(false);
+        };
+        let routes: Vec<Value> = parse(&routes)?;
+        let default = matches!(routes.as_slice(), [route]
+            if route["dst"] == "default"
+                && route["gateway"] == handoff.host().to_string()
+                && route["dev"] == LINK);
+        let rules = self.mesh_rules()?;
+        Ok(default
+            && rules.len() == 2
+            && rules
+                .iter()
+                .any(|rule| rule["src"] == "10.128.0.0" && rule["srclen"] == 12)
+            && rules.iter().any(|rule| rule["oif"] == LINK))
+    }
+
+    /// The mesh namespace's routing rules that lead to the link.
+    fn mesh_rules(&self) -> Result<Vec<Value>, Error> {
+        let rules: Vec<Value> = parse(&self.mesh_ip(&["-N", "-j", "-4", "rule", "show"])?)?;
+        Ok(rules
+            .into_iter()
+            .filter(|rule| rule["table"] == ROUTES)
+            .collect())
+    }
+
+    fn remove_link(&self) -> Result<(), Error> {
+        if self.owned(&self.host_links()?)? {
+            // Removes the other end and its routes as well.
+            self.tools
+                .ip
+                .run(&["link", "delete", "dev", HOST_LINK], None)?;
+        }
+        for _ in self.mesh_rules()? {
+            self.mesh_ip(&["-4", "rule", "delete", "table", ROUTES])?;
+        }
+        if self.mesh_links()?.iter().any(|link| link.ifname == LINK) {
+            return Err(Error::Engine);
+        }
+        Ok(())
+    }
+
+    fn create_link(&self, handoff: Handoff) -> Result<(), Error> {
+        let (host, inside) = (handoff.host().to_string(), handoff.inside().to_string());
+        let namespace = self.mesh.namespace.proc_path();
+        let run = |args: &[&str]| self.tools.ip.run(args, None);
+        run(&[
+            "link", "add", "name", HOST_LINK, "address", &self.mac, "type", "veth", "peer", "name",
+            LINK, "netns", &namespace,
+        ])?;
+        run(&["link", "set", "dev", HOST_LINK, "alias", &self.owner])?;
+        self.mesh_ip(&["link", "set", "dev", LINK, "alias", &self.owner])?;
+        write_optional(&ipv6_off(HOST_LINK), "1")?;
+        self.mesh.enter(|| write_optional(&ipv6_off(LINK), "1"))?;
+        run(&["-4", "addr", "add", &format!("{host}/30"), "dev", HOST_LINK])?;
+        self.mesh_ip(&["-4", "addr", "add", &format!("{inside}/30"), "dev", LINK])?;
+        // After the main table, which has no default route: everything the
+        // mesh namespace knows a route for never reaches these rules.
+        for (priority, selector) in [
+            ("32800", ["from", "10.128.0.0/12"]),
+            ("32801", ["oif", LINK]),
+        ] {
+            let mut rule = vec!["-4", "rule", "add", "priority", priority];
+            rule.extend(selector);
+            rule.extend(["table", ROUTES]);
+            self.mesh_ip(&rule)?;
+        }
+        run(&["link", "set", "dev", HOST_LINK, "up"])?;
+        self.mesh_ip(&["link", "set", "dev", LINK, "up"])?;
+        self.mesh_ip(&[
+            "-4",
+            "route",
+            "add",
+            "default",
+            "via",
+            &host,
+            "dev",
+            LINK,
+            "table",
+            ROUTES,
+            "proto",
+            ROUTE_PROTOCOL,
+        ])?;
+        if self.ready_handoff(&self.host_links()?)? == Some(handoff) {
+            Ok(())
+        } else {
+            fixture_note(format_args!("internet link read-back differs"));
+            Err(Error::Engine)
+        }
+    }
+
+    fn install_host(
+        &mut self,
+        handoff: Handoff,
+        way: Option<&Way>,
+        denied: &[Ipv4Addr],
+        guard: bool,
+    ) -> Result<(), Error> {
+        let rules = host_table(&self.owner, handoff, way, denied, guard);
+        let run = |args: &[&str], input: Option<&[u8]>| self.tools.nft.run(args, input);
+        let installed = install(rules, self.host_rules.take(), run)?;
+        self.host_rules = Some(installed);
+        Ok(())
+    }
+
+    fn install_mesh(&mut self, denied: &[Ipv4Addr]) -> Result<(), Error> {
+        let rules = mesh_table(&self.owner, denied);
+        let previous = self.mesh_rules.take();
+        let run = |args: &[&str], input: Option<&[u8]>| self.mesh_run(&self.tools.nft, args, input);
+        let installed = install(rules, previous, run)?;
+        self.mesh_rules = Some(installed);
+        Ok(())
+    }
+
+    fn iptables(&self, args: &[&str]) -> Result<Option<Vec<u8>>, Error> {
+        let Some(tool) = &self.tools.iptables else {
+            return Ok(None);
+        };
+        // The distributions install one binary for all iptables commands.
+        let shared = tool
+            .path
+            .file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"xtables-"));
+        let mut command = if shared { vec!["iptables"] } else { Vec::new() };
+        command.extend(["-w", "1"]);
+        command.extend(args);
+        tool.run(&command, None).map(Some)
+    }
+
+    fn firewall_admits(&self, ruleset: &Value, way: &Way) -> Result<bool, Error> {
+        let iptables = self.iptables(&["-S"])?;
+        if firewall_blocks(ruleset, iptables.is_some())? {
+            return Ok(false);
+        }
+        let Some(rules) = iptables else {
+            return Ok(true);
+        };
+        let rules = Iptables::new(&rules)?;
+        if rules.docker() && rules.blocks() {
+            self.docker(Some(way))?;
+            return Ok(true);
+        }
+        Ok(!rules.blocks())
+    }
+
+    /// Bring the exceptions in Docker's chain in line with `way`.
+    fn docker(&self, way: Option<&Way>) -> Result<(), Error> {
+        let Some(rules) = self.iptables(&["-S"])? else {
+            return Ok(());
+        };
+        let present = Iptables::new(&rules)?.exceptions();
+        let wanted = way.map(docker_exceptions);
+        let wanted = wanted.as_ref().map_or(&[][..], |rules| &rules[..]);
+        let edit = |action: &str, rule: &[String]| {
+            let mut args = vec![action, "DOCKER-USER"];
+            args.extend(rule.iter().map(String::as_str));
+            self.iptables(&args).map(drop)
+        };
+        for rule in present.iter().filter(|rule| !wanted.contains(rule)) {
+            edit("-D", rule)?;
+        }
+        for rule in wanted.iter().filter(|rule| !present.contains(rule)) {
+            edit("-I", rule)?;
+        }
+        Ok(())
+    }
+
+    fn read_record(&self) -> Result<Record, Error> {
+        let fresh = Record {
+            boot: self.boot,
+            ..Record::default()
+        };
+        match std::fs::read(&self.record) {
+            Ok(bytes) => {
+                let record: Record = serde_json::from_slice(&bytes).map_err(|_| Error::Journal)?;
+                Ok(if record.boot == self.boot {
+                    record
+                } else {
+                    fresh
+                })
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(fresh),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn write_record(&self, record: &Record) -> Result<(), Error> {
+        let directory = self.record.parent().ok_or(Error::PrivateRoot)?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
+        serde_json::to_writer(&mut file, record).map_err(|_| Error::Journal)?;
+        file.as_file().sync_all()?;
+        file.persist(&self.record).map_err(|error| error.error)?;
+        File::open(directory)?.sync_all()?;
+        Ok(())
+    }
+
+    /// Turn forwarding off again on every recorded card but `keep`. When the
+    /// whole machine forwards by now, someone else relies on it.
+    fn restore_forwarding(&self, keep: Option<&str>) -> Result<(), Error> {
+        let mut record = self.read_record()?;
+        let before = record.forwarding.len();
+        let everywhere = read_setting("/proc/sys/net/ipv4/ip_forward")? == "1";
+        for card in std::mem::take(&mut record.forwarding) {
+            if keep == Some(card.as_str()) {
+                record.forwarding.insert(card);
+            } else if !everywhere {
+                // The card can be gone.
+                write_optional(&forwarding(&card), "0")?;
+            }
+        }
+        if record.forwarding.len() != before {
+            self.write_record(&record)?;
+        }
+        Ok(())
+    }
+}
+
+/// Replace a table in one transaction, unless the kernel still lists exactly
+/// what it listed after the same rules were installed.
+fn install(
+    rules: String,
+    previous: Installed,
+    run: impl Fn(&[&str], Option<&[u8]>) -> Result<Vec<u8>, Error>,
+) -> Result<(String, String), Error> {
+    let list =
+        || run(&["-j", "list", "table", "inet", TABLE], None).and_then(|json| listing(&json));
+    if let Some((text, listed)) = previous {
+        if text == rules && list().is_ok_and(|now| now == listed) {
+            return Ok((text, listed));
+        }
+    }
+    let script = format!("table inet {TABLE}\ndelete table inet {TABLE}\n{rules}");
+    run(&["-f", "-"], Some(script.as_bytes()))?;
+    let listed = list()?;
+    Ok((rules, listed))
+}
+
+/// A table listing without what changes by itself: handles and counts.
+fn listing(json: &[u8]) -> Result<String, Error> {
+    fn strip(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.retain(|name, _| {
+                    !matches!(name.as_str(), "handle" | "metainfo" | "packets" | "bytes")
+                });
+                fields.values_mut().for_each(strip);
+            }
+            Value::Array(values) => values.iter_mut().for_each(strip),
+            _ => {}
+        }
+    }
+    let mut value: Value = parse(json)?;
+    strip(&mut value);
+    Ok(value.to_string())
+}
+
+fn parse<T: serde::de::DeserializeOwned>(json: &[u8]) -> Result<T, Error> {
+    serde_json::from_slice(json).map_err(|_| Error::Engine)
+}
+
+fn forwarding(link: &str) -> String {
+    format!("/proc/sys/net/ipv4/conf/{link}/forwarding")
+}
+
+fn ipv6_off(link: &str) -> String {
+    format!("/proc/sys/net/ipv6/conf/{link}/disable_ipv6")
+}
+
+fn read_setting(path: &str) -> Result<String, Error> {
+    Ok(std::fs::read_to_string(path)?.trim().to_owned())
+}
+
+fn write_setting(path: &str, value: &str) -> Result<(), Error> {
+    if read_setting(path)? != value {
+        std::fs::write(path, value)?;
+    }
+    Ok(())
+}
+
+/// For a setting that may be absent, with its card or with IPv6.
+fn write_optional(path: &str, value: &str) -> Result<(), Error> {
+    match write_setting(path, value) {
+        Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}

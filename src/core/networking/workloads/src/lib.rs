@@ -10,6 +10,9 @@ mod flows;
 mod forwarder;
 #[cfg(any(target_os = "linux", test))]
 mod ingress_deadline;
+#[cfg(any(target_os = "linux", test))]
+#[path = "linux/internet_rules.rs"]
+mod internet_rules;
 mod journal;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/link.rs"]
@@ -17,7 +20,9 @@ mod link;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{DnsServer, Linux, LinuxConfig, NetNamespace, Tool};
+pub use internet_rules::{Internet, InternetBlock};
+#[cfg(target_os = "linux")]
+pub use linux::{DnsServer, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace, Tool};
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/policy.rs"]
 mod policy;
@@ -2073,7 +2078,6 @@ impl<E: Engine> ProjectNetworks<E> {
                     Command::AttachRouted(_, address) => {
                         if !project.subnet.routed()
                             || !project.subnet.usable(*address)
-                            || spec.egress != Egress::None
                             || spec.deadline.is_none()
                             || project
                                 .endpoints
