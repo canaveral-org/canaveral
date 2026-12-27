@@ -3982,6 +3982,28 @@ coverage:
           - canaveral_vm::qemu::args::tests::firmware_tcg_arguments
           - canaveral_vm::qemu::args::tests::rejects_options_and_artifact_collisions
   - capabilities:
+      - feature:vm-linux-lasting-disk
+    checks:
+      - job: core/vm-linux
+        tests:
+          - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
+          - canaveral_vm::qemu::args::tests::a_lasting_guest_needs_its_own_directory_and_a_sender_address
+          - linux_driver::lasting disk survives its instances
+  - capabilities:
+      - feature:vm-linux-network-namespace
+    checks:
+      - job: core/vm-linux
+        tests:
+          - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
+          - linux_driver::missing network refuses the launch
+  - capabilities:
+      - feature:vm-first-boot-settings
+    checks:
+      - job: core/vm-driver
+        tests:
+          - canaveral_vm::first_boot::tests::settings_disk_holds_exactly_the_given_values
+          - canaveral_vm::first_boot::tests::settings_that_a_guest_would_misread_are_refused
+  - capabilities:
       - apple-message:Request.Hello
       - apple-message:Request.Attach
       - apple-message:Request.Configure

@@ -4,11 +4,11 @@ fn main() {}
 #[cfg(target_os = "linux")]
 mod linux {
     use canaveral_vm::{
-        qemu::{run_helper, Config, QemuDriver, StartStep},
+        qemu::{run_helper, Config, Firmware, LastingDisk, QemuDriver, StartStep},
         testing::{driver_conformance, Fixture, LaunchCut, RecoveryCut, StopCut},
-        Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, Limits,
-        Network, PinnedWindowsMedia, RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
-        WindowsBoot, WindowsFirmware, WindowsPhase,
+        Architecture, Boot, BootDisk, Driver, DriverError, ErrorCode, InstanceHandle, LastingBoot,
+        Limits, NamespaceLink, Network, PinnedWindowsMedia, RunRef, StopOutcome, SupervisorToken,
+        VmSpec, VmState, WindowsBoot, WindowsFirmware, WindowsPhase,
     };
     use rustix::process::{pidfd_open, pidfd_send_signal, Pid, PidfdFlags, Signal};
     use serde_json::{json, Value};
@@ -304,6 +304,151 @@ mod linux {
             };
             assert_eq!(driver.force_stop(&run), Ok(StopOutcome::Stopped));
             driver.destroy(&handle).unwrap();
+        }
+    }
+
+    const LASTING: u64 = 4 << 20;
+
+    /// A disk outlives the instances that boot from it: it is written once,
+    /// survives a restart and the removal of an instance, grows, and is never
+    /// left half written.
+    fn lasting_disk_survives_its_instances() {
+        let fixture = FixtureState::new();
+        let volume = fixture.temp.path().join("volume");
+        fs::create_dir(&volume).unwrap();
+        let template = fixture.temp.path().join("variables.fd");
+        fs::write(&template, b"template variables").unwrap();
+        let mut config = config(fixture.root(), fixture.install);
+        config.firmware = Some(Firmware {
+            code: fixture.temp.path().join("base.raw"),
+            variables_template: template,
+        });
+        let driver = QemuDriver::new(config).unwrap().with_test_emulation();
+        let boot = LastingBoot {
+            directory: volume.clone(),
+        };
+        let image = |contents: &[u8], sha256: [u8; 32]| {
+            let base = fixture.temp.path().join("image.qcow2");
+            let _ = fs::remove_file(&base);
+            fs::write(&base, contents).unwrap();
+            fs::set_permissions(&base, fs::Permissions::from_mode(0o400)).unwrap();
+            BootDisk { base, sha256 }
+        };
+        let disk = volume.join("disk.raw");
+        let names = || {
+            let mut names: Vec<_> = fs::read_dir(&volume)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+
+        // Neither a wrong image nor a failed copy leaves a disk to boot from.
+        let good: [u8; 32] = Sha256::digest(b"good image").into();
+        assert!(driver
+            .provision(&boot, &image(b"other image", good), LASTING)
+            .is_err());
+        let broken = b"broken image";
+        assert!(driver
+            .provision(
+                &boot,
+                &image(broken, Sha256::digest(broken).into()),
+                LASTING
+            )
+            .is_err());
+        assert_eq!(names(), Vec::<String>::new());
+        let mut spec = fixture.spec(Uuid::nil());
+        spec.boot = Boot::Lasting(boot.clone());
+        let early = driver.prepare(Uuid::new_v4(), &spec).unwrap().instance;
+        assert_eq!(
+            driver.start(&early),
+            Err(DriverError::Refused(ErrorCode::BaseImageVerificationFailed))
+        );
+        driver.destroy(&early).unwrap();
+
+        // What an interrupted first start left behind is written again.
+        fs::write(volume.join("disk.partial"), b"half").unwrap();
+        let good = image(b"good image", good);
+        assert_eq!(
+            driver.provision(&boot, &good, LASTING).unwrap(),
+            LastingDisk::Created
+        );
+        assert_eq!(names(), ["disk.raw", "firmware-vars.fd"]);
+        let bytes = fs::read(&disk).unwrap();
+        assert!(bytes.starts_with(b"good image"));
+        assert_eq!(bytes.len() as u64, LASTING);
+        // The space is reserved, not promised.
+        assert!(fs::metadata(&disk).unwrap().blocks() * 512 >= LASTING);
+
+        for run in 0..2u8 {
+            let (instance, directory) = {
+                let id = Uuid::new_v4();
+                let prepared = driver.prepare(id, &spec).unwrap();
+                (prepared.instance, driver.instance_directory(id))
+            };
+            assert!(!directory.join("boot.qcow2").exists());
+            let started = driver.start(&instance).unwrap();
+            // The stand-in guest adds one byte to its disk on each boot.
+            assert_eq!(fs::read(&disk).unwrap()[100], run + 1);
+            assert_eq!(driver.force_stop(&started), Ok(StopOutcome::Stopped));
+            driver.destroy(&instance).unwrap();
+            assert!(!directory.exists());
+        }
+
+        // Later starts need no image, and a disk only grows.
+        fs::remove_file(&good.base).unwrap();
+        assert_eq!(
+            driver.provision(&boot, &good, 2 * LASTING).unwrap(),
+            LastingDisk::Kept
+        );
+        assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * LASTING);
+        for bytes in [LASTING, 0, 2 * LASTING + 1] {
+            assert_eq!(
+                driver.provision(&boot, &good, bytes).unwrap_err().kind(),
+                io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(fs::read(&disk).unwrap()[100], 2);
+        // A growth the volume cannot hold leaves the disk as it was.
+        assert!(driver.provision(&boot, &good, 1 << 60).is_err());
+        assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * LASTING);
+
+        // A name that leads elsewhere is not a disk.
+        let moved = fixture.temp.path().join("elsewhere");
+        fs::rename(&disk, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &disk).unwrap();
+        assert!(driver.provision(&boot, &good, 2 * LASTING).is_err());
+    }
+
+    /// A guest is started only inside the network it was given.
+    fn missing_network_refuses_the_launch() {
+        let fixture = FixtureState::new();
+        let driver = fixture.driver();
+        for (name, contents) in [("missing", None), ("plain-file", Some(b"x"))] {
+            let namespace = fixture.temp.path().join(name);
+            if let Some(contents) = contents {
+                fs::write(&namespace, contents).unwrap();
+            }
+            let mut spec = fixture.spec(Uuid::nil());
+            spec.network = Network::Namespace(NamespaceLink {
+                namespace,
+                tap: "tap0".into(),
+                mac: [2, 0, 0, 0, 0, 1],
+            });
+            let id = Uuid::new_v4();
+            let instance = driver.prepare(id, &spec).unwrap().instance;
+            assert_eq!(
+                driver.start(&instance),
+                Err(DriverError::Failed(ErrorCode::CannotLaunchWatchdog)),
+                "{name}"
+            );
+            assert!(!driver
+                .instance_directory(id)
+                .join("fixture-read-base")
+                .exists());
+            assert_eq!(state(&driver, &instance), Ok(VmState::Stopped));
+            driver.destroy(&instance).unwrap();
         }
     }
 
@@ -2215,6 +2360,38 @@ mod linux {
             .unwrap();
     }
 
+    /// Stand in for `qemu-img convert` into an existing, zeroed disk.
+    fn convert(arguments: &[OsString]) {
+        assert_eq!(
+            &arguments[1..7],
+            ["-n", "--target-is-zero", "-f", "qcow2", "-O", "raw"]
+        );
+        let image = fs::read(&arguments[7]).unwrap();
+        let mut disk = fs::OpenOptions::new()
+            .write(true)
+            .open(&arguments[8])
+            .unwrap();
+        disk.write_all(&image).unwrap();
+        assert_ne!(image, b"broken image");
+    }
+
+    /// Count this boot on the guest's own disk.
+    fn boot_from_lasting_disk(arguments: &[OsString]) -> io::Result<()> {
+        use std::os::unix::fs::FileExt;
+        let Some(file) = arguments
+            .iter()
+            .filter_map(|argument| serde_json::from_str::<Value>(argument.to_str()?).ok())
+            .find(|node| node["node-name"] == "boot" && node["driver"] == "raw")
+            .and_then(|node| node["file"]["filename"].as_str().map(PathBuf::from))
+        else {
+            return Ok(());
+        };
+        let disk = fs::OpenOptions::new().read(true).write(true).open(file)?;
+        let mut count = [0];
+        disk.read_exact_at(&mut count, 100)?;
+        disk.write_all_at(&[count[0] + 1], 100)
+    }
+
     fn qemu(arguments: &[OsString]) -> io::Result<()> {
         let pos = arguments.iter().position(|arg| arg == "-qmp").unwrap();
         if arguments[pos + 1] == "stdio" {
@@ -2278,6 +2455,7 @@ mod linux {
         assert!(base_fd >= 3);
         assert_eq!(fs::read(format!("/proc/self/fd/{base_fd}"))?, BASE);
         fs::write(dir.join("fixture-read-base"), b"")?;
+        boot_from_lasting_disk(arguments)?;
         if mode == "exit" {
             fs::write(
                 dir.join("fixture-pid-pending"),
@@ -2486,6 +2664,14 @@ mod linux {
             "start retries unconfirmed QMP transition",
             start_retries_unconfirmed_qmp_transition,
         ),
+        (
+            "lasting disk survives its instances",
+            lasting_disk_survives_its_instances,
+        ),
+        (
+            "missing network refuses the launch",
+            missing_network_refuses_the_launch,
+        ),
         ("stop escalation", force_cases),
         ("script refusal", rejects_script_executable),
         ("owned process identity", wrong_process_token),
@@ -2659,6 +2845,7 @@ mod linux {
                 run();
             }
             Some("create") => image(&arguments),
+            Some("convert") => convert(&arguments),
             Some("socket") => std::process::exit(i32::from(swtpm(&arguments).is_err())),
             Some("-nodefaults") => std::process::exit(i32::from(qemu(&arguments).is_err())),
             Some("fixture-daemon") => daemon(&arguments[1..]),
