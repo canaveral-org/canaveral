@@ -20,11 +20,20 @@ pub(crate) const MAX_QUERY: usize = 512;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) const MAX_TCP_REPLY: usize = 800;
 
+/// A name in the project zone: `<label>.cvl`, or `<label>.<project>.cvl`
+/// with the label of the project the name belongs to. The caller decides
+/// whether that is the querier's own project.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProjectName {
+    pub label: EndpointName,
+    pub project: Option<EndpointName>,
+}
+
 #[derive(Debug, Eq, PartialEq)]
 pub struct DnsQuestion {
     end: usize,
     r#type: u16,
-    name: Option<EndpointName>,
+    name: Option<ProjectName>,
     project_zone: bool,
 }
 
@@ -70,10 +79,22 @@ impl DnsQuestion {
         }
         let r#type = u16::from_be_bytes(query[position..position + 2].try_into().ok()?);
         let project_zone = labels.last().is_some_and(|label| project_zone(label));
-        let name = if project_zone && labels.len() == 2 {
-            String::from_utf8(labels.remove(0)).ok()?.try_into().ok()
-        } else {
-            None
+        let endpoint =
+            |label: &Vec<u8>| EndpointName::try_from(String::from_utf8(label.clone()).ok()?).ok();
+        let name = match labels.as_slice() {
+            [label, _] if project_zone => endpoint(label).map(|label| ProjectName {
+                label,
+                project: None,
+            }),
+            [label, project, _] if project_zone => {
+                endpoint(label)
+                    .zip(endpoint(project))
+                    .map(|(label, project)| ProjectName {
+                        label,
+                        project: Some(project),
+                    })
+            }
+            _ => None,
         };
         Some(Self {
             end,
@@ -110,6 +131,9 @@ pub enum ProjectAnswer {
     /// of other hosts' replicas, in replica order. When none of them is
     /// live and in scope the name is unavailable, and answers SERVFAIL.
     Records(Vec<AttachmentHandle>, Vec<Ipv4Addr>),
+    /// [`Self::Records`] for a readable name of a service. The handles are
+    /// attached under this name of the service, not under the queried one.
+    Alias(EndpointName, Vec<AttachmentHandle>, Vec<Ipv4Addr>),
     /// Missing, expired or untrusted evidence: SERVFAIL, so the client
     /// retries a name that may recover within seconds.
     Unavailable,
@@ -140,18 +164,24 @@ pub enum DnsAction {
 
 /// Project answers have TTL zero so cached readiness does not extend an
 /// attachment's lifetime. Outbound forwarding is separately authenticated.
+/// `lookup` knows no project labels, so a name with one is NXDOMAIN.
 pub fn resolve(
     query: &[u8],
     outbound: bool,
     lookup: impl FnOnce(&EndpointName) -> Vec<Ipv4Addr>,
 ) -> DnsAction {
-    resolve_checked(query, outbound, |name| Some(lookup(name)))
+    resolve_checked(query, outbound, |name| {
+        Some(match name.project {
+            None => lookup(&name.label),
+            Some(_) => Vec::new(),
+        })
+    })
 }
 
 pub(crate) fn resolve_checked(
     query: &[u8],
     outbound: bool,
-    lookup: impl FnOnce(&EndpointName) -> Option<Vec<Ipv4Addr>>,
+    lookup: impl FnOnce(&ProjectName) -> Option<Vec<Ipv4Addr>>,
 ) -> DnsAction {
     resolve_with_limit(query, outbound, MAX_QUERY, lookup)
 }
@@ -159,7 +189,7 @@ pub(crate) fn resolve_checked(
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn resolve_tcp(
     query: &[u8],
-    lookup: impl FnOnce(&EndpointName) -> Option<Vec<Ipv4Addr>>,
+    lookup: impl FnOnce(&ProjectName) -> Option<Vec<Ipv4Addr>>,
 ) -> DnsAction {
     resolve_with_limit(query, false, MAX_TCP_REPLY, lookup)
 }
@@ -168,7 +198,7 @@ fn resolve_with_limit(
     query: &[u8],
     outbound: bool,
     max_reply: usize,
-    lookup: impl FnOnce(&EndpointName) -> Option<Vec<Ipv4Addr>>,
+    lookup: impl FnOnce(&ProjectName) -> Option<Vec<Ipv4Addr>>,
 ) -> DnsAction {
     let Some(question) = DnsQuestion::parse(query) else {
         if query.len() < HEADER || query[2] & 0x80 != 0 {
@@ -408,9 +438,9 @@ mod tests {
                 panic!("expected NXDOMAIN in {zone}");
             };
             assert_eq!(missing[3], 3);
-            // Only `<name>.<zone>` names an endpoint. The zone apex and deeper
+            // The zone apex, a project label nobody here knows and deeper
             // names are answered NXDOMAIN, never forwarded upstream.
-            for labels in [&[zone][..], &["a", "web", zone]] {
+            for labels in [&[zone][..], &["a", "web", zone], &["a", "b", "web", zone]] {
                 let DnsAction::Reply(reply) = resolve(&query(labels, 1), true, |_| unreachable!())
                 else {
                     panic!("expected NXDOMAIN for {labels:?}");
