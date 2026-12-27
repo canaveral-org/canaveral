@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use crate::common::private_folder;
 use canaveral_console::{api, model::route::Route};
 use canaveral_sdk::{
     generate_credential,
@@ -175,7 +176,7 @@ async fn invite_member(operator: &CanaveralClient, organisation: Id) -> (Id, Sec
 
 #[gpui_kit::test]
 async fn accepting_a_real_invitation_updates_account_membership(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = private_folder();
     let (daemon, address) = Daemon::start(work.path());
     let origin = ApiOrigin::new(format!("http://{address}").parse().unwrap()).unwrap();
     let anonymous =
