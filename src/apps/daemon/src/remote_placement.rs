@@ -520,6 +520,7 @@ impl PlacementReconciler {
             });
             if items.is_empty() {
                 self.images.end_scan();
+                self.note_waiting(store, replicated).await?;
                 return Ok(false);
             }
         }
@@ -541,6 +542,35 @@ impl PlacementReconciler {
             }
         }
         Ok(true)
+    }
+
+    /// Records which copies wait for room, so what waits longest stays first
+    /// in line whichever control node leads.
+    async fn note_waiting(&self, store: &SqliteStore, replicated: bool) -> Result<(), Failure> {
+        let observed_at = crate::node_enrolment::now();
+        let View::WaitingToNote(slots) = self
+            .read(store, QueryKind::WaitingToNote { observed_at })
+            .await?
+        else {
+            return Err(local("unexpected waiting work"));
+        };
+        let Some(slots) = slots else {
+            return Ok(());
+        };
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(self.controller),
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::NoteWaiting {
+                node: self.controller,
+                slots,
+            },
+        });
+        match propose_command(store, replicated, command).await? {
+            Outcome::V1(Applied::Rejected(code)) => Err(Failure::Api(code)),
+            Outcome::V1(_) => Ok(()),
+        }
     }
 
     async fn reconcile_cluster_vm(

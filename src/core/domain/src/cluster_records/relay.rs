@@ -146,6 +146,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. } => Some(RelayAuthority::Voter),
         Mutation::AssignPermanent { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::SetPermanentProtection { .. }
         | Mutation::PermitPermanentReport { .. }
         | Mutation::FencePermanentExecution { .. }
@@ -263,6 +264,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::FailEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::AssignPermanent { .. }
+        | Mutation::NoteWaiting { .. }
         | Mutation::WithdrawUnadmittedVm { .. }
         | Mutation::SetPermanentProtection { .. }
         | Mutation::UpdatePermanentRun { .. }
@@ -283,6 +285,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         Mutation::EnrolNode { .. }
         | Mutation::ConfigureNode { .. }
         | Mutation::SetNodeDefaults { .. }
+        | Mutation::SetPriorityLevels { .. }
+        | Mutation::SetProjectPriorityMaximum { .. }
+        | Mutation::SetWorkPriority { .. }
         | Mutation::CreateJoinToken { .. }
         | Mutation::RevokeJoinToken { .. }
         | Mutation::RemoveNode { .. }

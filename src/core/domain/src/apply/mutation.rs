@@ -1,6 +1,7 @@
 use super::*;
 
 mod cluster;
+pub(super) mod levels;
 pub(super) mod recovery_key;
 #[cfg(test)]
 pub(super) use super::compose::cluster::prepare as prepare_cluster;
@@ -307,6 +308,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         PublishControlCa { node, .. } => {
             return Ok(cluster::internal_access("publish-control-ca", node.node_id))
         }
+        SetWorkPriority { project, .. } => {
+            let route = route(OperationId::SetWorkPriority);
+            return Ok(Access {
+                action: route.action(),
+                target: Target::Project(project),
+                method: Some(route.method),
+                path: route.path(&[project.organisation_id, project.project_id]),
+            });
+        }
+        NoteWaiting { node, .. } => return Ok(cluster::internal_access("waiting", node.node_id)),
         AssignPermanent { object, .. } => return permanent::internal_path(object, "assign"),
         WithdrawUnadmittedVm { work } => return permanent::internal_path(work.object, "withdraw"),
         Assign { .. } | Unassign { .. } => {
@@ -340,6 +351,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             route(OperationId::RotateNodeIdentity),
             Target::Installation,
             &[node.node_id],
+        ),
+        SetPriorityLevels { .. } => (
+            route(OperationId::SetPriorityLevels),
+            Target::Installation,
+            &[],
+        ),
+        SetProjectPriorityMaximum { project, .. } => (
+            route(OperationId::SetProjectPriorityMaximum),
+            Target::Installation,
+            &[project.organisation_id, project.project_id],
         ),
         SetNodeDefaults { .. } => (
             route(OperationId::SetNodeDefaults),
@@ -816,7 +837,7 @@ pub(super) fn prepare_under(
                         | Mutation::ReleaseEphemeral { .. }
                 ) =>
         {
-            environment::prepare(reader, identity, command)
+            environment::prepare(reader, identity, command, rules)
         }
         mutation => super::compose::cluster::prepare(
             reader,
@@ -913,6 +934,7 @@ fn tenant(reader: &impl Reader, identity: Identity, command: &CommandV2) -> Deci
         Some(project) => {
             network::forget_project(&mut plan, project, &removed_members);
             environment::drop_project(&mut plan, reader, project)?;
+            levels::drop_project(&mut plan, project);
         }
         None => {
             for member in removed_members {

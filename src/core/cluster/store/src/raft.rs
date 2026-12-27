@@ -1572,6 +1572,10 @@ struct OwnersBuildCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 60 admits waiting environments by priority level.
+    LevelOrder {
+        level_order: OwnersBuildCommand,
+    },
     // Schema 59 recognizes destinations in raw service patches. Keep their
     // encoding distinct from previously rejected edits in an older log.
     ServiceEdit {
@@ -1623,6 +1627,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
             EncodedCommand::ServiceEdit { service_edit } => Self::Command {
                 command: Box::new(service_edit.command),
                 forwarded_by: service_edit.forwarded_by,
@@ -1686,6 +1695,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: OwnersBuildCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

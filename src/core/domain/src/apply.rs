@@ -169,6 +169,9 @@ pub enum RecordKey {
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
     NodeDefaults,
+    PriorityLevels,
+    ProjectPriority(ProjectScope),
+    WaitingForRoom,
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
     Subject(Subject),
@@ -419,6 +422,8 @@ pub enum Record {
     },
     EphemeralGeneration(u64),
     JoinBinding(Node),
+    ProjectPriority(Box<ProjectPriority>),
+    WaitingForRoom(Vec<WaitingSlot>),
     Resource(Resource),
     Tombstone,
     Pruned,
@@ -806,6 +811,8 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// Borrowed environments wait by priority level instead of by number.
+    LevelOrder,
 }
 
 impl CommandRules {
@@ -827,6 +834,12 @@ impl CommandRules {
             {
                 Self::ServiceEdit
             }
+            Mutation::SubmitEphemeral { .. } | Mutation::AdmitEphemeral { .. } => Self::LevelOrder,
+            Mutation::RelativeTime { ref mutation, .. }
+                if matches!(**mutation, Mutation::SubmitEphemeral { .. }) =>
+            {
+                Self::LevelOrder
+            }
             _ => Self::OwnersBuild,
         }
     }
@@ -834,7 +847,7 @@ impl CommandRules {
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::LevelOrder => ProjectRules::OwnersBuild,
         }
     }
 }
@@ -1371,6 +1384,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WaitingToNote { observed_at } => {
+            View::WaitingToNote(compose::work_queue::unnoted(reader, identity, observed_at)?)
+        }
         QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
             reader, identity, None, query.at,
         )?)),
@@ -1670,7 +1686,11 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::explain(reader, identity, at, project, request_id)?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
-            View::EphemeralAdmission(environment::choose(reader, at)?)
+            View::EphemeralAdmission(environment::choose(
+                reader,
+                at,
+                environment::Order::Levels,
+            )?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -1688,6 +1708,29 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .ok_or(ErrorCode::NotFound)?
                     .status(),
             )
+        }
+        QueryKind::PriorityLevels => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetPriorityLevels).action(),
+                Target::Installation,
+            )?;
+            View::Resource(Resource::PriorityLevels(Box::new(mutation::levels::levels(
+                reader,
+            )?)))
+        }
+        QueryKind::ProjectPriority(project) => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetProjectPriority).action(),
+                Target::Project(project),
+            )?;
+            let chosen = mutation::levels::project(reader, project)?;
+            View::ProjectPriority(Box::new(
+                mutation::levels::levels(reader)?.for_project(&chosen),
+            ))
         }
         QueryKind::NodeDefaults => {
             check(

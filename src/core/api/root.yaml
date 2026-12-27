@@ -605,6 +605,7 @@ components:
         - ephemeral_clock_unavailable
         - service_clock_unavailable
         - hostname_wrapping_key_unavailable
+        - priority_level_not_allowed
         - ephemeral_policy_denied
         - ephemeral_unsatisfiable
         - ephemeral_admission_changed

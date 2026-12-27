@@ -70,7 +70,7 @@ pub(super) use policy::{policy, usage};
 
 // Index keys that only the domain tests build by hand.
 #[cfg(test)]
-pub(super) use queue::{index_shape, priority_key, rank_key, shape_count};
+pub(super) use queue::{class, index_shape, priority_key, rank_key, shape_count};
 
 /// What Environment records about one lease of a request: the generation
 /// that holds it and the request's state. `lease` is the request's current

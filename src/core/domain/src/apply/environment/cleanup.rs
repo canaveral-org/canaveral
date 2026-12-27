@@ -212,7 +212,7 @@ fn sweep(
         let declined = if at >= value.spec.queue_deadline {
             Some((EphemeralState::DeadlinePassed, None))
         } else {
-            let scopes = load_scopes(tx, value.project, state).map_err(projection_failure)?;
+            let scopes = load_scopes(tx, value.project, &state).map_err(projection_failure)?;
             if scopes.iter().any(|scope| {
                 !scope.usage.waiting.fits(scope.policy.waiting)
                     || !scope.policy.permits(&value.spec)

@@ -55,7 +55,7 @@ pub(in crate::apply) fn check_invariants(
                     {
                         return fail(format!("waiting row {object:?} is not its request"));
                     }
-                    let priority = priority_key(copy.project, copy.spec.priority, copy.sequence);
+                    let priority = priority_key(copy.project, class(&copy.spec), copy.sequence);
                     if get(&priority)? != Some(row.clone()) {
                         return fail(format!(
                             "waiting row {object:?} has no matching priority row"
@@ -265,7 +265,7 @@ pub(in crate::apply) fn check_invariants(
     }
     // Each priority row is the copy of a live waiting request, in the
     // generation and sequence it was written for, filed under its own
-    // project and priority. With the waiting-row check above this makes the
+    // project and class. With the waiting-row check above this makes the
     // two indexes the same set.
     for (row, record) in &priorities {
         let Collection::EphemeralPriority { project, priority } = row.collection else {
@@ -275,7 +275,7 @@ pub(in crate::apply) fn check_invariants(
             return fail(format!("priority row {row:?} holds {record:?}"));
         };
         if copy.project != project
-            || copy.spec.priority != priority
+            || class(&copy.spec) != priority
             || copy.sequence != row.id.as_u128() as u64
             || !waiting_rows.contains(&copy.sequence)
             || stored(request_object(copy.project, copy.id))?.as_ref() != Some(&**copy)

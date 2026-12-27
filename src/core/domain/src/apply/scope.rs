@@ -284,6 +284,9 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::AssignmentRevision(_)
         | K::PermanentReservation(_)
         | K::NodeDefaults
+        | K::PriorityLevels
+        | K::ProjectPriority(_)
+        | K::WaitingForRoom
         | K::JoinVerifier(_)
         | K::JoinBinding(_)
         | K::HostContact(_)
@@ -460,6 +463,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ReportInventory { .. }
         | M::ConfigureNode { .. }
         | M::SetNodeDefaults { .. }
+        | M::SetPriorityLevels { .. }
+        | M::SetProjectPriorityMaximum { .. }
+        | M::SetWorkPriority { .. }
+        | M::NoteWaiting { .. }
         | M::CreateJoinToken { .. }
         | M::RevokeJoinToken { .. }
         | M::EnrolNode { .. }

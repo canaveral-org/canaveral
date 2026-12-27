@@ -55,7 +55,7 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
                 Record::Resource(resource.clone()),
             );
             plan.put(
-                priority_key(value.project, value.spec.priority, value.sequence),
+                priority_key(value.project, class(&value.spec), value.sequence),
                 Record::Resource(resource.clone()),
             );
         }
@@ -294,8 +294,12 @@ pub(in crate::apply) fn prepare(
                 return Ok(Plan::new(Applied::Resource(Resource::Ephemeral(value))));
             }
             spec.validate(*project)?;
+            if let Some(level) = spec.level.filter(|level| *level != DEFAULT_LEVEL) {
+                let maximum = mutation::levels::project(reader, *project)?.maximum;
+                mutation::levels::levels(reader)?.may_choose(level, maximum)?;
+            }
             let mut queue = queue(reader)?;
-            let scopes = load_scopes(reader, *project, queue)?;
+            let scopes = load_scopes(reader, *project, &queue)?;
             let refusal = if scopes.iter().any(|scope| {
                 !scope.policy.permits(spec)
                     || exceeds_queue_limit(spec.queue_deadline, at, &scope.policy)
@@ -346,6 +350,9 @@ pub(in crate::apply) fn prepare(
                 });
                 index_shape(&mut plan, reader, &value, true)?;
                 queue.waiting = queue.waiting.checked_add(1).ok_or(StoreError::Corrupt)?;
+                if order == Order::Levels {
+                    queue.count(class(&value.spec), value.sequence)?;
+                }
                 for (key, scope) in EphemeralScope::for_project(*project)
                     .into_iter()
                     .zip(scopes)
@@ -367,7 +374,7 @@ pub(in crate::apply) fn prepare(
             put_request(&mut plan, value)?;
         }
         Mutation::AdmitEphemeral { expected, lease_id } => {
-            if choose(reader, at)? != Some(*expected) {
+            if choose(reader, at, order)? != Some(*expected) {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             let mut value = live(
@@ -377,7 +384,7 @@ pub(in crate::apply) fn prepare(
                 expected.generation,
             )?;
             let queue = queue(reader)?;
-            let max_lifetime = load_scopes(reader, expected.project, queue)?
+            let max_lifetime = load_scopes(reader, expected.project, &queue)?
                 .into_iter()
                 .map(|scope| scope.policy.max_lifetime_seconds)
                 .min()
@@ -477,7 +484,7 @@ pub(in crate::apply) fn prepare(
             if at >= lease.deadline || *deadline <= lease.deadline {
                 return Err(ErrorCode::EphemeralTransition.into());
             }
-            let scopes = load_scopes(reader, *project, queue(reader)?)?;
+            let scopes = load_scopes(reader, *project, &queue(reader)?)?;
             if scopes.iter().any(|scope| {
                 !scope.held_total.fits(scope.policy.held) || !scope.policy.permits(&value.spec)
             }) {

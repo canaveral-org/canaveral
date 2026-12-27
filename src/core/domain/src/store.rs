@@ -274,6 +274,12 @@ pub enum QueryKind {
     ExplainPlacement(crate::PlacementRequest),
     WorkQueue,
     ProjectWorkQueue(crate::ProjectScope),
+    PriorityLevels,
+    ProjectPriority(crate::ProjectScope),
+    /// The copies that wait for room, when they differ from what is noted.
+    WaitingToNote {
+        observed_at: crate::Timestamp,
+    },
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -445,6 +451,8 @@ pub enum View {
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
+    ProjectPriority(Box<canaveral_domain_cluster::ProjectPriorityView>),
+    WaitingToNote(Option<Vec<(crate::Object, u16)>>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {

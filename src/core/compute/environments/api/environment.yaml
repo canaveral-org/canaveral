@@ -591,13 +591,14 @@ components:
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
         durationSeconds: {type: integer, minimum: 1, maximum: 4294967295}
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
-        priority: {type: integer, minimum: 0, maximum: 7}
+        priority: {type: integer, minimum: 0, maximum: 7, description: A number from before there were levels. It counts when level is absent.}
+        level: {type: integer, minimum: 0, maximum: 10000, description: The chosen priority level, or 0 for the default level of its kind.}
         preemptible: {type: boolean}
         queueDeadline: {$ref: '#/components/schemas/Timestamp'}
     EphemeralSubmit:
       type: object
       additionalProperties: false
-      required: [kind, image, imageSource, architecture, workloadKind, resources, durationSeconds, access, priority, preemptible]
+      required: [kind, image, imageSource, architecture, workloadKind, resources, durationSeconds, access, preemptible]
       properties:
         kind: {$ref: '#/components/schemas/EphemeralKind'}
         image: {type: string, minLength: 1, maxLength: 512}
@@ -607,7 +608,8 @@ components:
         resources: {$ref: '#/components/schemas/ResourceAmounts'}
         durationSeconds: {type: integer, minimum: 1, maximum: 4294967295}
         access: {$ref: '#/components/schemas/EphemeralNetworkAccess'}
-        priority: {type: integer, minimum: 0, maximum: 7}
+        priority: {type: integer, minimum: 0, maximum: 7, deprecated: true, description: 'Use level. 0 and 1 count as Low, 2 to 5 as Normal, and 6 and 7 as High.'}
+        level: {type: integer, minimum: 1, maximum: 10000, description: 'A priority level the project may choose. Without it, the default level of its kind counts. Not together with priority.'}
         preemptible: {type: boolean}
         queueTtlSeconds: {type: integer, minimum: 1, maximum: 86400, description: Defaults to the effective queue lifetime limit.}
     EphemeralImageSource:

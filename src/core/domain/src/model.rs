@@ -20,6 +20,7 @@ pub enum Resource {
     Installation(Installation),
     Node(Node),
     NodeDefaults(NodeDefaults),
+    PriorityLevels(Box<PriorityLevels>),
     JoinToken(JoinToken),
     Ephemeral(Box<EphemeralRequest>),
     Permanent(Box<PermanentResource>),
@@ -40,6 +41,7 @@ impl Resource {
             Self::Installation(value) => value.version,
             Self::Node(value) => value.version,
             Self::NodeDefaults(value) => value.version,
+            Self::PriorityLevels(value) => value.version,
             Self::JoinToken(value) => value.version,
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
@@ -60,6 +62,7 @@ impl Resource {
             Self::Installation(value) => value.version = version,
             Self::Node(value) => value.version = version,
             Self::NodeDefaults(value) => value.version = version,
+            Self::PriorityLevels(value) => value.version = version,
             Self::JoinToken(value) => value.version = version,
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
@@ -348,6 +351,28 @@ pub enum Mutation {
     SetNodeDefaults {
         roles: NodeRoles,
         budgets: NodeBudgets,
+    },
+    SetPriorityLevels {
+        edit: Box<PriorityLevelsEdit>,
+    },
+    /// The highest level a project may choose. `None` follows the cluster.
+    SetProjectPriorityMaximum {
+        project: ProjectScope,
+        maximum: Option<LevelId>,
+    },
+    /// The level of one app, virtual machine or database. `None` takes the
+    /// default of its kind again.
+    SetWorkPriority {
+        project: ProjectScope,
+        work_kind: LevelKind,
+        id: Uuid,
+        level: Option<LevelId>,
+    },
+    /// The copies of apps and virtual machines that wait for room now, in
+    /// order. Sent by the leader's scheduler when they change.
+    NoteWaiting {
+        node: NodeActor,
+        slots: Vec<(Object, u16)>,
     },
     CreateJoinToken {
         id: Uuid,

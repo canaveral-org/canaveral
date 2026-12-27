@@ -6,10 +6,12 @@ use crate::apply::container::placement::{self, HostVerdict};
 use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use canaveral_domain_cluster::{
-    allocation, make_room, missing_room, MissingRoom, PlacementNode, RunningWork, WaitReason,
-    WaitingWork, WorkKind, WorkQueue, WorkRef,
+    allocation, make_room, missing_room, LevelKind, MissingRoom, PlacementNode, PriorityLevels,
+    RunningWork, WaitReason, WaitingWork, WorkKind, WorkPriority, WorkQueue, WorkRef,
+    MAX_WAITING_SLOTS,
 };
-use std::collections::BTreeMap;
+use mutation::levels::ProjectLevels;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The most waiting work one answer explains, for borrowed work and for apps
 /// and virtual machines each. Every entry is judged against every machine.
@@ -23,7 +25,57 @@ type Host<'a> = (&'a Node, &'a CapacityLedger, PlacementRequest);
 struct Known {
     work: WorkRef,
     project: ProjectScope,
+    /// The place of its level, 0 for the highest.
+    rank: usize,
     until: Option<Timestamp>,
+}
+
+/// The level of each piece of work, with one read for each project.
+struct Ranks<'r, R> {
+    reader: &'r R,
+    levels: PriorityLevels,
+    projects: BTreeMap<ProjectScope, ProjectLevels>,
+}
+
+impl<'r, R: Reader> Ranks<'r, R> {
+    fn new(reader: &'r R) -> Decision<Self> {
+        Ok(Self {
+            reader,
+            levels: mutation::levels::levels(reader)?,
+            projects: BTreeMap::new(),
+        })
+    }
+
+    fn project(&mut self, project: ProjectScope) -> StorageResult<&ProjectLevels> {
+        use std::collections::btree_map::Entry;
+        Ok(match self.projects.entry(project) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(new) => new.insert(ProjectLevels::read(self.reader, project)?),
+        })
+    }
+
+    fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
+        let kind = match value.spec.workload {
+            PermanentConfig::Vm(_) => LevelKind::Vm,
+            _ => LevelKind::App,
+        };
+        self.project(value.project)?;
+        Ok(self.projects[&value.project].rank(&self.levels, kind, value.id))
+    }
+
+    fn borrowed(&mut self, value: &EphemeralRequest) -> Decision<usize> {
+        self.project(value.project)?;
+        let maximum = self.projects[&value.project].maximum();
+        Ok(environment::level_rank(&self.levels, &value.spec, maximum))
+    }
+
+    fn shown(&self, rank: usize) -> WorkPriority {
+        let level = &self.levels.levels[rank];
+        WorkPriority {
+            id: level.id,
+            name: level.name.clone(),
+        }
+    }
 }
 
 impl Known {
@@ -50,17 +102,13 @@ pub(in crate::apply) fn read(
         identity,
         projects: BTreeMap::new(),
     };
-    let (_, nodes) = cluster_nodes(reader)?;
-    let mut hosts = Vec::new();
-    for node in nodes {
-        let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
-        hosts.push((node, ledger));
-    }
+    let mut ranks = Ranks::new(reader)?;
+    let hosts = machines(reader)?;
     let mut queue = WorkQueue::default();
     let mut known = BTreeMap::new();
     for (node, ledger) in &hosts {
         for (&workload, reservation) in &ledger.reservations {
-            let Some(work) = running(reader, workload, reservation.resources)? else {
+            let Some(work) = running(&mut ranks, workload, reservation.resources)? else {
                 continue;
             };
             if project.is_none_or(|project| project == work.project)
@@ -87,21 +135,81 @@ pub(in crate::apply) fn read(
         observed_at,
         project,
     };
-    permanent_waiting(&judge, &mut sight, &mut queue)?;
+    permanent_waiting(&judge, &mut ranks, &mut sight, &mut queue)?;
     let borrowed = match project {
         None => true,
         Some(project) => sight.sees(project, true)?,
     };
     if borrowed {
-        borrowed_waiting(&judge, &mut sight, &mut queue)?;
+        borrowed_waiting(&judge, &ranks, &mut sight, &mut queue)?;
     }
     Ok(queue)
 }
 
+fn machines(reader: &impl Reader) -> Decision<Vec<(Node, CapacityLedger)>> {
+    let (_, nodes) = cluster_nodes(reader)?;
+    nodes
+        .into_iter()
+        .map(|node| {
+            let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
+            Ok((node, ledger))
+        })
+        .collect()
+}
+
+/// The copies of apps and virtual machines that wait for room, when that is
+/// not what was noted last. One that fits now keeps its place until it has a
+/// machine, but does not enter the list for that alone: it starts at once.
+pub(in crate::apply) fn unnoted(
+    reader: &impl Reader,
+    identity: Identity,
+    observed_at: Timestamp,
+) -> Decision<Option<Vec<(Object, u16)>>> {
+    scheduler_control(reader, identity)?;
+    let noted: BTreeSet<_> = mutation::levels::waiting(reader)?
+        .into_iter()
+        .map(|slot| (slot.object, slot.replica))
+        .collect();
+    let hosts = machines(reader)?;
+    let judge = Judge {
+        reader,
+        hosts: &hosts,
+        known: &BTreeMap::new(),
+        clock: maintenance::clock(reader)?.at,
+        observed_at,
+        project: None,
+    };
+    let mut sight = Sight {
+        reader,
+        identity,
+        projects: BTreeMap::new(),
+    };
+    let mut slots = BTreeSet::new();
+    permanent_slots(&judge, &mut sight, |value, replica, reason, _| {
+        let slot = (permanent::resource_object(value), replica);
+        let waits = match reason {
+            WaitReason::Room | WaitReason::TooLarge | WaitReason::Machine => true,
+            WaitReason::Turn => noted.contains(&slot),
+            WaitReason::NotReady | WaitReason::Limit => false,
+        };
+        if waits {
+            slots.insert(slot);
+        }
+        Ok(slots.len() < MAX_WAITING_SLOTS)
+    })?;
+    Ok((slots != noted).then(|| slots.into_iter().collect()))
+}
+
 /// The work behind a reservation, or nothing for one that no longer has any.
-fn running(reader: &impl Reader, workload: Uuid, resources: Resources) -> Decision<Option<Known>> {
+fn running<R: Reader>(
+    ranks: &mut Ranks<'_, R>,
+    workload: Uuid,
+    resources: Resources,
+) -> Decision<Option<Known>> {
+    let reader = ranks.reader;
     if let Some(value) = environment::assigned(reader, workload)? {
-        return Ok(Some(borrowed_work(&value)));
+        let rank = ranks.borrowed(&value)?;
+        return Ok(Some(borrowed_work(&value, rank, ranks.shown(rank))));
     }
     let Some(slot) = mutation::replacement_reservation(reader, workload)? else {
         return Ok(None);
@@ -111,10 +219,17 @@ fn running(reader: &impl Reader, workload: Uuid, resources: Resources) -> Decisi
         Err(Failure::Rejected(ErrorCode::NotFound)) => return Ok(None),
         Err(error) => return Err(error),
     };
-    Ok(Some(permanent_work(&value, slot.replica, resources)))
+    let rank = ranks.permanent(&value)?;
+    Ok(Some(permanent_work(
+        &value,
+        slot.replica,
+        resources,
+        rank,
+        ranks.shown(rank),
+    )))
 }
 
-fn borrowed_work(value: &EphemeralRequest) -> Known {
+fn borrowed_work(value: &EphemeralRequest, rank: usize, level: WorkPriority) -> Known {
     Known {
         work: WorkRef {
             kind: match value.spec.kind {
@@ -128,9 +243,11 @@ fn borrowed_work(value: &EphemeralRequest) -> Known {
             id: Some(value.id),
             name: None,
             replica: 0,
+            level,
             resources: value.spec.resources,
         },
         project: value.project,
+        rank,
         until: Some(
             value
                 .lease
@@ -139,7 +256,13 @@ fn borrowed_work(value: &EphemeralRequest) -> Known {
     }
 }
 
-fn permanent_work(value: &PermanentResource, replica: u16, resources: Resources) -> Known {
+fn permanent_work(
+    value: &PermanentResource,
+    replica: u16,
+    resources: Resources,
+    rank: usize,
+    level: WorkPriority,
+) -> Known {
     Known {
         work: WorkRef {
             kind: match value.spec.workload {
@@ -151,9 +274,11 @@ fn permanent_work(value: &PermanentResource, replica: u16, resources: Resources)
             id: Some(value.id),
             name: Some(value.spec.name.clone()),
             replica,
+            level,
             resources,
         },
         project: value.project,
+        rank,
         until: None,
     }
 }
@@ -350,6 +475,7 @@ fn share(missing: Resources, asked: Resources) -> u64 {
 
 fn borrowed_waiting<R: Reader>(
     judge: &Judge<'_, R>,
+    ranks: &Ranks<'_, R>,
     sight: &mut Sight<'_, R>,
     queue: &mut WorkQueue,
 ) -> Decision<()> {
@@ -370,7 +496,7 @@ fn borrowed_waiting<R: Reader>(
             judge.room(&hosts, true, sight)?
         };
         queue.waiting.push(WaitingWork {
-            work: sight.shown(&borrowed_work(&value))?,
+            work: sight.shown(&borrowed_work(&value, entry.rank, ranks.shown(entry.rank)))?,
             position: Some(index as u32 + 1),
             since: Some(value.created_at),
             reason,
@@ -380,10 +506,74 @@ fn borrowed_waiting<R: Reader>(
     Ok(())
 }
 
+/// Lists the waiting apps and virtual machines, the highest level first and
+/// on one level the longest waiting first.
 fn permanent_waiting<R: Reader>(
     judge: &Judge<'_, R>,
+    ranks: &mut Ranks<'_, R>,
     sight: &mut Sight<'_, R>,
     queue: &mut WorkQueue,
+) -> Decision<()> {
+    let since: BTreeMap<_, _> = mutation::levels::waiting(judge.reader)?
+        .into_iter()
+        .map(|slot| ((slot.object, slot.replica), slot.since))
+        .collect();
+    let mut waiting = Vec::new();
+    let mut hidden = Vec::new();
+    permanent_slots(judge, sight, |value, replica, reason, room| {
+        if waiting.len() == WAITING_LIMIT {
+            queue.truncated = true;
+            return Ok(false);
+        }
+        let rank = ranks.permanent(value)?;
+        let resources = value.spec.replica_resources();
+        let since = since
+            .get(&(permanent::resource_object(value), replica))
+            .copied();
+        hidden.push(permanent_work(
+            value,
+            replica,
+            resources,
+            rank,
+            ranks.shown(rank),
+        ));
+        waiting.push((since, reason, room));
+        Ok(true)
+    })?;
+    let mut waiting: Vec<_> = hidden.into_iter().zip(waiting).collect();
+    waiting.sort_by_key(|(known, (since, ..))| {
+        let work = &known.work;
+        (
+            known.rank,
+            since.unwrap_or(Timestamp::MAX),
+            known.project,
+            work.id,
+            work.replica,
+        )
+    });
+    for (known, (since, reason, room)) in waiting {
+        queue.waiting.push(WaitingWork {
+            work: sight.shown(&known)?,
+            position: None,
+            since,
+            reason,
+            room,
+        });
+    }
+    Ok(())
+}
+
+/// Visits each copy of an app or virtual machine that should run and has no
+/// machine, until `visit` returns false.
+fn permanent_slots<R: Reader>(
+    judge: &Judge<'_, R>,
+    sight: &mut Sight<'_, R>,
+    mut visit: impl FnMut(
+        &PermanentResource,
+        u16,
+        WaitReason,
+        Option<MissingRoom>,
+    ) -> Decision<bool>,
 ) -> Decision<()> {
     let collections = match judge.project {
         None => vec![Collection::PermanentReconcile],
@@ -423,18 +613,9 @@ fn permanent_waiting<R: Reader>(
                     else {
                         continue;
                     };
-                    if queue.waiting.len() == WAITING_LIMIT {
-                        queue.truncated = true;
+                    if !visit(&value, replica, reason, room)? {
                         return Ok(());
                     }
-                    let resources = value.spec.replica_resources();
-                    queue.waiting.push(WaitingWork {
-                        work: sight.shown(&permanent_work(&value, replica, resources))?,
-                        position: None,
-                        since: None,
-                        reason,
-                        room,
-                    });
                 }
             }
         }

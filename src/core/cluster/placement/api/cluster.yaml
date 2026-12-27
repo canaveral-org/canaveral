@@ -339,6 +339,181 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /priority-levels:
+    get:
+      operationId: getPriorityLevels
+      x-domain-binding: QueryKind::PriorityLevels
+      summary: Read the priority levels
+      description: Lists the levels from high to low, the default level of each kind of work, and the highest level a project may choose.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriorityLevels'}
+          headers:
+            ETag: {schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+    put:
+      operationId: setPriorityLevels
+      x-domain-binding: Mutation::SetPriorityLevels
+      summary: Replace the priority levels
+      description: Renames, reorders, adds and removes levels. A level keeps its ID. Every removed level names the one that takes its work over. Work that runs keeps running.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/OperationId'}
+        - {$ref: '#/components/parameters/IfMatch'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PriorityLevelsPut'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/PriorityLevels'}
+          headers:
+            ETag: {schema: {type: string, pattern: '^"[1-9][0-9]*"$'}}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "412": {$ref: '#/components/responses/Problem412'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "428": {$ref: '#/components/responses/Problem428'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority:
+    get:
+      operationId: getProjectPriority
+      x-domain-binding: QueryKind::ProjectPriority
+      summary: Read the priority levels a project may choose
+      x-authorization:
+        - action: read_permanent
+          actors: [project_owner, member, viewer, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectPriority'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority/maximum:
+    put:
+      operationId: setProjectPriorityMaximum
+      x-domain-binding: Mutation::SetProjectPriorityMaximum
+      summary: Set the highest priority level a project may choose
+      description: A lower maximum also holds for what the project chose before. Defaults of a kind of work are not limited.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PriorityMaximumPut'}
+      responses:
+        "204": {description: Set}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/priority/work:
+    put:
+      operationId: setWorkPriority
+      x-domain-binding: Mutation::SetWorkPriority
+      summary: Set the priority level of an app, virtual machine or database
+      description: The level decides who gets room first. It takes effect at once and does not restart anything. A level above the project's maximum returns priority_level_not_allowed.
+      x-authorization:
+        - action: manage_permanent
+          actors: [project_owner]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {$ref: '#/components/parameters/OperationId'}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorkPriorityPut'}
+      responses:
+        "204": {description: Set}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "409": {$ref: '#/components/responses/Problem409'}
+        "413": {$ref: '#/components/responses/Problem413'}
+        "415": {$ref: '#/components/responses/Problem415'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/work-queue:
     get:
       operationId: getProjectWorkQueue
@@ -1378,15 +1553,152 @@ components:
         until:
           description: When a borrowed environment ends at the latest, unless it is renewed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
+    PriorityLevelId:
+      description: Stays the same when a level is renamed or moved.
+      type: integer
+      minimum: 1
+      maximum: 10000
+    PriorityLevelName: {type: string, minLength: 1, maxLength: 64}
+    GivesWay:
+      description: The most that work on this level gives up for work on a higher level that has no room. Each includes the ones before it. Models can be unloaded, sandboxes, desktops and browsers can be paused, and everything else has to be stopped.
+      enum: [nothing, unload, pause, stop]
+    PriorityWorkKind:
+      enum: [database, app, vm, model, sandbox, desktop, browser, simulator]
+    PriorityLevel:
+      type: object
+      additionalProperties: false
+      required: [id, name, givesWay]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+    PriorityDefaults:
+      description: The level of each kind of work that did not choose one.
+      type: object
+      additionalProperties: false
+      required: [database, app, vm, model, sandbox, desktop, browser, simulator]
+      properties:
+        database: {$ref: '#/components/schemas/PriorityLevelId'}
+        app: {$ref: '#/components/schemas/PriorityLevelId'}
+        vm: {$ref: '#/components/schemas/PriorityLevelId'}
+        model: {$ref: '#/components/schemas/PriorityLevelId'}
+        sandbox: {$ref: '#/components/schemas/PriorityLevelId'}
+        desktop: {$ref: '#/components/schemas/PriorityLevelId'}
+        browser: {$ref: '#/components/schemas/PriorityLevelId'}
+        simulator: {$ref: '#/components/schemas/PriorityLevelId'}
+    PriorityLevels:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, projectMaximum, version]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevel'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        projectMaximum:
+          description: The highest level a project may choose, unless it has its own.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        version: {$ref: '#/components/schemas/Version'}
+    PriorityLevelPut:
+      type: object
+      additionalProperties: false
+      required: [name, givesWay]
+      properties:
+        id:
+          description: Absent for a new level.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+    PriorityLevelReplacement:
+      type: object
+      additionalProperties: false
+      required: [id, by]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        by: {$ref: '#/components/schemas/PriorityLevelId'}
+    PriorityLevelsPut:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, projectMaximum]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          minItems: 1
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelPut'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        projectMaximum: {$ref: '#/components/schemas/PriorityLevelId'}
+        replace:
+          description: One entry for each removed level, with the level that takes its work over.
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelReplacement'}
+    PriorityLevelOption:
+      type: object
+      additionalProperties: false
+      required: [id, name, givesWay, allowed]
+      properties:
+        id: {$ref: '#/components/schemas/PriorityLevelId'}
+        name: {$ref: '#/components/schemas/PriorityLevelName'}
+        givesWay: {$ref: '#/components/schemas/GivesWay'}
+        allowed: {type: boolean, description: Whether the project may choose it.}
+    WorkPriority:
+      type: object
+      additionalProperties: false
+      required: [kind, id, level]
+      properties:
+        kind: {enum: [app, vm, database]}
+        id: {$ref: '#/components/schemas/Id'}
+        level: {$ref: '#/components/schemas/PriorityLevelId'}
+    ProjectPriority:
+      type: object
+      additionalProperties: false
+      required: [levels, defaults, maximum, work]
+      properties:
+        levels:
+          description: From high to low.
+          type: array
+          maxItems: 16
+          items: {$ref: '#/components/schemas/PriorityLevelOption'}
+        defaults: {$ref: '#/components/schemas/PriorityDefaults'}
+        maximum:
+          description: The highest level the project may choose.
+          allOf: [{$ref: '#/components/schemas/PriorityLevelId'}]
+        work:
+          description: What was given a level of its own.
+          type: array
+          items: {$ref: '#/components/schemas/WorkPriority'}
+    PriorityMaximumPut:
+      type: object
+      additionalProperties: false
+      required: [level]
+      properties:
+        level:
+          description: Null follows the cluster's maximum.
+          anyOf: [{$ref: '#/components/schemas/PriorityLevelId'}, {type: 'null'}]
+    WorkPriorityPut:
+      type: object
+      additionalProperties: false
+      required: [kind, id, level]
+      properties:
+        kind: {enum: [app, vm, database]}
+        id: {$ref: '#/components/schemas/Id'}
+        level:
+          description: Null takes the default of its kind again.
+          anyOf: [{$ref: '#/components/schemas/PriorityLevelId'}, {type: 'null'}]
     WaitingWork:
       type: object
       additionalProperties: false
       required: [work, reason]
       properties:
         work: {$ref: '#/components/schemas/WorkRef'}
-        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.'}
+        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines.'}
         since:
-          description: When it was requested. Absent for apps and virtual machines.
+          description: When it was requested. For an app or virtual machine, since when it has no room, once that was noticed.
           allOf: [{$ref: '#/components/schemas/Timestamp'}]
         reason:
           description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no suitable machine is available.'
@@ -1417,7 +1729,7 @@ components:
           maxItems: 1000
           items: {$ref: '#/components/schemas/RunningWork'}
         waiting:
-          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          description: Apps and virtual machines, then borrowed environments. Both lists start with the highest level. Apps and virtual machines on one level are listed from the longest waiting, and borrowed environments in the order their turn comes.
           type: array
           maxItems: 400
           items: {$ref: '#/components/schemas/WaitingWork'}

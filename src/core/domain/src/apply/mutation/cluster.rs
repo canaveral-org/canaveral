@@ -267,6 +267,7 @@ pub(in crate::apply) fn cluster_guard(
             guard_node(reader, identity, work.node(), true)?;
         }
         Mutation::AssignPermanent { node, .. }
+        | Mutation::NoteWaiting { node, .. }
         | Mutation::Assign { node, .. }
         | Mutation::Unassign { node, .. }
         | Mutation::SetPlacementHold { node, .. } => {
@@ -604,6 +605,17 @@ pub(in crate::apply) fn prepare(
             );
             Ok(plan)
         }
+        Mutation::SetPriorityLevels { edit } => levels::edit(reader, version, edit),
+        Mutation::SetProjectPriorityMaximum { project, maximum } => {
+            levels::set_maximum(reader, *project, *maximum)
+        }
+        Mutation::SetWorkPriority {
+            project,
+            work_kind,
+            id,
+            level,
+        } => levels::choose(reader, *project, *work_kind, *id, *level),
+        Mutation::NoteWaiting { slots, .. } => levels::note_waiting(reader, at, slots),
         Mutation::SetNodeDefaults { roles, budgets } => {
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;
