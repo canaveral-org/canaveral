@@ -14290,8 +14290,11 @@ coverage:
           - canaverald::api::container::image::tests::a_known_answer_is_reused_while_it_is_fresh
           - canaverald::api::container::image::tests::lookups_are_limited_for_a_project_and_for_the_installation
           - canaverald::api::container::image::tests::a_silent_registry_times_out_and_frees_its_slot
+          - canaverald::api::container::image::tests::an_organisation_cannot_use_up_what_others_need
+          - canaverald::api::container::image::tests::a_registry_that_limits_is_left_alone_for_a_while
           - canaveral-bin::cli::service_image::tests::image_options_need_an_image_and_exclude_a_spec
           - canaveral-bin::cli::service_image::tests::the_architecture_is_chosen_only_when_one_works
+          - canaveral-bin::cli::service_image::tests::arguments_name_the_program_only_for_an_image_without_a_command
           - canaveral-bin::cli::service_image::tests::the_written_spec_pins_the_digest_and_keeps_every_option
           - canaverald-bin::remote_placement::tests::a_registry_image_resolves_without_an_import_file
       - job: core/container

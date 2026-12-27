@@ -14,6 +14,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Ports below this need a capability that no service container has.
 const FIRST_UNPRIVILEGED_PORT: u16 = 1024;
 const MAX_LISTED_PORTS: usize = 32;
+/// Answers are kept in memory, so an image may not decide how long one is.
+const MAX_LISTED_VOLUMES: usize = 8;
 
 /// An image as its registry describes it. No layer was downloaded.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -43,7 +45,7 @@ pub enum ImageProblem {
     PrivilegedPort(u16),
     WorkingDirectory,
     /// The directories the image keeps data in and has no volume for.
-    ImageVolumes(Vec<String>),
+    ImageVolumes(ImageVolumes),
     HealthCheck,
     StartCommand,
     Environment,
@@ -51,6 +53,33 @@ pub enum ImageProblem {
         layer_bytes: u64,
         total_bytes: u64,
     },
+}
+
+/// Directories without a volume. A few are named, whatever the image lists.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ImageVolumes {
+    /// Where a volume can be added, at most [`MAX_LISTED_VOLUMES`].
+    pub paths: Vec<String>,
+    /// There are more of them.
+    pub more: bool,
+    /// At least one is where no volume can be added.
+    pub unusable: bool,
+}
+
+impl ImageVolumes {
+    pub fn new(paths: impl IntoIterator<Item = String>) -> Self {
+        let mut listed = Self::default();
+        for path in paths {
+            if !canaveral_domain::service_volume_destination_valid(&path) {
+                listed.unusable = true;
+            } else if listed.paths.len() < MAX_LISTED_VOLUMES {
+                listed.paths.push(path);
+            } else {
+                listed.more = true;
+            }
+        }
+        listed
+    }
 }
 
 impl ImageProblem {
@@ -81,17 +110,14 @@ impl ImageProblem {
             Self::RunsAsRoot => "This image expects to run as root. Canaveral runs it as an ordinary user, so it may stop right after it starts.".into(),
             Self::PrivilegedPort(port) => format!("This image listens on port {port}. Canaveral only lets it listen on ports from {FIRST_UNPRIVILEGED_PORT}."),
             Self::WorkingDirectory => "This image starts in a folder that Canaveral can't use.".into(),
-            Self::ImageVolumes(paths) => {
-                let (usable, other): (Vec<_>, Vec<_>) = paths
-                    .iter()
-                    .partition(|path| canaveral_domain::service_volume_destination_valid(path));
-                if other.is_empty() {
-                    let paths = usable.into_iter().cloned().collect::<Vec<_>>().join(" and ");
-                    format!("This image keeps its data in {paths}. Add a volume there.")
-                } else {
-                    "This image keeps its data in a directory where Canaveral can't add a volume yet.".into()
-                }
+            Self::ImageVolumes(volumes) if volumes.unusable => {
+                "This image keeps its data in a directory where Canaveral can't add a volume yet.".into()
             }
+            Self::ImageVolumes(volumes) => format!(
+                "This image keeps its data in {}{}. Add a volume there.",
+                volumes.paths.join(" and "),
+                if volumes.more { " and more directories" } else { "" }
+            ),
             Self::HealthCheck => "This image has a health check of its own. Canaveral doesn't use it. Add a health check to the service, so it only gets traffic when it works.".into(),
             Self::StartCommand => "This image doesn't say which program to start. Set the command, for example to /usr/bin/app.".into(),
             Self::Environment => "This image sets variables that Canaveral can't pass on.".into(),
@@ -152,13 +178,12 @@ impl ImageConfig {
             ImageProcessRefusal::Command => ImageProblem::StartCommand,
             ImageProcessRefusal::Environment => ImageProblem::Environment,
             ImageProcessRefusal::WorkingDirectory => ImageProblem::WorkingDirectory,
-            ImageProcessRefusal::Volumes => ImageProblem::ImageVolumes(
+            ImageProcessRefusal::Volumes => ImageProblem::ImageVolumes(ImageVolumes::new(
                 self.hints()
                     .volumes
                     .into_keys()
-                    .filter(|path| !mounts.iter().any(|mount| mount.destination == *path))
-                    .collect(),
-            ),
+                    .filter(|path| !mounts.iter().any(|mount| mount.destination == *path)),
+            )),
         })
     }
 

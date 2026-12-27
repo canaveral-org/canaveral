@@ -113,6 +113,8 @@ pub(in crate::apply) fn architectures(
     Ok(nodes(reader)?
         .into_iter()
         .filter(|node| eligible(node, project))
+        // An earlier host would only refuse the service.
+        .filter(|node| node.inventory.features.contains(SERVICE_IMAGE_FEATURE))
         .map(|node| node.inventory.architecture)
         .collect())
 }

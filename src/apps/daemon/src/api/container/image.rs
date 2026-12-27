@@ -15,9 +15,15 @@ use tokio::time::{Duration, Instant};
 const TIMEOUT: Duration = Duration::from_secs(12);
 const SLOTS: usize = 4;
 const PROJECT_SLOTS: usize = 2;
+/// Below [`SLOTS`], so one organisation's silent registries never hold up all
+/// the others.
+const ORGANISATION_SLOTS: usize = 3;
 const WINDOW: Duration = Duration::from_secs(60);
 const LOOKUPS_PER_WINDOW: usize = 60;
 const PROJECT_LOOKUPS_PER_WINDOW: usize = 20;
+const ORGANISATION_LOOKUPS_PER_WINDOW: usize = 40;
+/// How long a registry that asked for fewer requests is left alone.
+const REGISTRY_REST: Duration = Duration::from_secs(5 * 60);
 const REMEMBERED: usize = 128;
 /// A tag can move, a digest cannot.
 const TAG_FRESH: Duration = Duration::from_secs(60);
@@ -42,6 +48,9 @@ struct Admitted {
     /// Lookups that reached a registry in the last window, oldest first.
     recent: std::collections::VecDeque<(Instant, ProjectScope)>,
     known: BTreeMap<(ProjectScope, ImageName), (Instant, ImageSummary)>,
+    /// Registries that limit this installation, and since when. A host still
+    /// needs them to start a service, so lookups give way.
+    resting: BTreeMap<String, Instant>,
 }
 
 impl Admitted {
@@ -57,7 +66,12 @@ impl Admitted {
         self.known.get(key).map(|(_, summary)| summary.clone())
     }
 
-    fn admit(&mut self, now: Instant, project: ProjectScope) -> bool {
+    fn admit(&mut self, now: Instant, project: ProjectScope, registry: &str) -> bool {
+        self.resting
+            .retain(|_, since| now.duration_since(*since) < REGISTRY_REST);
+        if self.resting.contains_key(registry) {
+            return false;
+        }
         while self
             .recent
             .front()
@@ -65,14 +79,20 @@ impl Admitted {
         {
             self.recent.pop_front();
         }
-        let of_project = |all: &mut dyn Iterator<Item = ProjectScope>| {
-            all.filter(|other| *other == project).count()
+        let within = |all: &[ProjectScope], total, organisation, own| {
+            let same = |other: &&ProjectScope| other.organisation_id == project.organisation_id;
+            all.len() < total
+                && all.iter().filter(same).count() < organisation
+                && all.iter().filter(|other| **other == project).count() < own
         };
-        if self.running.len() >= SLOTS
-            || of_project(&mut self.running.iter().copied()) >= PROJECT_SLOTS
-            || self.recent.len() >= LOOKUPS_PER_WINDOW
-            || of_project(&mut self.recent.iter().map(|(_, project)| *project))
-                >= PROJECT_LOOKUPS_PER_WINDOW
+        let recent: Vec<_> = self.recent.iter().map(|(_, project)| *project).collect();
+        if !within(&self.running, SLOTS, ORGANISATION_SLOTS, PROJECT_SLOTS)
+            || !within(
+                &recent,
+                LOOKUPS_PER_WINDOW,
+                ORGANISATION_LOOKUPS_PER_WINDOW,
+                PROJECT_LOOKUPS_PER_WINDOW,
+            )
         {
             return false;
         }
@@ -133,7 +153,7 @@ impl Lookups {
             if let Some(summary) = admitted.known(now, &key) {
                 return Ok(summary);
             }
-            if !admitted.admit(now, project) {
+            if !admitted.admit(now, project, &key.1.registry) {
                 return Err(ErrorCode::RateLimited);
             }
             Slot(self, project)
@@ -141,7 +161,13 @@ impl Lookups {
         let summary = tokio::time::timeout(TIMEOUT, registry.inspect(project, &key.1))
             .await
             .unwrap_or(Err(PullError::Timeout))
-            .map_err(|error| refusal(&error))?;
+            .map_err(|error| {
+                if error == PullError::RateLimited {
+                    let registry = key.1.registry.clone();
+                    self.lock().resting.insert(registry, Instant::now());
+                }
+                refusal(&error)
+            })?;
         drop(slot);
         self.lock().remember(Instant::now(), key, summary.clone());
         Ok(summary)
@@ -264,7 +290,7 @@ mod tests {
 
     fn project(id: u128) -> ProjectScope {
         ProjectScope {
-            organisation_id: Uuid::from_u128(1),
+            organisation_id: Uuid::from_u128(id / 10),
             project_id: Uuid::from_u128(id),
         }
     }
@@ -287,6 +313,7 @@ mod tests {
                 match image.tag.as_deref() {
                     Some("slow") => std::future::pending().await,
                     Some("missing") => Err(PullError::NotFound),
+                    Some("limited") => Err(PullError::RateLimited),
                     _ => Ok(summary()),
                 }
             })
@@ -313,22 +340,22 @@ mod tests {
         let digest = format!("app@sha256:{}", "a".repeat(64));
         for name in ["app:1", "app:1", &digest, &digest] {
             assert_eq!(
-                lookups.inspect(project(2), image(name)).await,
+                lookups.inspect(project(20), image(name)).await,
                 Ok(summary())
             );
         }
         assert_eq!(sent(&registry), 2);
         // Another project learns nothing from the timing of its own lookup.
-        lookups.inspect(project(3), image("app:1")).await.unwrap();
+        lookups.inspect(project(30), image("app:1")).await.unwrap();
         assert_eq!(sent(&registry), 3);
         tokio::time::advance(TAG_FRESH).await;
-        lookups.inspect(project(2), image("app:1")).await.unwrap();
-        lookups.inspect(project(2), image(&digest)).await.unwrap();
+        lookups.inspect(project(20), image("app:1")).await.unwrap();
+        lookups.inspect(project(20), image(&digest)).await.unwrap();
         assert_eq!(sent(&registry), 4);
         // A failure is asked again.
         for _ in 0..2 {
             assert_eq!(
-                lookups.inspect(project(2), image("app:missing")).await,
+                lookups.inspect(project(20), image("app:missing")).await,
                 Err(ErrorCode::ImageNotFound)
             );
         }
@@ -339,7 +366,7 @@ mod tests {
     async fn lookups_are_limited_for_a_project_and_for_the_installation() {
         let (registry, lookups) = lookups();
         let mut admitted = 0;
-        for id in 2..6 {
+        for (index, id) in [20, 30, 40, 50].into_iter().enumerate() {
             for n in 0..=PROJECT_LOOKUPS_PER_WINDOW {
                 let result = lookups
                     .inspect(project(id), image(&format!("app:{n}")))
@@ -351,12 +378,55 @@ mod tests {
             }
             assert_eq!(
                 admitted,
-                LOOKUPS_PER_WINDOW.min((id as usize - 1) * PROJECT_LOOKUPS_PER_WINDOW)
+                LOOKUPS_PER_WINDOW.min((index + 1) * PROJECT_LOOKUPS_PER_WINDOW)
             );
         }
         assert_eq!(sent(&registry), LOOKUPS_PER_WINDOW);
         tokio::time::advance(WINDOW).await;
-        lookups.inspect(project(5), image("app:0")).await.unwrap();
+        lookups.inspect(project(50), image("app:0")).await.unwrap();
+    }
+
+    /// More projects do not give an organisation a larger share.
+    #[tokio::test(start_paused = true)]
+    async fn an_organisation_cannot_use_up_what_others_need() {
+        let (registry, lookups) = lookups();
+        for id in 20..24 {
+            for n in 0..PROJECT_LOOKUPS_PER_WINDOW {
+                let name = image(&format!("app:{n}"));
+                let _ = lookups.inspect(project(id), name).await;
+            }
+        }
+        assert_eq!(sent(&registry), ORGANISATION_LOOKUPS_PER_WINDOW);
+        lookups.inspect(project(30), image("app:0")).await.unwrap();
+        tokio::time::advance(WINDOW).await;
+        let stalled = [20, 20, 21, 21, 22].map(|id| {
+            let lookups = Arc::clone(&lookups);
+            tokio::spawn(async move { lookups.inspect(project(id), image("app:slow")).await })
+        });
+        tokio::task::yield_now().await;
+        lookups.inspect(project(30), image("app:1")).await.unwrap();
+        let mut waited = 0;
+        for lookup in stalled {
+            waited +=
+                usize::from(lookup.await.unwrap() == Err(ErrorCode::ImageRegistryUnavailable));
+        }
+        assert_eq!(waited, ORGANISATION_SLOTS);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_registry_that_limits_is_left_alone_for_a_while() {
+        let (registry, lookups) = lookups();
+        let limited = Err(ErrorCode::RateLimited);
+        for (id, name) in [(20, "app:limited"), (20, "app:1"), (30, "other:1")] {
+            assert_eq!(lookups.inspect(project(id), image(name)).await, limited);
+        }
+        assert_eq!(sent(&registry), 1);
+        lookups
+            .inspect(project(20), image("ghcr.io/acme/app:1"))
+            .await
+            .unwrap();
+        tokio::time::advance(REGISTRY_REST).await;
+        lookups.inspect(project(30), image("app:1")).await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]
@@ -366,9 +436,9 @@ mod tests {
             let lookups = Arc::clone(&lookups);
             tokio::spawn(async move { lookups.inspect(project(id), image("app:slow")).await })
         };
-        let stalled = [slow(2), slow(2), slow(3), slow(4)];
+        let stalled = [slow(20), slow(20), slow(30), slow(40)];
         tokio::task::yield_now().await;
-        for id in [2, 5] {
+        for id in [20, 50] {
             assert_eq!(
                 lookups.inspect(project(id), image("app:1")).await,
                 Err(ErrorCode::RateLimited)
@@ -380,16 +450,16 @@ mod tests {
                 Err(ErrorCode::ImageRegistryUnavailable)
             );
         }
-        for id in [2, 5] {
+        for id in [20, 50] {
             lookups.inspect(project(id), image("app:1")).await.unwrap();
         }
         // A caller that goes away frees its slot too.
         for _ in 0..=SLOTS {
-            let gone = slow(6);
+            let gone = slow(60);
             tokio::task::yield_now().await;
             gone.abort();
             assert!(gone.await.unwrap_err().is_cancelled());
         }
-        lookups.inspect(project(6), image("app:1")).await.unwrap();
+        lookups.inspect(project(60), image("app:1")).await.unwrap();
     }
 }

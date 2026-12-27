@@ -6261,7 +6261,7 @@ impl canaverald::ImageRegistry for FixtureImages {
         image: &'a canaveral_domain::ImageName,
     ) -> canaverald::ImageInspection<'a> {
         use canaveral_container::registry::{
-            ImageProblem, ImageSummary, PlatformSummary, PullError,
+            ImageProblem, ImageSummary, ImageVolumes, PlatformSummary, PullError,
         };
         self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let platform = |architecture, problems| PlatformSummary {
@@ -6277,7 +6277,9 @@ impl canaverald::ImageRegistry for FixtureImages {
             "library/missing" => return Box::pin(async { Err(PullError::NotFound) }),
             "library/windows" => return Box::pin(async { Err(PullError::Platform) }),
             "library/offline" => return Box::pin(async { Err(PullError::Transport) }),
-            "library/stateful" => vec![ImageProblem::ImageVolumes(vec!["/data".into()])],
+            "library/stateful" => vec![ImageProblem::ImageVolumes(ImageVolumes::new([
+                "/data".into()
+            ]))],
             _ => vec![ImageProblem::RunsAsRoot],
         };
         Box::pin(async move {

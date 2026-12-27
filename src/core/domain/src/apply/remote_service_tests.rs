@@ -5125,9 +5125,14 @@ fn image_architectures_are_those_of_the_projects_own_hosts() {
         })
     };
     let known = |names: &[&str]| Ok(names.iter().map(|name| (*name).to_owned()).collect());
+    // A host from before image names takes no service that uses one.
+    report_features(&mut tx, HOST, &[]);
+    assert_eq!(read(&tx, owner), known(&[]));
+    report_features(&mut tx, HOST, &SERVICE_FEATURES);
     assert_eq!(read(&tx, owner), known(&["aarch64"]));
     let mut second = fixture_node(&tx, SECOND);
     second.inventory.architecture = "x86_64".into();
+    second.inventory.features = [SERVICE_IMAGE_FEATURE.into()].into();
     put_node(&mut tx, second.clone());
     assert_eq!(read(&tx, owner), known(&["aarch64", "x86_64"]));
     // Another organisation's host stays unknown to this one.
