@@ -73,6 +73,13 @@ pub struct ConnectionId(u64);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SubmissionId(ConnectionId);
 
+impl SubmissionId {
+    /// The connection this is about, for the code that supplied it.
+    pub fn connection(self) -> ConnectionId {
+        self.0
+    }
+}
+
 static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(0);
 
 fn next_connection_id() -> Result<ConnectionId, Refusal> {
@@ -206,6 +213,39 @@ impl Canvas {
         Ok(())
     }
 
+    /// Record that the app no longer has this block. Its lines, group
+    /// membership and moves go with it.
+    pub fn forget_block(&mut self, id: BlockId) -> Result<(), Refusal> {
+        self.block(id)?;
+        self.blocks.remove(&id);
+        self.memberships.remove(&id);
+        self.connections
+            .retain(|_, connection| connection.start.block != id && connection.end.block != id);
+        self.removals
+            .retain(|_, removal| self.connections.contains_key(&removal.connection));
+        self.forget_moves(id);
+        Ok(())
+    }
+
+    /// Record a place supplied by the app, without asking whether the block
+    /// may move. Its earlier moves can no longer be undone, because that
+    /// would put it back over what someone else did.
+    pub fn place_block(&mut self, id: BlockId, position: BlockPosition) -> Result<(), Refusal> {
+        position.validate()?;
+        if self.block(id)?.position != position {
+            self.blocks.get_mut(&id).expect("existing block").position = position;
+            self.forget_moves(id);
+        }
+        Ok(())
+    }
+
+    fn forget_moves(&mut self, id: BlockId) {
+        for step in &mut self.moves {
+            step.retain(|(moved, _)| *moved != id);
+        }
+        self.moves.retain(|step| !step.is_empty());
+    }
+
     /// Canvas-local layout. Use the block's view to decide whether to draw it.
     pub fn block_position(&self, id: BlockId) -> Option<BlockPosition> {
         self.blocks.get(&id).map(|block| block.position)
@@ -330,15 +370,39 @@ impl Canvas {
         end: Endpoint,
     ) -> Result<ConnectionId, Refusal> {
         self.check_connection(&start, &end)?;
+        self.connect(start, end, ConnectionState::Draft)
+    }
+
+    /// Record a connection that already exists in the app. No provider is
+    /// asked and no port is too full, but the ports must exist and match.
+    pub fn observe_connection(
+        &mut self,
+        start: Endpoint,
+        end: Endpoint,
+    ) -> Result<ConnectionId, Refusal> {
+        matching(self.port(&start)?.port, self.port(&end)?.port)?;
+        self.vacant(&start, &end, None)?;
+        self.connect(start, end, ConnectionState::Real)
+    }
+
+    /// Record that the app no longer has this connection, whatever its state.
+    pub fn forget_connection(&mut self, id: ConnectionId) -> Result<(), Refusal> {
+        if self.connections.remove(&id).is_none() {
+            return Err(Refusal::new("This connection does not exist."));
+        }
+        self.removals.retain(|_, removal| removal.connection != id);
+        Ok(())
+    }
+
+    fn connect(
+        &mut self,
+        start: Endpoint,
+        end: Endpoint,
+        state: ConnectionState,
+    ) -> Result<ConnectionId, Refusal> {
         let id = next_connection_id()?;
-        self.connections.insert(
-            id,
-            Connection {
-                start,
-                end,
-                state: ConnectionState::Draft,
-            },
-        );
+        self.connections
+            .insert(id, Connection { start, end, state });
         Ok(id)
     }
 
@@ -656,15 +720,21 @@ impl Canvas {
         self.action(end.block, Action::Look)?;
         let from = self.port(start)?;
         let to = self.port(end)?;
-        if from.port.direction == to.port.direction || from.port.kind != to.port.kind {
-            return Err(Refusal::new(
-                "These ports have incompatible directions or types.",
-            ));
-        }
+        matching(from.port, to.port)?;
         self.action(start.block, Action::ConnectFrom)?;
         self.connection_rule(start, &from, to.port, except)?;
         self.action(end.block, Action::ConnectTo)?;
         self.connection_rule(end, &to, from.port, except)?;
+        self.vacant(start, end, except)?;
+        Ok((from, to))
+    }
+
+    fn vacant(
+        &self,
+        start: &Endpoint,
+        end: &Endpoint,
+        except: Option<ConnectionId>,
+    ) -> Result<(), Refusal> {
         if self.connections.iter().any(|(id, connection)| {
             Some(*id) != except
                 && !matches!(connection.state, ConnectionState::Failed(_))
@@ -673,7 +743,7 @@ impl Canvas {
         }) {
             return Err(Refusal::new("These ports are already connected."));
         }
-        Ok((from, to))
+        Ok(())
     }
 
     fn connection_rule(
@@ -718,4 +788,13 @@ impl Canvas {
             })
         })?
     }
+}
+
+fn matching(from: &Port, to: &Port) -> Result<(), Refusal> {
+    if from.direction == to.direction || from.kind != to.kind {
+        return Err(Refusal::new(
+            "These ports have incompatible directions or types.",
+        ));
+    }
+    Ok(())
 }

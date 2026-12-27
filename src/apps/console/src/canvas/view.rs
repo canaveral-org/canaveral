@@ -242,6 +242,9 @@ impl CanvasView {
                     .action(connect.start.block, Action::ConnectFrom)
                     .err(),
             },
+            Gesture::Drag(drag) if self.scene.node(drag.block).is_none() => {
+                Some(Refusal::new("This block is no longer shown."))
+            }
             Gesture::Drag(_) => self.may_move().err(),
             _ => None,
         };
