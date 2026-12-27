@@ -64,11 +64,18 @@ pub(super) enum Rendering {
     TcpAndUdp,
     /// Any port can be listened on, and `/run` is writable memory.
     LowPorts,
+    /// File modes, file locks and the parent death signal are allowed.
+    FileCalls,
 }
 
 impl Rendering {
-    pub(super) const CURRENT: Self = Self::LowPorts;
-    pub(super) const ALL: [Self; 3] = [Self::LowPorts, Self::TcpAndUdp, Self::AnyProtocol];
+    pub(super) const CURRENT: Self = Self::FileCalls;
+    pub(super) const ALL: [Self; 4] = [
+        Self::FileCalls,
+        Self::LowPorts,
+        Self::TcpAndUdp,
+        Self::AnyProtocol,
+    ];
 }
 
 pub(super) fn spec(
@@ -415,6 +422,18 @@ fn render(
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
     rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
+    if rendering >= Rendering::FileCalls {
+        // Databases set the mode of their own files and lock them. A set-user-ID
+        // bit gives nothing: a process owns only files of its own user, it can
+        // gain no privilege, and no writable mount runs programs.
+        rules.push(
+            json!({"names":["chmod","fchmod","fchmodat","fchmodat2","flock"],
+            "action":"SCMP_ACT_ALLOW"}),
+        );
+        // PR_SET_PDEATHSIG: a child asks to be told when its parent ends.
+        rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
+            "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
+    }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -424,9 +443,14 @@ fn render(
         let rules = value["linux"]["seccomp"]["syscalls"]
             .as_array_mut()
             .unwrap();
-        // A .NET File.Copy backup restores mode and timestamps on the
-        // new file. The root and read-only mounts stay immutable.
-        rules.push(json!({"names":["utimensat","fchmod"],"action":"SCMP_ACT_ALLOW"}));
+        // A .NET File.Copy backup restores timestamps on the new file. The
+        // root and read-only mounts stay immutable.
+        let names: &[&str] = if rendering >= Rendering::FileCalls {
+            &["utimensat"]
+        } else {
+            &["utimensat", "fchmod"]
+        };
+        rules.push(json!({"names":names,"action":"SCMP_ACT_ALLOW"}));
         for kind in [3, 3 | 0x80000] {
             // SOCK_RAW, optionally SOCK_CLOEXEC
             rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW",
@@ -540,7 +564,7 @@ mod tests {
         }
         assert_eq!(
             rules.pop().unwrap(),
-            json!({"names":["utimensat","fchmod"],"action":"SCMP_ACT_ALLOW"})
+            json!({"names":["utimensat"],"action":"SCMP_ACT_ALLOW"})
         );
         assert_eq!(policy, original["linux"]);
         let network = crate::attached_network::fixture_network(
@@ -678,6 +702,10 @@ mod tests {
             (
                 Rendering::LowPorts,
                 "e03197221fd6066d4cbeda2b9f65d19bd74870369fdca1ccdd53ee4ca5131a33",
+            ),
+            (
+                Rendering::FileCalls,
+                "713b1f09a00573df2fc7fc39c74931aec9715af56256ccafa31824d6679545bf",
             ),
         ] {
             assert_eq!(
@@ -872,7 +900,6 @@ mod tests {
         }
         for name in [
             "alarm",
-            "chmod",
             "chown",
             "futimesat",
             "inotify_init",
@@ -986,13 +1013,18 @@ mod tests {
                 "io_uring_setup",
                 "mknod",
                 "mknodat",
+                "chown",
+                "fchownat",
+                "setuid",
+                "setresuid",
+                "seccomp",
             ] {
                 assert!(!allow.iter().any(|rule| rule["names"]
                     .as_array()
                     .unwrap()
                     .contains(&Value::from(forbidden))));
             }
-            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39])] {
+            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39, 1])] {
                 let mut selected = Vec::new();
                 for rule in &allow {
                     if rule["names"]

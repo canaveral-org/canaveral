@@ -626,7 +626,7 @@ fn matches_rendered_spec(
 fn containers_of_an_earlier_release_stay_owned_after_an_upgrade() {
     let render = |rendering: oci::Rendering| Ok(format!("{rendering:?}").into_bytes());
     for cleanup in [false, true] {
-        for owned in ["LowPorts", "TcpAndUdp", "AnyProtocol"] {
+        for owned in ["FileCalls", "LowPorts", "TcpAndUdp", "AnyProtocol"] {
             assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
         }
         assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());

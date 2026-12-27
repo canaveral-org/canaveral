@@ -4,11 +4,14 @@
 #include <linux/netlink.h>
 #include <netinet/in.h>
 #include <sched.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/sendfile.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -115,6 +118,49 @@ static int low_port(void) {
     return bound;
 }
 
+// Every place that is writable without a volume. The process may set the
+// bits on a program of its own, and still can't run it from there.
+static int set_user_id_gives_nothing(const char *path) {
+    static char data[1 << 16];
+    int source = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+    int copy = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0700);
+    if (source < 0 || copy < 0) return 0;
+    ssize_t size;
+    while ((size = read(source, data, sizeof(data))) > 0) {
+        if (write(copy, data, (size_t)size) != size) return 0;
+    }
+    struct stat info;
+    const mode_t bits = S_ISUID | S_ISGID;
+    if (size != 0 || fchmod(copy, bits | 0755) != 0 || fstat(copy, &info) != 0
+        || (info.st_mode & bits) != bits || info.st_uid != 65534) return 0;
+    close(source);
+    close(copy);
+    pid_t child = fork();
+    if (child == 0) {
+        execl(path, path, "--executed", (char *)NULL);
+        _exit(errno == EACCES ? 0 : 1);
+    }
+    int status = 1;
+    int refused = child > 0 && waitpid(child, &status, 0) == child && status == 0;
+    return refused && chmod(path, 0600) == 0 && unlink(path) == 0;
+}
+
+static int file_lock(void) {
+    int first = open("/tmp/lock", O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    int second = open("/tmp/lock", O_RDWR | O_CLOEXEC);
+    int locked = first >= 0 && second >= 0 && flock(first, LOCK_EX | LOCK_NB) == 0
+        && flock(second, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK;
+    close(first);
+    close(second);
+    return locked && unlink("/tmp/lock") == 0;
+}
+
+static int only_harmless_process_options(void) {
+    return prctl(PR_SET_PDEATHSIG, SIGTERM) == 0 && prctl(PR_SET_PDEATHSIG, 0) == 0
+        && denied(prctl(PR_SET_DUMPABLE, 0)) && denied(prctl(PR_SET_KEEPCAPS, 1))
+        && denied(prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0));
+}
+
 static int baseline(void) {
     if (geteuid() == 0) return 20;
     int netlink = socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE);
@@ -129,6 +175,7 @@ static int baseline(void) {
 
 int main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "--baseline") == 0) return baseline();
+    if (argc == 2 && strcmp(argv[1], "--executed") == 0) return 99;
     int data_path_status = data_path();
     if (data_path_status != 0) return data_path_status;
     if (!denied(syscall(SYS_clone3, NULL, 0))) return 34;
@@ -188,6 +235,10 @@ int main(int argc, char **argv) {
     if (!tmpfs_limited("/tmp/write-budget")) return 17;
     if (!tmpfs_limited("/run/write-budget")) return 37;
     if (!low_port()) return 38;
+    if (!set_user_id_gives_nothing("/tmp/own")) return 39;
+    if (!set_user_id_gives_nothing("/run/own")) return 40;
+    if (!file_lock()) return 41;
+    if (!only_harmless_process_options()) return 42;
     if (!denied(socket(AF_NETLINK, SOCK_DGRAM | SOCK_CLOEXEC, NETLINK_ROUTE))) return 18;
     int uptime = open("/proc/uptime", O_RDONLY | O_CLOEXEC);
     if (uptime < 0) return 19;

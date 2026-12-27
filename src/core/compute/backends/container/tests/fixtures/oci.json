@@ -528,6 +528,29 @@
           "names": [
             "prctl"
           ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "names": [
+            "chmod",
+            "fchmod",
+            "fchmodat",
+            "fchmodat2",
+            "flock"
+          ]
+        },
+        {
+          "action": "SCMP_ACT_ALLOW",
+          "args": [
+            {
+              "index": 0,
+              "op": "SCMP_CMP_EQ",
+              "value": 1
+            }
+          ],
+          "names": [
+            "prctl"
+          ]
         }
       ]
     },
