@@ -365,6 +365,7 @@ pub(in crate::apply) fn project_status(
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
+    project_volume_wait(reader, object, value)?;
     if let Some((replica, reason)) =
         value
             .replica_steps
@@ -381,6 +382,107 @@ pub(in crate::apply) fn project_status(
         });
     }
     Ok(())
+}
+
+/// Derive contact from the volume host's reservation. An edit can leave
+/// the new generation pending while the previous writer still has to stop.
+fn project_volume_wait(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    // Writable volumes require a single desired replica.
+    let [step] = value.replica_steps.as_slice() else {
+        return Ok(());
+    };
+    let replica = step.replica;
+    let volumes = value.spec.volume_ids();
+    if volumes.is_empty() && step.remote_placement != RemotePlacementStep::Pending {
+        return Ok(());
+    }
+    let Some(held) = value_reservation(reader, permanent_assignment(object, replica))? else {
+        return Ok(());
+    };
+    let permit = permanent::report_permit(reader, object, replica)?;
+    if held.generation != value.generation {
+        // The edit may also change the volumes. Attribute this wait only to
+        // an outstanding writer or a volume still pinned to the same host.
+        let writer = match permit {
+            Some(p) if p.node == held.node && p.generation == held.generation => {
+                storage::has_grants(reader, p)?
+            }
+            _ => false,
+        };
+        if !writer && volume_target(reader, value, replica)?.required != Some(held.node) {
+            return Ok(());
+        }
+    }
+    let host = match mutation::cluster_view::node_at(reader, held.node) {
+        Ok(host) => host,
+        Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // A local reconciler maintains its own conditions.
+    if host.cluster.roles.control || !eligible(&host, value.project) {
+        return Ok(());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
+        set_volume_wait(
+            value,
+            replica,
+            Some("is waiting for contact with the node that holds its volume."),
+        );
+        return Ok(());
+    }
+    let Some(permit) = permit else {
+        return Ok(());
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if permit.generation != value.generation
+        || permit.node != held.node
+        || !storage::has_grants(reader, permit)?
+        || storage::consumer_stopped(reader, work)?
+    {
+        return Ok(());
+    }
+    let requirements = storage::requirements(
+        reader,
+        object,
+        value.project,
+        &volumes,
+        replica,
+        Some(permit),
+    )?;
+    if matches!(requirements.access, VolumeAccess::Blocked(_)) {
+        return Ok(());
+    }
+    let pending = requirements.access == VolumeAccess::RequiresAttachment
+        && progress(reader, work)?.is_none();
+    set_volume_wait(
+        value,
+        replica,
+        pending.then_some("is waiting for its assigned node to confirm volume attachment."),
+    );
+    Ok(())
+}
+
+// Replace a generic wait from the last refresh in this view only, and
+// remove it when the host confirms attachment.
+fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&str>) {
+    let label = format!("Replica {replica}");
+    value.conditions.retain(|c| {
+        c.kind != PermanentConditionType::VolumeNotReady || c.message.as_ref() != Some(&label)
+    });
+    if let Some(wait) = wait {
+        let mut condition = PermanentConditionType::VolumeNotReady.condition();
+        condition.message = Some(format!("{label} {wait}"));
+        value.conditions.push(condition);
+    }
 }
 
 /// Count the service's other replica slots that hold a committed assignment

@@ -204,6 +204,264 @@ impl ServiceWithVolume {
     }
 }
 
+fn assert_volume_wait(f: &ServiceWithVolume, message: Option<&str>) {
+    assert_volume_wait_at(
+        f,
+        RemotePlacementStep::Placed {
+            node_id: SECOND.node_id,
+        },
+        message,
+    );
+}
+
+fn assert_volume_wait_at(f: &ServiceWithVolume, step: RemotePlacementStep, message: Option<&str>) {
+    let stored = permanent::row(&f.tx, f.service).ok().unwrap();
+    for query in [
+        QueryKind::Get(Subject::Object(f.service)),
+        QueryKind::ServiceOutput(f.service),
+    ] {
+        let View::Resource(Resource::Permanent(value)) = read_as(&f.tx, f.owner, query).unwrap()
+        else {
+            panic!("expected service status")
+        };
+        assert_eq!(value.version, stored.version);
+        assert_eq!(value.replica_steps[0].remote_placement, step);
+        let waits: Vec<_> = value
+            .conditions
+            .iter()
+            .filter(|c| c.kind == PermanentConditionType::VolumeNotReady)
+            .map(|c| (c.reason.as_str(), c.message.as_deref()))
+            .collect();
+        assert_eq!(
+            waits,
+            message.map(|m| ("volume_not_ready", Some(m))).as_slice()
+        );
+    }
+    assert_eq!(permanent::row(&f.tx, f.service).ok().unwrap(), stored);
+}
+
+fn check_volume_contact(f: &mut ServiceWithVolume) {
+    let before = f.copy();
+    assert_volume_wait(f, None);
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    assert_volume_wait(
+        f,
+        Some("Replica 0 is waiting for contact with the node that holds its volume."),
+    );
+    assert!(f.volume_work().is_none());
+    attest(&mut f.tx, SECOND);
+    assert_volume_wait(f, None);
+    assert_eq!(f.copy(), before);
+}
+
+#[test]
+fn reserved_volume_explains_lost_contact_before_the_offer() {
+    let mut f = service_with_volume();
+    resource_reply(remote(
+        &mut f.tx,
+        CONTROL,
+        RemotePlacement::ResolveImages {
+            object: f.service,
+            generation: 1,
+            images: Some(images()),
+        },
+    ));
+    assert_eq!(reserve_replica(&mut f.tx, f.service, 0), SECOND);
+    assert!(permanent::report_permit(&f.tx, f.service, 0)
+        .unwrap()
+        .is_none());
+    check_volume_contact(&mut f);
+}
+
+#[test]
+fn offered_volume_explains_lost_contact_before_the_grant() {
+    let mut f = service_with_volume();
+    let work = f.offer();
+    assert!(!storage::has_grants(&f.tx, work.permit).unwrap());
+    check_volume_contact(&mut f);
+    assert_eq!(f.volume_work(), Some(RemoteVolumeWork::Grant { work }));
+    // A replacement with the same node ID is not the reserved host.
+    let mut replacement = fixture_node(&f.tx, SECOND);
+    replacement.cluster.incarnation += 1;
+    put_node(&mut f.tx, replacement);
+    assert_volume_wait(&f, None);
+}
+
+fn report_volume_progress(
+    f: &mut ServiceWithVolume,
+    work: PermanentWork,
+    sequence: Version,
+    result: RemoteResult,
+) {
+    let applied = remote(
+        &mut f.tx,
+        CONTROL,
+        RemotePlacement::Report {
+            progress: RemoteProgress {
+                work,
+                sequence,
+                result,
+            },
+            enrolment_key: HOST_KEY.into(),
+        },
+    );
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+}
+
+#[test]
+fn running_volume_explains_lost_contact_without_withdrawing_the_writer() {
+    let mut f = service_with_volume();
+    let work = f.attach();
+    report_volume_progress(&mut f, work, 1, RemoteResult::Accepted);
+    report_volume_progress(&mut f, work, 2, RemoteResult::Started);
+    check_volume_contact(&mut f);
+    assert_eq!(f.copy().attachment.unwrap().work, work);
+}
+
+#[test]
+fn edited_service_explains_lost_contact_until_the_old_writer_can_retire() {
+    for (running, keep_volume) in [(true, true), (true, false), (false, true), (false, false)] {
+        let mut f = service_with_volume();
+        let work = if running {
+            let work = f.attach();
+            report_volume_progress(&mut f, work, 1, RemoteResult::Accepted);
+            report_volume_progress(&mut f, work, 2, RemoteResult::Started);
+            work
+        } else {
+            f.offer()
+        };
+        let before = f.copy();
+        let later = maintenance::clock(&f.tx).unwrap().at + 5;
+        maintenance::advance(&mut f.tx, later).unwrap();
+        let lost = Some("Replica 0 is waiting for contact with the node that holds its volume.");
+        assert_volume_wait(&f, lost);
+
+        let mut value = permanent::row(&f.tx, f.service).ok().unwrap();
+        let PermanentConfig::Service(service) = &mut value.spec.workload else {
+            unreachable!()
+        };
+        service.containers[0].args = Some(vec!["revised".into()]);
+        if !keep_volume {
+            service.containers[0].volumes.clear();
+        }
+        let edited = resource_reply(run(
+            &mut f.tx,
+            command(
+                f.owner,
+                11,
+                Some(value.version),
+                Mutation::EditPermanent {
+                    object: f.service,
+                    manager: PermanentManager::Direct,
+                    patch: serde_json::to_value(value.spec).unwrap(),
+                },
+            ),
+        ));
+        assert!(edited.generation > work.generation());
+        // Even removing the mount cannot release an older writer. An empty
+        // offer without a remaining volume has no storage reason to wait.
+        let expected = if running || keep_volume { lost } else { None };
+        assert_volume_wait_at(&f, RemotePlacementStep::Pending, expected);
+        assert!(f.volume_work().is_none());
+        assert_eq!(f.copy(), before);
+
+        attest(&mut f.tx, SECOND);
+        assert_volume_wait_at(&f, RemotePlacementStep::Pending, None);
+        assert_eq!(f.copy(), before);
+        assert_eq!(
+            permanent::report_permit(&f.tx, f.service, 0).unwrap(),
+            Some(work.permit)
+        );
+    }
+}
+
+#[test]
+fn stopped_volume_explains_lost_contact_while_detach_is_pending() {
+    let mut f = service_with_volume();
+    let work = f.attach();
+    report_volume_progress(&mut f, work, 1, RemoteResult::Accepted);
+    report_volume_progress(
+        &mut f,
+        work,
+        2,
+        RemoteResult::Refused {
+            reason: RemoteRefusal::NoExecutor,
+        },
+    );
+    assert_eq!(f.cleanup(), Applied::Empty);
+    assert!(storage::consumer_stopped(&f.tx, work).unwrap());
+    check_volume_contact(&mut f);
+    assert!(
+        matches!(f.volume_work(), Some(RemoteVolumeWork::Release { work: held, .. }) if held == work)
+    );
+}
+
+#[test]
+fn placed_service_explains_its_volume_wait_until_attachment_is_confirmed() {
+    let mut f = service_with_volume();
+    let work = f.offer();
+    assert_eq!(
+        f.on_host(7, Mutation::GrantVolumeAttachments { work }),
+        Applied::Empty
+    );
+    let waiting = Some("Replica 0 is waiting for its assigned node to confirm volume attachment.");
+    assert_volume_wait(&f, waiting);
+    let enrolled = fixture_node(&f.tx, SECOND);
+    let mut local = enrolled.clone();
+    local.cluster.roles.control = true;
+    put_node(&mut f.tx, local);
+    assert_volume_wait(&f, None);
+    put_node(&mut f.tx, enrolled);
+    assert!(matches!(
+        f.begin(
+            8,
+            VolumeOperation::Attach {
+                exposure: VolumeExposure::Path,
+            },
+        ),
+        Applied::VolumeDispatch(_)
+    ));
+    let pending = f.copy();
+    assert!(matches!(
+        f.on_host(
+            9,
+            Mutation::RefreshPermanentVolumes {
+                object: work.object,
+                replica: work.replica,
+            }
+        ),
+        Applied::Resource(Resource::Permanent(_))
+    ));
+    assert_volume_wait(&f, waiting);
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    assert_volume_wait(
+        &f,
+        Some("Replica 0 is waiting for contact with the node that holds its volume."),
+    );
+    assert!(f.volume_work().is_none());
+    attest(&mut f.tx, SECOND);
+    assert_volume_wait(&f, waiting);
+    assert_eq!(f.copy(), pending);
+    assert!(matches!(
+        f.report_volume(10, VolumeEvent::Attached),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    assert_volume_wait(&f, None);
+    assert_eq!(dispatch(&f.tx, SECOND, None).0.unwrap().work, work);
+    let accepted = RemotePlacement::Report {
+        progress: RemoteProgress {
+            work,
+            sequence: 1,
+            result: RemoteResult::Accepted,
+        },
+        enrolment_key: HOST_KEY.into(),
+    };
+    assert_eq!(remote(&mut f.tx, CONTROL, accepted), Applied::Empty);
+    assert_volume_wait(&f, None);
+}
+
 #[test]
 fn service_volume_pages_require_the_enrolled_owner_and_fresh_admission() {
     let mut f = service_with_volume();
