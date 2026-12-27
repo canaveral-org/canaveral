@@ -874,10 +874,13 @@ pub fn apply_under(
     ) && tx
         .get(&RecordKey::Subject(Subject::Installation))?
         .is_none();
+    // History records the clock stamped on the proposal. All other decisions
+    // continue to use the committed clock.
+    let proposed_at = command.at;
     if !initialising {
         command.at = at;
     }
-    let decision = apply_command(tx, &command, rules);
+    let decision = apply_command(tx, &command, rules, proposed_at);
     match decision {
         Ok(outcome) => Ok(outcome),
         Err(Failure::Rejected(code)) => Ok(Applied::Rejected(code).into()),
@@ -1054,6 +1057,7 @@ fn apply_command(
     tx: &mut impl Transaction,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Outcome> {
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
@@ -1087,7 +1091,7 @@ fn apply_command(
     let command = normalised.as_ref().unwrap_or(command);
     let mut plan = match binding_replay {
         Some(Outcome::V1(applied)) => Plan::new(applied),
-        None => match mutation::prepare_under(tx, identity, command, rules) {
+        None => match mutation::prepare_under(tx, identity, command, rules, proposed_at) {
             Ok(plan) => plan,
             // A stale claim must leave its operation ID available for re-proposal.
             Err(

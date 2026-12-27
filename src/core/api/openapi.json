@@ -7193,7 +7193,8 @@
         "additionalProperties": false,
         "properties": {
           "changedAt": {
-            "$ref": "#/components/schemas/Timestamp"
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "The server's wall clock when it proposed the change."
           },
           "changedBy": {
             "$ref": "#/components/schemas/ProjectRoleChangeActor"
@@ -7206,7 +7207,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The display name recorded at the time of the change."
           },
           "from": {
             "anyOf": [
@@ -7261,7 +7263,8 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "The display name recorded at the time of the change."
           },
           "organisationMemberId": {
             "$ref": "#/components/schemas/Id"
@@ -17162,7 +17165,7 @@
     },
     "/organisations/{organisationId}/projects/{projectId}/role-changes": {
       "get": {
-        "description": "History starts with this version and has no retention limit.",
+        "description": "History starts with this version and has no retention limit. Entries appear in reverse commit order. Each ID is unique within its project.",
         "operationId": "listProjectRoleChanges",
         "parameters": [
           {

@@ -5,7 +5,7 @@ use crate::{
     StoreMarker,
 };
 use canaveral_domain::persistence::{
-    check_snapshot_row, installation_epoch, Reader, Record, RecordKey, Transaction,
+    check_snapshot_row, installation_epoch, Record, RecordKey, Transaction,
 };
 #[cfg(test)]
 use canaveral_domain::Resource;
@@ -807,9 +807,6 @@ pub(crate) async fn install(
                         "snapshot is older than or conflicts with applied state",
                     ));
                 }
-            }
-            if header.latest < rows.change_bounds().map_err(io_error)?.1 .0 {
-                return Err(invalid("snapshot change cursor precedes applied state"));
             }
             let change = crate::replication::DurableChange::Snapshot {
                 through: header

@@ -247,11 +247,6 @@ pub(super) fn project_member_name(reader: &impl Reader, value: &mut Resource) ->
             let account = project_member_account(reader, member)?.ok_or(ErrorCode::NotFound)?;
             member.display_name = Some(account_name(reader, account)?);
         }
-        Resource::ProjectRoleChange(change) => {
-            change.display_name = Some(account_name(reader, change.account_id)?);
-            change.changed_by.display_name =
-                Some(account_name(reader, change.changed_by.account_id)?);
-        }
         _ => {}
     }
     Ok(())

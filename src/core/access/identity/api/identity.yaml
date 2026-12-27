@@ -803,7 +803,9 @@ paths:
       operationId: listProjectRoleChanges
       x-domain-binding: "QueryKind::List(ProjectRoleChanges)"
       summary: List project role changes
-      description: History starts with this version and has no retention limit.
+      description: >-
+        History starts with this version and has no retention limit. Entries appear
+        in reverse commit order. Each ID is unique within its project.
       x-authorization:
         - action: read_project_members
           actors:
@@ -2008,6 +2010,7 @@ components:
       properties:
         organisationMemberId: {$ref: "#/components/schemas/Id"}
         displayName:
+          description: The display name recorded at the time of the change.
           anyOf:
             - {$ref: '#/components/schemas/Name'}
             - type: "null"
@@ -2020,6 +2023,7 @@ components:
         project: {$ref: '#/components/schemas/ProjectScope'}
         organisationMemberId: {$ref: '#/components/schemas/Id'}
         displayName:
+          description: The display name recorded at the time of the change.
           anyOf:
             - {$ref: '#/components/schemas/Name'}
             - type: "null"
@@ -2032,7 +2036,9 @@ components:
           anyOf:
             - {$ref: '#/components/schemas/ProjectRole'}
             - type: "null"
-        changedAt: {$ref: '#/components/schemas/Timestamp'}
+        changedAt:
+          description: The server's wall clock when it proposed the change.
+          $ref: '#/components/schemas/Timestamp'
     ProjectRoleChangePage:
       type: object
       additionalProperties: false

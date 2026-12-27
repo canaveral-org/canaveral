@@ -35,9 +35,17 @@ pub(in crate::apply) fn prepare(
     identity: Identity,
     command: &CommandV2,
     emptiness: ProjectEmpty,
+    proposed_at: Timestamp,
 ) -> Decision<(Plan, TenantEffects)> {
     let mut effects = TenantEffects::default();
-    let plan = plan(reader, identity, command, emptiness, &mut effects)?;
+    let plan = plan(
+        reader,
+        identity,
+        command,
+        emptiness,
+        &mut effects,
+        proposed_at,
+    )?;
     Ok((plan, effects))
 }
 
@@ -47,6 +55,7 @@ fn plan(
     command: &CommandV2,
     emptiness: ProjectEmpty,
     effects: &mut TenantEffects,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     let at = command.at;
 
@@ -234,7 +243,7 @@ fn plan(
                 identity,
                 &first_admin,
                 (None, Some(first_admin.role)),
-                at,
+                proposed_at,
             )?;
             put_project_member(&mut plan, first_admin);
             change_org_count(&mut plan, org, 0, 1)?;
@@ -297,7 +306,7 @@ fn plan(
                 identity,
                 &value,
                 (None, Some(value.role)),
-                at,
+                proposed_at,
             )?;
             put_project_member(&mut plan, value);
             if org_role != OrganisationRole::Owner || *role == ProjectRole::Admin {
@@ -345,7 +354,7 @@ fn plan(
                     identity,
                     &value,
                     (Some(before), Some(*role)),
-                    at,
+                    proposed_at,
                 )?;
                 touch_project_member(reader, &mut plan, *project, membership)?;
             }
@@ -388,9 +397,15 @@ fn plan(
             records::stage(&mut plan, binding, GrantRow::Grant(object));
             Ok(plan)
         }
-        Mutation::Delete { object } => {
-            delete(reader, identity, *object, command, emptiness, effects)
-        }
+        Mutation::Delete { object } => delete(
+            reader,
+            identity,
+            *object,
+            command,
+            emptiness,
+            effects,
+            proposed_at,
+        ),
         Mutation::IssueLeaseKey {
             scope,
             generation,
@@ -589,21 +604,26 @@ fn role_change(
         return Err(StoreError::Corrupt.into());
     };
     let account_id = project_member_account(reader, member)?.ok_or(StoreError::Corrupt)?;
-    // Every audited change also publishes a resource change. Reverse its
-    // next cursor so the usual ascending object scan returns newest first.
-    let Cursor(latest) = reader.change_bounds()?.1;
-    let next = latest.checked_add(1).ok_or(StoreError::Corrupt)?;
-    let id = Uuid::from_u128(u128::from(u64::MAX - next));
-    let subject = Subject::Object(obj(
-        Collection::ProjectRoleChanges {
-            project: member.project,
-        },
-        id,
-    ));
-    let key = RecordKey::Subject(subject);
-    if reader.get(&key)?.is_some() {
-        return Err(StoreError::Corrupt.into());
-    }
+    let collection = Collection::ProjectRoleChanges {
+        project: member.project,
+    };
+    // Scans sort by ascending ID. Step down from the latest row so the next
+    // change sorts first without exposing other projects' activity.
+    let latest = reader.objects(collection, None, 1)?;
+    let id = match latest.as_slice() {
+        [] => Uuid::max(),
+        [(object, Record::Resource(Resource::ProjectRoleChange(_)))] => {
+            let next = object
+                .id
+                .as_u128()
+                .checked_sub(1)
+                .filter(|next| *next != 0)
+                .ok_or(StoreError::Corrupt)?;
+            Uuid::from_u128(next)
+        }
+        _ => return Err(StoreError::Corrupt.into()),
+    };
+    let key = RecordKey::Subject(Subject::Object(obj(collection, id)));
     plan.put(
         key,
         Record::Resource(Resource::ProjectRoleChange(ProjectRoleChange {
@@ -615,12 +635,12 @@ fn role_change(
             changed_by: ProjectRoleChangeActor {
                 organisation_member_id: actor.id,
                 account_id: changed_by,
-                display_name: None,
+                display_name: Some(account_name(reader, changed_by)?),
             },
             from: from.map(|role| rules.effective_role(role)),
             to: to.map(|role| rules.effective_role(role)),
             changed_at: at,
-            display_name: None,
+            display_name: Some(account_name(reader, account_id)?),
         })),
     );
     Ok(())
@@ -670,6 +690,7 @@ fn delete(
     command: &CommandV2,
     emptiness: ProjectEmpty,
     effects: &mut TenantEffects,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     let value = required(reader, object)?;
     let actual_version = value.version();
@@ -755,7 +776,7 @@ fn delete(
                     identity,
                     &member,
                     (Some(member.role), None),
-                    command.at,
+                    proposed_at,
                 )?;
                 let organisation_member_id = member.organisation_member_id;
                 let version = member.version;
@@ -785,7 +806,7 @@ fn delete(
                 identity,
                 &member,
                 (Some(member.role), None),
-                command.at,
+                proposed_at,
             )?;
             records::stage(
                 &mut plan,

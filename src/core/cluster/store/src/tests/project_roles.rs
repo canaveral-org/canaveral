@@ -577,12 +577,80 @@ async fn role_changes_survive_removal_restart_and_snapshot_install() {
     let store = create(&path).await;
     bootstrap(&store).await;
     let project = seed_project(&store).await;
-    seed_member(&store, project, ProjectRole::Member).await;
+    seed_member(&store, project, ProjectRole::Viewer).await;
+    let other = ProjectScope {
+        project_id: Uuid::from_u128(805),
+        ..project
+    };
+    let wall_time = AT + 23 * 60;
+    let Command::V2(mut create_other) = command(
+        operator(),
+        8109,
+        None,
+        Mutation::CreateProject {
+            project: other,
+            name: "Other project".into(),
+            first_owner_id: Uuid::from_u128(806),
+        },
+    );
+    create_other.at = wall_time;
+    let Outcome::V1(Applied::Resource(Resource::Project(other_project))) =
+        resource(&store, Command::V2(create_other)).await
+    else {
+        panic!("missing project");
+    };
+    assert_eq!(other_project.created_at, AT);
+
+    let legacy = command(
+        operator(),
+        8110,
+        None,
+        Mutation::CreateProjectMember {
+            project: other,
+            member_id: MEMBER,
+            organisation_member_id: MEMBER,
+            role: ProjectRole::Viewer,
+        },
+    );
+    let legacy = store
+        .raft
+        .client_write(schema_59_entry(legacy))
+        .await
+        .unwrap();
+    assert!(matches!(
+        legacy.data,
+        Some(Outcome::V1(Applied::Resource(Resource::ProjectMember(_))))
+    ));
+    let removed = command(
+        operator(),
+        8111,
+        Some(1),
+        Mutation::Delete {
+            object: Object {
+                collection: Collection::ProjectMembers { project: other },
+                id: MEMBER,
+            },
+        },
+    );
+    assert_eq!(store.propose(removed).await.unwrap(), Applied::Empty.into());
+
+    let Command::V2(mut promote) = command(
+        operator(),
+        8112,
+        Some(1),
+        Mutation::EditProjectMember {
+            project,
+            member_id: MEMBER,
+            role: ProjectRole::Admin,
+        },
+    );
+    promote.at = wall_time - 60;
+    resource(&store, Command::V2(promote)).await;
     let key = Object {
         collection: Collection::ProjectMembers { project },
         id: MEMBER,
     };
-    let removed = command(operator(), 8106, Some(1), Mutation::Delete { object: key });
+    let removed = command(operator(), 8106, Some(2), Mutation::Delete { object: key });
     assert_eq!(
         store.propose(removed.clone()).await.unwrap(),
         Applied::Empty.into()
@@ -611,7 +679,34 @@ async fn role_changes_survive_removal_restart_and_snapshot_install() {
     let Resource::ProjectRoleChange(last) = &history[0] else {
         panic!("missing removal");
     };
-    assert_eq!((last.from, last.to), (Some(ProjectRole::Member), None));
+    assert_eq!((last.from, last.to), (Some(ProjectRole::Admin), None));
+    let Resource::ProjectRoleChange(promoted) = &history[1] else {
+        panic!("missing promotion");
+    };
+    assert_eq!(
+        (promoted.from, promoted.to),
+        (Some(ProjectRole::Member), Some(ProjectRole::Admin))
+    );
+    assert_eq!(promoted.changed_at, wall_time - 60);
+    assert_eq!(last.changed_at, AT);
+    let Resource::ProjectRoleChange(first) = &history[2] else {
+        panic!("missing first admin");
+    };
+    let other_history = role_history(&store, other).await;
+    let [Resource::ProjectRoleChange(other_removal), Resource::ProjectRoleChange(other_first)] =
+        other_history.as_slice()
+    else {
+        panic!("missing history for the other project");
+    };
+    assert_eq!(other_first.changed_at, wall_time);
+    assert_eq!(
+        (other_removal.from, other_removal.to),
+        (Some(ProjectRole::Member), None)
+    );
+    assert_eq!(other_first.id, first.id);
+    assert_eq!(other_removal.id, promoted.id);
+    assert_eq!(promoted.id.as_u128(), first.id.as_u128() - 1);
+    assert_eq!(last.id.as_u128(), promoted.id.as_u128() - 1);
     assert_eq!(last.display_name.as_deref(), Some("Member"));
     let marker = store.marker();
     store.shutdown().await.unwrap();
@@ -633,6 +728,7 @@ async fn role_changes_survive_removal_restart_and_snapshot_install() {
         .await
         .unwrap();
     assert_eq!(role_history(&receiver, project).await, history);
+    assert_eq!(role_history(&receiver, other).await, other_history);
     receiver.shutdown().await.unwrap();
     let object = Object {
         collection: Collection::Projects {

@@ -2103,9 +2103,15 @@ fn identity_staged_writes_keep_their_order() {
     let staged = |actor: Actor, version: Option<Version>, mutation: Mutation| {
         let command = command(actor, 900, version, mutation);
         let identity = identify_under(tx, actor, command.at, ProjectRules::OwnersBuild).unwrap();
-        let plan = mutation::prepare_under(tx, identity, &command, CommandRules::OwnersBuild)
-            .ok()
-            .unwrap();
+        let plan = mutation::prepare_under(
+            tx,
+            identity,
+            &command,
+            CommandRules::OwnersBuild,
+            command.at,
+        )
+        .ok()
+        .unwrap();
         let kinds = plan
             .writes
             .iter()

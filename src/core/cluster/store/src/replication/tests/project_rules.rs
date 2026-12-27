@@ -118,7 +118,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
 async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
     use crate::format::before_admins_build;
     use crate::tests::project_roles::{role_history, schema_59_entry, MEMBER};
-    use canaveral_domain::Mutation;
+    use canaveral_domain::{Actor, Command, Mutation, Query, QueryKind, Resource, View};
 
     let mut group = Group::start(309, 3).await;
     let project = seed_project(group.node(0)).await;
@@ -195,7 +195,7 @@ async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
         set_schema(&group.path(index), before_admins_build::SCHEMA_VERSION);
         group.restart(index).await;
     }
-    group.leader(usize::MAX).await;
+    let leader = group.leader(usize::MAX).await;
     for index in 0..3 {
         group.applied(index, last).await;
         assert_eq!(
@@ -204,6 +204,51 @@ async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
             "voter {index}"
         );
         assert_eq!(role_history(group.node(index), project).await, history);
+    }
+    async fn committed_time(store: &SqliteStore) -> u64 {
+        let View::Clock(at) = store
+            .read(Query {
+                actor: Actor::Internal,
+                at: 0,
+                kind: QueryKind::Clock,
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .value
+        else {
+            panic!("missing committed clock");
+        };
+        at
+    }
+    let clock = committed_time(group.node(leader)).await;
+    let proposed_at = clock + 23 * 60;
+    let Command::V2(mut change) = command(
+        crate::tests::operator(),
+        8204,
+        Some(3),
+        mutation(ProjectRole::Member),
+    );
+    change.at = proposed_at;
+    let applied = group
+        .node(leader)
+        .raft
+        .client_write(Prepared::local(Command::V2(change)))
+        .await
+        .unwrap();
+    assert!(matches!(
+        applied.data,
+        Some(Outcome::V1(Applied::Resource(Resource::ProjectMember(_))))
+    ));
+    for index in 0..3 {
+        group.applied(index, applied.log_id.index).await;
+        let current = role_history(group.node(index), project).await;
+        let Resource::ProjectRoleChange(change) = &current[0] else {
+            panic!("missing role change");
+        };
+        assert_eq!(change.changed_at, proposed_at);
+        assert_eq!(&current[1..], history);
+        assert_eq!(committed_time(group.node(index)).await, clock);
     }
     group.close().await;
 }

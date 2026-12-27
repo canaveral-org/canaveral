@@ -336,20 +336,6 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
             .await
             .assert_status(200);
     }
-    let View::Clock(at) =
-        f.s.read(Query {
-            actor: Actor::Internal,
-            at: time(),
-            kind: QueryKind::Clock,
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .value
-    else {
-        panic!("missing committed clock");
-    };
-    testing::advance_memory_fixture_clock(&f.s, at + 1);
     server
         .send(
             Method::PATCH,
@@ -364,6 +350,25 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
         .send(Method::DELETE, &member_path, admin, None, Some(3))
         .await
         .assert_status(204);
+    let before_renames = server
+        .send(Method::GET, &history, admin, None, None)
+        .await
+        .json();
+    for (auth, name) in [
+        (f.auth("member"), "Renamed member"),
+        (admin, "Renamed admin"),
+    ] {
+        server
+            .send(
+                Method::PATCH,
+                "/me",
+                auth,
+                Some(json!({"displayName":name})),
+                Some(1),
+            )
+            .await
+            .assert_status(200);
+    }
     let org_member = format!("/organisations/{}/members/{affected}", f.org);
     let seat = server
         .send(Method::GET, &org_member, org_owner, None, None)
@@ -382,7 +387,6 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
 
     let mut page_path = format!("{history}?limit=1");
     let mut ids = Vec::new();
-    let mut changed_at = u64::MAX;
     for (from, to) in [
         (json!("member"), Value::Null),
         (json!("admin"), json!("member")),
@@ -409,8 +413,6 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
         assert!(record.get("accountId").is_none());
         let at = record["changedAt"].as_u64().unwrap();
         assert_ne!(at, 0);
-        assert!(at <= changed_at);
-        changed_at = at;
         ids.push(record["id"].as_str().unwrap().to_owned());
         assert!(body["watchCursor"].is_null());
         page_path = format!(
@@ -423,6 +425,7 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
         .send(Method::GET, &history, admin, None, None)
         .await
         .json();
+    assert_eq!(all, before_renames);
     let all = all["items"].as_array().unwrap();
     assert_eq!(&all[3..], initial["items"].as_array().unwrap());
     assert!(all.iter().any(|change| change["from"].is_null()
