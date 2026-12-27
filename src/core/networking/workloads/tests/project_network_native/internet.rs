@@ -453,6 +453,42 @@ pub(super) fn run() {
         dropped,
         "a control address crossed the link"
     );
+    // Another node sends a packet of its own project part over the mesh.
+    let remote = "10.128.32.2";
+    ip(&[
+        "-n",
+        node.0,
+        "addr",
+        "add",
+        &format!("{remote}/32"),
+        "dev",
+        "lo",
+    ]);
+    ip(&[
+        "-n",
+        node.0,
+        "route",
+        "add",
+        PUBLIC,
+        "via",
+        "198.18.1.1",
+        "src",
+        remote,
+    ]);
+    let back = ["10.128.32.0/26", "via", "198.18.1.2"];
+    let mut args = vec!["-n", mesh.0, "route", "add"];
+    args.extend(back);
+    ip(&args);
+    let refused = counted(Some(&mesh), "cvl_internet", "forward", "iifname");
+    assert_eq!(reached(Some(&node), &[PUBLIC]), [""; 0]);
+    assert!(counted(Some(&mesh), "cvl_internet", "forward", "iifname") > refused);
+    assert_eq!(
+        counted(None, "cvl_internet", "arrive", "drop"),
+        dropped,
+        "a packet of another node crossed the link"
+    );
+    args[3] = "del";
+    ip(&args);
     println!("native packet proof: only the workload that asked reaches the internet, and none reaches the machine, its networks, the mesh, metadata, control or another project");
 
     // A too large packet: the machine itself reports the smaller path MTU.
@@ -718,6 +754,8 @@ pub(super) fn run() {
                 "169.254.242.1",
                 "dev",
                 "cvl-wan",
+                "proto",
+                "99",
             ],
             vec!["route", "del", "default"],
         ),
