@@ -48,7 +48,7 @@ impl Resolve for AccessPolicy {
             // The fixture registry has a name that no resolver knows.
             #[cfg(any(test, feature = "native-fixture"))]
             if policy.loopback && name.as_str().ends_with(".canaveral.test") {
-                let address = (Ipv4Addr::LOCALHOST, 0).into();
+                let address = std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
                 return Ok(Box::new(std::iter::once(address)) as Addrs);
             }
             let answers = tokio::net::lookup_host((name.as_str(), 0)).await?;

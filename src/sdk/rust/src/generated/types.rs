@@ -3347,6 +3347,92 @@ impl Fits for HostnameVerificationVerifier {
 pub type Id = uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageLookup {
+    #[serde(rename = "image")]
+    pub image: RegistryImageRef,
+    #[serde(rename = "platforms")]
+    pub platforms: Vec<ImagePlatform>,
+}
+
+impl Fits for ImageLookup {
+    fn fits(&self) -> bool {
+        true
+            && self.image.fits()
+            && self.platforms.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImagePlatform {
+    #[serde(rename = "architecture")]
+    pub architecture: ImagePlatformArchitecture,
+    #[serde(rename = "args")]
+    pub args: Vec<String>,
+    #[serde(rename = "available")]
+    pub available: bool,
+    #[serde(rename = "command")]
+    pub command: Vec<String>,
+    #[serde(rename = "downloadBytes")]
+    pub download_bytes: u64,
+    #[serde(rename = "ports")]
+    pub ports: Vec<u64>,
+    #[serde(rename = "problems")]
+    pub problems: Vec<ImageProblem>,
+}
+
+impl Fits for ImagePlatform {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.args.fits()
+            && self.available.fits()
+            && self.command.fits()
+            && self.download_bytes.fits()
+            && self.ports.fits()
+            && self.problems.fits()
+    }
+}
+
+string_enum! {
+    ImagePlatformArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageProblem {
+    #[serde(rename = "blocking")]
+    pub blocking: bool,
+    #[serde(rename = "code")]
+    pub code: ImageProblemCode,
+    #[serde(rename = "detail")]
+    pub detail: String,
+}
+
+impl Fits for ImageProblem {
+    fn fits(&self) -> bool {
+        true
+            && self.blocking.fits()
+            && self.code.fits()
+            && self.detail.fits()
+    }
+}
+
+string_enum! {
+    ImageProblemCode {
+        RunsAsRoot => "runs_as_root",
+        PrivilegedPort => "privileged_port",
+        WorkingDirectory => "working_directory",
+        ImageVolumes => "image_volumes",
+        HealthCheck => "health_check",
+        StartCommand => "start_command",
+        Environment => "environment",
+        TooLarge => "too_large",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImageRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -7762,6 +7848,11 @@ pub fn round_trip(
         "HostnameVerificationResult" => again::<HostnameVerificationResult>(value),
         "HostnameVerificationVerifier" => again::<HostnameVerificationVerifier>(value),
         "Id" => again::<Id>(value),
+        "ImageLookup" => again::<ImageLookup>(value),
+        "ImagePlatform" => again::<ImagePlatform>(value),
+        "ImagePlatformArchitecture" => again::<ImagePlatformArchitecture>(value),
+        "ImageProblem" => again::<ImageProblem>(value),
+        "ImageProblemCode" => again::<ImageProblemCode>(value),
         "ImageRef" => again::<ImageRef>(value),
         "IngressAddress" => again::<IngressAddress>(value),
         "IngressAddresses" => again::<IngressAddresses>(value),

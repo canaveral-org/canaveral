@@ -5110,3 +5110,31 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+#[test]
+fn image_architectures_are_those_of_the_projects_own_hosts() {
+    let (mut tx, object, owner, _) = fixture_with_service();
+    let Collection::Permanent { project, .. } = object.collection else {
+        panic!("a service belongs to a project")
+    };
+    let kind = QueryKind::ServiceArchitectures { project };
+    let read = |tx: &MemoryTransaction, actor| {
+        read_as(tx, actor, kind.clone()).map(|view| match view {
+            View::ServiceArchitectures(architectures) => architectures,
+            _ => panic!("no architectures"),
+        })
+    };
+    let known = |names: &[&str]| Ok(names.iter().map(|name| (*name).to_owned()).collect());
+    assert_eq!(read(&tx, owner), known(&["aarch64"]));
+    let mut second = fixture_node(&tx, SECOND);
+    second.inventory.architecture = "x86_64".into();
+    put_node(&mut tx, second.clone());
+    assert_eq!(read(&tx, owner), known(&["aarch64", "x86_64"]));
+    // Another organisation's host stays unknown to this one.
+    second.cluster.tenancy = NodeTenancy::Dedicated {
+        organisation_id: id(1_502),
+    };
+    put_node(&mut tx, second);
+    assert_eq!(read(&tx, owner), known(&["aarch64"]));
+    assert!(read(&tx, Actor::Anonymous).is_err());
+}

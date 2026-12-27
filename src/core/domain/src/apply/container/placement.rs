@@ -3,7 +3,7 @@ use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
 use canaveral_domain_container::eligible;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
@@ -96,6 +96,25 @@ fn choose(
         }
     }
     Ok(crate::cluster::summarize_spread(candidates.into_iter()))
+}
+
+pub(in crate::apply) fn architectures(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+) -> Decision<BTreeSet<String>> {
+    check(
+        reader,
+        identity,
+        route(OperationId::LookupImage).action(),
+        Target::Project(project),
+    )?;
+    required(reader, project_object(project))?;
+    Ok(nodes(reader)?
+        .into_iter()
+        .filter(|node| eligible(node, project))
+        .map(|node| node.inventory.architecture)
+        .collect())
 }
 
 fn nodes(reader: &impl Reader) -> StorageResult<Vec<Node>> {

@@ -367,6 +367,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            images: None,
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
                     Ok(
@@ -3562,12 +3563,28 @@ async fn cursor_isolation() {
 }
 
 async fn cli(server: &Server, session: &std::path::Path, args: &[&str]) -> Value {
+    let output = cli_output(server, session, args).await;
+    assert!(
+        output.status.success(),
+        "CLI command {} failed, {}\n{}",
+        args[0],
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+async fn cli_output(
+    server: &Server,
+    session: &std::path::Path,
+    args: &[&str],
+) -> std::process::Output {
     let bin = common::client_binary();
     let base = server.base.clone();
     let session = session.to_owned();
     let args = args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     tokio::task::spawn_blocking(move || {
-        let output = std::process::Command::new(bin)
+        std::process::Command::new(bin)
             .args(["--output", "json", "--api", &base])
             .arg("--session-file")
             .arg(&session)
@@ -3575,15 +3592,7 @@ async fn cli(server: &Server, session: &std::path::Path, args: &[&str]) -> Value
             // Operator setup writes its recovery key file beside the session.
             .current_dir(session.parent().unwrap())
             .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "CLI command {} failed, {}\n{}",
-            args[0],
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        serde_json::from_slice(&output.stdout).unwrap()
+            .unwrap()
     })
     .await
     .unwrap()
@@ -6208,6 +6217,175 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     assert_eq!(current_container["args"], json!([]));
     assert_eq!(current["generation"], 2);
     server.stop().await;
+}
+
+/// Knows a few images and counts what is asked of it.
+#[derive(Default)]
+struct FixtureImages(std::sync::atomic::AtomicUsize);
+
+impl canaverald::ImageRegistry for FixtureImages {
+    fn inspect<'a>(
+        &'a self,
+        _: ProjectScope,
+        image: &'a canaveral_domain::ImageName,
+    ) -> canaverald::ImageInspection<'a> {
+        use canaveral_container::registry::{
+            ImageProblem, ImageSummary, PlatformSummary, PullError,
+        };
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let platform = |architecture, problems| PlatformSummary {
+            architecture,
+            download_bytes: 2_048,
+            entrypoint: vec!["/entrypoint".into()],
+            cmd: vec!["serve".into()],
+            ports: vec![8080],
+            problems,
+        };
+        let problems = match image.repository.as_str() {
+            "library/private" => return Box::pin(async { Err(PullError::Authentication) }),
+            "library/missing" => return Box::pin(async { Err(PullError::NotFound) }),
+            "library/windows" => return Box::pin(async { Err(PullError::Platform) }),
+            "library/offline" => return Box::pin(async { Err(PullError::Transport) }),
+            "library/stateful" => vec![ImageProblem::ImageVolumes(vec!["/data".into()])],
+            _ => vec![ImageProblem::RunsAsRoot],
+        };
+        Box::pin(async move {
+            Ok(ImageSummary {
+                digest: format!("sha256:{}", "a".repeat(64)),
+                platforms: vec![
+                    platform("x86_64", problems.clone()),
+                    platform("aarch64", problems),
+                ],
+            })
+        })
+    }
+}
+
+async fn serve_with_images(f: &Fixture) -> (Server, Arc<FixtureImages>) {
+    let images = Arc::new(FixtureImages::default());
+    let listener = BoundListener::bind(ListenConfig::default()).await.unwrap();
+    let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    diagnostics.images = Some(Arc::clone(&images) as _);
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    (server, images)
+}
+
+#[tokio::test]
+async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
+    let f = Fixture::build().await;
+    let (server, images) = serve_with_images(&f).await;
+    let path = |image: &str| format!("{}/image-lookup?image={image}", f.project_path());
+    let get = async |auth: &str, image: &str| {
+        server
+            .send(Method::GET, &path(image), f.auth(auth), None, None)
+            .await
+    };
+    get("viewer", "app:1").await.code(ErrorCode::Forbidden);
+    for name in ["", "App", "127.0.0.1/app", "localhost/app", "app:1/../x"] {
+        get("project_owner", name)
+            .await
+            .code(ErrorCode::ImageNameInvalid);
+    }
+    let asked = || images.0.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(asked(), 0, "a refused caller or name reaches no registry");
+    let found = get("project_owner", "app:1").await.json();
+    assert_eq!(
+        found["image"],
+        json!({"registry": "docker.io", "repository": "library/app", "tag": "1",
+            "digest": format!("sha256:{}", "a".repeat(64))})
+    );
+    let platforms = found["platforms"].as_array().unwrap();
+    assert_eq!(platforms.len(), 2);
+    for platform in platforms {
+        assert_eq!(
+            platform["available"],
+            platform["architecture"] == std::env::consts::ARCH
+        );
+        assert_eq!(platform["problems"][0]["code"], "runs_as_root");
+        assert_eq!(platform["problems"][0]["blocking"], false);
+    }
+    for (image, code) in [
+        ("private", ErrorCode::ImageAccessDenied),
+        ("missing", ErrorCode::ImageNotFound),
+        ("windows", ErrorCode::ImageUnsupported),
+        ("offline", ErrorCode::ImageRegistryUnavailable),
+    ] {
+        get("project_owner", image).await.code(code);
+    }
+    // Without a registry client, as on a node that serves no workloads.
+    let plain = f.serve().await;
+    plain
+        .send(
+            Method::GET,
+            &path("app:1"),
+            f.auth("project_owner"),
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::ImageRegistryUnavailable);
+}
+
+#[tokio::test]
+async fn service_cli_creates_a_service_from_an_image_name() {
+    let f = Fixture::build().await;
+    let (server, _) = serve_with_images(&f).await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let owner = f.auth("project_owner");
+    let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    private_test_file(
+        &session,
+        &json!({"token":token, "origin":server.base}).to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let run = async |service: Uuid, tail: &[&str]| {
+        let service = service.to_string();
+        let mut args = vec!["permanent", "--organisation", &org, "--project", &project];
+        args.extend(["service", "create", &service]);
+        args.extend_from_slice(tail);
+        cli_output(&server, &session, &args).await
+    };
+    let created = run(
+        id(6031),
+        &["--image", "app:1", "--port", "8080", "--env", "GREETING=hi"],
+    )
+    .await;
+    let notes = String::from_utf8(created.stderr).unwrap();
+    assert!(created.status.success(), "{notes}");
+    let digest = format!("sha256:{}", "a".repeat(64));
+    assert!(notes.contains(&digest) && notes.contains("root"), "{notes}");
+    let created: Value = serde_json::from_slice(&created.stdout).unwrap();
+    let config = &created["spec"]["workload"]["config"];
+    assert_eq!(config["architecture"], std::env::consts::ARCH);
+    assert_eq!(config["containers"][0]["image"]["digest"], digest);
+    assert_eq!(config["containers"][0]["environment"][0]["value"], "hi");
+    for (service, image, reason) in [
+        (id(6032), "stateful", "/data"),
+        (id(6032), "missing", "image_not_found"),
+        (id(6032), "App", "image_name_invalid"),
+    ] {
+        let refused = run(service, &["--image", image]).await;
+        let reply = String::from_utf8(refused.stderr).unwrap();
+        assert!(
+            !refused.status.success() && reply.contains(reason),
+            "{reply}"
+        );
+    }
+    server
+        .send(
+            Method::GET,
+            &format!("{}/services/{}", f.project_path(), id(6032)),
+            owner,
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::NotFound);
 }
 
 #[tokio::test]
