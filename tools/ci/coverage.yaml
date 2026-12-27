@@ -12249,6 +12249,8 @@ coverage:
   - capabilities:
       - volume-operation:read_copy
       - volume-operation:fill_copy
+      - volume-pass:Live
+      - volume-pass:Final
       - feature:volume-copy-sends-only-differences
     checks:
       - job: core/storage-local
