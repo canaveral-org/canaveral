@@ -164,29 +164,38 @@ function assertCargoCachePolicy(action) {
       id: 'downloads',
       input: 'download-key',
       path: '~/.cargo/registry/cache\n~/.cargo/git/db\n',
-      prefix: 'cargo-downloads-v2-' + expression('runner.os') + '-' + expression('runner.arch') + '-',
+      env: { CACHE_PREFIX: 'cargo-downloads-v2-' + expression('runner.os') + '-' + expression('runner.arch') + '-' },
+      prefix: expression('env.CACHE_PREFIX'),
+      restore: expression('env.CACHE_PREFIX'),
     },
     {
       id: 'build',
       input: 'build-key',
       path: ['target/debug/.fingerprint', 'target/debug/build',
         ...['rlib', 'rmeta', 'dylib', 'so', 'dll', 'd'].map(ext => 'target/debug/deps/*.' + ext), ''].join('\n'),
-      prefix: ['cargo-build-v1', expression('inputs.platform'), expression('runner.arch'), expression('inputs.build'),
-        'dev-test', expression("env.CARGO_PROFILE_DEV_DEBUG || 'default'"),
-        expression("env.CARGO_PROFILE_TEST_DEBUG || 'default'"),
-        expression("hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')"), ''].join('-'),
+      env: {
+        CACHE_BASE: ['cargo-build-v1', expression('inputs.platform'), expression('runner.arch'), expression('inputs.build'),
+          'dev-test', expression("env.CARGO_PROFILE_DEV_DEBUG || 'default'"),
+          expression("env.CARGO_PROFILE_TEST_DEBUG || 'default'"), ''].join('-'),
+        CACHE_MANIFESTS: expression("hashFiles('rust-toolchain.toml', 'Cargo.toml', 'src/core/**/Cargo.toml', 'src/apps/daemon/**/Cargo.toml', 'src/apps/cli/Cargo.toml', 'src/sdk/**/Cargo.toml', 'tools/build/**/Cargo.toml', '.cargo/config', '.cargo/config.toml')") + '-',
+      },
+      prefix: expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS'),
+      // Only checks fall back to a cache of other manifests. A run on main saves
+      // what it restored, so it starts from matching manifests or from nothing.
+      restore: expression('env.CACHE_BASE') + expression('env.CACHE_MANIFESTS') + '\n'
+        + expression("github.ref != 'refs/heads/main' && env.CACHE_BASE || ''") + '\n',
     },
   ];
   assert.deepEqual(steps.map(({ name, ...step }) => step), [
-    ...caches.map(({ id, path, prefix }) => ({
+    ...caches.map(({ id, path, env, prefix, restore }) => ({
       id,
       if: "inputs.mode == 'restore'" + (id === 'build' ? " && inputs.build != ''" : ''),
       uses: 'actions/cache/restore@' + cacheCommit,
-      env: { CACHE_PREFIX: prefix },
+      env,
       with: {
         path,
-        key: expression('env.CACHE_PREFIX') + expression("hashFiles('Cargo.lock')"),
-        'restore-keys': expression('env.CACHE_PREFIX'),
+        key: prefix + expression("hashFiles('Cargo.lock')"),
+        'restore-keys': restore,
       },
     })),
     ...caches.map(({ input, path }) => ({
@@ -215,7 +224,10 @@ for (const [name, mutate] of [
     for (const index of [1, 3]) action.runs.steps[index].with.path = 'target/debug/deps\n';
   }],
   ['a key without debuginfo', action => {
-    action.runs.steps[1].env.CACHE_PREFIX = action.runs.steps[1].env.CACHE_PREFIX.replace(/-\$\{\{ env\.CARGO_PROFILE_(DEV|TEST)_DEBUG.*? \}\}/g, '');
+    action.runs.steps[1].env.CACHE_BASE = action.runs.steps[1].env.CACHE_BASE.replace(/-\$\{\{ env\.CARGO_PROFILE_(DEV|TEST)_DEBUG.*? \}\}/g, '');
+  }],
+  ['a fallback to other manifests on main', action => {
+    action.runs.steps[1].with['restore-keys'] = expression('env.CACHE_BASE');
   }],
   ['a non-main save', action => { action.runs.steps[2].if = "inputs.mode == 'save'"; }],
   ['an extra output', action => { action.outputs.extra = { value: 'extra' }; }],
