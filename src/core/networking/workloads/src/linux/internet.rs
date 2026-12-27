@@ -5,14 +5,23 @@
 
 use super::*;
 use crate::internet_rules::{
-    docker_exceptions, firewall_blocks, host_table, mesh_table, way, Handoff, Internet,
-    InternetBlock, Iptables, Way, HOST_LINK, LINK, ROUTES, TABLE,
+    docker_exceptions, firewall_blocks, host_table, mesh_table, way, Handoff, InternetBlock,
+    Iptables, Way, HOST_LINK, LINK, TABLE,
 };
 use serde_json::Value;
 
+/// The mesh namespace's routing table for the default route. Its main table
+/// never gets one, so mesh transport cannot leave through the link.
+const ROUTES: &str = "4266";
 /// The route protocol Canaveral marks its own routes with.
 const ROUTE_PROTOCOL: &str = "99";
 const RECORD: &str = "internet.json";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Internet {
+    Open,
+    Closed(InternetBlock),
+}
 
 pub struct InternetTools {
     pub ip: Tool,

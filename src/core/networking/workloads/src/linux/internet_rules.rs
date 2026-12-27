@@ -16,9 +16,6 @@ pub(crate) const LINK: &str = "cvl-wan";
 pub(crate) const HOST_LINK: &str = "cvl-wan-host";
 /// The nftables table in each namespace.
 pub(crate) const TABLE: &str = "cvl_internet";
-/// The mesh namespace's routing table for the default route. Its main table
-/// never gets one, so mesh transport cannot leave through the link.
-pub(crate) const ROUTES: &str = "4266";
 /// Marks the exceptions in Docker's chain.
 const MARK: &str = "canaveral-internet";
 
@@ -83,13 +80,8 @@ pub enum InternetBlock {
     /// a VPN or tailnet interface.
     UnsupportedLink,
     /// Another firewall on the machine drops forwarded traffic.
+    #[cfg_attr(not(target_os = "linux"), expect(dead_code))]
     Firewall,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Internet {
-    Open,
-    Closed(InternetBlock),
 }
 
 /// The one way out that was decided on: a network card and its gateway.
@@ -531,6 +523,25 @@ mod tests {
         // Before connection tracking and any address translation.
         assert!(open.contains("type filter hook prerouting priority raw;"));
         assert!(open.contains("fib daddr type != unicast counter drop"));
+    }
+
+    #[test]
+    fn the_mesh_side_opens_the_link_only_for_project_bridges() {
+        let table = mesh_table("owner", &[Ipv4Addr::new(203, 0, 113, 7)]);
+        assert!(table.contains(", 203.0.113.7 }; }"));
+        assert!(table.contains(concat!(
+            "    type filter hook forward priority -105; policy accept;\n",
+            "    oifname \"cvl-wan\" iifname != \"cb*\" counter drop\n",
+            "    oifname \"cvl-wan\" meta nfproto != ipv4 counter drop\n",
+            "    oifname \"cvl-wan\" ip daddr @denied counter drop\n",
+            "    iifname \"cvl-wan\" oifname != \"cb*\" counter drop\n  }",
+        )));
+        for own in [
+            "input priority -105; policy accept;\n    iifname \"cvl-wan\" counter drop\n  }",
+            "output priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n  }",
+        ] {
+            assert!(table.contains(own), "{own}");
+        }
     }
 
     #[test]

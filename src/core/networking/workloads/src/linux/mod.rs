@@ -2,7 +2,7 @@ mod ingress;
 mod internet;
 mod routed;
 
-pub use internet::{InternetPath, InternetTools};
+pub use internet::{Internet, InternetPath, InternetTools};
 
 use crate::link::Link;
 use crate::policy::{self, Filter, Port};

@@ -453,7 +453,8 @@ pub(super) fn run() {
         dropped,
         "a control address crossed the link"
     );
-    // Another node sends a packet of its own project part over the mesh.
+    // Another node sends a packet of its own project part over the mesh. The
+    // fence around the project pool refuses it before the link's own rules.
     let remote = "10.128.32.2";
     ip(&[
         "-n",
@@ -479,9 +480,7 @@ pub(super) fn run() {
     let mut args = vec!["-n", mesh.0, "route", "add"];
     args.extend(back);
     ip(&args);
-    let refused = counted(Some(&mesh), "cvl_internet", "forward", "iifname");
     assert_eq!(reached(Some(&node), &[PUBLIC]), [""; 0]);
-    assert!(counted(Some(&mesh), "cvl_internet", "forward", "iifname") > refused);
     assert_eq!(
         counted(None, "cvl_internet", "arrive", "drop"),
         dropped,

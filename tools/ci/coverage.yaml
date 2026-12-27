@@ -13298,6 +13298,7 @@ coverage:
         tests:
           - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
           - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
+          - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
