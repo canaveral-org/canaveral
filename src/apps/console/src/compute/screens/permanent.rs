@@ -1,4 +1,5 @@
-//! What the screens of permanent virtual machines and routes share: the
+//! What the screens of permanent virtual machines, services and routes
+//! share: the
 //! dialogs that create or edit one as JSON, change who manages it and delete
 //! it, and the reads they make again afterwards.
 
@@ -13,11 +14,19 @@ use super::{
 };
 use crate::{
     api::{self, live, Kind, Place},
-    model::{route::Route, specs, text::permanent as words},
+    model::{errors::Wording, route::Route, specs, text::permanent as words},
 };
 
 /// What a change of one resource reads again.
 pub type Reload = Rc<dyn Fn(&mut App)>;
+
+/// The version that a change is sent on, asked for when it is sent.
+pub type Version = Rc<dyn Fn(&App) -> Result<u64, Wording>>;
+
+/// The version that was read when the dialog opened.
+pub fn fixed(version: u64) -> Version {
+    Rc::new(move |_| Ok(version))
+}
 
 /// A field of a form, with what it holds when the dialog opens.
 pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
@@ -33,6 +42,7 @@ pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec 
 pub fn reload_list(kind: Kind, organisation: Id, project: Id) -> Reload {
     Rc::new(move |cx| match kind {
         Kind::Vm => live::reload_vms(organisation, project, cx),
+        Kind::Service => live::reload_services(organisation, project, cx),
         Kind::Route => live::reload_routes(organisation, project, cx),
     })
 }
@@ -69,7 +79,7 @@ pub fn edit_as_json(
     kind: Kind,
     title: &'static str,
     place: Place,
-    version: u64,
+    version: Version,
     spec: String,
     reload: Reload,
 ) -> Change {
@@ -80,6 +90,7 @@ pub fn edit_as_json(
         words::SAVE,
         Box::new(move |values, cx| {
             let reload = reload.clone();
+            let version = version(cx)?;
             api::edit_from_json(
                 kind,
                 place,
@@ -94,7 +105,7 @@ pub fn edit_as_json(
 
 /// The dialog that changes who manages a resource of `kind`, on `version`:
 /// direct changes, or a stack whose ID it asks for.
-pub fn manage(kind: Kind, place: Place, version: u64, reload: Reload) -> (Change, Form) {
+pub fn manage(kind: Kind, place: Place, version: Version, reload: Reload) -> (Change, Form) {
     let change = Change::new(
         words::MANAGE_TITLE,
         words::MANAGE_INTRO,
@@ -102,7 +113,7 @@ pub fn manage(kind: Kind, place: Place, version: u64, reload: Reload) -> (Change
         words::MANAGE_SUBMIT,
         Box::new(move |values, cx| {
             let manager = specs::manager(values.choices[0], &values.text[0])?;
-            let reload = reload.clone();
+            let (version, reload) = (version(cx)?, reload.clone());
             api::manage(kind, place, version, manager, move |cx| reload(cx), cx)
         }),
     );
@@ -127,7 +138,7 @@ pub fn delete(
     kind: Kind,
     (title, intro): (&'static str, &'static str),
     place: Place,
-    version: u64,
+    version: Version,
     reload: Reload,
     back: (Navigate, Route),
 ) -> (Change, Done) {
@@ -137,7 +148,7 @@ pub fn delete(
         Vec::new(),
         words::DELETE_SUBMIT,
         Box::new(move |_, cx| {
-            let reload = reload.clone();
+            let (version, reload) = (version(cx)?, reload.clone());
             api::delete(kind, place, version, move |cx| reload(cx), cx)
         }),
     );
