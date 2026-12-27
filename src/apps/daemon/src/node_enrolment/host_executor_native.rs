@@ -686,7 +686,7 @@ async fn run(managed: bool) {
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
-                                port: 8080,
+                                port: 80,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
                                 port: "http".into(),
@@ -1170,7 +1170,7 @@ async fn run(managed: bool) {
                 if page
                     .items
                     .iter()
-                    .any(|row| row.execution == dispatch.work && row.port == 8080)
+                    .any(|row| row.execution == dispatch.work && row.port == 80)
                 {
                     break;
                 }

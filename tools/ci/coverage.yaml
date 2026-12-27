@@ -12609,6 +12609,17 @@ coverage:
           - containerd_native::containerd_directory_loss_allows_only_owned_containment
           - canaveral_container::native::only_cleanup_may_use_an_exact_recorded_directory_spec
   - capabilities:
+      - feature:container-listens-on-low-ports-without-privilege
+      - feature:container-run-directory-in-bounded-memory
+      - feature:container-from-before-an-update-stays-owned
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::native::a_container_from_before_an_update_is_still_owned
+          - canaveral_container::oci::tests::only_a_new_container_gets_low_ports_and_a_writable_run
+      - job: core/container-native
+        tests: [containerd_native::pinned_containerd_replica_lifecycle]
+  - capabilities:
       - registry-operation:PulledImage.process_for_mounts
       - feature:container-image-defaults-require-explicit-writable-mounts
     checks:

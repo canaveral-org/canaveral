@@ -641,6 +641,7 @@ mod tests {
                 None,
                 &[],
                 arch,
+                Surroundings::Current,
             )
             .unwrap(),
         )

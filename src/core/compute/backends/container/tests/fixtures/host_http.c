@@ -14,7 +14,9 @@
 
 static const char response[] =
     "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nhello-canaveral";
-static const uint16_t port = 8080;
+// The process has no capability, so this also proves that it may listen on a
+// low port in the network namespace that it shares with its project's network.
+static const uint16_t port = 80;
 
 static int write_all(int fd, const char *bytes, size_t count) {
     while (count != 0) {

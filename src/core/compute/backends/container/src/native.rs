@@ -594,14 +594,15 @@ fn matches_member_spec(
     actual: &[u8],
     recorded: Option<&[u8; 32]>,
     cleanup: bool,
-    render: impl FnOnce() -> Result<Vec<u8>, Error>,
+    render: impl Fn(Surroundings) -> Result<Vec<u8>, Error>,
 ) -> Result<bool, Error> {
     if let (true, Some(expected)) = (cleanup, recorded) {
         let digest: [u8; 32] = Sha256::digest(actual).into();
         return Ok(digest == *expected);
     }
     // A live start and older journal entries require the original bindings.
-    Ok(actual == render()?)
+    // One created before an update of this host keeps its earlier spec.
+    Ok(actual == render(Surroundings::Current)? || actual == render(Surroundings::Earlier)?)
 }
 
 #[cfg(test)]
@@ -610,10 +611,12 @@ fn only_cleanup_may_use_an_exact_recorded_directory_spec() {
     let owned = br#"{"mounts":[{"destination":"/config","source":"/original"}]}"#;
     let changed = br#"{"mounts":[{"destination":"/config","source":"/other"}]}"#;
     let recorded: [u8; 32] = Sha256::digest(owned).into();
-    let unavailable = || Err(Error::PrivateDirectory);
+    let unavailable = |_| Err(Error::PrivateDirectory);
     assert!(matches_member_spec(owned, Some(&recorded), true, unavailable).unwrap());
     // A mismatched digest cannot fall back to a newly rendered spec.
-    assert!(!matches_member_spec(changed, Some(&recorded), true, || Ok(changed.to_vec())).unwrap());
+    assert!(
+        !matches_member_spec(changed, Some(&recorded), true, |_| Ok(changed.to_vec())).unwrap()
+    );
     assert!(matches!(
         matches_member_spec(owned, Some(&recorded), false, unavailable),
         Err(Error::PrivateDirectory)
@@ -622,7 +625,27 @@ fn only_cleanup_may_use_an_exact_recorded_directory_spec() {
         matches_member_spec(owned, None, true, unavailable),
         Err(Error::PrivateDirectory)
     ));
-    assert!(matches_member_spec(owned, None, true, || Ok(owned.to_vec())).unwrap());
+    assert!(matches_member_spec(owned, None, true, |_| Ok(owned.to_vec())).unwrap());
+}
+
+#[cfg(test)]
+#[test]
+fn a_container_from_before_an_update_is_still_owned() {
+    let render = |surroundings| {
+        Ok(match surroundings {
+            Surroundings::Current => b"current".to_vec(),
+            Surroundings::Earlier => b"earlier".to_vec(),
+        })
+    };
+    for cleanup in [false, true] {
+        for (actual, owned) in [("current", true), ("earlier", true), ("other", false)] {
+            assert_eq!(
+                matches_member_spec(actual.as_bytes(), None, cleanup, render).unwrap(),
+                owned,
+                "{actual}"
+            );
+        }
+    }
 }
 
 fn labels(target: &Target<'_>) -> BTreeMap<String, String> {
@@ -836,15 +859,12 @@ impl Native {
         if !owned {
             return Ok(false);
         }
-        let recorded = target.directory_spec_digests.get(&member.name);
-        for surroundings in [Surroundings::Current, Surroundings::Earlier] {
-            if matches_member_spec(&spec.value, recorded, cleanup, || {
-                self.member_spec_in(target, member, id, surroundings)
-            })? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        matches_member_spec(
+            &spec.value,
+            target.directory_spec_digests.get(&member.name),
+            cleanup,
+            |surroundings| self.member_spec_in(target, member, id, surroundings),
+        )
     }
 
     fn member_spec(
