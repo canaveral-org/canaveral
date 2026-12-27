@@ -10773,7 +10773,7 @@ paths:
       x-authorization:
       - action: write_permanent
         actors:
-        - project_owner
+        - project_admin
         - permanent_key
         scope: project
       x-domain-binding: QueryKind::ServiceArchitectures

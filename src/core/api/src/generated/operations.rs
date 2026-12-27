@@ -1780,7 +1780,7 @@ pub static OPERATIONS: &[Operation] = &[
         problems: &[400, 401, 403, 404, 405, 408, 409, 413, 415, 429, 500, 503],
         versioned: false,
         takes_operation_id: false,
-        actions: &[Action { name: "write_permanent", actors: &["project_owner", "permanent_key"], scope: "project" }],
+        actions: &[Action { name: "write_permanent", actors: &["project_admin", "permanent_key"], scope: "project" }],
         binding: Some("QueryKind::ServiceArchitectures"),
         websocket: None,
         capability_results: &[],

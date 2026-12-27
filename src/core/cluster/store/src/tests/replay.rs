@@ -84,7 +84,7 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 10);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 11);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
     assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP49");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
