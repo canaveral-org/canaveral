@@ -240,7 +240,7 @@ impl LocalVolumeDriver {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::storage_host::local::floors;
     use canaveral_domain::{Object, PermanentProtection, ProjectScope, ReportPermit};
@@ -248,7 +248,7 @@ mod tests {
     use std::{num::NonZeroU64, os::unix::fs::PermissionsExt};
     use uuid::Uuid;
 
-    fn fixture() -> (NodeActor, PermanentWork, VolumeDispatch, VolumeEngineFloor) {
+    pub(super) fn fixture() -> (NodeActor, PermanentWork, VolumeDispatch, VolumeEngineFloor) {
         let node = NodeActor {
             node_id: Uuid::from_u128(1),
             incarnation: 2,
@@ -355,12 +355,23 @@ mod tests {
         #[cfg(target_os = "macos")]
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let (engine, writer) = attach_in(&root, attach, floor, 4096);
+        (directory, engine, writer)
+    }
+
+    pub(super) fn attach_in(
+        root: &std::path::Path,
+        attach: Request,
+        floor: VolumeEngineFloor,
+        bytes: u64,
+    ) -> (LocalVolumes, Attachment) {
         let engine = LocalVolumes::open(
-            &directory.path().canonicalize().unwrap(),
+            root,
             Limits {
                 max_volumes: 1,
                 max_receipts: 16,
-                max_logical_bytes: 4096,
+                max_logical_bytes: bytes,
             },
             &Floors::unplaced(),
         )
@@ -374,13 +385,13 @@ mod tests {
         };
         assert!(matches!(
             engine
-                .provision(provision, 4096, &Floors::unplaced())
+                .provision(provision, bytes, &Floors::unplaced())
                 .unwrap(),
             Outcome::Provisioned(..)
         ));
         let floors = floors(&[floor]).unwrap();
         let writer = acquire_writer(&engine, attach, &floors).unwrap();
-        (directory, engine, writer)
+        (engine, writer)
     }
 
     fn no_mount(_: (u64, u64)) -> Result<(), VolumeFault> {

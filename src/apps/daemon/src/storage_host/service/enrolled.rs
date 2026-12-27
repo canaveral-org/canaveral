@@ -6,7 +6,7 @@ use super::{
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
     member::WriterReceipt,
-    VolumeFault,
+    VolumeFault, VolumeHold,
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
@@ -26,6 +26,7 @@ pub struct ServiceWriters {
     host: NodeActor,
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
+    held: Mutex<BTreeMap<Uuid, VolumeHold>>,
 }
 
 impl ServiceWriters {
@@ -48,7 +49,27 @@ impl ServiceWriters {
             host,
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
+            held: Mutex::default(),
         })
+    }
+
+    /// Control only learns that the volume is held. Say why here, once for
+    /// each new reason, since every sweep tries again.
+    fn hold(&self, volume: Uuid, reason: VolumeHold) -> ErrorCode {
+        let Ok(mut held) = self.held.lock() else {
+            return HELD;
+        };
+        if held.get(&volume) != Some(&reason) {
+            tracing::warn!(%volume, ?reason, "a service volume is held");
+            held.insert(volume, reason);
+        }
+        HELD
+    }
+
+    fn free(&self, volume: Uuid) {
+        if let Ok(mut held) = self.held.lock() {
+            held.remove(&volume);
+        }
     }
 
     pub(crate) fn apply(
@@ -77,7 +98,8 @@ impl ServiceWriters {
                     .recover_service_writer(self.host, job, before_release, |file| {
                         self.mount.release_left(file)
                     })
-                    .map_err(|_| HELD)?;
+                    .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                self.free(job.object.id);
                 return Ok(receipt);
             };
             slot
@@ -103,7 +125,8 @@ impl ServiceWriters {
             ServiceVolumeAction::Prepare(&self.mount)
         };
         slot.apply_writer(driver, job, action, before_release)
-            .map_err(|_| HELD)?;
+            .map_err(|reason| self.hold(job.object.id, reason))?;
+        self.free(job.object.id);
         Ok(receipt)
     }
 

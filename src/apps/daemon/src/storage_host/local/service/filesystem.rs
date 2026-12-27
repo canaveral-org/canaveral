@@ -2,7 +2,12 @@ use rustix::{
     fs::{self, SeekFrom, XattrFlags},
     io::Errno,
 };
-use std::{fs::File, io, os::unix::fs::FileExt};
+use std::{
+    fs::File,
+    io,
+    os::unix::fs::FileExt,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 #[cfg(target_os = "linux")]
@@ -98,6 +103,50 @@ pub(super) fn volume_mounts(info: &str, parent: u64) -> Vec<(u64, &str, &str)> {
         .collect()
 }
 
+/// Flush the volume mounted at `mount`, or hold it for good.
+///
+/// The kernel reports lost writes to one flush only. The next flush succeeds,
+/// also in a new process, so only a file outside the volume can remember it.
+/// The file exists before the flush: a crash during it counts as a failure,
+/// and a disk without room for the file refuses before anything is lost.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn flush_or_hold(
+    mount: &Path,
+    flush: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    not_held(mount)?;
+    let hold = hold_file(mount);
+    File::create_new(&hold)?;
+    if let Err(error) = flush() {
+        tracing::warn!(%error, "could not flush a service volume");
+        return Err(held(mount));
+    }
+    std::fs::remove_file(hold)
+}
+
+/// Refuse a volume with lost writes until an operator deletes its hold file.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn not_held(mount: &Path) -> io::Result<()> {
+    if hold_file(mount).try_exists()? {
+        return Err(held(mount));
+    }
+    Ok(())
+}
+
+fn held(mount: &Path) -> io::Error {
+    io::Error::other(format!(
+        "the last writes to this volume may be lost, so it stays mounted at {}. Free space on \
+         the disk and copy what you still need from there. To release the volume without those \
+         writes, delete {}",
+        mount.display(),
+        hold_file(mount).display(),
+    ))
+}
+
+fn hold_file(mount: &Path) -> PathBuf {
+    mount.with_extension("unflushed")
+}
+
 pub(super) fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -109,6 +158,33 @@ mod tests {
     fn write_header(disk: &File, uuid: Uuid) -> io::Result<()> {
         disk.write_all_at(&[0x53, 0xef], 1024 + 0x38)?;
         disk.write_all_at(uuid.as_bytes(), 1024 + 0x68)
+    }
+
+    #[test]
+    fn a_failed_flush_holds_the_volume_until_an_operator_accepts_the_loss() {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().join("service-volume-a1");
+        flush_or_hold(&mount, || Ok(())).unwrap();
+        not_held(&mount).unwrap();
+
+        let error = flush_or_hold(&mount, || Err(Errno::IO.into())).unwrap_err();
+        // The next flush would succeed, so it must not be tried.
+        let again = flush_or_hold(&mount, || panic!("flushed a held volume")).unwrap_err();
+        assert_eq!(error.to_string(), again.to_string());
+        assert!(not_held(&mount).is_err());
+        not_held(&root.path().join("service-volume-b2")).unwrap();
+
+        // The message names the one step that accepts the loss.
+        let message = again.to_string();
+        std::fs::remove_file(message.rsplit_once("delete ").unwrap().1).unwrap();
+        flush_or_hold(&mount, || Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_volume_without_room_for_its_hold_is_not_flushed() {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().join("missing/service-volume-a1");
+        assert!(flush_or_hold(&mount, || panic!("nothing would remember a failure")).is_err());
     }
 
     #[test]

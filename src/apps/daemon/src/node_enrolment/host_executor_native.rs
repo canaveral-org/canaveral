@@ -475,8 +475,12 @@ enum Case {
 
 /// The one volume the fixture's executor has mounted.
 fn mounted_volume(root: &Path) -> Option<PathBuf> {
-    let mut mounts = std::fs::read_dir(root.join("service-mounts")).unwrap();
-    let mount = mounts.next()?.unwrap().path();
+    // A flush in progress has a file here too.
+    let mut mounts = std::fs::read_dir(root.join("service-mounts"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir());
+    let mount = mounts.next()?;
     assert!(mounts.next().is_none(), "one volume has two mounts");
     Some(mount)
 }
