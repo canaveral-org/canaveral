@@ -5,12 +5,12 @@
 
 [advisories]
 unused-ignored-advisory = "deny"
-# The five ignored crates are transitive through GPUI; the default scope reports
+# The ignored crates are transitive through GPUI; the default scope reports
 # only direct dependencies, so it would call every ignore below unused.
 unmaintained = "all"
-# These report that a package is unmaintained, not that it has a known
-# vulnerability. None is a dependency of ours, so each goes when GPUI or GPUI
-# Kit stops using it. A vulnerability gets an identifier of its own, so these
+# None is a dependency of ours, so each goes when GPUI or GPUI Kit stops using
+# it. All but the last report that a package is unmaintained, not that it has a
+# known vulnerability. A vulnerability gets an identifier of its own, so those
 # do not hide one.
 ignore = [
     # 2026-12-15, owner decision. paste: unmaintained, no known vulnerability,
@@ -35,6 +35,14 @@ ignore = [
     "RUSTSEC-2026-0371",
     # https://rustsec.org/advisories/RUSTSEC-2026-0372.html
     "RUSTSEC-2026-0372",
+    # 2026-12-27, owner decision. zbus 5: a known vulnerability with no fixed
+    # 5.x release. GPUI reaches it on Linux through accesskit_unix and ashpd.
+    # Another program of the same user could cut the Console off from the
+    # desktop portals and the screen reader; it can read nothing. Our own use,
+    # in canaverald, is on the fixed zbus 6.9. Remove this ignore when GPUI's
+    # dependencies are all on zbus 6.9 or later.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0724.html
+    "RUSTSEC-2026-0724",
 ]
 
 [licenses]

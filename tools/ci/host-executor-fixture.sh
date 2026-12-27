@@ -61,3 +61,6 @@ do
 done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
+
+# This one needs the guest's own systemd, on the system bus.
+sudo -n "$test_bin" --exact node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope --ignored

@@ -261,6 +261,22 @@ fn spec(controller: &Controller, network: network::Network, id: u128) -> network
     }
 }
 
+fn ensure(controller: &mut Controller, network: network::Network, subnet: network::Subnet) {
+    controller
+        .ensure_ingress(
+            network,
+            subnet,
+            Uuid::from_u128(901).try_into().unwrap(),
+            Uuid::from_u128(902).try_into().unwrap(),
+            network::Deadline {
+                millis: NonZeroU64::MAX,
+                ..controller.clock().unwrap()
+            },
+            &network_floors(),
+        )
+        .unwrap();
+}
+
 fn attach(
     controller: &mut Controller,
     network: network::Network,
@@ -463,13 +479,9 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     let first_slice = subnet([10, 128, 0, 0]);
     let second_slice = subnet([10, 128, 0, 64]);
     let foreign_slice = subnet([10, 128, 16, 0]);
-    local.ensure_ingress(project, first_slice, &floors).unwrap();
-    remote
-        .ensure_ingress(project, second_slice, &floors)
-        .unwrap();
-    local
-        .ensure_ingress(foreign, foreign_slice, &floors)
-        .unwrap();
+    ensure(&mut local, project, first_slice);
+    ensure(&mut remote, project, second_slice);
+    ensure(&mut local, foreign, foreign_slice);
 
     let source = Ipv4Addr::new(10, 128, 0, 2);
     let local_address = Ipv4Addr::new(10, 128, 0, 3);
@@ -553,6 +565,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     let host = Arc::new(FixtureHost {
         networks_offline: Default::default(),
         fail_next_network_access: Default::default(),
+        refuse_activation: Default::default(),
         queue: Queue::test_queue(state.path().join("queue"), subject),
         networks: Mutex::new(Networks {
             controller: local,
@@ -594,6 +607,24 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
             backends,
         }],
     };
+    // After a reboot no remote backend is known before this slice is active.
+    // An activation that fails is repeated on the same attachment, and the
+    // gate stays closed.
+    let mut unknown = projection.clone();
+    unknown.publications[0].backends = vec![remote_backend];
+    let mut kept = None;
+    for refused in [true, false] {
+        host.refuse_activation
+            .store(refused, std::sync::atomic::Ordering::SeqCst);
+        let prepared = platform.prepare_blocking(&unknown, horizon(), &[]).unwrap();
+        assert!(prepared.ports.is_empty() && prepared.gates.is_empty());
+        let state = platform.state.lock().unwrap();
+        let live = &state.live[&key(retirement)];
+        assert_eq!(live.activated, !refused);
+        assert!(live.gate.is_none());
+        let namespace = kept.get_or_insert_with(|| live.namespace.clone());
+        assert!(Arc::ptr_eq(namespace, &live.namespace));
+    }
     let before = platform
         .prepare_blocking(&projection, horizon(), &[])
         .unwrap();
@@ -1336,6 +1367,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
 }
 
 struct FixtureHost {
+    refuse_activation: std::sync::atomic::AtomicBool,
     networks_offline: std::sync::atomic::AtomicBool,
     fail_next_network_access: std::sync::atomic::AtomicBool,
     queue: Queue,
@@ -1386,6 +1418,12 @@ impl IngressHost for FixtureHost {
     }
 
     fn activate_ingress(&self, row: Row) -> io::Result<()> {
+        if self
+            .refuse_activation
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(unavailable());
+        }
         self.networks()?
             .controller
             .routed_boundary(row.subnet)
@@ -1777,10 +1815,8 @@ async fn revocation_trial(with_vm: bool) {
     let project = make_network(1);
     let first_slice = subnet([10, 128, 0, 0]);
     let second_slice = subnet([10, 128, 0, 64]);
-    local.ensure_ingress(project, first_slice, &floors).unwrap();
-    remote
-        .ensure_ingress(project, second_slice, &floors)
-        .unwrap();
+    ensure(&mut local, project, first_slice);
+    ensure(&mut remote, project, second_slice);
     let local_address = Ipv4Addr::new(10, 128, 0, 3);
     let remote_address = Ipv4Addr::new(10, 128, 0, 66);
     let (remote_guest, _) = attach(&mut remote, project, remote_address, 13);
@@ -1942,6 +1978,7 @@ async fn revocation_trial(with_vm: bool) {
     let host = Arc::new(FixtureHost {
         networks_offline: Default::default(),
         fail_next_network_access: Default::default(),
+        refuse_activation: Default::default(),
         queue: Queue::test_queue(state.path().join("queue"), subject),
         networks: Mutex::new(Networks {
             controller: local,
