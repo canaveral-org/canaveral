@@ -7257,6 +7257,7 @@ coverage:
           - stack_plan::applying_the_same_file_again_changes_nothing
           - stack_plan::a_run_that_stopped_halfway_is_finished_by_the_next
           - stack_plan::a_change_shows_both_values_and_its_line
+          - stack_plan::a_password_in_the_arguments_of_a_program_is_not_shown
           - stack_plan::a_new_tag_for_the_same_image_is_no_change
           - stack_plan::what_left_the_file_is_removed_last_and_volumes_stay
           - stack_plan::a_volume_name_that_means_two_volumes_deletes_neither
@@ -7264,6 +7265,7 @@ coverage:
           - stack_plan::a_plan_for_programs_says_first_whether_it_is_blocked
           - stack_plan::a_change_by_hand_is_shown_and_undone_only_when_asked
           - stack_plan::nothing_of_another_owner_is_taken_over_silently
+          - stack_plan::an_adopted_resource_that_was_changed_by_hand_needs_both_choices
           - stack_plan::the_same_name_in_another_project_is_another_stack
           - stack_plan::a_volume_grows_and_never_shrinks
           - stack_plan::a_published_route_must_be_withdrawn_before_it_changes

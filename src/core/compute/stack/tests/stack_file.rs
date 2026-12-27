@@ -371,13 +371,25 @@ fn a_value_that_can_be_secret_is_never_repeated() {
         let found = mistake(from, &to);
         assert!(!found.contains("hunter2"), "{found}");
     }
-    // Between braces the usual slip has no value at all.
-    let braces = shop().replace(
-        "environment:\n          LOG_LEVEL: info\n          WORKERS: 4",
-        "environment: { DB_PASS=hunter2 }",
-    );
+    // Between braces the usual slip has no value at all, and a comma ends the
+    // value, so that the rest of a password is read as a name.
+    let braces = |inside: &str| {
+        problems(&shop().replace(
+            "environment:\n          LOG_LEVEL: info\n          WORKERS: 4",
+            &format!("environment: {{ {inside} }}"),
+        ))
+    };
+    for inside in [
+        "DB_PASS: abc,hunter2",
+        "DB_PASS: abc,hunter2: [x]",
+        "DB_PASS: abc,hunter2: \"\\0\"",
+    ] {
+        let found = braces(inside);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(!found[0].contains("hunter2"), "{found:?}");
+    }
     assert_eq!(
-        problems(&braces),
+        braces("DB_PASS=hunter2"),
         [
             "10: an environment variable is written as NAME: value. The name has letters, digits \
              and underscores, and no digit in front"

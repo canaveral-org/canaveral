@@ -202,6 +202,29 @@ Stack shop: 0 to create, 1 to change, 0 to remove, 3 unchanged.
 }
 
 #[test]
+fn a_password_in_the_arguments_of_a_program_is_not_shown() {
+    let with = |password: &str| {
+        let mut file = shop();
+        let web = file.stack.services.get_mut("web").unwrap();
+        let web = web.containers.get_mut("web").unwrap();
+        web.command = Some(vec!["/bin/server".into(), format!("--key={password}")]);
+        web.args = Some(vec![format!("--password={password}")]);
+        file
+    };
+    let created = compare(&with("hunter2"), &Live::default());
+    let changed = compare(&with("hunter2"), &applied(&with("hunter1")));
+    for plan in [&created, &changed] {
+        let both = text(plan) + &plan.json().to_string();
+        assert!(!both.contains("hunter"), "{both}");
+    }
+    let shown = text(&changed);
+    for setting in ["command", "args"] {
+        let row = format!("containers.web.{setting}: (hidden) -> (hidden)");
+        assert!(shown.contains(&row), "{shown}");
+    }
+}
+
+#[test]
 fn a_new_tag_for_the_same_image_is_no_change() {
     let text = canaveral_stack::write(&shop().stack);
     let retagged = file(&text.replace("web:1.4@", "web:latest@"));
@@ -406,6 +429,23 @@ fn nothing_of_another_owner_is_taken_over_silently() {
 }
 
 #[test]
+fn an_adopted_resource_that_was_changed_by_hand_needs_both_choices() {
+    let file = shop();
+    let mut live = applied(&file);
+    live.services[0].manager = Manager::Direct;
+    live.services[0].drift = Some(Manager::Other);
+    live.services[0].spec.as_mut().unwrap().replicas = 3;
+    let mut choices = Choices {
+        take_over: items(["service/web"]),
+        ..Choices::default()
+    };
+    let refused = plan(&file, PROJECT, &live, ALL, &choices);
+    assert_eq!(reasons(&refused), [Reason::ChangedByHand]);
+    choices.overwrite = items(["service/web"]);
+    assert!(plan(&file, PROJECT, &live, ALL, &choices).ready());
+}
+
+#[test]
 fn the_same_name_in_another_project_is_another_stack() {
     assert_ne!(
         stack_id(PROJECT, "shop"),
@@ -536,7 +576,7 @@ fn text_from_the_cluster_cannot_control_the_terminal() {
     let file = shop();
     let mut live = applied(&file);
     let web = live.services[0].spec.as_mut().unwrap();
-    web.containers.get_mut("web").unwrap().args = Some(vec!["\u{1b}[2J".into()]);
+    web.containers.get_mut("web").unwrap().image.repository = "\u{1b}[2J".into();
     live.services[1].spec = Err("an image \u{9b}2J".into());
     let shown = text(&compare(&file, &live));
     assert!(!shown.contains(['\u{1b}', '\u{9b}']), "{shown:?}");

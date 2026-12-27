@@ -556,7 +556,9 @@ impl Check {
         (command, args)
     }
 
-    /// Never repeats a value: it can be a password.
+    /// Never repeats a value, because it can be a password, and no name either:
+    /// in `{ PASSWORD: abc,def }` YAML ends the value at the comma and reads
+    /// the rest as a name.
     fn environment(&mut self, fields: &Fields<'_>) -> BTreeMap<String, String> {
         let entries = self.entries(fields, "environment", |name| {
             let valid = name.bytes().enumerate().all(|(index, byte)| {
@@ -578,26 +580,21 @@ impl Check {
             self.problem(fields.nodes["environment"].line, message);
         }
         for entry in entries {
-            match &entry.node.value {
-                Value::Text(text) if text.contains('\0') || text.len() > 4096 => self.problem(
-                    entry.line,
-                    format!(
-                        "the value of {:?} must be at most 4KiB, without zero bytes",
-                        entry.name
-                    ),
-                ),
+            let wrong = match &entry.node.value {
+                Value::Text(text) if text.contains('\0') || text.len() > 4096 => {
+                    "the value here must be at most 4KiB, without zero bytes"
+                }
                 Value::Text(text) => {
                     environment.insert(entry.name.to_owned(), text.clone());
+                    continue;
                 }
-                Value::Empty => self.problem(
-                    entry.line,
-                    format!("{:?} has no value. Write \"\" for an empty one", entry.name),
-                ),
-                _ => self.problem(
-                    entry.line,
-                    format!("{:?} must be a single value", entry.name),
-                ),
-            }
+                Value::Empty => {
+                    "the variable here has no value. Write \"\" for an empty one, and put a value \
+                     that contains a comma in quotes"
+                }
+                _ => "the variable here must have a single value",
+            };
+            self.problem(entry.line, wrong);
         }
         let size: usize = environment
             .iter()

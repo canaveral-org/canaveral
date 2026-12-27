@@ -157,7 +157,7 @@ pub(crate) struct Setting {
     pub path: String,
     pub value: String,
     /// The value is never shown: people do put passwords in environment
-    /// variables.
+    /// variables and in the arguments of a program.
     pub hidden: bool,
     /// The file may leave it out, because this is what it then gets.
     pub implied: bool,
@@ -180,6 +180,15 @@ impl Rows {
             value: value.to_string(),
             hidden: false,
             implied,
+        });
+    }
+
+    fn hide(&mut self, path: String, value: String) {
+        self.0.push(Setting {
+            path,
+            value,
+            hidden: true,
+            implied: false,
         });
     }
 }
@@ -235,16 +244,11 @@ impl Container {
         rows.add(format!("{at}.gpu-memory"), gpu_memory, gpu_memory.0 == 0);
         for (name, items) in [("command", command), ("args", args)] {
             if let Some(items) = items {
-                rows.add(format!("{at}.{name}"), format!("{items:?}"), false);
+                rows.hide(format!("{at}.{name}"), format!("{items:?}"));
             }
         }
         for (name, value) in environment {
-            rows.0.push(Setting {
-                path: format!("{at}.environment.{name}"),
-                value: value.clone(),
-                hidden: true,
-                implied: false,
-            });
+            rows.hide(format!("{at}.environment.{name}"), value.clone());
         }
         for (name, port) in ports {
             rows.add(format!("{at}.ports.{name}"), port, false);

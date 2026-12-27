@@ -517,13 +517,16 @@ impl Planner<'_> {
                 self.block(Reason::Duplicate, kind, name, None, why);
             }
         }
-        for Item { kind, name } in &choices.overwrite {
+        for item in &choices.overwrite {
+            let Item { kind, name } = item;
             let known = match kind {
                 Kind::Volume => self.has(*kind, &live.volumes, name),
                 Kind::Service => self.has(*kind, &live.services, name),
                 Kind::Route => self.has(*kind, &live.routes, name),
             };
-            if !known {
+            // What is taken over can have been changed by hand as well. A
+            // wrong name is reported as one to take over.
+            if !known && !choices.take_over.contains(item) {
                 let why =
                     "is not in this stack, so --overwrite has nothing to undo. Check the name";
                 self.block(Reason::NothingToChoose, *kind, name, None, why);
