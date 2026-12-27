@@ -382,6 +382,16 @@ impl Networks {
             })
     }
 
+    fn attachment_absent(
+        &mut self,
+        network: network::Network,
+        assignment: network::AssignmentId,
+    ) -> Result<bool, Failure> {
+        self.controller
+            .attachment_absent(network, assignment, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     /// Hand the controller a changed floor, so the view DNS answers from is
     /// republished with it.
     fn set_floors(&mut self, floors: network::AuthorityFloors) {
@@ -2246,6 +2256,11 @@ impl Host {
         assignment: network::AssignmentId,
     ) -> Result<Option<network::AttachmentHandle>, Failure> {
         let unknown = || local("host_executor_attachment_inventory_unconfirmed");
+        // A reboot can take the network before the handle is saved. Cleanup
+        // fenced the assignment first, so no port can follow.
+        if self.networks()?.attachment_absent(network_id, assignment)? {
+            return Ok(None);
+        }
         let network::Outcome::Observed(inventory) =
             self.networks()?
                 .execute(operation, network::Command::Recover, None)?

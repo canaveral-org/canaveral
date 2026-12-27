@@ -703,11 +703,9 @@ impl<E: Engine> ProjectNetworks<E> {
             {
                 return Ok(Outcome::Refused(Refusal::Retired));
             }
-            // Fencing only ever restricts, so a refusal for a network that was
-            // already retired is decided again instead of being replayed.
-            let undecided = matches!(command, Command::Fence(..))
-                && receipt.outcome == Outcome::Refused(Refusal::Stale);
-            if !authority_held && !undecided {
+            let settled = matches!(receipt.outcome, Outcome::Refused(refusal)
+                if self.settled(&command, refusal));
+            if !authority_held && !settled {
                 return Ok(receipt.outcome.clone());
             }
         }
@@ -812,10 +810,8 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         // Recovery retires an attachment only after proving its port is gone.
         // A cleanup that the reboot interrupted still has to acknowledge it.
-        if let Command::Detach(handle, proof) = &command {
-            if proof.retired == *handle && self.state.retired.contains(&handle.attachment) {
-                return self.record(id, fingerprint, Outcome::Detached);
-            }
+        if self.settled(&command, Refusal::Stale) {
+            return self.record(id, fingerprint, Outcome::Detached);
         }
         let project_id = match &command {
             Command::Attach(spec) | Command::AttachRouted(spec, _) => spec.network.project,
@@ -882,6 +878,81 @@ impl<E: Engine> ProjectNetworks<E> {
             return Ok(Outcome::Refused(Refusal::Held));
         }
         self.complete(project_id)
+    }
+
+    /// Whether `assignment` certainly has no port on `network`, for an owner
+    /// that lost its handle. Call it only after fencing the assignment, so no
+    /// port can appear later.
+    pub fn attachment_absent(
+        &mut self,
+        network: Network,
+        assignment: AssignmentId,
+        floors: &AuthorityFloors,
+    ) -> Result<bool, Error> {
+        self.refresh(floors)?;
+        Ok(self.gone(network) && !self.holds(assignment))
+    }
+
+    /// Every way to mark a network removed first proves that its bridge and
+    /// ports are gone, and a newer generation is installed only after that.
+    /// A sweep that forbids restoring the network does not undo the proof.
+    fn gone(&self, network: Network) -> bool {
+        self.state
+            .projects
+            .get(&network.project)
+            .is_some_and(|known| {
+                known.network.generation > network.generation
+                    || (known.network == network && known.removed)
+            })
+            && self
+                .state
+                .pending
+                .get(&network.project)
+                .is_none_or(|pending| pending.committed.network != network)
+    }
+
+    /// Whether any installed or unfinished inventory still names it.
+    fn holds(&self, assignment: AssignmentId) -> bool {
+        self.state
+            .projects
+            .values()
+            .chain(
+                self.state
+                    .pending
+                    .values()
+                    .map(|pending| &pending.committed),
+            )
+            .flat_map(|project| project.endpoints.values())
+            .any(|endpoint| endpoint.spec.assignment == assignment)
+    }
+
+    /// The attach receipt that names exactly this handle, or this assignment
+    /// on this network, and whose port was proven gone.
+    fn retired_attachment(&self, matches: impl Fn(AttachmentHandle) -> bool) -> bool {
+        self.state.receipts.values().any(|receipt| {
+            matches!(receipt.outcome, Outcome::Attached(handle, _)
+                if matches(handle)
+                    && (self.state.retired.contains(&handle.attachment)
+                        || self.floors.retired_attachments.contains(&handle.attachment)))
+        })
+    }
+
+    /// A saved refusal of a cleanup command that the evidence now settles.
+    /// Earlier releases saved these after a reboot and replayed them forever.
+    fn settled(&self, command: &Command, refusal: Refusal) -> bool {
+        match (command, refusal) {
+            (Command::Fence(network, assignment), Refusal::Stale) => {
+                !self.holds(*assignment)
+                    && (self.gone(*network)
+                        || self.retired_attachment(|handle| {
+                            handle.network == *network && handle.assignment == *assignment
+                        }))
+            }
+            (Command::Detach(handle, proof), Refusal::Stale | Refusal::Retired) => {
+                proof.retired == *handle && self.retired_attachment(|known| known == *handle)
+            }
+            _ => false,
+        }
     }
 
     /// Read the installed subnet for a reusable, unheld project generation.
@@ -1357,10 +1428,11 @@ impl<E: Engine> ProjectNetworks<E> {
                     .receipts
                     .get_mut(&operation)
                     .ok_or(Error::Journal)?;
-                receipt.outcome = if matches!(pending.effect, Effect::Remove(..)) {
-                    Outcome::Removed
-                } else {
-                    Outcome::Refused(Refusal::Retired)
+                // A cleanup is complete once everything it covers is gone.
+                receipt.outcome = match pending.effect {
+                    Effect::Remove(..) => Outcome::Removed,
+                    Effect::Detach(..) => Outcome::Detached,
+                    _ => Outcome::Refused(Refusal::Retired),
                 };
             }
             self.state.projects.insert(id, pending.committed);
@@ -1437,17 +1509,10 @@ impl<E: Engine> ProjectNetworks<E> {
                     })
                     .map(|pending| &pending.committed)
             });
-        // Recovery proved after a boot change that this network and all its
-        // ports are gone. Only the assignment still has to stay out.
-        let lost = project.is_none()
-            && self
-                .state
-                .projects
-                .get(&network.project)
-                .is_some_and(|project| {
-                    project.removed && project.lost_at_reboot && project.network == network
-                });
-        if project.is_none() && !lost {
+        // The network and all its ports are gone. Only the assignment still
+        // has to stay out, unless it is in use on another network.
+        let gone = project.is_none() && self.gone(network) && !self.holds(assignment);
+        if project.is_none() && !gone {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Stale));
         }
         let requested: BTreeSet<_> = self
@@ -1463,7 +1528,7 @@ impl<E: Engine> ProjectNetworks<E> {
         {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Capacity));
         }
-        if lost {
+        if gone {
             self.state.fenced.insert(assignment);
             return self.record(id, fingerprint, Outcome::Fenced);
         }

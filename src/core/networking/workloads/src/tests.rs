@@ -1304,6 +1304,175 @@ fn a_stale_fence_receipt_is_decided_again_after_an_upgrade() {
 }
 
 #[test]
+fn a_detach_the_reboot_interrupted_is_acknowledged() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    assert_eq!(
+        run(&mut driver, 3, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    engine.0.lock().unwrap().fail_project = Some(net);
+    assert_eq!(
+        detach(&mut driver, 4, handle),
+        Outcome::Refused(Refusal::Held)
+    );
+    drop(driver);
+    engine.0.lock().unwrap().fail_project = None;
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    // Earlier releases saved a refusal here and replayed it forever.
+    for refusal in [Refusal::Retired, Refusal::Stale] {
+        driver.state.receipts.get_mut(&n(4)).unwrap().outcome = Outcome::Refused(refusal);
+        driver.save().unwrap();
+        drop(driver);
+        driver = opened(&dir, &engine, &floors);
+        assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    }
+}
+
+#[test]
+fn retired_evidence_covers_only_the_exact_handle() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, spec(net, 11));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    let mut other_generation = handle;
+    other_generation.network = generation(1, 4);
+    let mut other_project = handle;
+    other_project.network = generation(2, 3);
+    let mut other_token = handle;
+    other_token.token = Uuid::from_u128(99);
+    for (id, forged) in [(3, other_generation), (4, other_project), (5, other_token)] {
+        assert_eq!(
+            detach(&mut driver, id, forged),
+            Outcome::Refused(Refusal::Stale)
+        );
+    }
+    assert_eq!(detach(&mut driver, 6, handle), Outcome::Detached);
+}
+
+#[test]
+fn a_stale_fence_never_reaches_a_network_installed_later() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let live = spec(net, 11);
+    let fence = Command::Fence(net, live.assignment);
+    let mut driver = opened(&dir, &engine, &floors);
+    let stale = Outcome::Refused(Refusal::Stale);
+    assert_eq!(run(&mut driver, 1, fence.clone()), stale);
+    run(&mut driver, 2, Command::Ensure(net));
+    assert_eq!(run(&mut driver, 1, fence.clone()), stale);
+    attach(&mut driver, 3, live);
+    assert_eq!(run(&mut driver, 1, fence), stale);
+    assert!(driver.state.fenced.is_empty());
+}
+
+#[test]
+fn a_lost_network_never_fences_an_assignment_that_is_live_elsewhere() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let (lost, other) = (generation(1, 3), generation(2, 3));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(lost));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 2, Command::Ensure(other));
+    let live = spec(other, 11);
+    attach(&mut driver, 3, live.clone());
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(lost, live.assignment)),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert!(driver.state.fenced.is_empty());
+    assert!(!driver
+        .attachment_absent(lost, live.assignment, &floors)
+        .unwrap());
+}
+
+/// The sweep and a newer generation both end the permission to restore the
+/// lost one. Neither takes away the proof that it is gone.
+#[test]
+fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [first, second, never] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(100)),
+        ..spec(net, number)
+    });
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&first, Some(subnet)));
+    for (id, spec, host) in [(2, &first, 66), (3, &second, 67)] {
+        let command = Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host));
+        assert!(matches!(
+            run(&mut driver, id, command),
+            Outcome::Attached(..)
+        ));
+    }
+    // The port is there, so an owner that lost its handle may not skip it.
+    assert!(!driver
+        .attachment_absent(net, first.assignment, &floors)
+        .unwrap());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(driver.cleanup_slice(net, subnet, None, &floors).unwrap());
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, first.assignment)),
+        Outcome::Fenced
+    );
+    assert!(driver
+        .attachment_absent(net, first.assignment, &floors)
+        .unwrap());
+    assert_eq!(
+        run(
+            &mut driver,
+            5,
+            Command::EnsureRouted(generation(1, 4), subnet)
+        ),
+        Outcome::Ensured(subnet)
+    );
+    assert_eq!(
+        run(&mut driver, 6, Command::Fence(net, second.assignment)),
+        Outcome::Fenced
+    );
+    // Even an attach that never reached the journal is absent for good.
+    assert_eq!(
+        run(&mut driver, 7, Command::Fence(net, never.assignment)),
+        Outcome::Fenced
+    );
+    for old in [&second, &never] {
+        assert!(driver
+            .attachment_absent(net, old.assignment, &floors)
+            .unwrap());
+    }
+    // A generation this host never had proves nothing.
+    assert!(!driver
+        .attachment_absent(generation(1, 5), first.assignment, &floors)
+        .unwrap());
+}
+
+#[test]
 fn same_boot_loss_and_newer_authority_never_restore_a_generation() {
     let floors = AuthorityFloors::empty();
     let net = generation(1, 5);

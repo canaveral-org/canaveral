@@ -12424,7 +12424,9 @@ coverage:
       - feature:container-stop-after-reboot-took-its-tasks
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed]
+        tests:
+          - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
+          - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
   - capabilities:
       - container-refusal:Ownership
       - feature:container-dual-ownership-and-foreign-inventory
@@ -13270,6 +13272,11 @@ coverage:
           - canaveral_network::tests::reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup
           - canaveral_network::tests::interrupted_cleanup_finishes_after_a_reboot_took_the_network
           - canaveral_network::tests::a_stale_fence_receipt_is_decided_again_after_an_upgrade
+          - canaveral_network::tests::a_detach_the_reboot_interrupted_is_acknowledged
+          - canaveral_network::tests::retired_evidence_covers_only_the_exact_handle
+          - canaveral_network::tests::a_stale_fence_never_reaches_a_network_installed_later
+          - canaveral_network::tests::a_lost_network_never_fences_an_assignment_that_is_live_elsewhere
+          - canaveral_network::tests::cleanup_finishes_after_the_slice_was_swept_and_replaced
           - canaveral_network::tests::same_boot_loss_and_newer_authority_never_restore_a_generation
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]

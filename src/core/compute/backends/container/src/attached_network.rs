@@ -148,6 +148,12 @@ mod linux {
             })
         }
 
+        /// Positive evidence that the host rebooted since this network was
+        /// made. An unreadable boot ID is no evidence.
+        pub(crate) fn from_earlier_boot(&self) -> bool {
+            boot().is_ok_and(|boot| boot != self.boot)
+        }
+
         pub(crate) fn verify(&self) -> Result<(File, File), Error> {
             let (namespace, resolver) = files(&self.namespace, &self.resolver, self.gateway)?;
             if boot()? != self.boot
