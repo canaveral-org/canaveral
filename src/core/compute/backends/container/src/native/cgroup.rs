@@ -266,6 +266,13 @@ impl Cgroups {
         self.verify()?;
         let name = Self::replica(root, execution);
         let replica = open_for_prepare(&self.parent, &name)?;
+        // Before any member can start: every replica on the host draws on
+        // the parent's process budget, so one must not be able to use it up.
+        write(
+            &replica,
+            "pids.max",
+            &replica_processes(self.budget.processes).to_string(),
+        )?;
         enable(&replica)?;
         Ok(replica)
     }
@@ -355,6 +362,12 @@ impl Cgroups {
     }
 }
 
+/// The processes one replica may have: half of the host's workload budget.
+/// The rest stays available to the other replicas however one behaves.
+fn replica_processes(budget: u32) -> u32 {
+    budget.div_ceil(2)
+}
+
 fn open_for_prepare(parent: &File, name: &str) -> Result<File, Error> {
     let existing = match fs::mkdirat(parent, name, Mode::RWXU) {
         Ok(()) => false,
@@ -383,6 +396,16 @@ pub(super) fn empty(group: &File) -> Result<bool, Error> {
         Some("populated 0") => Ok(true),
         Some("populated 1") => Ok(false),
         _ => Err(Error::EngineUnavailable),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn one_replica_never_gets_the_whole_process_budget() {
+    assert_eq!(replica_processes(1), 1);
+    for budget in [2, 3, 64, 129, 65_536] {
+        let share = replica_processes(budget);
+        assert!(share >= 1 && share < budget && budget - share >= budget / 2);
     }
 }
 

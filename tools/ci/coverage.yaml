@@ -12496,6 +12496,13 @@ coverage:
           - canaveral_container::runtime::tests::a_missing_task_can_be_contained_only_after_a_reboot
           - canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed
   - capabilities:
+      - feature:container-replica-process-share
+    checks:
+      - job: core/container-native
+        tests:
+          - canaveral_container::native::cgroup::one_replica_never_gets_the_whole_process_budget
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - container-refusal:Ownership
       - feature:container-dual-ownership-and-foreign-inventory
     checks:

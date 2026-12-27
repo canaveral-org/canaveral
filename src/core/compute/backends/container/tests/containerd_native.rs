@@ -171,12 +171,21 @@ mod linux {
                 );
             }
             let membership = std::fs::read_to_string(task.join("cgroup")).unwrap();
-            let cgroup = PathBuf::from(format!(
-                "/sys/fs/cgroup{}",
-                membership.trim().strip_prefix("0::").unwrap()
-            ));
+            // A host may also mount a version 1 hierarchy, listed first.
+            let unified = membership
+                .lines()
+                .find_map(|line| line.strip_prefix("0::"))
+                .unwrap();
+            let cgroup = PathBuf::from(format!("/sys/fs/cgroup{unified}"));
             assert!(cgroup.starts_with(parent) && cgroup.ends_with(id));
             assert_ne!(cgroup.parent(), Some(parent), "replica level missing");
+            // One replica may use half of the aggregate process budget.
+            assert_eq!(
+                std::fs::read_to_string(cgroup.parent().unwrap().join("pids.max"))
+                    .unwrap()
+                    .trim(),
+                "64"
+            );
             for (file, expected) in [
                 ("cpu.max", "50000 100000"),
                 ("memory.max", "33554432"),
