@@ -1,4 +1,5 @@
-//! What the screens of permanent virtual machines and routes share: the
+//! What the screens of permanent virtual machines, services and routes
+//! share: the
 //! dialogs that create or edit one as JSON, change who manages it and delete
 //! it, and the reads they make again afterwards.
 
@@ -33,6 +34,7 @@ pub fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec 
 pub fn reload_list(kind: Kind, organisation: Id, project: Id) -> Reload {
     Rc::new(move |cx| match kind {
         Kind::Vm => live::reload_vms(organisation, project, cx),
+        Kind::Service => live::reload_services(organisation, project, cx),
         Kind::Route => live::reload_routes(organisation, project, cx),
     })
 }

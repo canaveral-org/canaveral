@@ -17,7 +17,8 @@ pub const LIST: &str = "Services";
 pub const LOADING: &str = "Loading services…";
 pub const EMPTY: &str = "This project has no service.";
 pub const EMPTY_THEN: &str =
-    "A service runs containers and keeps them running. Create one with the command canaveral permanent service create.";
+    "A service runs containers and keeps them running. Create one from JSON here, or with the command canaveral permanent service create.";
+pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
 pub const DETAILS_SECTION: &str = "Details";
 pub const SERVICE_LOADING: &str = "Loading the service…";
@@ -32,6 +33,30 @@ pub const RESOURCES: &str = "Asks for";
 pub const RESTARTS: &str = "Restarts";
 pub const ARCHITECTURE: &str = "Architecture";
 pub const NONE: &str = "None";
+
+pub const CHANGE_COPIES: &str = "Change copies";
+pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
+pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
+pub const CHANGE_CONTAINER: &str = "Change container";
+pub const CONTAINERS: &str = "Containers";
+pub const CHANGE: &str = "Change";
+pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
+pub const RESOURCES_FIELD: &str =
+    "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
+pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
+pub const CHECK_FIELD: &str = "Health check: the name of the port to check, or empty for none";
+pub const INTERVAL_FIELD: &str = "Seconds between two checks";
+pub const TIMEOUT_FIELD: &str = "Seconds to wait for an answer";
+pub const FAILURES_FIELD: &str = "Failures in a row before a copy gets no traffic";
+pub const SUCCESSES_FIELD: &str = "Successes in a row before a copy gets traffic";
+pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
+pub const REMOVE: &str = "Remove";
+pub const REMOVE_TITLE: &str = "Remove service";
+pub const REMOVE_INTRO: &str = "This cannot be undone.";
+pub const GAPS_SECTION: &str = "Not offered yet";
+/// What a person may look for here and not find, because the API does not
+/// offer it yet.
+pub const NO_STOP: &str = "No operation of the API stops or starts a service, so there is no Stop or Start here. A service always runs at least one copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
@@ -233,6 +258,36 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
             ]
         })
         .collect()
+}
+
+/// What a container asks for and listens on, beside its name.
+pub fn container_row(container: &PermanentContainer) -> String {
+    format!(
+        "{}. Ports: {}.",
+        amounts(&container.resources),
+        ports(container)
+    )
+}
+
+pub fn change_container(name: &str) -> String {
+    format!("{CHANGE_CONTAINER} {name}")
+}
+
+/// What the removal of a service takes away, and what it leaves.
+pub fn removal(service: &ServiceResource) -> Vec<String> {
+    let copies = service.spec.workload.config.replicas;
+    vec![
+        format!(
+            "{} stops, with its {}.",
+            service.spec.name,
+            match copies {
+                1 => "copy".into(),
+                copies => format!("{copies} copies"),
+            }
+        ),
+        "Lost: its settings, and everything its copies wrote outside a volume.".into(),
+        "Kept: its volumes with their data, and the routes to it. Those routes answer nobody until they lead somewhere else.".into(),
+    ]
 }
 
 /// Which copies a last error is of.
