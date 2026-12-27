@@ -917,8 +917,18 @@ async fn run(case: Case) {
                 size_bytes: Some(bytes),
                 manager: PermanentManager::Direct,
             };
-            let store = fixture.store.as_ref();
-            propose(store, Some(volume.version), fixture.operator, edit, None).await
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation: Some(Operation {
+                    id: Uuid::new_v4(),
+                    fingerprint: Fingerprint::of(&serde_json::to_vec(&edit).unwrap()),
+                }),
+                if_match: Some(volume.version),
+                mutation: edit,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
         };
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
@@ -944,7 +954,7 @@ async fn run(case: Case) {
                 if case == Case::VolumeGrowth
                     && asked_bytes == VOLUME_BYTES
                     && holds("marker")
-                    && matches!(grow(VOLUME_BYTES * 2).await, Ok(Applied::Resource(_)))
+                    && matches!(grow(VOLUME_BYTES * 2).await, Applied::Resource(_))
                 {
                     asked_bytes = VOLUME_BYTES * 2;
                     println!("asked for more space under the running service");
@@ -963,7 +973,7 @@ async fn run(case: Case) {
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
                     println!("killed the executor of a running service with a mounted volume");
                     if case == Case::VolumeGrowth {
-                        let reply = grow(final_bytes).await.unwrap();
+                        let reply = grow(final_bytes).await;
                         assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
                     }
                     worker = start.take().map(|start| start());
