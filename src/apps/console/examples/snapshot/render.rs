@@ -50,7 +50,7 @@ pub struct Snapshot {
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
 /// A screen of one thing of the fake API, by name: `organisation` is Example
-/// Lab, `project` is Example Website, `vm` its builder, `request` its waiting
+/// Lab, `project` is Example Website, `service` its API, `vm` its builder, `request` its waiting
 /// ephemeral request and `route` its HTTPS route.
 pub fn detail(name: &str) -> Option<Route> {
     let lab = fixture::LAB.parse().ok()?;
@@ -58,6 +58,7 @@ pub fn detail(name: &str) -> Option<Route> {
     match name {
         "organisation" => Some(Route::Organisation(lab)),
         "project" => Some(Route::Project(lab, project)),
+        "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
@@ -95,6 +96,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_projects();
             fixture.answer_project();
             // The workloads of Example Website, for whichever screen is drawn.
+            fixture.answer_services();
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, fixture::api_service()));
+            fixture.api.reply(
+                "getService",
+                FakeResponse::new(200, fixture::api_service_output()),
+            );
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
