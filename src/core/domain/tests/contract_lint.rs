@@ -341,6 +341,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setDatabaseRunning"
                     ),
                 "{id}"
             );
