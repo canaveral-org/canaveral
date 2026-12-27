@@ -230,6 +230,7 @@ components:
                   - secret_in_use
                   - secret_unresolved
                   - secrets_single_control
+                  - secrets_key_unavailable
                   - permanent_quota
                   - permanent_busy
                   - permanent_management_conflict
@@ -491,7 +492,6 @@ components:
                   - control_leader_required
                   - control_leader_address_unavailable
                   - hostname_wrapping_key_unavailable
-                  - secrets_key_unavailable
                 status:
                   const: 503
       description: The store, the clock required for ephemeral leases or service endpoints, or a capability session is unavailable, a lease claim should be retried, or the node holds no voter's authority for the write (`voter_required`). Retry with backoff; for `voter_required`, send the request to a control voter.

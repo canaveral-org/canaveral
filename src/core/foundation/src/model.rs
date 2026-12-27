@@ -189,7 +189,7 @@ errors! {
     SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
     SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
     SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
-    SecretsKeyUnavailable => ("secrets_key_unavailable", 503, "This control node cannot use the secrets key"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
