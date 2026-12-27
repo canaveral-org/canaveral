@@ -239,6 +239,11 @@ fn write_attribute(
     Ok(())
 }
 
+/// The fencing record of an open data file, or none if it has lost it.
+pub(super) fn marker(file: &File) -> Result<Option<MarkerState>, Error> {
+    Ok(read_attribute::<VolumeMarker>(file, MARKER)?.map(|marker| marker.state))
+}
+
 /// The root transaction lock. Dropping it unlocks the open file description
 /// explicitly, so a descriptor that a concurrent fork inherited before its
 /// exec cannot keep the next transaction out.
@@ -1003,8 +1008,8 @@ fn digest(bytes: &[u8]) -> [u8; 32] {
 }
 
 /// The platform's full-durability flush. Every caller goes through the
-/// recording wrappers on `Root`.
-fn full_sync(file: &File) -> Result<(), Error> {
+/// recording wrappers on `Root`, except a transfer, which has no root.
+pub(super) fn full_sync(file: &File) -> Result<(), Error> {
     #[cfg(target_os = "macos")]
     fs::fcntl_fullfsync(file)?;
     #[cfg(target_os = "linux")]
