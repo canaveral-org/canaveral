@@ -551,6 +551,8 @@ mod native {
                 .args([&image, &disks])
                 .status();
             assert!(mounted.unwrap().success());
+            // The formatter gives the root of a filesystem to the guest.
+            std::os::unix::fs::chown(&disks, Some(0), Some(0)).unwrap();
             let engine_root = disks.join("volumes");
             for directory in [&engine_root, &root] {
                 std::fs::create_dir(directory).unwrap();
@@ -605,7 +607,8 @@ mod native {
             left.release_left(disk).unwrap();
             assert!(!path.exists());
             drop(engine);
-            mount::unmount(&disks, UnmountFlags::empty()).unwrap();
+            // The kernel lets go of the volume's loop device a moment later.
+            mount::unmount(&disks, UnmountFlags::DETACH).unwrap();
         }
     }
 }
