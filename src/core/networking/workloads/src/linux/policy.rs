@@ -234,7 +234,11 @@ impl Filter<'_> {
         if let Some(mesh) = self.mesh {
             let project = project_prefix(self.subnet);
             let project = format!("{}/{}", project.base, project.prefix);
-            mesh_ingress = format!("  iifname \"{mesh}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} accept\n");
+            // The mesh path is matched on addresses and interfaces alone, so
+            // its packets skip connection tracking. The table is shared by
+            // every project on the host: flows one project opens to its
+            // other hosts must not use up the entries another project needs.
+            mesh_ingress = format!("  iifname \"{b}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} notrack\n  iifname \"{mesh}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} notrack accept\n");
             mesh_forwarding = format!("  iifname \"{b}\" oifname \"{mesh}\" ip saddr {subnet} ip daddr {project} ip daddr != {subnet} accept\n  iifname \"{mesh}\" oifname \"{b}\" ip saddr {project} ip saddr != {subnet} ip daddr {subnet} accept\n");
         }
         writeln!(rules, " chain address_guard {{ type filter hook prerouting priority raw; policy accept;\n{mesh_ingress}  iifname != \"{b}\" ip saddr {subnet} drop\n  iifname != \"{b}\" ip daddr {subnet} drop\n }}").expect("String writes");
@@ -400,7 +404,8 @@ mod tests {
         .render(false);
         assert!(text.contains(concat!(
             "chain address_guard { type filter hook prerouting priority raw; policy accept;\n",
-            "  iifname \"cnvwg0\" ip saddr 10.128.16.0/20 ip saddr != 10.128.16.64/26 ip daddr 10.128.16.64/26 accept\n",
+            "  iifname \"cbtest\" ip saddr 10.128.16.64/26 ip daddr 10.128.16.0/20 ip daddr != 10.128.16.64/26 notrack\n",
+            "  iifname \"cnvwg0\" ip saddr 10.128.16.0/20 ip saddr != 10.128.16.64/26 ip daddr 10.128.16.64/26 notrack accept\n",
             "  iifname != \"cbtest\" ip saddr 10.128.16.64/26 drop\n",
             "  iifname != \"cbtest\" ip daddr 10.128.16.64/26 drop\n",
         )));
