@@ -149,9 +149,9 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
-        &format!("Example Web, HTTPS app.example.com, to service {SERVICE}, port http, Desired"),
+        "Example Web, HTTPS app.example.com, to Example API, port http, Saved",
         &format!(
-            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Desired"
+            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Saved"
         ),
         "Open route Example Web",
         words::NEW,
@@ -500,4 +500,40 @@ async fn a_route_is_managed_and_its_deletion_refused_while_published(cx: &mut Te
         refused(ErrorCode::IngressWithdrawalPending)
     );
     assert!(spoken(cx, window).contains(&*errors::code(&ErrorCode::IngressWithdrawalPending).what));
+}
+
+#[gpui_kit::test]
+async fn a_route_finds_its_service_by_name(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, shell) = on_routes(cx, &fixture).await;
+    click(cx, window, "new-route");
+    let dialog = list_dialog(cx, &shell);
+    for (index, text) in ["Example Shop", "shop.example.com", "Example Shop", "http"]
+        .into_iter()
+        .enumerate()
+    {
+        let field = field(cx, &dialog, index);
+        retype(cx, window, &field, text);
+    }
+    // No service has that name, so nothing is sent.
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::BACKEND_ID_INVALID))
+    );
+    let target = field(cx, &dialog, 2);
+    retype(cx, window, &target, "Example API");
+    fixture
+        .api
+        .reply("createRoute", FakeResponse::new(201, common::web()));
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    click(cx, window, "submit");
+    let create = request(&fixture, "createRoute");
+    let backend = &create.body["spec"]["workload"]["config"]["backend"];
+    assert_eq!(
+        *backend,
+        json!({ "kind": "service", "serviceId": SERVICE, "port": "http" })
+    );
 }

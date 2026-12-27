@@ -109,7 +109,7 @@ pub fn audit_for(record: &SetupAudit, members: &[OrganisationMember]) -> String 
         .iter()
         .find(|member| member.id == record.member_id)
         .map(name)
-        .unwrap_or_else(|| format!("Member {}", record.member_id))
+        .unwrap_or_else(|| format!("A former member ({})", record.member_id))
 }
 
 /// Who issued a setup credential, by name when they are a member.
@@ -122,7 +122,7 @@ fn account(id: canaveral_sdk::types::Id, members: &[OrganisationMember]) -> Stri
         .iter()
         .find(|member| member.account_id == Some(id))
         .and_then(|member| member.display_name.clone())
-        .unwrap_or_else(|| format!("Account {id}"))
+        .unwrap_or_else(|| format!("someone who is not a member ({id})"))
 }
 
 /// Whether, when and by whom a setup credential was redeemed.
@@ -214,7 +214,7 @@ mod tests {
         record.redeemed_by = ada.account_id;
         assert_eq!(
             outcome(&record, &[]),
-            "Redeemed by Account 0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5 on 15 December 2025"
+            "Redeemed by someone who is not a member (0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5) on 15 December 2025"
         );
         assert_eq!(
             super::super::dialogs::expiry(Some(1_765_843_200)),

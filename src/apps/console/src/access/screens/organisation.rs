@@ -231,6 +231,7 @@ impl OrganisationScreen {
             ..Form::default()
         };
         self.open(change, form, None, window, cx);
+        change_dialog::about(&self.dialog, words::name(member), cx);
     }
 
     /// Opens the dialog that removes a member, which says what that means.
@@ -256,6 +257,7 @@ impl OrganisationScreen {
             )
         };
         self.open(change, Form::default(), None, window, cx);
+        change_dialog::takes_away(&self.dialog, words::name(member), cx);
     }
 
     /// Opens the dialog that issues a new setup credential to a member whose

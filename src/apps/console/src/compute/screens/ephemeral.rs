@@ -103,6 +103,10 @@ impl EphemeralScreen {
             }),
         );
         self.open(change, window, cx);
+        if let Some(request) = self.request.read(cx).state().loaded() {
+            let name = words::row_main(request);
+            change_dialog::takes_away(&self.dialog, name, cx);
+        }
     }
 
     /// Opens the dialog that renews the lease for a lifetime typed in it.
@@ -142,6 +146,10 @@ impl EphemeralScreen {
             }),
         );
         self.open(change, window, cx);
+        if let Some(request) = self.request.read(cx).state().loaded() {
+            let name = words::row_main(request);
+            change_dialog::takes_away(&self.dialog, name, cx);
+        }
     }
 
     /// The changes the request allows as it was read: cancel while it waits,

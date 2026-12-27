@@ -181,6 +181,7 @@ impl VmScreen {
             (self.navigate.clone(), Route::VirtualMachines),
         );
         self.open(change, Form::default(), Some(done), window, cx);
+        change_dialog::takes_away(&self.dialog, read.resource.spec.name, cx);
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {

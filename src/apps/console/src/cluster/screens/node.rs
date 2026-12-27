@@ -241,6 +241,7 @@ impl NodeScreen {
             clear_on_refusal: false,
         };
         self.open(change, about, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 }
 

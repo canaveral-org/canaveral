@@ -783,12 +783,14 @@ impl Fixture {
         self.api.reply("listVms", FakeResponse::new(200, vms()));
     }
 
-    /// The projects of Example Lab and the routes of Example Website, once
-    /// each.
+    /// The projects of Example Lab, and the routes of Example Website with
+    /// the services they send to, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
+        self.api
+            .reply("listServices", FakeResponse::new(200, services()));
     }
 
     /// What the Queue screen reads for Example Website, once each, for its

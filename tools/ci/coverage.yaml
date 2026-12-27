@@ -7973,6 +7973,7 @@ coverage:
         tests:
           - window::a_click_goes_to_every_screen
           - window::back_and_forward_retrace_the_screens
+          - window::a_signed_out_screen_leads_to_the_sign_in
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
           - canaveral_console::model::history::tests::back_and_forward_retrace_the_visits
           - canaveral_console::model::history::tests::a_new_visit_drops_what_was_ahead
@@ -8360,6 +8361,8 @@ coverage:
       - job: core/console
         tests:
           - projects::access_is_granted_to_a_candidate
+          - projects::someone_with_access_is_not_offered_it_again
+          - projects::with_access_for_everyone_nobody_is_offered
           - projects::a_role_is_changed_and_access_removed
           - projects::unknown_roles_require_an_explicit_choice
           - projects::last_admin_refusals_name_the_project_role
@@ -8375,6 +8378,7 @@ coverage:
           - keys::a_new_key_is_registered_then_shown_once
           - keys::a_lost_answer_sends_the_same_key_again_before_showing_it
           - keys::a_refused_key_is_never_shown
+          - keys::a_key_that_may_do_nothing_is_not_made
           - keys::a_key_is_revoked
           - keys::a_project_without_keys_says_so
           - keys::a_key_shows_its_details
@@ -8515,6 +8519,7 @@ coverage:
           - routes::a_hostname_is_claimed_verified_and_withdrawn
           - routes::a_tcp_publication_is_withdrawn_and_published
           - routes::a_route_is_created_from_the_form_and_from_json
+          - routes::a_route_finds_its_service_by_name
           - routes::a_route_edited_meanwhile_is_read_again
           - routes::a_route_is_managed_and_its_deletion_refused_while_published
           - canaveral_console::model::specs::tests::a_route_form_is_checked_before_it_is_sent
