@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{Id, Node, PermanentState, ServiceResource};
+use canaveral_sdk::types::{Id, Node, PermanentState, ServiceReplicaOutput, ServiceResource};
 use gpui_kit::{
     div, AnyElement, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
@@ -18,7 +18,7 @@ use crate::{
         errors,
         route::Route,
         service_forms::{self, ContainerForm},
-        services::{self, Copy},
+        services::{self, Copy, CopyState},
         text::{permanent as shared, services as words},
     },
 };
@@ -41,7 +41,7 @@ pub struct ServiceScreen {
     service: Entity<Live<WithSpec<ServiceResource>>>,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<Extra<Vec<Node>>>,
-    /// What the copies wrote before they stopped, once one did.
+    /// What the copies wrote before they stopped, once one is not well.
     last_exit: Option<Extra<ServiceResource>>,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
@@ -294,6 +294,8 @@ impl ServiceScreen {
 
     /// Reads the nodes for an operator, and what the copies wrote once one
     /// stopped, which asks the nodes.
+    /// Reads the nodes for an operator, and what the copies wrote before they
+    /// stopped once one of them is not well, which asks the nodes.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let operator = self
             .session
@@ -310,22 +312,32 @@ impl ServiceScreen {
                 live: nodes,
             });
         }
-        if let Some(read) = self.service.read(cx).state().loaded() {
-            let stopped = services::copies(&read.resource)
-                .iter()
-                .any(|copy| copy.exits > 0);
-            if !stopped {
-                self.last_exit = None;
-            } else if self.last_exit.is_none() {
-                let (organisation, project, id) = self.place;
-                let last_exit = live::service_last_exit(organisation, project, id, cx);
-                self.last_exit = Some(Extra {
-                    _observing: cx.observe(&last_exit, |_, _, cx| cx.notify()),
-                    live: last_exit,
-                });
-            }
+        // Once read it stays: a copy without a health check is healthy again
+        // as soon as it starts, however often it stops.
+        let trouble = self.last_exit.is_none()
+            && self.service.read(cx).state().loaded().is_some_and(|read| {
+                services::copies(&read.resource).iter().any(|copy| {
+                    copy.stopped || copy.node.is_some() && copy.state != CopyState::Healthy
+                })
+            });
+        if trouble {
+            let (organisation, project, id) = self.place;
+            let last_exit = live::service_last_exit(organisation, project, id, cx);
+            self.last_exit = Some(Extra {
+                _observing: cx.observe(&last_exit, |_, _, cx| cx.notify()),
+                live: last_exit,
+            });
         }
         cx.notify();
+    }
+
+    /// What the nodes answered of the copies that stopped, if they did.
+    fn output<'a>(&self, cx: &'a Context<Self>) -> &'a [ServiceReplicaOutput] {
+        self.last_exit
+            .as_ref()
+            .and_then(|last_exit| last_exit.live.read(cx).state().loaded())
+            .and_then(|read| read.replica_output.as_deref())
+            .unwrap_or_default()
     }
 
     fn copies(&self, service: &ServiceResource, copies: &[Copy], cx: &Context<Self>) -> AnyElement {
@@ -366,6 +378,15 @@ impl ServiceScreen {
     /// What the copies that stopped wrote last.
     fn last_error(&self, copies: &[Copy], cx: &Context<Self>) -> Option<AnyElement> {
         let last_exit = &self.last_exit.as_ref()?.live;
+        let errors = services::last_errors(copies, self.output(cx));
+        // A copy that only starts for the first time wrote nothing before.
+        let expected = copies.iter().any(|copy| {
+            copy.stopped || matches!(copy.state, CopyState::Unhealthy | CopyState::Stopped)
+        });
+        let loaded = last_exit.read(cx).state().loaded().is_some();
+        if errors.is_empty() && (loaded || !expected) {
+            return None;
+        }
         let reload = last_exit.clone();
         let content = kit::live(
             "last-error-data",
@@ -375,9 +396,7 @@ impl ServiceScreen {
                 empty: Vec::new(),
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-            |read| {
-                let output = read.replica_output.as_deref().unwrap_or_default();
-                let errors = services::last_errors(copies, output);
+            |_| {
                 let notes = errors.iter().enumerate().map(|(index, (error, copies))| {
                     let texts = vec![words::error_of(copies), words::last_error(error)];
                     div().id(index).child(kit::note("error", texts, cx))
@@ -422,7 +441,7 @@ impl Render for ServiceScreen {
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |read| {
                 let service = &read.resource;
-                let copies = services::copies(service);
+                let copies = services::with_output(services::copies(service), self.output(cx));
                 div()
                     .flex()
                     .flex_col()
@@ -435,7 +454,11 @@ impl Render for ServiceScreen {
                             .flex_col()
                             .gap_3()
                             .child(self.actions(service, cx))
-                            .child(kit::fields("service-fields", words::details(service), cx)),
+                            .child(kit::fields(
+                                "service-fields",
+                                words::details(service, &copies),
+                                cx,
+                            )),
                         cx,
                     ))
                     .child(self.copies(service, &copies, cx))

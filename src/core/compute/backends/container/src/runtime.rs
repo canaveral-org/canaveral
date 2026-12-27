@@ -28,15 +28,30 @@ pub(crate) enum EngineMember {
 }
 
 #[cfg(any(target_os = "linux", test))]
+pub(crate) fn without_task(phase: Option<&str>, earlier_boot: bool) -> EngineMember {
+    match phase {
+        Some("prepared") => EngineMember::Prepared,
+        Some("stopped") => EngineMember::Stopped,
+        // The reboot took the task and its cgroup. The member can be stopped,
+        // but nothing shows how it ended. On the same boot a missing task is
+        // unexplained, so it stays held.
+        Some("starting") if earlier_boot => EngineMember::Containable,
+        _ => EngineMember::Unknown,
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn retain_member_exit(
     inventory: EngineMember,
     waited: Option<u32>,
     empty: bool,
 ) -> EngineMember {
     match (inventory, waited, empty) {
-        (EngineMember::Unknown | EngineMember::Stopped, Some(status), true) => {
-            EngineMember::Exited(status)
-        }
+        (
+            EngineMember::Unknown | EngineMember::Stopped | EngineMember::Containable,
+            Some(status),
+            true,
+        ) => EngineMember::Exited(status),
         _ => inventory,
     }
 }
@@ -1086,7 +1101,10 @@ impl Runtime {
                 }
                 match entry.phase {
                     Phase::Created => matches!(member, Prepared | Stopped),
-                    Phase::Started => matches!(member, Running | Exited(_) | Stopped),
+                    Phase::Started => {
+                        matches!(member, Running | Exited(_) | Stopped)
+                            || (effect == Effect::Stop && *member == Containable)
+                    }
                     Phase::Stopped => matches!(member, Stopped | Removed | Missing),
                     _ => false,
                 }
@@ -1094,7 +1112,9 @@ impl Runtime {
         if !accounted {
             return Ok(Outcome::Held);
         }
+        // Converging stop proves task absence and an empty cgroup itself.
         let converging = probe.directory_authority_lost
+            || probe.states.contains(&EngineMember::Containable)
             || (effect == Effect::Destroy
                 && probe
                     .states

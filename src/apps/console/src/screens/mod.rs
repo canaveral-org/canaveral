@@ -382,6 +382,16 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
+    /// The name of what a screen shows, once it is read, for its title.
+    pub fn name(&self, route: Route, cx: &App) -> Option<String> {
+        let Route::Service(organisation, project, id) = route else {
+            return None;
+        };
+        let service = self.service(organisation, project, id)?.read(cx).service();
+        let read = service.read(cx).state().loaded()?;
+        Some(read.resource.spec.name.clone())
+    }
+
     pub fn vms(&self) -> Option<&Entity<VmsScreen>> {
         self.vms.as_ref()
     }

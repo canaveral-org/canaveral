@@ -883,7 +883,8 @@ pub fn api_service() -> Value {
         4,
         vec![
             copy_report(0, "ready", 0, 0),
-            copy_report(2, "not_ready", 5, 4),
+            // It keeps stopping. Each start is a new run, which counts anew.
+            copy_report(2, "not_ready", 0, 0),
         ],
         Some(vec![
             placed(0, NODE_ONE),

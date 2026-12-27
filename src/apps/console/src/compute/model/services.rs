@@ -4,10 +4,10 @@
 //! the placement out of the list of services.
 
 use canaveral_sdk::types::{
-    Id, PermanentReplicaReport, PermanentReplicaState, PermanentResourceAmounts, PermanentState,
-    PlacementBlockReason, RemotePlacementStep, ServiceReplicaOutput, ServiceReplicaOutputVariant1,
-    ServiceReplicaOutputVariant1State, ServiceReplicaOutputVariant2State, ServiceResource,
-    ServiceSpec,
+    Id, PermanentCondition, PermanentConditionType, PermanentReplicaReport, PermanentReplicaState,
+    PermanentResourceAmounts, PermanentState, PlacementBlockReason, RemotePlacementStep,
+    ServiceReplicaOutput, ServiceReplicaOutputVariant1, ServiceReplicaOutputVariant1State,
+    ServiceReplicaOutputVariant2State, ServiceResource, ServiceSpec,
 };
 
 /// How one copy of a service does.
@@ -17,11 +17,12 @@ pub enum CopyState {
     Healthy,
     /// Its node has it, and has not reported it running yet.
     Starting,
-    /// It runs, has not stopped before, and does not pass its health check.
+    /// It runs and does not pass its health check, and nothing says that it
+    /// stopped before.
     Unhealthy,
     /// It stopped by itself and does not pass its health check since.
     Broken,
-    /// It stopped and is not started again.
+    /// It stopped. While it is placed its node starts it again.
     Stopped,
     /// Its node does not confirm whether it runs.
     Uncertain,
@@ -47,7 +48,11 @@ pub struct Copy {
     pub state: CopyState,
     /// The node it is placed on, where the API says so.
     pub node: Option<Id>,
-    /// How often it stopped by itself.
+    /// Whether it is known to have stopped by itself. An enrolled node counts
+    /// from zero at each start, so what it wrote before may be all that says
+    /// so: see [`with_output`].
+    pub stopped: bool,
+    /// How often it stopped by itself since its node counts.
     pub exits: u64,
     /// How often its node started it again.
     pub restarts: u64,
@@ -65,6 +70,28 @@ fn reported(report: &PermanentReplicaReport) -> CopyState {
         PermanentReplicaState::Uncertain => CopyState::Uncertain,
         PermanentReplicaState::Unknown(other) => CopyState::Other(other.clone()),
     }
+}
+
+/// The copy and the run of it that a condition is about. The API names them
+/// only in the condition's message: "Replica 1, permit 7".
+pub fn subject(condition: &PermanentCondition) -> Option<(u64, u64)> {
+    let rest = condition.message.as_deref()?.strip_prefix("Replica ")?;
+    let (replica, rest) = rest.split_once(", permit ")?;
+    let permit = rest.split(' ').next()?;
+    Some((replica.parse().ok()?, permit.parse().ok()?))
+}
+
+/// Whether the control node lost track of the run of a copy, which leaves the
+/// copy's last report as it was.
+fn lost(service: &ServiceResource, replica: u64, newest: Option<&PermanentReplicaReport>) -> bool {
+    service.conditions.iter().any(|condition| {
+        let held = condition.reason.starts_with("execution_")
+            || condition.reason == "exit_evidence_missing";
+        held && condition.r#type == PermanentConditionType::HostUncertain
+            && subject(condition).is_some_and(|(of, permit)| {
+                of == replica && newest.is_none_or(|report| report.permit_id <= permit)
+            })
+    })
 }
 
 /// The newest report of a copy.
@@ -106,11 +133,18 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
         ),
         None => (current.map_or(CopyState::Unreported, reported), None),
     };
+    let state = if lost(service, replica, report) {
+        CopyState::Uncertain
+    } else {
+        state
+    };
+    let exits = current.map_or(0, |report| report.exits);
     Copy {
         replica,
         state,
         node,
-        exits: current.map_or(0, |report| report.exits),
+        stopped: exits > 0,
+        exits,
         restarts: current.map_or(0, |report| report.restarts),
     }
 }
@@ -136,6 +170,7 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
             replica,
             state: CopyState::Removing,
             node: None,
+            stopped: report.exits > 0,
             exits: report.exits,
             restarts: report.restarts,
         })
@@ -144,6 +179,23 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
         .map(|replica| desired(service, replica))
         .chain(leaving)
         .collect()
+}
+
+/// `copies` with what an answer that prefers the output from before the last
+/// stop adds: a node has such output only of a copy that stopped.
+pub fn with_output(mut copies: Vec<Copy>, output: &[ServiceReplicaOutput]) -> Vec<Copy> {
+    for copy in &mut copies {
+        let exited = output.iter().any(|output| {
+            matches!(output, ServiceReplicaOutput::Variant1(tail)
+                if tail.replica == copy.replica
+                    && tail.state == ServiceReplicaOutputVariant1State::Exited)
+        });
+        copy.stopped |= exited;
+        if exited && copy.state == CopyState::Unhealthy {
+            copy.state = CopyState::Broken;
+        }
+    }
+    copies
 }
 
 /// How many of `copies` are in a state that `matches`.
@@ -233,13 +285,13 @@ fn wrote(output: &ServiceReplicaOutputVariant1) -> LastError {
     }
 }
 
-/// What each of `copies` that stopped wrote last, from an answer that prefers
-/// what was written before the last stop. Copies that say the same are
+/// What each of `copies` that stopped wrote last, from the answer that
+/// [`with_output`] took. Copies that say the same are
 /// together: a mistake in the service stops all of them alike. What still
 /// goes wrong is before what a healthy copy recovered from.
 pub fn last_errors(copies: &[Copy], output: &[ServiceReplicaOutput]) -> Vec<(LastError, Vec<u64>)> {
     let mut errors: Vec<(LastError, Vec<u64>)> = Vec::new();
-    let mut stopped: Vec<_> = copies.iter().filter(|copy| copy.exits > 0).collect();
+    let mut stopped: Vec<_> = copies.iter().filter(|copy| copy.stopped).collect();
     stopped.sort_by_key(|copy| copy.state == CopyState::Healthy);
     for copy in stopped {
         let error = output.iter().find_map(|output| match output {
@@ -386,11 +438,80 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_that_its_node_lost_is_not_healthy() {
+        let node = json!({ "state": "placed", "nodeId": NODE });
+        let steps = vec![node; 3];
+        let observed = [report(0, 2, "ready", 0), report(2, 2, "ready", 0)];
+        let mut service = service("desired", &steps, &observed);
+        let condition = |reason: &str, message: &str| json!({ "type": "host_uncertain", "reason": reason, "message": message });
+        // The report of copy 2 is of a later run than the one that was lost.
+        service.conditions = serde_json::from_value(json!([
+            condition("execution_supervision_lost", "Replica 0, permit 2"),
+            condition("execution_launch_unconfirmed", "Replica 1, permit 3"),
+            condition("execution_supervision_lost", "Replica 2, permit 1"),
+            condition("no_executor", "Replica 2, permit 2"),
+        ]))
+        .unwrap();
+        let states: Vec<_> = copies(&service)
+            .into_iter()
+            .map(|copy| copy.state)
+            .collect();
+        assert_eq!(
+            states,
+            [
+                CopyState::Uncertain,
+                CopyState::Uncertain,
+                CopyState::Healthy
+            ]
+        );
+    }
+
+    #[test]
+    fn output_from_before_a_stop_tells_a_broken_copy_from_a_new_one() {
+        let node = json!({ "state": "placed", "nodeId": NODE });
+        // Each start is a new run, which reports no exit.
+        let observed: Vec<_> = ["not_ready", "not_ready", "ready", "starting"]
+            .into_iter()
+            .zip(0..)
+            .map(|(state, replica)| report(replica, 2, state, 0))
+            .collect();
+        let service = service("desired", &vec![node; 4], &observed);
+        let tail = json!({ "text": "no port", "truncated": false });
+        let output: Vec<ServiceReplicaOutput> =
+            [("exited", 0), ("running", 1), ("exited", 2), ("exited", 3)]
+                .map(|(state, replica)| {
+                    serde_json::from_value(json!({ "replica": replica, "state": state,
+                "members": [{ "member": "web", "stdout": tail, "stderr": tail }] }))
+                    .unwrap()
+                })
+                .into();
+        let copies = with_output(copies(&service), &output);
+        let shown: Vec<_> = copies
+            .iter()
+            .map(|copy| (copy.state.clone(), copy.stopped))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (CopyState::Broken, true),
+                (CopyState::Unhealthy, false),
+                (CopyState::Healthy, true),
+                (CopyState::Starting, true),
+            ]
+        );
+        assert_eq!(
+            last_errors(&copies, &output),
+            [(LastError::Wrote("no port".into()), vec![0, 2, 3])]
+        );
+    }
+
+    #[test]
     fn copies_that_stop_with_the_same_words_share_one_error() {
         let copy = |replica, exits| Copy {
             replica,
             state: CopyState::Broken,
             node: None,
+            stopped: exits > 0,
             exits,
             restarts: exits,
         };
