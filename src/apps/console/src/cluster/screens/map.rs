@@ -222,7 +222,8 @@ impl MapView {
         let gone = machine.condition.is_gone();
         let said = words::condition(machine.condition);
         let below = said.unwrap_or_else(|| {
-            if dense && machine.control {
+            // The rest of what it is has its place below.
+            if machine.only_control || (dense && machine.control) {
                 words::CONTROL.into()
             } else {
                 words::about(machine)
@@ -257,7 +258,7 @@ impl MapView {
                     )
                     .child(
                         div()
-                            .truncate()
+                            .when(dense, |this| this.truncate())
                             .text_size(px(small))
                             .text_color(match tone {
                                 Tone::Warning | Tone::Danger => kit::mark::color(tone, cx),
@@ -343,7 +344,7 @@ impl MapView {
                     div()
                         .text_size(px(12.))
                         .text_color(kit::colors(cx).quiet)
-                        .child(words::NO_APPS),
+                        .child(words::no_apps(machine)),
                 )
             })
             .when(!machine.only_control || !machine.tiles.is_empty(), |this| {

@@ -90,10 +90,18 @@ pub const CONTROL: &str = "Runs the cluster";
 
 /// What a machine is, such as "Runs the cluster · 8 CPUs · 16 GB".
 pub fn about(machine: &Machine) -> String {
-    let mut parts = Vec::new();
-    if machine.control {
-        parts.push(CONTROL.to_owned());
-    }
+    let control = machine.control.then(|| CONTROL.to_owned());
+    parts(control, machine)
+}
+
+/// What the card of a machine that only runs the cluster says instead of how
+/// full it is, such as "Takes no apps · 8 CPUs · 16 GB".
+pub fn no_apps(machine: &Machine) -> String {
+    parts(Some(NO_APPS.into()), machine)
+}
+
+fn parts(first: Option<String>, machine: &Machine) -> String {
+    let mut parts: Vec<_> = first.into_iter().collect();
     if machine.cpus > 0 {
         parts.push(format::cpu(machine.cpus.saturating_mul(1000)));
     }
