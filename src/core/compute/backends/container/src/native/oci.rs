@@ -42,12 +42,33 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
 
+// SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
+const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
+
+// The kernel loads a protocol's module when a process first asks for it, so
+// an open socket() call lets any workload add code to the host's kernel.
+// (type, protocols): TCP and MPTCP streams, and UDP datagrams. Go asks for
+// MPTCP whenever it listens. Zero selects the type's default.
+const INTERNET_SOCKETS: [(u64, &[u64]); 2] = [(1, &[0, 6, 262]), (2, &[0, 17])];
+
+/// Which internet sockets a rendered profile admits.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Sockets {
+    TcpAndUdp,
+    /// The profile of the previous release, which checked the address family
+    /// alone. Nothing is created with it. It identifies containers that the
+    /// previous release left behind, so an upgraded host can remove them.
+    /// Remove it in the release after the one that adds this rule.
+    AnyProtocol,
+}
+
 pub(super) fn spec(
     member: &ContainerSpec,
     cgroup: &str,
     owner: &str,
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
+    sockets: Sockets,
 ) -> Result<Vec<u8>, Error> {
     render(
         member,
@@ -56,7 +77,29 @@ pub(super) fn spec(
         network,
         directories,
         std::env::consts::ARCH,
+        sockets,
     )
+}
+
+fn internet_socket_rules(sockets: Sockets) -> Vec<serde_json::Value> {
+    let mut rules = Vec::new();
+    for family in [2, 10] {
+        let family = json!({"index":0,"value":family,"op":"SCMP_CMP_EQ"});
+        if sockets == Sockets::AnyProtocol {
+            rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[family]}));
+            continue;
+        }
+        for (kind, protocols) in INTERNET_SOCKETS {
+            for protocol in protocols {
+                rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW","args":[
+                    family,
+                    {"index":1,"value":SOCKET_TYPE_MASK,"valueTwo":kind,"op":"SCMP_CMP_MASKED_EQ"},
+                    {"index":2,"value":protocol,"op":"SCMP_CMP_EQ"}
+                ]}));
+            }
+        }
+    }
+    rules
 }
 
 #[cfg(test)]
@@ -69,7 +112,16 @@ fn matches_spec(
     actual: &[u8],
     architecture: &str,
 ) -> Result<bool, Error> {
-    Ok(actual == render(member, cgroup, owner, network, directories, architecture)?)
+    Ok(actual
+        == render(
+            member,
+            cgroup,
+            owner,
+            network,
+            directories,
+            architecture,
+            Sockets::TcpAndUdp,
+        )?)
 }
 
 fn render(
@@ -79,6 +131,7 @@ fn render(
     network: Option<&AttachedNetwork>,
     directories: &[DirectoryMount<'_>],
     arch: &str,
+    sockets: Sockets,
 ) -> Result<Vec<u8>, Error> {
     if !attached_volumes::matches(member, directories) {
         return Err(Error::PrivateDirectory);
@@ -316,10 +369,6 @@ fn render(
                     {"names":["clone3"],"action":"SCMP_ACT_ERRNO","errnoRet":LINUX_ENOSYS},
                     {"names":["socket","socketpair"],"action":"SCMP_ACT_ALLOW",
                      "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]},
-                    {"names":["socket"],"action":"SCMP_ACT_ALLOW",
-                     "args":[{"index":0,"value":2,"op":"SCMP_CMP_EQ"}]},
-                    {"names":["socket"],"action":"SCMP_ACT_ALLOW",
-                     "args":[{"index":0,"value":10,"op":"SCMP_CMP_EQ"}]},
                     {"names":["prctl"],"action":"SCMP_ACT_ALLOW",
                      "args":[{"index":0,"value":15,"op":"SCMP_CMP_EQ"}]},
                     {"names":["prctl"],"action":"SCMP_ACT_ALLOW",
@@ -331,6 +380,15 @@ fn render(
         },
         "annotations": {OWNER: owner, "canaveral.network": annotation}
     });
+    let rules = value["linux"]["seccomp"]["syscalls"]
+        .as_array_mut()
+        .expect("seccomp rules are a list");
+    // Directly after the AF_UNIX rule, where the previous release had them.
+    let unix = rules
+        .iter()
+        .position(|rule| rule["names"][0] == "socket")
+        .expect("the AF_UNIX rule is present");
+    rules.splice(unix + 1..unix + 1, internet_socket_rules(sockets));
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -365,6 +423,7 @@ mod tests {
     use super::*;
     use crate::Limits;
     use serde_json::Value;
+    use sha2::{Digest, Sha256};
 
     fn member() -> ContainerSpec {
         ContainerSpec {
@@ -393,6 +452,7 @@ mod tests {
                 "execution-fixture",
                 None,
                 &[],
+                Sockets::TcpAndUdp,
             )
             .unwrap(),
         )
@@ -422,7 +482,15 @@ mod tests {
         ];
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let actual = spec(&member, cgroup, owner, None, &directories).unwrap();
+        let actual = spec(
+            &member,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Sockets::TcpAndUdp,
+        )
+        .unwrap();
         let doc: Value = serde_json::from_slice(&actual).unwrap();
         let original = actual_for(std::env::consts::ARCH);
         assert_eq!(doc["root"], original["root"]);
@@ -462,7 +530,15 @@ mod tests {
             1,
         );
         let attached: Value = serde_json::from_slice(
-            &spec(&member, cgroup, owner, Some(&network), &directories).unwrap(),
+            &spec(
+                &member,
+                cgroup,
+                owner,
+                Some(&network),
+                &directories,
+                Sockets::TcpAndUdp,
+            )
+            .unwrap(),
         )
         .unwrap();
         assert_eq!(attached["linux"]["seccomp"], original["linux"]["seccomp"]);
@@ -506,10 +582,26 @@ mod tests {
             secret: SecretId(id(3)),
             destination: "/secret".into(),
         });
-        assert!(spec(&invalid, cgroup, owner, None, &directories).is_err());
+        assert!(spec(
+            &invalid,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Sockets::TcpAndUdp
+        )
+        .is_err());
         invalid.secrets.clear();
         invalid.volumes.clear();
-        assert!(spec(&invalid, cgroup, owner, None, &directories).is_err());
+        assert!(spec(
+            &invalid,
+            cgroup,
+            owner,
+            None,
+            &directories,
+            Sockets::TcpAndUdp
+        )
+        .is_err());
 
         for mount in [
             mounted(3, "/config", true),
@@ -528,8 +620,46 @@ mod tests {
                     source: "/run/pilot/media",
                 },
             ];
-            assert!(spec(&invalid, cgroup, owner, None, &bindings).is_err());
+            assert!(spec(&invalid, cgroup, owner, None, &bindings, Sockets::TcpAndUdp).is_err());
         }
+    }
+
+    /// The bytes the previous release stored differ only in its two internet
+    /// socket rules. An upgraded host recognises its containers by them.
+    #[test]
+    fn the_previous_profile_keeps_its_exact_bytes() {
+        let render = |sockets| {
+            render(
+                &member(),
+                "/canaveral-fixture/r-fixture/member",
+                "execution-fixture",
+                None,
+                &[],
+                "x86_64",
+                sockets,
+            )
+            .unwrap()
+        };
+        let before = render(Sockets::AnyProtocol);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&before)),
+            "9c5d8ed82735391fad5d2efbd6a4f8bb99ce49ff2705c78eda01a94e44ea2ba4"
+        );
+        let mut before: Value = serde_json::from_slice(&before).unwrap();
+        let rules = before["linux"]["seccomp"]["syscalls"]
+            .as_array_mut()
+            .unwrap();
+        let old = [2, 10].map(|family| {
+            json!({"names":["socket"],"action":"SCMP_ACT_ALLOW",
+                "args":[{"index":0,"value":family,"op":"SCMP_CMP_EQ"}]})
+        });
+        let first = rules.iter().position(|rule| rule == &old[0]).unwrap();
+        assert_eq!(rules[first..first + 2], old);
+        rules.splice(first..first + 2, internet_socket_rules(Sockets::TcpAndUdp));
+        assert_eq!(
+            serde_json::to_vec(&before).unwrap(),
+            render(Sockets::TcpAndUdp)
+        );
     }
 
     #[test]
@@ -560,6 +690,7 @@ mod tests {
                 None,
                 &[],
                 arch,
+                Sockets::TcpAndUdp,
             )
             .unwrap(),
         )
@@ -582,7 +713,15 @@ mod tests {
         let member = member();
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let attached = spec(&member, cgroup, owner, Some(&network), &[]).unwrap();
+        let attached = spec(
+            &member,
+            cgroup,
+            owner,
+            Some(&network),
+            &[],
+            Sockets::TcpAndUdp,
+        )
+        .unwrap();
         let document: Value = serde_json::from_slice(&attached).unwrap();
         assert_eq!(
             document["annotations"]["canaveral.network"],
@@ -616,7 +755,16 @@ mod tests {
         let member = member();
         let cgroup = "/canaveral-fixture/r-fixture/member";
         let owner = "execution-fixture";
-        let current = render(&member, cgroup, owner, None, &[], "x86_64").unwrap();
+        let current = render(
+            &member,
+            cgroup,
+            owner,
+            None,
+            &[],
+            "x86_64",
+            Sockets::TcpAndUdp,
+        )
+        .unwrap();
         assert!(matches_spec(&member, cgroup, owner, None, &[], &current, "x86_64").unwrap());
         assert!(!matches_spec(&member, cgroup, "foreign", None, &[], &current, "x86_64").unwrap());
         let x86 = actual_for("x86_64");
@@ -791,11 +939,7 @@ mod tests {
                     .unwrap()
                     .contains(&Value::from(forbidden))));
             }
-            for (name, wanted) in [
-                ("socket", vec![1, 2, 10]),
-                ("socketpair", vec![1]),
-                ("prctl", vec![15, 16, 39]),
-            ] {
+            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39])] {
                 let mut selected = Vec::new();
                 for rule in &allow {
                     if rule["names"]
@@ -814,6 +958,38 @@ mod tests {
                 }
                 assert_eq!(selected, wanted, "{name}");
             }
+            // An internet socket must be a TCP, MPTCP or UDP one.
+            let mut sockets = Vec::new();
+            for rule in &allow {
+                if !rule["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&Value::from("socket"))
+                {
+                    continue;
+                }
+                match rule["args"].as_array().unwrap().as_slice() {
+                    [family] => assert_eq!(family["value"], 1, "only AF_UNIX is unrestricted"),
+                    [family, kind, protocol] => {
+                        assert_eq!(kind["op"], "SCMP_CMP_MASKED_EQ");
+                        assert_eq!(kind["value"], 0xfff7_f7ff_u64);
+                        assert_eq!(protocol["op"], "SCMP_CMP_EQ");
+                        sockets.push(
+                            [&family["value"], &kind["valueTwo"], &protocol["value"]]
+                                .map(|value| value.as_u64().unwrap()),
+                        );
+                    }
+                    other => panic!("unexpected socket rule {other:?}"),
+                }
+            }
+            let expected: Vec<_> = [2, 10]
+                .into_iter()
+                .flat_map(|family| {
+                    [[1, 0], [1, 6], [1, 262], [2, 0], [2, 17]]
+                        .map(|[kind, protocol]| [family, kind, protocol])
+                })
+                .collect();
+            assert_eq!(sockets, expected);
         }
     }
 }
