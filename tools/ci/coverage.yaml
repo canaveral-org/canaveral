@@ -167,7 +167,12 @@ coverage:
       - feature:container-runtime-pins
     checks:
       - job: core/container
-        tests: [runtime_pins::pins_name_containerd_then_runc_with_verifiable_release_assets]
+        tests:
+          - runtime_pins::pins_name_containerd_then_runc_with_verifiable_release_assets
+          - runtime_pins::offline_receipt_matches_the_four_binaries_on_both_targets
+          - runtime_pins::offline_receipt_requires_both_pins_and_regular_files
+          - runtime_pins::offline_receipt_checks_the_end_of_the_pinned_archive
+          - runtime_pins::offline_receipt_refuses_incomplete_ambiguous_or_foreign_executables
   - capabilities:
       - feature:capability-api-contract-parity
     checks:
