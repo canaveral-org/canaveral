@@ -24,6 +24,9 @@ pub enum Route {
     /// One service: its organisation, its project and itself, below
     /// [`Route::Services`].
     Service(Id, Id, Id),
+    /// The form for a service of a project, by its organisation and itself,
+    /// below [`Route::Services`].
+    NewService(Id, Id),
     VirtualMachines,
     /// One virtual machine: its organisation, its project and itself, below
     /// [`Route::VirtualMachines`].
@@ -95,6 +98,7 @@ impl Route {
             Route::Project(..) => "Project",
             Route::Services => "Services",
             Route::Service(..) => "Service",
+            Route::NewService(..) => "New service",
             Route::VirtualMachines => "Virtual machines",
             Route::Vm(..) => "Virtual machine",
             Route::Queue => "Queue",
@@ -111,7 +115,7 @@ impl Route {
             Route::Organisation(_) => Route::Organisations,
             Route::Node(_) | Route::Placement => Route::Nodes,
             Route::Project(..) => Route::Projects,
-            Route::Service(..) => Route::Services,
+            Route::Service(..) | Route::NewService(..) => Route::Services,
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
             Route::RouteDetail(..) => Route::Routes,
@@ -144,6 +148,10 @@ mod tests {
         ]
     }
 
+    fn new_service() -> Route {
+        Route::NewService(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+    }
+
     #[test]
     fn the_navigation_lists_no_screen_twice() {
         let routes: Vec<_> = Route::all().collect();
@@ -165,9 +173,10 @@ mod tests {
         for detail in details() {
             titles.push(detail.title());
         }
+        titles.push(new_service().title());
         titles.sort_unstable();
         titles.dedup();
-        assert_eq!(titles.len(), Route::all().count() + 8);
+        assert_eq!(titles.len(), Route::all().count() + 9);
     }
 
     #[test]
@@ -189,6 +198,9 @@ mod tests {
         let project = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
         assert_eq!(project.parent(), Route::Projects);
         assert!(!Route::all().any(|route| route == project));
+
+        assert_eq!(new_service().parent(), Route::Services);
+        assert!(!Route::all().any(|route| route == new_service()));
 
         let parents = [
             Route::Services,

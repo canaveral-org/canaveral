@@ -59,6 +59,7 @@ pub fn detail(name: &str) -> Option<Route> {
         "organisation" => Some(Route::Organisation(lab)),
         "project" => Some(Route::Project(lab, project)),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
+        "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
@@ -104,6 +105,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                 "getService",
                 FakeResponse::new(200, fixture::api_service_output()),
             );
+            fixture
+                .api
+                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();

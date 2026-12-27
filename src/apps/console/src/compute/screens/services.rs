@@ -107,16 +107,29 @@ impl ServicesScreen {
         let (organisation, project) = *key;
         let reload = services.clone();
         let navigate = self.navigate.clone();
+        let form = self.navigate.clone();
+        let new = kit::action(
+            "new-service",
+            words::NEW,
+            None,
+            true,
+            move |_, window, cx| {
+                form(Route::NewService(organisation, project), window, cx);
+            },
+        );
         let actions = kit::row(
             "service-actions",
-            vec![kit::action(
-                "new-service-json",
-                shared::NEW_JSON,
-                None,
-                true,
-                cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
-            )
-            .into_any_element()],
+            vec![
+                new.into_any_element(),
+                kit::action(
+                    "new-service-json",
+                    shared::NEW_JSON,
+                    None,
+                    true,
+                    cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
+                )
+                .into_any_element(),
+            ],
         );
         let list = kit::live(
             "services-data",

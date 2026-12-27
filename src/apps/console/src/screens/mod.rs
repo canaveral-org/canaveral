@@ -20,6 +20,8 @@ pub mod databases;
 pub mod ephemeral;
 #[path = "../cluster/screens/installation.rs"]
 pub mod installation;
+#[path = "../compute/screens/new_service.rs"]
+pub mod new_service;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -68,11 +70,11 @@ use crate::{
 
 use self::{
     account::AccountScreen, connection::ConnectionScreen, databases::DatabasesScreen,
-    ephemeral::EphemeralScreen, installation::InstallationScreen, node::NodeScreen,
-    nodes::NodesScreen, organisation::OrganisationScreen, organisations::OrganisationsScreen,
-    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
-    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, service::ServiceScreen,
-    services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
+    ephemeral::EphemeralScreen, installation::InstallationScreen, new_service::NewServiceScreen,
+    node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
+    organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
+    projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
+    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -97,6 +99,8 @@ pub struct Screens {
     services: Option<Entity<ServicesScreen>>,
     /// The last service visited, with its organisation and project.
     service: Option<((Id, Id, Id), Entity<ServiceScreen>)>,
+    /// The form for a service of the last project that one was made in.
+    new_service: Option<((Id, Id), Entity<NewServiceScreen>)>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -126,6 +130,7 @@ impl Screens {
             project: None,
             services: None,
             service: None,
+            new_service: None,
             vms: None,
             vm: None,
             queue: None,
@@ -137,7 +142,7 @@ impl Screens {
     }
 
     /// The screen of `route`, made now if this is its first visit.
-    pub fn content(&mut self, route: Route, cx: &mut App) -> AnyElement {
+    pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
@@ -226,6 +231,21 @@ impl Screens {
                     self.service = Some((key, screen));
                 }
                 let (_, screen) = self.service.as_ref().expect("just kept");
+                screen.clone().into_any_element()
+            }
+            Route::NewService(organisation, project) => {
+                // The form of another project replaces the one kept.
+                let key = (organisation, project);
+                if self
+                    .new_service
+                    .as_ref()
+                    .is_none_or(|(kept, _)| *kept != key)
+                {
+                    let navigate = self.navigate.clone();
+                    let screen = cx.new(|cx| NewServiceScreen::new(key, navigate, window, cx));
+                    self.new_service = Some((key, screen));
+                }
+                let (_, screen) = self.new_service.as_ref().expect("just kept");
                 screen.clone().into_any_element()
             }
             Route::VirtualMachines => {
@@ -379,6 +399,14 @@ impl Screens {
         self.service
             .as_ref()
             .filter(|(kept, _)| *kept == (organisation, project, id))
+            .map(|(_, screen)| screen)
+    }
+
+    /// The form for a service of a project, if it is the one kept.
+    pub fn new_service(&self, organisation: Id, project: Id) -> Option<&Entity<NewServiceScreen>> {
+        self.new_service
+            .as_ref()
+            .filter(|(kept, _)| *kept == (organisation, project))
             .map(|(_, screen)| screen)
     }
 

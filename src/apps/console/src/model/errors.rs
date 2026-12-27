@@ -211,6 +211,81 @@ pub const CHECK_INVALID: Wording = w(
     "Check every 1 to 3600 seconds, wait no longer than that for an answer, and count 1 to 20 in a row.",
 );
 
+/// A look-up without an image to look for.
+pub const IMAGE_MISSING: Wording = w(
+    "No image is named yet.",
+    "Enter the image to run, such as nginx:1.29, then look it up.",
+);
+
+/// The field names another image than the one that was found.
+pub const IMAGE_RENAMED: Wording = w(
+    "This is not the image that was looked up.",
+    "Look it up again, to see what it is and fill in the rest.",
+);
+
+/// A name that the contract does not take for a service.
+pub const SERVICE_NAME_INVALID: Wording = w(
+    "The name cannot be used.",
+    "Use up to 63 small letters, digits and hyphens, with a letter or digit at both ends, such as my-site.",
+);
+
+/// CPUs that are not a number of thousandths.
+pub const CPUS_INVALID: Wording = w(
+    "The number of CPUs is not possible.",
+    "Enter a number above zero, such as 0.25 or 2, with at most three digits after the point.",
+);
+
+/// An amount of memory that is not a size.
+pub const MEMORY_INVALID: Wording = w(
+    "The amount of memory is not possible.",
+    "Enter a number and a unit, such as 256 MiB or 1 GiB.",
+);
+
+/// A command that the contract does not take.
+pub const COMMAND_INVALID: Wording = w(
+    "The command cannot be used.",
+    "Start with the full path of a program, such as /usr/bin/app --port 8080, and close every quote.",
+);
+
+/// An image that names no program, without a command.
+pub const COMMAND_MISSING: Wording = w(
+    "This image needs a command.",
+    "Enter the full path of the program to start, such as /usr/bin/app.",
+);
+
+/// More variables than one container takes.
+pub const VARIABLES_TOO_LARGE: Wording = w(
+    "The environment variables are too large.",
+    "Use at most 64, with at most 16 KiB of names and values together.",
+);
+
+/// A variable with a name that the contract does not take.
+pub fn variable_name(name: &str) -> Wording {
+    Wording {
+        what: match name {
+            "" => "A variable has a value but no name.".into(),
+            name => format!("{name} cannot be the name of a variable.").into(),
+        },
+        then: "Use letters, digits and underscores, and do not start with a digit.".into(),
+    }
+}
+
+/// Two variables with one name.
+pub fn variable_twice(name: &str) -> Wording {
+    Wording {
+        what: format!("The variable {name} is there twice.").into(),
+        then: "Remove one of them.".into(),
+    }
+}
+
+/// A variable with a value that the contract does not take.
+pub fn variable_value(name: &str) -> Wording {
+    Wording {
+        what: format!("The value of {name} is too long.").into(),
+        then: "Use at most 4096 bytes.".into(),
+    }
+}
+
 /// A change of a service that lost to another one. The reports of its nodes
 /// count as changes too.
 pub const SERVICE_MOVED: Wording = w(
@@ -1312,6 +1387,18 @@ mod tests {
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
             SERVICE_MOVED,
+            IMAGE_MISSING,
+            IMAGE_RENAMED,
+            SERVICE_NAME_INVALID,
+            CPUS_INVALID,
+            MEMORY_INVALID,
+            COMMAND_INVALID,
+            COMMAND_MISSING,
+            VARIABLES_TOO_LARGE,
+            variable_name(""),
+            variable_name("A B"),
+            variable_twice("A"),
+            variable_value("A"),
             CHANGE_UNCERTAIN,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,

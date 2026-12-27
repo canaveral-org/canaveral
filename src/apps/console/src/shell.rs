@@ -183,9 +183,9 @@ impl Shell {
         )
     }
 
-    fn screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
-        let content = self.content(route, cx);
+        let content = self.content(route, window, cx);
         let name = self.screens.name(route, cx);
         let title = name.map_or_else(|| route.title().into(), SharedString::from);
         div()
@@ -242,13 +242,13 @@ impl Shell {
 
 impl Shell {
     /// What the current screen shows below its title.
-    fn content(&mut self, route: Route, cx: &mut Context<Self>) -> AnyElement {
-        self.screens.content(route, cx)
+    fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.screens.content(route, window, cx)
     }
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
@@ -268,7 +268,7 @@ impl Render for Shell {
                 }))
             })
             .child(self.navigation(cx))
-            .child(self.screen(cx))
+            .child(self.screen(window, cx))
     }
 }
 
@@ -280,7 +280,7 @@ fn icon(route: Route) -> Icon {
         Route::Organisations | Route::Organisation(_) => Icon::Building2,
         Route::Nodes | Route::Node(_) | Route::Placement => Icon::HardDrive,
         Route::Projects | Route::Project(..) => Icon::Folder,
-        Route::Services | Route::Service(..) => Icon::Frame,
+        Route::Services | Route::Service(..) | Route::NewService(..) => Icon::Frame,
         Route::VirtualMachines | Route::Vm(..) => Icon::Cpu,
         Route::Queue | Route::Ephemeral(..) => Icon::Inbox,
         Route::Routes | Route::RouteDetail(..) => Icon::Network,

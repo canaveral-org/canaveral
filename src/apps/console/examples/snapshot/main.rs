@@ -11,7 +11,7 @@ const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as nodes or virtual-machines, or
-                         organisation, project, service, vm, request or route
+                         organisation, project, service, new-service, vm, request or route
                          for one of the fake API's
                          [connection]
   --appearance <name>    light or dark [light]

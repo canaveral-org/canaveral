@@ -225,7 +225,7 @@ impl<T: Send + 'static> Live<T> {
 }
 
 /// An answer that does not match the contract.
-fn invalid(status: u16) -> Error {
+pub(super) fn invalid(status: u16) -> Error {
     Error::InvalidResponse(InvalidResponseError {
         status,
         retry_after: None,

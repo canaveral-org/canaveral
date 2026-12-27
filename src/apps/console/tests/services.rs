@@ -392,6 +392,45 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
     expect(&spoken(cx, window), &[&format!("{NODE_TWO} at /data")]);
 }
 
+#[gpui_kit::test]
+async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = one_copy("ready", 0);
+    let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+    container["image"] = common::found_image(json!([]))["image"].clone();
+    container["environment"] = json!([{ "name": "LOG_LEVEL", "value": "info" },
+                                      { "name": "LONG", "value": "x".repeat(100) }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    let long = format!("LOG_LEVEL=info, LONG={}…", "x".repeat(40));
+    let image = "docker.io/library/nginx:1.29 (sha256:0123456789ab)";
+    let tree = spoken(cx, window);
+    expect(&tree, &[image, &long]);
+    assert!(!tree.contains("Image ID"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_image_that_cannot_be_fetched_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let steps = vec![blocked(0, "images_unresolved"), blocked(1, "host_outdated")];
+    let mut service = running_service(SERVICE, "example-api", 2, Vec::new(), Some(steps));
+    service["spec"]["workload"]["config"]["containers"][0]["image"] =
+        common::found_image(json!([]))["image"].clone();
+    let why = "docker.io/library/nginx: the registry says this image does not exist.";
+    service["conditions"] = json!([{ "type": "reference_unresolved",
+        "reason": "registry_resolution_unconfirmed", "message": why }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &[
+            why,
+            "The installation keeps asking the image's registry.",
+            "This service uses settings that the Canaveral version on your machines doesn't know yet.",
+        ],
+    );
+    assert!(!tree.contains("registry_resolution_unconfirmed"), "{tree}");
+}
+
 /// A healthy service with one copy.
 fn healthy() -> Value {
     one_copy("ready", 0)
