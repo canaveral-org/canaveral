@@ -38,7 +38,7 @@ pub enum Manager {
     Other,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Resource<T> {
     pub id: Uuid,
     pub name: String,
@@ -56,7 +56,7 @@ pub struct Resource<T> {
 
 /// Everything in the project, also what other stacks and people manage, so
 /// that a plan can see that a name is taken.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Live {
     pub volumes: Vec<Resource<Volume>>,
     pub services: Vec<Resource<Service>>,
@@ -68,6 +68,9 @@ pub struct Live {
 pub fn stack_id(project: Uuid, name: &str) -> Uuid {
     Uuid::new_v5(&project, format!("stack/{name}").as_bytes())
 }
+
+/// How many times one name can be deleted and created again in a stack.
+pub const ATTEMPTS: u32 = 1024;
 
 /// The ID for a new resource. It follows from the name, so two runs that
 /// create the same thing at once cannot create it twice. A deleted ID is

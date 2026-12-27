@@ -2,27 +2,28 @@
 //! gives the same plan, in the same order and the same words.
 
 use crate::{
-    live::{resource_id, stack_id},
+    live::{resource_id, stack_id, ATTEMPTS},
     model::{Setting, Settings},
     Bytes, File, Kind, Live, Manager, Resource, Route, Volume,
 };
 use serde::Serialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::{self, Write as _},
+    fmt,
     str::FromStr,
 };
 use uuid::Uuid;
 
-/// How many earlier lives of a name are checked for a removal that stopped
-/// halfway.
-const EARLIER_ATTEMPTS: u32 = 64;
 const HIDDEN: &str = "(hidden)";
 
 /// What the cluster can do. A file that asks for more is refused, because a
 /// setting without an effect is worse than an error.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Support {
+    /// Images from a registry, named by their digest.
+    pub images: bool,
+    /// Volumes with a name and a manager.
+    pub volumes: bool,
     pub environment: bool,
     pub internet: bool,
     pub secrets: bool,
@@ -61,6 +62,9 @@ pub struct Step {
     /// Make this stack the manager first.
     pub take_over: bool,
     pub changes: Vec<Change>,
+    /// Set when a file cannot hold what the resource has now, with the reason.
+    /// The file then replaces all of it.
+    pub replaces: Option<String>,
     /// Where the resource is in the file.
     pub line: Option<usize>,
 }
@@ -93,11 +97,21 @@ pub enum Reason {
     NothingToChoose,
 }
 
+/// The list in [`Choices`] that a person can add a resource to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Consent {
+    Overwrite,
+    TakeOver,
+}
+
 /// Why the plan cannot be carried out as it is.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Blocker {
     pub reason: Reason,
+    /// The choice that takes this blocker away, if one does.
+    pub consent: Option<Consent>,
     pub kind: Kind,
     pub name: String,
     pub line: Option<usize>,
@@ -244,8 +258,14 @@ fn choice(kind: Kind, name: &str) -> Item {
 
 impl Planner<'_> {
     fn block(&mut self, reason: Reason, kind: Kind, name: &str, line: Option<usize>, why: &str) {
+        let consent = match reason {
+            Reason::ChangedByHand => Some(Consent::Overwrite),
+            Reason::NotManaged => Some(Consent::TakeOver),
+            _ => None,
+        };
         self.plan.blockers.push(Blocker {
             reason,
+            consent,
             kind,
             name: name.into(),
             line,
@@ -255,6 +275,11 @@ impl Planner<'_> {
 
     fn unsupported(&mut self, support: Support) {
         let file = self.file;
+        for name in file.stack.volumes.keys().filter(|_| !support.volumes) {
+            let line = Some(file.line(&section(Kind::Volume, name)));
+            let why = "needs a name, which volumes in this cluster cannot have yet";
+            self.block(Reason::Unsupported, Kind::Volume, name, line, why);
+        }
         for (name, service) in &file.stack.services {
             let at = section(Kind::Service, name);
             let mut missing = Vec::new();
@@ -263,6 +288,9 @@ impl Planner<'_> {
             }
             for (container, spec) in &service.containers {
                 let at = format!("{at}.containers.{container}");
+                if !support.images {
+                    missing.push((format!("{at}.image"), "an image from a registry"));
+                }
                 if !spec.environment.is_empty() && !support.environment {
                     missing.push((format!("{at}.environment"), "environment variables"));
                 }
@@ -305,6 +333,7 @@ impl Planner<'_> {
                             version: None,
                             take_over: false,
                             changes,
+                            replaces: None,
                             line,
                         });
                         continue;
@@ -338,31 +367,25 @@ impl Planner<'_> {
         let (reason, why) = if rows.iter().any(|row| row.deleting) {
             (
                 Reason::BeingRemoved,
-                "is still being removed. Run this again when it is gone".into(),
+                "is still being removed. Try again when it is gone",
             )
         } else if rows.iter().any(|row| row.manager != Manager::Direct) {
             (
                 Reason::OtherManager,
                 "belongs to another stack. A stack that got a new name is a new stack and does \
-                 not take over what the old one runs"
-                    .into(),
+                 not take over what the old one runs",
             )
         } else if rows.len() > 1 {
             (
                 Reason::Duplicate,
-                "exists more than once in this project. Delete or rename the others first".into(),
+                "exists more than once in this project. Delete or rename the others first",
             )
         } else if self.choices.take_over.contains(&choice(kind, name)) {
             return Name::TakeOver(rows[0]);
         } else {
-            let why = format!(
-                "already exists and no stack manages it. To let this stack manage it, add \
-                 --adopt {}",
-                choice(kind, name)
-            );
-            (Reason::NotManaged, why)
+            (Reason::NotManaged, "already exists and no stack manages it")
         };
-        self.block(reason, kind, name, line, &why);
+        self.block(reason, kind, name, line, why);
         Name::Taken
     }
 
@@ -384,28 +407,23 @@ impl Planner<'_> {
             self.block(Reason::CannotShrink, kind, name, line, &why);
             return;
         }
-        let changes = match &row.spec {
-            Ok(spec) => self.changes(kind, name, Some(spec), Some(wanted)),
-            Err(why) => vec![Change {
-                setting: String::new(),
-                from: Some(why.clone()),
-                to: Some("the settings in the file".into()),
-                hidden: false,
-                line,
-            }],
+        let (changes, replaces) = match &row.spec {
+            Ok(spec) => (self.changes(kind, name, Some(spec), Some(wanted)), None),
+            Err(why) => (Vec::new(), Some(why.clone())),
         };
+        let same = changes.is_empty() && replaces.is_none();
         let take_over = row.manager != Manager::Stack(self.stack) || row.drift.is_some();
-        if changes.is_empty() && !take_over {
+        if same && !take_over {
             self.plan.unchanged.push(Item {
                 kind,
                 name: name.into(),
             });
             return;
         }
-        if row.drift.is_some() && !changes.is_empty() {
-            self.by_hand(kind, name, line, "Applying undoes that");
+        if row.drift.is_some() && !same {
+            self.by_hand(kind, name, line, "The file undoes that");
         }
-        if row.published && !changes.is_empty() {
+        if row.published && !same {
             self.published(kind, name, line);
         }
         self.steps.push(Step {
@@ -416,14 +434,14 @@ impl Planner<'_> {
             version: Some(row.version),
             take_over,
             changes,
+            replaces,
             line,
         });
     }
 
     fn by_hand(&mut self, kind: Kind, name: &str, line: Option<usize>, effect: &str) {
-        let choice = choice(kind, name);
-        if !self.choices.overwrite.contains(&choice) {
-            let why = format!("was changed by hand. {effect}. To do it, add --overwrite {choice}");
+        if !self.choices.overwrite.contains(&choice(kind, name)) {
+            let why = format!("was changed by hand. {effect}");
             self.block(Reason::ChangedByHand, kind, name, line, &why);
         }
     }
@@ -492,6 +510,7 @@ impl Planner<'_> {
                 version: Some(row.version),
                 take_over: false,
                 changes: Vec::new(),
+                replaces: None,
                 line: None,
             });
         }
@@ -508,12 +527,12 @@ impl Planner<'_> {
                 let why = "is still in the file. Take it out before deleting its data";
                 self.block(Reason::StillInFile, kind, name, line, why);
             } else if !self.has(kind, &live.volumes, name) {
-                let why = "is not in this stack, so --delete-volume cannot delete it. Check the \
-                           name, or leave it out when the volume is already gone";
+                let why = "is not in this stack, so it cannot be deleted. Check the name, or \
+                           leave it out when the volume is already gone";
                 self.block(Reason::NothingToChoose, kind, name, None, why);
             } else if staying(&live.volumes, name) > 1 {
-                let why = "exists more than once in this project, and --delete-volume can mean \
-                           either. Delete the right one by its ID";
+                let why = "exists more than once in this project, and its name can mean either. \
+                           Delete the right one by its ID";
                 self.block(Reason::Duplicate, kind, name, None, why);
             }
         }
@@ -527,8 +546,7 @@ impl Planner<'_> {
             // What is taken over can have been changed by hand as well. A
             // wrong name is reported as one to take over.
             if !known && !choices.take_over.contains(item) {
-                let why =
-                    "is not in this stack, so --overwrite has nothing to undo. Check the name";
+                let why = "is not in this stack, so there is nothing to overwrite. Check the name";
                 self.block(Reason::NothingToChoose, *kind, name, None, why);
             }
         }
@@ -539,8 +557,9 @@ impl Planner<'_> {
                 Kind::Route => stack.routes.contains_key(name) && exists(&live.routes, name),
             };
             if !known {
-                let why = "is not both in the file and in the project, so --adopt has nothing to \
-                           take over. Check the name";
+                let why =
+                    "is not both in the file and in the project, so there is nothing to take \
+                           over. Check the name";
                 self.block(Reason::NothingToChoose, *kind, name, None, why);
             }
         }
@@ -553,7 +572,7 @@ impl Planner<'_> {
     /// Whether this stack made it and nothing manages it now.
     fn released<T>(&self, kind: Kind, row: &Resource<T>) -> bool {
         row.manager == Manager::Direct
-            && (0..EARLIER_ATTEMPTS)
+            && (0..ATTEMPTS)
                 .any(|attempt| resource_id(self.stack, kind, &row.name, attempt) == row.id)
     }
 
@@ -656,112 +675,6 @@ impl Plan {
     pub fn json(&self) -> serde_json::Value {
         serde_json::to_value(self).expect("a plan is plain data")
     }
-}
-
-/// The form for people. `file` is the name to show in front of a line number.
-pub struct Text<'a> {
-    pub plan: &'a Plan,
-    pub file: &'a str,
-}
-
-impl fmt::Display for Text<'_> {
-    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { plan, file } = self;
-        let count = |action| {
-            plan.steps
-                .iter()
-                .filter(|step| step.action == action)
-                .count()
-        };
-        if plan.matches() {
-            writeln!(out, "Stack {} already matches the file.", plan.stack)?;
-        } else {
-            writeln!(
-                out,
-                "Stack {}: {} to create, {} to change, {} to remove, {} unchanged.",
-                plan.stack,
-                count(Action::Create),
-                count(Action::Update),
-                count(Action::Remove),
-                plan.unchanged.len()
-            )?;
-        }
-        for step in &plan.steps {
-            let (sign, note) = match step.action {
-                Action::Create => ('+', ""),
-                Action::Update if step.take_over => ('~', " (this stack takes it over)"),
-                Action::Update => ('~', ""),
-                Action::Remove if step.kind == Kind::Volume => ('-', " (deletes its data)"),
-                Action::Remove => ('-', ""),
-            };
-            writeln!(out, "\n{sign} {} {}{note}", step.kind, safe(&step.name))?;
-            for change in &step.changes {
-                let value = |value: &Option<String>| match value {
-                    Some(value) => safe(value),
-                    None => "(none)".into(),
-                };
-                let mut row = String::from("    ");
-                if !change.setting.is_empty() {
-                    write!(row, "{}: ", change.setting)?;
-                }
-                if step.action == Action::Create {
-                    row += &value(&change.to);
-                } else {
-                    write!(row, "{} -> {}", value(&change.from), value(&change.to))?;
-                }
-                writeln!(out, "{row}")?;
-            }
-        }
-        if !plan.kept_volumes.is_empty() {
-            writeln!(out, "\nKept, although the file does not have them:")?;
-            for name in &plan.kept_volumes {
-                let name = safe(name);
-                writeln!(
-                    out,
-                    "    volume {name}. To delete it and its data, add --delete-volume {name}"
-                )?;
-            }
-        }
-        if !plan.being_removed.is_empty() {
-            writeln!(out, "\nStill being removed since an earlier run:")?;
-            for item in &plan.being_removed {
-                writeln!(out, "    {} {}", item.kind, safe(&item.name))?;
-            }
-        }
-        if !plan.released.is_empty() {
-            writeln!(
-                out,
-                "\nNot managed by this stack anymore. Applying deletes only what an earlier run was \
-                 deleting:"
-            )?;
-            for item in &plan.released {
-                writeln!(out, "    {} {}", item.kind, safe(&item.name))?;
-            }
-        }
-        if !plan.blockers.is_empty() {
-            writeln!(out, "\nThis cannot be applied yet:")?;
-            for blocker in &plan.blockers {
-                match blocker.line {
-                    Some(line) => writeln!(out, "    {file}:{line}: {}", blocker.message)?,
-                    None => writeln!(out, "    {}", blocker.message)?,
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
-/// Text from the cluster cannot move the cursor or colour the terminal.
-fn safe(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() {
-                c.escape_default().to_string()
-            } else {
-                c.into()
-            }
-        })
-        .collect()
 }
 
 impl Route {

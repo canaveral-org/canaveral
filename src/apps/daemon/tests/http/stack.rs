@@ -1,0 +1,222 @@
+use super::*;
+
+const DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// The CLI of somebody who may change the project, with a stack file.
+struct Stack<'a> {
+    fixture: &'a Fixture,
+    server: &'a Server,
+    directory: tempfile::TempDir,
+}
+
+impl<'a> Stack<'a> {
+    fn new(fixture: &'a Fixture, server: &'a Server) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let token = fixture.auth("project_admin").0.as_deref().unwrap();
+        let token = token.strip_prefix("Bearer ").unwrap();
+        private_test_file(
+            &directory.path().join("session"),
+            &json!({"token": token, "origin": server.base}).to_string(),
+        );
+        Self {
+            fixture,
+            server,
+            directory,
+        }
+    }
+
+    /// The exit code and what was printed: the plan or the report of a run.
+    async fn run(&self, command: &str, file: &str, choices: &[&str]) -> (i32, Value) {
+        let path = self.directory.path().join("app.yaml");
+        std::fs::write(&path, file).unwrap();
+        let mut call = std::process::Command::new(common::client_binary());
+        call.args(["--output", "json", "--api", &self.server.base])
+            .arg("--session-file")
+            .arg(self.directory.path().join("session"))
+            .args(["stack", "--organisation", &self.fixture.org.to_string()])
+            .args(["--project", &self.fixture.project.project_id.to_string()])
+            .arg(command)
+            .arg(path)
+            .args(choices);
+        tokio::task::spawn_blocking(move || {
+            let output = call.output().unwrap();
+            let printed = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {
+                panic!("{}", String::from_utf8_lossy(&output.stderr));
+            });
+            (output.status.code().unwrap(), printed)
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn list(&self, kind: &str) -> Vec<Value> {
+        let path = format!("{}/{kind}", self.fixture.project_path());
+        let owner = self.fixture.auth("project_admin");
+        let page = self.server.send(Method::GET, &path, owner, None, None);
+        let page = page.await;
+        page.assert_status(200);
+        page.json()["items"].as_array().unwrap().clone()
+    }
+}
+
+/// What runs in the project is read from a real API, and a plan that needs
+/// consent changes none of it.
+#[tokio::test]
+async fn a_stack_does_not_touch_what_it_does_not_manage() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let owner = f.auth("project_admin");
+    for (kind, noun, object) in [
+        (PermanentKind::Service, "services", id(991)),
+        (PermanentKind::Route, "routes", id(992)),
+    ] {
+        let path = format!("{}/{noun}/{object}", f.project_path());
+        let spec = json!({"spec": permanent_spec(kind)});
+        server
+            .send(Method::PUT, &path, owner, Some(spec), None)
+            .await
+            .assert_status(201);
+    }
+    let volume = format!("{}/volumes/{}", f.project_path(), id(993));
+    let spec = json!({"sizeBytes": 4096, "placement": {"kind": "scheduled"}});
+    server
+        .send(Method::PUT, &volume, owner, Some(spec), None)
+        .await
+        .assert_status(201);
+    let before = [stack.list("services").await, stack.list("routes").await];
+
+    let file = format!(
+        "stack: shop\nservices:\n  fixture:\n    architecture: aarch64\n    containers:\n      \
+         web: {{ image: \"ghcr.io/example/web@{DIGEST}\", memory: 64MiB, ports: {{ http: 8080 }} }}\n\
+         routes:\n  fixture: {{ https: app.example.com, to: fixture/http, audience: public }}\n"
+    );
+    for command in ["plan", "apply"] {
+        let (code, plan) = stack.run(command, &file, &[]).await;
+        assert_eq!((code, &plan["state"]), (5, &json!("blocked")));
+        let taken: Vec<_> = plan["blockers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|blocker| blocker["reason"] == "not_managed")
+            .map(|blocker| (blocker["kind"].as_str().unwrap(), &blocker["consent"]))
+            .collect();
+        let adopt = json!("take_over");
+        assert_eq!(taken, [("service", &adopt), ("route", &adopt)]);
+    }
+
+    // With consent for the route only its audience is different.
+    let (_, plan) = stack
+        .run("plan", &file, &["--adopt", "route/fixture"])
+        .await;
+    let steps = plan["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["takeOver"], true);
+    let changes = steps[0]["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["from"], "project-members");
+    assert_eq!(
+        before,
+        [stack.list("services").await, stack.list("routes").await]
+    );
+}
+
+/// From an empty project to a changed app and back, with a change by hand
+/// in between.
+#[tokio::test]
+async fn a_stack_file_is_applied_changed_and_cleaned_up() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let stack = Stack::new(&f, &server);
+    let service = |name: &str, memory: &str| {
+        format!(
+            "  {name}:\n    architecture: aarch64\n    containers:\n      {name}:\n        \
+             image: ghcr.io/example/{name}:1.4@{DIGEST}\n        memory: {memory}\n        \
+             environment: {{ LOG_LEVEL: info }}\n        ports: {{ http: 8080 }}\n"
+        )
+    };
+    let route = "routes:\n  site: { tcp: 8443, to: web/http, audience: public }\n";
+    let first = format!(
+        "stack: shop\nservices:\n{}{}{route}",
+        service("web", "64MiB"),
+        service("worker", "64MiB")
+    );
+    let (code, report) = stack.run("apply", &first, &[]).await;
+    assert_eq!((code, &report["complete"]), (0, &json!(true)), "{report}");
+    assert_eq!(report["done"].as_array().unwrap().len(), 3);
+    let (code, plan) = stack.run("plan", &first, &[]).await;
+    assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+
+    let services = stack.list("services").await;
+    assert_eq!(services.len(), 2);
+    let find = |rows: &[Value], name: &str| {
+        let row = rows.iter().find(|row| row["spec"]["name"] == name);
+        row.cloned().unwrap()
+    };
+    let web = find(&services, "web");
+    assert_eq!(
+        web["managedBy"],
+        json!({"kind": "stack", "id": plan["stackId"]})
+    );
+    let site = &stack.list("routes").await[0];
+    let backend = &site["spec"]["workload"]["config"]["backend"];
+    assert_eq!(backend["serviceId"], web["id"]);
+
+    // Somebody scales it by hand. The next run needs to be told to undo it.
+    let path = format!(
+        "{}/services/{}",
+        f.project_path(),
+        web["id"].as_str().unwrap()
+    );
+    let scaled = json!({"spec": {"workload": {"config": {"replicas": 2}}}});
+    let version = web["version"].as_u64();
+    server
+        .send(
+            Method::PATCH,
+            &path,
+            f.auth("project_admin"),
+            Some(scaled),
+            version,
+        )
+        .await
+        .assert_status(200);
+    let second = format!("stack: shop\nservices:\n{}", service("web", "128MiB"));
+    let (code, plan) = stack.run("apply", &second, &[]).await;
+    assert_eq!(code, 5);
+    assert_eq!(plan["blockers"][0]["reason"], "changed_by_hand");
+    let overwrite = ["--overwrite", "service/web"];
+    let (code, report) = stack.run("apply", &second, &overwrite).await;
+    assert_eq!(code, 0, "{report:#}");
+    let actions: Vec<_> = report["done"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|done| {
+            (
+                done["action"].as_str().unwrap(),
+                done["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        [("update", "web"), ("remove", "site"), ("remove", "worker")]
+    );
+    let web = find(&stack.list("services").await, "web");
+    assert_eq!(web["drift"], Value::Null);
+    let config = &web["spec"]["workload"]["config"];
+    assert_eq!(config["replicas"], 1);
+    assert_eq!(
+        config["containers"][0]["resources"]["memoryBytes"],
+        128 << 20
+    );
+    let (code, plan) = stack.run("plan", &second, &[]).await;
+    assert_eq!((code, &plan["state"]), (0, &json!("matches")), "{plan:#}");
+
+    // No host is here to confirm the removals, so the names are not free yet.
+    let (code, plan) = stack.run("apply", &first, &[]).await;
+    assert_eq!(code, 5);
+    let blockers = plan["blockers"].as_array().unwrap();
+    assert_eq!(blockers.len(), 2);
+    assert!(blockers.iter().all(|row| row["reason"] == "being_removed"));
+}
