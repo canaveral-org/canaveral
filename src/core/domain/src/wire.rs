@@ -48,11 +48,22 @@ impl Resource {
                 Ok(body)
             }
             Self::Project(value) => serde_json::to_value(value),
-            Self::ProjectMember(value) => serde_json::to_value(value),
+            Self::ProjectMember(value) => {
+                let mut body = serde_json::to_value(value)?;
+                body["role"] = project_role(value.role).into();
+                Ok(body)
+            }
             Self::ProjectKey(value) => serde_json::to_value(value),
             Self::SetupAudit(value) => serde_json::to_value(value),
             Self::Account(value) => serde_json::to_value(value),
         }
+    }
+}
+
+fn project_role(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Admin => "admin",
+        ProjectRole::Member | ProjectRole::Viewer => "member",
     }
 }
 
@@ -197,7 +208,8 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::LiveVolumes { .. }
+            Collection::ProjectRoleChanges { .. }
+            | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
             | Collection::PermanentLive { .. }

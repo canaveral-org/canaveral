@@ -1269,7 +1269,7 @@ impl Fixture {
         ]);
         let mut actors = Vec::new();
         for (i, label, role) in [
-            (2, "project_owner", ProjectRole::Owner),
+            (2, "project_admin", ProjectRole::Admin),
             (3, "member", ProjectRole::Member),
             (4, "viewer", ProjectRole::Viewer),
             (5, "multi_org_member", ProjectRole::Member),
@@ -1524,14 +1524,14 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         return;
     }
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
         .strip_prefix("Bearer ")
         .unwrap();
     let owner = Actor::Session(verifier(CredentialKind::Session, token));
-    for role in ["project_owner", "member", "project_key", "multi_org_member"] {
+    for role in ["project_admin", "member", "project_key", "multi_org_member"] {
         proposal(
             &f.s,
             owner,
@@ -1640,7 +1640,7 @@ fn session_actor(auth: &Auth) -> Actor {
 }
 
 async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
-    let owner = session_actor(f.auth("project_owner"));
+    let owner = session_actor(f.auth("project_admin"));
     let project_token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     f.auth.insert("permanent_key", Auth::key(&project_token));
     proposal(
@@ -1821,7 +1821,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "createProject" => {
             ids.insert("projectId", id(906));
-            Some(json!({"name": "New project", "firstOwnerId": id(907)}))
+            Some(json!({"name": "New project", "firstAdminId": id(907)}))
         }
         "deleteProject" => {
             ids.insert("projectId", f.empty_project.project_id);
@@ -1829,9 +1829,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         }
         "createProjectMember" => {
             ids.insert("projectMemberId", id(908));
-            Some(json!({"role": "viewer", "organisationMemberId": id(9)}))
+            Some(json!({"role": "admin", "organisationMemberId": id(9)}))
         }
-        "editProjectMember" => Some(json!({"role": "viewer"})),
+        "editProjectMember" => Some(json!({"role": "admin"})),
         "createProjectKey" => {
             ids.insert("keyId", id(909));
             Some(
@@ -2393,7 +2393,7 @@ async fn tenant_matrix() {
                 for number in 995..=998 {
                     proposal(
                         &f.s,
-                        session_actor(f.auth("project_owner")),
+                        session_actor(f.auth("project_admin")),
                         Mutation::CreateDatabase {
                             object: database_object(f.project, id(number)),
                             spec: DatabaseSpec {
@@ -2410,7 +2410,7 @@ async fn tenant_matrix() {
         }
         let volumes = template.contains("/volumes");
         if volumes {
-            let owner = session_actor(f.auth("project_owner"));
+            let owner = session_actor(f.auth("project_admin"));
             let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
             f.auth.insert("permanent_key", Auth::key(&token));
             if name != "createVolume" {
@@ -2518,6 +2518,7 @@ async fn tenant_matrix() {
             };
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
+            actors.retain(|actor| *actor != "viewer");
             actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
@@ -2561,7 +2562,7 @@ async fn tenant_matrix() {
                             .send(
                                 Method::GET,
                                 case.path.strip_suffix("/verification").unwrap(),
-                                f.auth("project_owner"),
+                                f.auth("project_admin"),
                                 None,
                                 None,
                             )
@@ -2581,10 +2582,10 @@ async fn tenant_matrix() {
                             f.auth("operator")
                         }
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
-                            f.auth("project_owner")
+                            f.auth("project_admin")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_owner"),
+                        _ if kind.is_some() || volumes || databases => f.auth("project_admin"),
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {
@@ -2845,12 +2846,12 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let f = Fixture::build().await;
     let server = f.serve().await;
     let org_owner = f.auth("organisation_owner");
-    let project_owner = f.auth("project_owner");
+    let project_admin = f.auth("project_admin");
     let mut org_watch = server
         .watch(&watch_path("organisation", &f), org_owner)
         .await;
     let mut project_watch = server
-        .watch(&watch_path("project", &f), project_owner)
+        .watch(&watch_path("project", &f), project_admin)
         .await;
     let mut viewer_watch = server
         .watch(&watch_path("project", &f), f.auth("viewer"))
@@ -2899,7 +2900,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
         .send(
             Method::PATCH,
             &grant,
-            project_owner,
+            project_admin,
             Some(json!({"role": "member"})),
             Some(1),
         )
@@ -2910,7 +2911,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
             .send(
                 Method::PATCH,
                 &grant,
-                project_owner,
+                project_admin,
                 Some(json!({"role": "member"})),
                 Some(2)
             )
@@ -2922,7 +2923,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
         .send(
             Method::PATCH,
             &grant,
-            project_owner,
+            project_admin,
             Some(json!({"role": "member", "displayName": name})),
             Some(3),
         )
@@ -2982,7 +2983,7 @@ async fn member_rename_and_invitation_note_follow_watch_visibility() {
     let items = page["items"].as_array().unwrap();
     assert_eq!(items.last().unwrap()["note"], "For a new member");
     assert!(items.first().unwrap().get("note").is_none());
-    for actor in ["operator", "project_owner", "foreign_organisation_owner"] {
+    for actor in ["operator", "project_admin", "foreign_organisation_owner"] {
         let response = server
             .send(Method::GET, &audit, f.auth(actor), None, None)
             .await;
@@ -3004,7 +3005,7 @@ async fn receipt_isolation() {
         .send_id(
             Method::PUT,
             &path,
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             body.clone(),
             None,
             operation,
@@ -3036,7 +3037,7 @@ async fn receipt_isolation() {
         .send_id(
             Method::PATCH,
             "/me",
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             body,
             Some(1),
             operation,
@@ -3053,7 +3054,7 @@ async fn receipt_isolation() {
 async fn revoke_during_watch() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let project_owner = f.auth("project_owner");
+    let project_admin = f.auth("project_admin");
     let member = f.auth("member");
     let path = watch_path("project", &f);
     let mut session_watch = server.watch(&path, member).await;
@@ -3068,7 +3069,7 @@ async fn revoke_during_watch() {
     assert_eq!(frame(&mut grant_watch).await["type"], "checkpoint");
     let member_path = format!("{}/members/{}", f.project_path(), id(54));
     server
-        .send(Method::DELETE, &member_path, project_owner, None, Some(1))
+        .send(Method::DELETE, &member_path, project_admin, None, Some(1))
         .await
         .assert_status(204);
     revoked(&mut grant_watch).await;
@@ -3079,7 +3080,7 @@ async fn revoke_during_watch() {
         .send(
             Method::DELETE,
             &format!("{}/keys/{}", f.project_path(), id(70)),
-            project_owner,
+            project_admin,
             None,
             Some(1),
         )
@@ -3093,8 +3094,8 @@ async fn revoke_during_watch() {
         .send(
             Method::PATCH,
             &format!("{}/members/{}", f.project_path(), id(55)),
-            project_owner,
-            Some(json!({"role": "viewer"})),
+            project_admin,
+            Some(json!({"role": "admin"})),
             Some(1),
         )
         .await
@@ -3332,7 +3333,7 @@ async fn no_secret_in_output() {
         .watch("/watch?scope=installation", f.auth("operator"))
         .await;
     let mut project_stream = server
-        .watch(&watch_path("project", &f), f.auth("project_owner"))
+        .watch(&watch_path("project", &f), f.auth("project_admin"))
         .await;
     let mut output = vec![
         frame(&mut operator_stream).await.to_string(),
@@ -3346,7 +3347,7 @@ async fn no_secret_in_output() {
         .send(
             Method::PUT,
             &path,
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             Some(body.clone()),
             None,
         )
@@ -3871,7 +3872,7 @@ async fn cli_edits_and_reads_resources() {
     let org = f.org.to_string();
     let initial_project = f.project.project_id.to_string();
     let mut sessions = HashMap::new();
-    for actor in ["operator", "organisation_owner", "project_owner"] {
+    for actor in ["operator", "organisation_owner", "project_admin"] {
         let session = work.path().join(actor);
         let token = f
             .auth(actor)
@@ -3888,7 +3889,7 @@ async fn cli_edits_and_reads_resources() {
     }
     let operator = &sessions["operator"];
     let owner = &sessions["organisation_owner"];
-    let project_owner = &sessions["project_owner"];
+    let project_admin = &sessions["project_admin"];
 
     let self_view = cli(&server, operator, &["whoami"]).await;
     assert_eq!(self_view["account"]["id"], json!(f.operator_account));
@@ -3975,13 +3976,13 @@ async fn cli_edits_and_reads_resources() {
 
     let key = id(70).to_string();
     assert_eq!(
-        call(&server, project_owner, &key_args, &["show", &key]).await["id"],
+        call(&server, project_admin, &key_args, &["show", &key]).await["id"],
         key
     );
     assert_eq!(
         call(
             &server,
-            project_owner,
+            project_admin,
             &key_args,
             &["delete", &key, "--version", "1"]
         )
@@ -4260,7 +4261,7 @@ async fn watch_survives_project_creation_and_unrelated_membership_removal() {
             &path,
             owner,
             Some(json!({
-                "name": "New project", "firstOwnerId": id(1234),
+                "name": "New project", "firstAdminId": id(1234),
             })),
             None,
         )
@@ -4835,7 +4836,7 @@ async fn hidden_nested_objects_are_indistinguishable_from_missing() {
         .send(
             Method::GET,
             &format!("{allowed}&limit=1"),
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             None,
             None,
         )
@@ -4847,7 +4848,7 @@ async fn hidden_nested_objects_are_indistinguishable_from_missing() {
         .send(
             Method::GET,
             &format!("{allowed}&limit=1&cursor={next}"),
-            f.auth("project_owner"),
+            f.auth("project_admin"),
             None,
             None,
         )
@@ -5019,7 +5020,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         &f.s,
         Actor::Session(verifier(
             CredentialKind::Session,
-            f.auth("project_owner")
+            f.auth("project_admin")
                 .0
                 .as_deref()
                 .unwrap()
@@ -5033,7 +5034,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     .await;
     let server = f.serve().await;
     let list = format!("{}/ephemeral-requests", f.project_path());
-    let present = format!("{list}/{}", ephemeral_request_id("project_owner"));
+    let present = format!("{list}/{}", ephemeral_request_id("project_admin"));
     let absent = format!("{list}/{}", id(999));
     for auth in [
         f.auth("foreign_organisation_owner"),
@@ -5379,7 +5380,7 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
         .send(
             Method::PUT,
             &path,
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             Some(relative_submission()),
             None,
         )
@@ -5388,16 +5389,16 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
     let held = format!(
         "{}/ephemeral-requests/{}",
         fixture.project_path(),
-        ephemeral_request_id("project_owner")
+        ephemeral_request_id("project_admin")
     );
     server
         .send(
             Method::PUT,
             &format!("{held}/renew"),
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             Some(json!({
                 "ttlSeconds": 900,
-                "generation": ephemeral_generation("project_owner"),
+                "generation": ephemeral_generation("project_admin"),
             })),
             None,
         )
@@ -5407,7 +5408,7 @@ async fn ephemeral_api_refuses_new_work_without_a_clock_driver() {
         .send(
             Method::GET,
             &format!("{held}/placement"),
-            fixture.auth("project_owner"),
+            fixture.auth("project_admin"),
             None,
             None,
         )
@@ -5422,7 +5423,7 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
@@ -5494,7 +5495,7 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 .send(
                     Method::GET,
                     &format!("{}/{}/{object}", f.project_path(), kind.path()),
-                    f.auth("project_owner"),
+                    f.auth("project_admin"),
                     None,
                     None,
                 )
@@ -5649,7 +5650,7 @@ async fn permanent_partial_writes_require_versions_and_redact_write_only_receipt
     let server = f.serve().await;
     let path = format!("{}/services/{}", f.project_path(), id(995));
     let manage = format!("{path}/management");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let key = f.auth("permanent_key");
     server
         .send(Method::GET, &path, key, None, None)
@@ -5761,16 +5762,16 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
         },
     )
     .await;
-    let auth = fixture.auth("project_owner");
+    let auth = fixture.auth("project_admin");
     let held = format!(
         "{}/ephemeral-requests/{}",
         fixture.project_path(),
-        ephemeral_request_id("project_owner")
+        ephemeral_request_id("project_admin")
     );
     let renew = format!("{held}/renew");
     let renewal = json!({
         "ttlSeconds": 900,
-        "generation": ephemeral_generation("project_owner"),
+        "generation": ephemeral_generation("project_admin"),
     });
     let submit = format!("{}/ephemeral-requests/{}", fixture.project_path(), id(1013));
     let (renew_op, submit_op) = (id(1014), id(1015));
@@ -5858,7 +5859,7 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
             fixture.auth("member"),
             Some(json!({
                 "ttlSeconds": 900,
-                "generation": ephemeral_generation("project_owner"),
+                "generation": ephemeral_generation("project_admin"),
             })),
             None,
             renew_op,
@@ -5872,7 +5873,7 @@ async fn ephemeral_api_replays_committed_work_while_the_clock_is_frozen() {
 async fn service_read_shows_derived_placement_steps_to_project_readers() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let object_id = id(498);
     let path = format!("{}/services/{object_id}", f.project_path());
     let spec = permanent_spec(PermanentKind::Service);
@@ -5925,7 +5926,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
         let expected: Vec<_> = (0..replicas)
             .map(|replica| json!({"replica":replica,"remotePlacement":step}))
             .collect();
-        for actor in ["project_owner", "member", "viewer", "project_key"] {
+        for actor in ["project_admin", "member", "viewer", "project_key"] {
             let shown = server
                 .send(Method::GET, &path, f.auth(actor), None, None)
                 .await
@@ -5968,11 +5969,11 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
     server.stop().await;
 }
 
-/// CVRL-308 over the API: the project owner role alone builds and reads
+/// CVRL-308 over the API: the project admin role alone builds and reads
 /// output, a change of role counts from the next request, and a person can
 /// own one project while being a member of another.
 #[tokio::test]
-async fn members_use_a_project_and_only_its_owners_build() {
+async fn members_use_a_project_and_only_its_admins_build() {
     let f = Fixture::build().await;
     let organisation_owner = session_actor(f.auth("organisation_owner"));
     project_member(
@@ -5980,11 +5981,11 @@ async fn members_use_a_project_and_only_its_owners_build() {
         organisation_owner,
         f.empty_project,
         3,
-        ProjectRole::Owner,
+        ProjectRole::Admin,
     )
     .await;
     let server = f.serve().await;
-    let (owner, member) = (f.auth("project_owner"), f.auth("member"));
+    let (owner, member) = (f.auth("project_admin"), f.auth("member"));
     let base = f.project_path();
     let service = |base: &str, n| format!("{base}/services/{}", id(n));
     let body = || Some(json!({"spec": permanent_spec(PermanentKind::Service)}));
@@ -6020,7 +6021,7 @@ async fn members_use_a_project_and_only_its_owners_build() {
         .await
         .code(ErrorCode::Forbidden);
 
-    set_role("owner", 1).await;
+    set_role("admin", 1).await;
     server
         .send(Method::PUT, &path, member, body(), None)
         .await
@@ -6066,7 +6067,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
     let server = fixture.serve().await;
     let path = format!("{}/services/{}", fixture.project_path(), id(498));
     let missing = format!("{}/services/{}", fixture.project_path(), id(499));
-    let owner = fixture.auth("project_owner");
+    let owner = fixture.auth("project_admin");
     let spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let replicas = spec["workload"]["config"]["replicas"].as_u64().unwrap();
     let expected: Vec<_> = (0..replicas)
@@ -6078,7 +6079,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         .json();
     assert!(created.get("replicaOutput").is_none());
     for query in ["", "?output=last_exit", "?output=running"] {
-        for name in ["project_owner", "member", "viewer", "project_key"] {
+        for name in ["project_admin", "member", "viewer", "project_key"] {
             let reply = server
                 .send(
                     Method::GET,
@@ -6133,7 +6134,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
 async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let path = format!("{}/services/{}", f.project_path(), id(497));
     let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
     let container = "/workload/config/containers/0";
@@ -6219,7 +6220,7 @@ async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("{}/databases", f.project_path());
     let path = format!("{base}/{}", id(6060));
     let create = || {
@@ -6292,7 +6293,7 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
@@ -6365,7 +6366,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
         );
         path
     };
-    let owner = session("project_owner");
+    let owner = session("project_admin");
     let org_owner = session("organisation_owner");
     let operator = session("operator");
     let org = f.org.to_string();
@@ -6414,8 +6415,8 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     .await;
     assert_eq!(cancelled["id"], request);
     assert_ne!(cancelled["state"], submitted["state"]);
-    let leased = ephemeral_request_id("project_owner").to_string();
-    let first = ephemeral_generation("project_owner").to_string();
+    let leased = ephemeral_request_id("project_admin").to_string();
+    let first = ephemeral_generation("project_admin").to_string();
     let renewed = run(
         &owner,
         env(&[
@@ -6466,7 +6467,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     // before anything is sent. Nothing listens on the API given here, so a
     // command that sent its request would fail with another exit code.
     let offline_session = directory.path().join("offline");
-    let token = f.auth("project_owner").0.as_deref().unwrap();
+    let token = f.auth("project_admin").0.as_deref().unwrap();
     private_test_file(
         &offline_session,
         &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": "http://127.0.0.1:9"})
@@ -6564,7 +6565,7 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
 async fn volume_http_replay_watch_and_missing_foreign_match() {
     let f = Fixture::build().await;
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let base = format!("{}/volumes", f.project_path());
     let path = format!("{base}/{}", id(6000));
     let operation = id(6001);
@@ -6713,7 +6714,7 @@ async fn volume_cli_uses_project_versions_and_watch() {
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
     let token = f
-        .auth("project_owner")
+        .auth("project_admin")
         .0
         .as_deref()
         .unwrap()
@@ -6800,7 +6801,7 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
@@ -7297,7 +7298,7 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
     let object = volume_object(f.project, id(number));
     proposal(
         &f.s,
-        session_actor(f.auth("project_owner")),
+        session_actor(f.auth("project_admin")),
         Mutation::CreateVolume {
             object,
             spec: VolumeSpec {

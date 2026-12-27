@@ -244,7 +244,7 @@ async fn an_upgrade_keeps_a_members_work_and_ends_their_right_to_build() {
     let store = create(&path).await;
     bootstrap(&store).await;
     let (_, project, _, spec) = seed_ephemeral_queue(&store).await;
-    let member = seed_member(&store, project, ProjectRole::Owner).await;
+    let member = seed_member(&store, project, ProjectRole::Admin).await;
     let member_grant = |role| Mutation::EditProjectMember {
         project,
         member_id: MEMBER,

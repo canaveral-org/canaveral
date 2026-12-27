@@ -8,7 +8,7 @@ async fn project_membership_scopes_administration_and_borrowing() {
         session_actor(f.auth("organisation_owner")),
         f.empty_project,
         3,
-        ProjectRole::Owner,
+        ProjectRole::Admin,
     )
     .await;
     seed_ephemeral_matrix(&f, "submitEphemeral").await;

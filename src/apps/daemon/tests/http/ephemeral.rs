@@ -45,7 +45,7 @@ impl ClockFixture {
                 Method::PUT,
                 &project_path,
                 &operator,
-                Some(json!({"name": "Clock project", "firstOwnerId": owner})),
+                Some(json!({"name": "Clock project", "firstAdminId": owner})),
                 None,
             )
             .await

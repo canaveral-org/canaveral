@@ -165,7 +165,7 @@ pub fn authorise_under(
                 ..
             }
             | Session {
-                project: Some(ProjectRole::Owner),
+                project: Some(ProjectRole::Admin),
                 ..
             } => Ok(()),
             _ => Err(ErrorCode::NotFound),
@@ -224,7 +224,7 @@ pub fn authorise_under(
         ) => true,
         (
             Session {
-                project: Some(ProjectRole::Owner | ProjectRole::Member),
+                project: Some(ProjectRole::Admin | ProjectRole::Member),
                 ..
             },
             UseProject | UseEphemeral,
@@ -238,7 +238,7 @@ pub fn authorise_under(
         ) => rules == ProjectRules::MembersBuild,
         (
             Session {
-                project: Some(ProjectRole::Owner),
+                project: Some(ProjectRole::Admin),
                 ..
             },
             WritePermanent
@@ -368,12 +368,12 @@ mod tests {
         ];
         let decide = |project, action| authorise(session(project), action, Visibility::Visible);
         for action in use_actions {
-            for role in [ProjectRole::Owner, ProjectRole::Member] {
+            for role in [ProjectRole::Admin, ProjectRole::Member] {
                 assert_eq!(decide(Some(role), action), Ok(()), "{role:?} {action:?}");
             }
         }
         for action in build_actions {
-            assert_eq!(decide(Some(ProjectRole::Owner), action), Ok(()));
+            assert_eq!(decide(Some(ProjectRole::Admin), action), Ok(()));
             for role in [Some(ProjectRole::Member), Some(ProjectRole::Viewer), None] {
                 assert_eq!(
                     decide(role, action),
@@ -386,7 +386,7 @@ mod tests {
         // member, and gives nobody else anything.
         for action in use_actions.into_iter().chain(build_actions) {
             for role in [
-                Some(ProjectRole::Owner),
+                Some(ProjectRole::Admin),
                 Some(ProjectRole::Member),
                 Some(ProjectRole::Viewer),
                 None,

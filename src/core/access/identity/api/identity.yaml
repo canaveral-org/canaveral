@@ -21,7 +21,7 @@ paths:
         A receipt with a conflicting fingerprint returns operation_conflict.
       x-authorization:
         - action: use_ephemeral
-          actors: [project_owner, member, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -66,9 +66,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
@@ -104,9 +103,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
           scope: organisation
       security:
         - sessionCookie: []
@@ -580,9 +578,8 @@ paths:
         - action: list_projects
           actors:
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
           scope: organisation
       security:
         - sessionCookie: []
@@ -617,9 +614,8 @@ paths:
         - action: read_project
           actors:
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - project_key
           scope: project
       security:
@@ -776,7 +772,7 @@ paths:
       x-authorization:
         - action: read_project_members
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -799,6 +795,41 @@ paths:
         "410": {$ref: '#/components/responses/Problem410'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/role-changes:
+    parameters:
+      - {$ref: '#/components/parameters/organisationId'}
+      - {$ref: '#/components/parameters/projectId'}
+    get:
+      operationId: listProjectRoleChanges
+      x-domain-binding: "QueryKind::List(ProjectRoleChanges)"
+      summary: List project role changes
+      description: History starts with this version and has no retention limit.
+      x-authorization:
+        - action: read_project_members
+          actors:
+            - project_admin
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: '#/components/parameters/ListCursor'}
+        - {$ref: '#/components/parameters/Limit'}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ProjectRoleChangePage'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "410": {$ref: '#/components/responses/Problem410'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /organisations/{organisationId}/projects/{projectId}/members/{projectMemberId}:
     parameters:
       - {$ref: '#/components/parameters/organisationId'}
@@ -811,7 +842,7 @@ paths:
       x-authorization:
         - action: read_project_members
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -843,7 +874,7 @@ paths:
       x-authorization:
         - action: manage_project_members
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -886,7 +917,7 @@ paths:
       x-authorization:
         - action: manage_project_members
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -932,7 +963,7 @@ paths:
       x-authorization:
         - action: manage_project_members
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -966,7 +997,7 @@ paths:
       x-authorization:
         - action: read_project_keys
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -1001,7 +1032,7 @@ paths:
       x-authorization:
         - action: read_project_keys
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -1033,7 +1064,7 @@ paths:
       x-authorization:
         - action: manage_project_keys
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -1076,7 +1107,7 @@ paths:
       x-authorization:
         - action: manage_project_keys
           actors:
-            - project_owner
+            - project_admin
           scope: project
       security:
         - sessionCookie: []
@@ -1113,7 +1144,7 @@ paths:
         Missing projects, foreign projects and callers without access have the same 404 body.
       x-authorization:
         - action: read_grant_candidates
-          actors: [organisation_owner, project_owner]
+          actors: [organisation_owner, project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -1148,9 +1179,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
@@ -1180,9 +1210,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
@@ -1234,9 +1263,8 @@ paths:
             - usable_setup
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
@@ -1334,9 +1362,8 @@ paths:
           actors:
             - operator
             - organisation_owner
-            - project_owner
+            - project_admin
             - member
-            - viewer
             - foreign_organisation_owner
           scope: visible
       security:
@@ -1442,9 +1469,8 @@ components:
     ProjectRole:
       type: string
       enum:
-        - owner
+        - admin
         - member
-        - viewer
     OrganisationState:
       type: string
       enum:
@@ -1741,10 +1767,10 @@ components:
       additionalProperties: false
       required:
         - name
-        - firstOwnerId
+        - firstAdminId
       properties:
         name: {$ref: '#/components/schemas/Name'}
-        firstOwnerId: {$ref: '#/components/schemas/Id'}
+        firstAdminId: {$ref: '#/components/schemas/Id'}
     ProjectMemberPut:
       type: object
       additionalProperties: false
@@ -1967,6 +1993,57 @@ components:
         items:
           type: array
           items: {$ref: '#/components/schemas/ProjectMember'}
+        nextCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - type: "null"
+        watchCursor:
+          anyOf:
+            - {$ref: '#/components/schemas/Cursor'}
+            - type: "null"
+    ProjectRoleChangeActor:
+      type: object
+      additionalProperties: false
+      required: [organisationMemberId, displayName]
+      properties:
+        organisationMemberId: {$ref: "#/components/schemas/Id"}
+        displayName:
+          anyOf:
+            - {$ref: '#/components/schemas/Name'}
+            - type: "null"
+    ProjectRoleChange:
+      type: object
+      additionalProperties: false
+      required: [id, project, organisationMemberId, displayName, changedBy, from, to, changedAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        project: {$ref: '#/components/schemas/ProjectScope'}
+        organisationMemberId: {$ref: '#/components/schemas/Id'}
+        displayName:
+          anyOf:
+            - {$ref: '#/components/schemas/Name'}
+            - type: "null"
+        changedBy: {$ref: '#/components/schemas/ProjectRoleChangeActor'}
+        from:
+          anyOf:
+            - {$ref: '#/components/schemas/ProjectRole'}
+            - type: "null"
+        to:
+          anyOf:
+            - {$ref: '#/components/schemas/ProjectRole'}
+            - type: "null"
+        changedAt: {$ref: '#/components/schemas/Timestamp'}
+    ProjectRoleChangePage:
+      type: object
+      additionalProperties: false
+      required:
+        - items
+        - nextCursor
+        - watchCursor
+      properties:
+        items:
+          type: array
+          items: {$ref: '#/components/schemas/ProjectRoleChange'}
         nextCursor:
           anyOf:
             - {$ref: '#/components/schemas/Cursor'}
