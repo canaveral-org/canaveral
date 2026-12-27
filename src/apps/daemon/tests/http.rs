@@ -367,7 +367,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
-            images: None,
+            images: Some(Arc::new(FixtureImages::default())),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
                     Ok(
@@ -2525,6 +2525,9 @@ async fn tenant_matrix() {
                 let mut case = route_case(template, name, actor, &f);
                 if name == "explainPlacement" {
                     case.path.push_str("?architecture=aarch64&role=vm&bucket=permanent&cpuMillicores=1&memoryBytes=0&diskBytes=0&gpuMemoryBytes=0");
+                }
+                if name == "lookupImage" {
+                    case.path.push_str("?image=app:1");
                 }
                 if policy["action"] == "read_service_output" {
                     case.path.push_str("?output=running");
@@ -6261,23 +6264,30 @@ impl canaverald::ImageRegistry for FixtureImages {
     }
 }
 
-async fn serve_with_images(f: &Fixture) -> (Server, Arc<FixtureImages>) {
-    let images = Arc::new(FixtureImages::default());
-    let listener = BoundListener::bind(ListenConfig::default()).await.unwrap();
+async fn serve_with_images(
+    f: &Fixture,
+    images: Option<Arc<dyn canaverald::ImageRegistry>>,
+) -> Server {
+    let listener = BoundListener::bind(ListenConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
     let mut diagnostics = Server::fixture_diagnostics::<_, false>(
         f.s.as_ref(),
         Arc::new(hostname_cases::TxtFixture::default()),
     )
     .await;
-    diagnostics.images = Some(Arc::clone(&images) as _);
-    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
-    (server, images)
+    diagnostics.images = images;
+    Server::launch(listener, Arc::clone(&f.s), Some(diagnostics))
 }
 
 #[tokio::test]
 async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
     let f = Fixture::build().await;
-    let (server, images) = serve_with_images(&f).await;
+    let images = Arc::new(FixtureImages::default());
+    let server = serve_with_images(&f, Some(Arc::clone(&images) as _)).await;
     let path = |image: &str| format!("{}/image-lookup?image={image}", f.project_path());
     let get = async |auth: &str, image: &str| {
         server
@@ -6301,10 +6311,8 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
     let platforms = found["platforms"].as_array().unwrap();
     assert_eq!(platforms.len(), 2);
     for platform in platforms {
-        assert_eq!(
-            platform["available"],
-            platform["architecture"] == std::env::consts::ARCH
-        );
+        // This installation has no machine that takes services.
+        assert_eq!(platform["available"], false);
         assert_eq!(platform["problems"][0]["code"], "runs_as_root");
         assert_eq!(platform["problems"][0]["blocking"], false);
     }
@@ -6317,7 +6325,7 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
         get("project_owner", image).await.code(code);
     }
     // Without a registry client, as on a node that serves no workloads.
-    let plain = f.serve().await;
+    let plain = serve_with_images(&f, None).await;
     plain
         .send(
             Method::GET,
@@ -6333,7 +6341,7 @@ async fn image_lookup_names_the_digest_only_to_who_may_create_a_service() {
 #[tokio::test]
 async fn service_cli_creates_a_service_from_an_image_name() {
     let f = Fixture::build().await;
-    let (server, _) = serve_with_images(&f).await;
+    let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
     let owner = f.auth("project_owner");
@@ -6352,7 +6360,16 @@ async fn service_cli_creates_a_service_from_an_image_name() {
     };
     let created = run(
         id(6031),
-        &["--image", "app:1", "--port", "8080", "--env", "GREETING=hi"],
+        &[
+            "--image",
+            "app:1",
+            "--arch",
+            "aarch64",
+            "--port",
+            "8080",
+            "--env",
+            "GREETING=hi",
+        ],
     )
     .await;
     let notes = String::from_utf8(created.stderr).unwrap();
@@ -6361,15 +6378,20 @@ async fn service_cli_creates_a_service_from_an_image_name() {
     assert!(notes.contains(&digest) && notes.contains("root"), "{notes}");
     let created: Value = serde_json::from_slice(&created.stdout).unwrap();
     let config = &created["spec"]["workload"]["config"];
-    assert_eq!(config["architecture"], std::env::consts::ARCH);
+    assert_eq!(config["architecture"], "aarch64");
     assert_eq!(config["containers"][0]["image"]["digest"], digest);
     assert_eq!(config["containers"][0]["environment"][0]["value"], "hi");
     for (service, image, reason) in [
+        (id(6032), "app:1", "None of your machines"),
         (id(6032), "stateful", "/data"),
         (id(6032), "missing", "image_not_found"),
         (id(6032), "App", "image_name_invalid"),
     ] {
-        let refused = run(service, &["--image", image]).await;
+        let mut args = vec!["--image", image];
+        if image != "app:1" {
+            args.extend(["--arch", "aarch64"]);
+        }
+        let refused = run(service, &args).await;
         let reply = String::from_utf8(refused.stderr).unwrap();
         assert!(
             !refused.status.success() && reply.contains(reason),

@@ -16,31 +16,31 @@ pub(super) struct Options {
     #[arg(long, conflicts_with = "spec")]
     image: Option<String>,
     /// The service's name. Without it, the last part of the image's name.
-    #[arg(long, requires = "image")]
+    #[arg(long, conflicts_with = "spec")]
     name: Option<String>,
     /// aarch64 or x86_64. Needed only when both would work.
-    #[arg(long, requires = "image")]
+    #[arg(long, conflicts_with = "spec")]
     arch: Option<String>,
     /// A TCP port the container listens on. Repeat for more.
-    #[arg(long = "port", requires = "image")]
+    #[arg(long = "port", conflicts_with = "spec")]
     ports: Vec<u16>,
     /// A setting as NAME=VALUE. Repeat for more. Everyone who can see the
     /// service can read it, so it is not for passwords.
-    #[arg(long = "env", requires = "image", value_parser = variable)]
+    #[arg(long = "env", conflicts_with = "spec", value_parser = variable)]
     environment: Vec<(String, String)>,
     /// Memory in MiB.
-    #[arg(long, requires = "image", default_value_t = 256)]
+    #[arg(long, conflicts_with = "spec", default_value_t = 256)]
     memory: u32,
     /// CPU in thousandths of a core.
-    #[arg(long, requires = "image", default_value_t = 250)]
+    #[arg(long, conflicts_with = "spec", default_value_t = 250)]
     cpu: u32,
-    #[arg(long, requires = "image", default_value_t = 1)]
+    #[arg(long, conflicts_with = "spec", default_value_t = 1)]
     replicas: u32,
     /// The program to start instead of the image's own, with its full path.
-    #[arg(long, requires = "image")]
+    #[arg(long, conflicts_with = "spec")]
     command: Option<String>,
     /// Arguments for the program, after --.
-    #[arg(last = true, requires = "image")]
+    #[arg(last = true, conflicts_with = "spec")]
     args: Vec<String>,
 }
 
