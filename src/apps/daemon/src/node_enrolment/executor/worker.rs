@@ -591,6 +591,7 @@ impl Worker {
             .ok_or_else(|| local("host_executor_enrolment_missing"))?
             .local_identity()?;
         let queue = Queue::open(self.queue, subject)?;
+        super::publish_features(&queue.root)?;
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
             if record.subject != subject || record.fenced.len() > fence_floor::MAX_FENCED {
@@ -2111,6 +2112,11 @@ impl Host {
                         .dispatch
                         .images
                         .get(&image)
+                        .filter(|pin| {
+                            service.containers.iter().all(|member| {
+                                member.image.key() != image || member.image.is_pinned_by(pin)
+                            })
+                        })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
                     pulled.insert(
                         image,

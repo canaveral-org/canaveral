@@ -1602,7 +1602,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "web".into(),
-                image,
+                image: image.into(),
                 resources,
                 ports: vec![ServicePort {
                     name: "http".into(),
@@ -1614,6 +1614,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 secrets: vec![],
                 command: None,
                 args: None,
+                environment: None,
             }],
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
@@ -5095,6 +5096,7 @@ async fn relative_lifetimes_after_downtime() {
             installation_name: "Clock fixture".into(),
             node_name: "Clock fixture".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: std::env::consts::ARCH.into(),
                 logical_cpus: 1,
@@ -5904,6 +5906,7 @@ async fn service_read_shows_derived_placement_steps_to_project_readers() {
                             elapsed_nanos: 1
                         },
                         action: Box::new(RemotePlacement::ResolveImages {
+                            failure: None,
                             object: Object {
                                 collection: Collection::Permanent {
                                     project: f.project,
@@ -6203,6 +6206,102 @@ async fn service_command_and_arguments_are_bounded_and_merge_patched() {
     let current_container = current["spec"].pointer(container).unwrap();
     assert!(current_container.get("command").is_none());
     assert_eq!(current_container["args"], json!([]));
+    assert_eq!(current["generation"], 2);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn service_image_and_environment_are_checked_shown_and_edited() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_owner");
+    let path = format!("{}/services/{}", f.project_path(), id(496));
+    let mut spec = serde_json::to_value(permanent_spec(PermanentKind::Service)).unwrap();
+    let container = "/workload/config/containers/0";
+    let digest = format!("sha256:{}", "a".repeat(64));
+    let image = json!({
+        "registry": "docker.io", "repository": "library/nginx", "digest": digest, "tag": "1.29",
+    });
+    let greeting = json!([{"name": "GREETING", "value": "hello"}]);
+    for (image, environment) in [
+        // A tag is never enough, and an address is never a registry.
+        (
+            json!({"registry": "docker.io", "repository": "library/nginx", "tag": "1.29"}),
+            json!([]),
+        ),
+        (
+            json!({"registry": "127.0.0.1:5000", "repository": "library/nginx", "digest": digest}),
+            json!([]),
+        ),
+        (
+            json!({"id": id(990), "registry": "docker.io", "repository": "library/nginx", "digest": digest}),
+            json!([]),
+        ),
+        (image.clone(), json!([{"name": "1ST", "value": "x"}])),
+        (
+            image.clone(),
+            json!([{"name": "A", "value": "1"}, {"name": "A", "value": "2"}]),
+        ),
+        (
+            image.clone(),
+            json!([{"name": "A", "value": "x".repeat(4097)}]),
+        ),
+        (image.clone(), json!({"GREETING": "hello"})),
+    ] {
+        let mut refused = spec.clone();
+        let target = refused.pointer_mut(container).unwrap();
+        target["image"] = image;
+        target["environment"] = environment;
+        server
+            .send(
+                Method::PUT,
+                &path,
+                owner,
+                Some(json!({"spec":refused})),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let target = spec.pointer_mut(container).unwrap();
+    target["image"] = image.clone();
+    target["environment"] = greeting.clone();
+    server
+        .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
+        .await
+        .assert_status(201);
+    // Whoever may read the service reads the values too.
+    for reader in ["project_owner", "viewer"] {
+        let shown = server
+            .send(Method::GET, &path, f.auth(reader), None, None)
+            .await
+            .json();
+        let shown = shown["spec"].pointer(container).unwrap().clone();
+        assert_eq!(
+            (&shown["image"], &shown["environment"]),
+            (&image, &greeting)
+        );
+    }
+    let mut edited = spec.pointer(container).unwrap().clone();
+    edited["image"] = json!({"id": id(990)});
+    edited.as_object_mut().unwrap().remove("environment");
+    server
+        .send(
+            Method::PATCH,
+            &path,
+            owner,
+            Some(json!({"spec":{"workload":{"config":{"containers":[edited]}}}})),
+            Some(1),
+        )
+        .await
+        .assert_status(200);
+    let current = server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .json();
+    let shown = current["spec"].pointer(container).unwrap();
+    assert_eq!(shown["image"], json!({"id": id(990)}));
+    assert!(shown.get("environment").is_none());
     assert_eq!(current["generation"], 2);
     server.stop().await;
 }

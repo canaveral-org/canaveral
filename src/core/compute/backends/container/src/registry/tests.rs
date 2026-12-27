@@ -751,7 +751,7 @@ fn rejects_bad_media_documents_platforms_external_data_and_digests() {
         let registry = serve(good.routes());
         let mut reference = reference(&registry);
         reference.selector = digest(b"does not exist");
-        error(client.resolve(&reference).await, PullError::Status);
+        error(client.resolve(&reference).await, PullError::NotFound);
         let mut digest_alias = good.routes();
         digest_alias.insert(manifest_path(&reference.selector), (MANIFEST, bytes));
         let fake = serve(digest_alias);

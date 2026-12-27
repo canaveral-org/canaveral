@@ -17,6 +17,7 @@ pub(super) async fn initialise_linux(store: &MemoryStore) -> String {
             installation_name: "Canaveral".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

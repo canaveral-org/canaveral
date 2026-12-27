@@ -45,6 +45,12 @@ impl Resolve for AccessPolicy {
     fn resolve(&self, name: Name) -> Resolving {
         let policy = self.clone();
         Box::pin(async move {
+            // The fixture registry has a name that no resolver knows.
+            #[cfg(any(test, feature = "native-fixture"))]
+            if policy.loopback && name.as_str().ends_with(".canaveral.test") {
+                let address = (Ipv4Addr::LOCALHOST, 0).into();
+                return Ok(Box::new(std::iter::once(address)) as Addrs);
+            }
             let answers = tokio::net::lookup_host((name.as_str(), 0)).await?;
             // Return the filtered addresses directly to the connector. A
             // preflight lookup followed by a second DNS lookup would race.

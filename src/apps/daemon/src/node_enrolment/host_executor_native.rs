@@ -682,7 +682,21 @@ async fn run(managed: bool) {
                         replicas: 1,
                         containers: vec![ServiceContainer {
                             name: "hello".into(),
-                            image: ImageRef { id: image_id },
+                            // The managed service names its image itself, so no
+                            // import file is involved.
+                            image: if managed {
+                                ServiceImage::Registry(RegistryImageRef {
+                                    registry: format!(
+                                        "registry.canaveral.test:{}",
+                                        registry.address.port()
+                                    ),
+                                    repository: "host/fixture".into(),
+                                    digest: server_digest.clone(),
+                                    tag: None,
+                                })
+                            } else {
+                                ImageRef { id: image_id }.into()
+                            },
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
@@ -710,6 +724,12 @@ async fn run(managed: bool) {
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| vec!["persist".into()]),
+                            environment: managed.then(|| {
+                                vec![EnvironmentVariable {
+                                    name: "FIXTURE_GREETING".into(),
+                                    value: "hello from the service".into(),
+                                }]
+                            }),
                         }],
                     }),
                 }),
@@ -803,8 +823,11 @@ async fn run(managed: bool) {
         false,
     )
     .unwrap();
-    let mut imports =
-        crate::remote_placement::ImportCatalogue::open(&catalogue, local.path()).unwrap();
+    let mut imports = crate::remote_placement::ImageResolver::open(
+        (!managed).then_some(catalogue.as_path()),
+        local.path(),
+    )
+    .unwrap();
     imports.fixture_ca = Some(ca.clone());
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
@@ -818,6 +841,8 @@ async fn run(managed: bool) {
         let queue = executor::Queue::open(queue_path.clone(), subject).unwrap();
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
+        let mut unreported = Some(queue_path.join(canaverald::EXECUTOR_FEATURES_FILE));
+        let mut inventory = canaverald::inventory(&daemon, true).await.unwrap();
         let worker = tokio::task::spawn_blocking(move || {
             executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
         });
@@ -838,6 +863,37 @@ async fn run(managed: bool) {
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
                 assert!(!worker.is_finished(), "managed volume worker stopped");
+                // The service is not placed before the executor says that it
+                // passes variables and pulls an image named by digest.
+                if let Some(features) = unreported.take_if(|file| file.exists()) {
+                    let service = fixture
+                        .store
+                        .read(Query {
+                            actor: Actor::Node(controller),
+                            at: 0,
+                            kind: QueryKind::PermanentExecution { object, replica: 0 },
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .value;
+                    assert!(matches!(service,
+                        View::PermanentExecution(view) if view.reservation.is_none()));
+                    inventory.features = load(&features).unwrap().unwrap();
+                    propose(
+                        fixture.store.as_ref(),
+                        None,
+                        Actor::Node(subject.actor()),
+                        Mutation::ReportInventory {
+                            node_id: subject.node_id,
+                            incarnation: subject.incarnation,
+                            inventory: inventory.clone(),
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
                 let passed = host_member
                     .pass(&probe, Some(&queue), &mut exchange)
                     .await
@@ -1245,7 +1301,7 @@ async fn run(managed: bool) {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "client".into(),
-                    image: ImageRef { id: client_image },
+                    image: ImageRef { id: client_image }.into(),
                     resources,
                     ports: Vec::new(),
                     health_check: None,
@@ -1258,6 +1314,7 @@ async fn run(managed: bool) {
                         format!("svc-{}.{}", object.id, canaveral_network::PROJECT_ZONE),
                         STEADY_SECONDS.to_string(),
                     ]),
+                    environment: None,
                 }],
             }),
         }),

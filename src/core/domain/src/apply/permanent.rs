@@ -2612,10 +2612,19 @@ pub(super) fn prepare_under(
             let spec = PermanentSpec::decode_write(merged)?;
             // Before schema 59, a destination was an unknown write field.
             // Replay that rejection even if its original receipt was lost.
-            if rules != CommandRules::ServiceEdit
-                && matches!(&spec.workload, PermanentConfig::Service(service)
+            if !matches!(
+                rules,
+                CommandRules::ServiceEdit | CommandRules::ServiceInputsEdit
+            ) && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.volumes)
                         .any(|volume| volume.destination.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for a registry image or a variable before schema 60.
+            if rules != CommandRules::ServiceInputsEdit
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if !service.required_features().is_empty())
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

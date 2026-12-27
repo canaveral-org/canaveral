@@ -14119,6 +14119,34 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::remote_exit_evidence_and_no_executor_refusals_are_durable
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::remote_dispatch_stops_serving_rededicated_reservation
   - capabilities:
+      - feature:service-image-by-digest
+      - feature:service-environment-variables
+      - feature:service-inputs-wait-for-a-newer-host
+      - feature:service-image-resolution-failure-sentence
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::an_intent_names_the_features_an_earlier_executor_lacks
+          - canaverald-bin::remote_placement::tests::a_registry_image_resolves_without_an_import_file
+          - canaverald-bin::remote_placement::tests::a_resolution_failure_names_the_image_and_fits_its_condition
+          - canaverald::host::tests::executor_features_come_from_the_executor_alone
+          - http::service_image_and_environment_are_checked_shown_and_edited
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_registry_image_launches_from_the_pull_under_its_key
+          - canaveral_container::launch::tests::a_service_variable_replaces_the_image_variable_of_the_same_name
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_failed_resolution_says_why_until_the_images_resolve
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_a_host_that_understands_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::an_earlier_host_can_read_the_cleanup_of_a_service_edited_past_it
+          - canaveral_domain_container::tests::a_registry_image_is_pinned_by_digest_on_a_public_dns_name
+          - canaveral_domain_container::tests::a_registry_image_keys_and_checks_its_own_pin
+          - canaveral_domain_container::tests::an_image_is_named_in_exactly_one_way
+          - canaveral_domain_container::tests::environment_variables_are_unique_and_bounded
+          - canaveral_domain_container::tests::only_the_new_inputs_need_a_newer_host
+          - canaveral_store::tests::old_readers::service_image_and_environment_edits_replay_the_rule_of_the_original_entry
+  - capabilities:
       - feature:daemon-mesh-prompt-revocation-read-back
     checks:
       - job: core/foundation
