@@ -7729,20 +7729,23 @@ coverage:
     checks:
       - job: core/console
         tests:
-          - window::a_click_goes_to_a_screen
+          - window::a_click_goes_to_every_screen
           - window::back_and_forward_retrace_the_screens
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
           - canaveral_console::model::history::tests::back_and_forward_retrace_the_visits
           - canaveral_console::model::history::tests::a_new_visit_drops_what_was_ahead
           - canaveral_console::model::history::tests::visiting_the_current_screen_changes_nothing
           - canaveral_console::model::route::tests::the_navigation_lists_no_screen_twice
+          - canaveral_console::model::route::tests::a_place_is_never_named_twice_on_its_own_screens
           - canaveral_console::model::route::tests::every_screen_has_its_own_name
   - capabilities:
       - feature:console-keyboard-and-accessibility
     checks:
       - job: core/console
         tests:
-          - window::the_navigation_works_from_the_keyboard
+          - window::the_side_bar_works_from_the_keyboard
+          - window::the_tabs_work_from_the_keyboard
+          - canaveral_console::kit::bars::tests::the_keys_walk_along_a_bar_and_stop_at_its_ends
           - window::tab_follows_the_reading_order
           - window::the_focus_survives_the_ends_of_the_history
           - window::a_screen_reader_gets_every_screen
@@ -7759,6 +7762,15 @@ coverage:
           - canaveral_console::model::palette::tests::every_pair_meets_its_contrast_threshold
           - canaveral_console::model::palette::tests::neutrals_are_warm_and_never_pure_black_or_white
           - canaveral_console::model::palette::tests::surfaces_step_darker_in_light_and_lighter_in_dark
+  - capabilities:
+      - feature:console-shared-pieces
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::kit::charts::tests::a_line_has_a_gap_where_nothing_was_measured
+          - canaveral_console::kit::look::tests::every_symbol_has_a_picture
+          - canaveral_console::model::look::tests::a_share_that_is_not_known_is_not_drawn_as_a_number
+          - canaveral_console::model::look::tests::a_percentage_never_rounds_to_full_or_empty
   - capabilities:
       - feature:console-account-session
     checks:

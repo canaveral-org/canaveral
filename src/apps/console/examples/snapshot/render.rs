@@ -7,6 +7,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[allow(dead_code)]
 mod fixture;
 
+#[path = "pieces.rs"]
+mod pieces;
+
 use canaveral_console::{
     bridge, init, kit,
     model::{palette::Appearance, route::Route},
@@ -16,7 +19,8 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
-    platform, px, size, test::TestWindowExt as _, Bounds, HeadlessAppContext, Result, WindowBounds,
+    platform, px, size, test::TestWindowExt as _, AnyWindowHandle, App, Bounds, Entity,
+    HeadlessAppContext, Render, Result, Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -68,6 +72,14 @@ pub fn detail(name: &str) -> Option<Route> {
         "route" => Some(Route::RouteDetail(lab, project, fixture::WEB.parse().ok()?)),
         _ => None,
     }
+}
+
+/// Draws every shared piece of the kit on one sheet, instead of a screen.
+pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let fixture = Fixture::signed_out();
+    let (mut cx, window, _) = open(&fixture, snapshot, pieces::Pieces::build)?;
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
@@ -136,6 +148,25 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::Unreachable => fixture.api.disconnect("getMe"),
     }
 
+    let (mut cx, window, shell) = open(&fixture, snapshot, Shell::build)?;
+    cx.update_window(window, |_, window, cx| {
+        shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
+        window.render_frame(cx);
+        for key in &snapshot.keys {
+            window.press(key, cx);
+        }
+    })?;
+    settle(&mut cx);
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
+}
+
+/// Opens a window without a display, in the size and appearance asked for.
+fn open<V: Render>(
+    fixture: &Fixture,
+    snapshot: &Snapshot,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<V>)> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
         Arc::new(gpui_kit::assets::Assets),
@@ -152,27 +183,18 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             origin: Default::default(),
             size: size(px(width.into()), px(height.into())),
         }));
-        let window = gpui_kit::open_window(options, cx, Shell::build);
+        let window = gpui_kit::open_window(options, cx, build);
         let opened = opened.clone();
         cx.spawn(async move |_| *opened.borrow_mut() = Some(window.await))
             .detach();
     });
     cx.run_until_parked();
-    let (window, shell) = opened.take().expect("the window has opened")?;
+    let (window, view) = opened.take().expect("the window has opened")?;
     settle(&mut cx);
 
     cx.simulate_window_scale_factor_change(window, snapshot.scale);
     cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
-    cx.update_window(window, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
-        window.render_frame(cx);
-        for key in &snapshot.keys {
-            window.press(key, cx);
-        }
-    })?;
-    settle(&mut cx);
-    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    cx.capture_screenshot(window)
+    Ok((cx, window, view))
 }
 
 /// Waits for the SDK's answers, or a second for one that never comes.

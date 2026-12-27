@@ -10,6 +10,7 @@ pub mod format;
 pub mod forms;
 pub mod history;
 pub mod live;
+pub mod look;
 pub mod palette;
 pub mod route;
 #[path = "../compute/model/services.rs"]

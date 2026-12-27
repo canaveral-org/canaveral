@@ -5,12 +5,13 @@ mod render;
 use std::{env, error::Error, process::ExitCode};
 
 use canaveral_console::model::{palette::Appearance, route::Route};
-use render::{render, FakeSession, Snapshot};
+use render::{render, render_pieces, FakeSession, Snapshot};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
-  --route <name>         The screen, such as nodes or virtual-machines, or
+  --route <name>         The screen, such as nodes or virtual-machines,
+                         pieces for every shared piece on one sheet, or
                          organisation, project, service, vm, request or route
                          for one of the fake API's
                          [connection]
@@ -33,6 +34,7 @@ fn main() -> ExitCode {
 
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
+    let mut pieces = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
@@ -51,6 +53,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             .ok_or_else(|| format!("{argument} needs a value."))?;
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
+            "--route" if value == "pieces" => pieces = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -87,6 +90,11 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    render(&snapshot)?.save(file)?;
+    let image = if pieces {
+        render_pieces(&snapshot)?
+    } else {
+        render(&snapshot)?
+    };
+    image.save(file)?;
     Ok(())
 }

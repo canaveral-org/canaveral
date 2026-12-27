@@ -5,16 +5,18 @@ use std::rc::Rc;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
+    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
 use crate::{
     api::Session,
-    kit::{self, Icon, NavigationItem},
+    kit::{self, Icon, Place, Symbol},
     model::{
         history::History,
-        route::{Route, SECTIONS},
+        look::Tone,
+        route::{Area, Route, AREAS},
+        session::Session as State,
         text,
     },
     screens::{account::AccountScreen, connection::ConnectionScreen, Screens},
@@ -42,9 +44,9 @@ pub(crate) fn init(cx: &mut App) {
         keys.push(("alt-left".into(), GoBack.boxed_clone(), Some(CONTEXT)));
         keys.push(("alt-right".into(), GoForward.boxed_clone(), Some(CONTEXT)));
     }
-    for (digit, route) in (1..=9).zip(Route::all()) {
+    for (digit, area) in (1..=9).zip(AREAS) {
         let key = format!("secondary-{digit}");
-        keys.push((key, GoTo(route).boxed_clone(), Some(CONTEXT)));
+        keys.push((key, GoTo(area.main()).boxed_clone(), Some(CONTEXT)));
     }
     let bindings: Vec<_> = keys
         .into_iter()
@@ -55,6 +57,12 @@ pub(crate) fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
+    // The main places first, and then what is inside them.
+    let main = AREAS
+        .iter()
+        .map(|area| MenuItem::action(area.title, GoTo(area.main())));
+    let deeper = AREAS.iter().flat_map(|area| &area.routes[1..]);
+    let deeper = deeper.map(|route| MenuItem::action(route.title(), GoTo(*route)));
     cx.set_menus([
         Menu::new(text::APP_NAME).items([MenuItem::action(text::QUIT, Quit)]),
         Menu::new(text::GO_MENU).items(
@@ -64,7 +72,9 @@ pub(crate) fn init(cx: &mut App) {
                 MenuItem::separator(),
             ]
             .into_iter()
-            .chain(Route::all().map(|route| MenuItem::action(route.title(), GoTo(route)))),
+            .chain(main)
+            .chain([MenuItem::separator()])
+            .chain(deeper),
         ),
     ]);
 }
@@ -76,6 +86,10 @@ pub struct Shell {
     back: FocusHandle,
     forward: FocusHandle,
     content: FocusHandle,
+    /// One for each place in the side bar.
+    places: Vec<FocusHandle>,
+    /// One for each screen that a tab leads to, in the order of the places.
+    tabs: Vec<FocusHandle>,
     _appearance: Subscription,
     _session: Subscription,
 }
@@ -102,6 +116,8 @@ impl Shell {
             back: cx.focus_handle(),
             forward: cx.focus_handle(),
             content,
+            places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
+            tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             _appearance: kit::theme::follow_system(window, cx),
             _session: observing,
         }
@@ -155,85 +171,142 @@ impl Shell {
         cx.notify();
     }
 
-    fn navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// A place that a bar leads to.
+    fn place(
+        &self,
+        title: &'static str,
+        symbol: Option<Symbol>,
+        route: Route,
+        current: bool,
+        focus: &FocusHandle,
+        cx: &mut Context<Self>,
+    ) -> Place {
         let shell = cx.entity();
-        let groups = SECTIONS.iter().map(|section| {
-            let items = section.routes.iter().map(|&route| {
-                let shell = shell.clone();
-                NavigationItem {
-                    title: route.title(),
-                    icon: icon(route),
-                    // A screen of one thing highlights its list.
-                    current: route == self.route().parent(),
-                    on_select: Rc::new(move |window, cx| {
-                        shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
-                    }),
-                }
-            });
-            (section.title, items.collect())
-        });
-        kit::navigation(
-            text::NAVIGATION,
-            groups.collect(),
-            {
-                let session = self.session.read(cx);
-                text::session_status(session.state(), session.profile())
-            },
-            cx,
+        Place {
+            title,
+            symbol,
+            current,
+            focus: focus.clone(),
+            on_select: Rc::new(move |window, cx| {
+                shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
+            }),
+        }
+    }
+
+    fn navigation(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.route().area();
+        let places = AREAS
+            .iter()
+            .zip(&self.places)
+            .map(|(area, focus)| {
+                let symbol = Some(symbol(area));
+                self.place(area.title, symbol, area.main(), area == current, focus, cx)
+            })
+            .collect();
+        let session = self.session.read(cx);
+        let status = text::session_status(session.state(), session.profile());
+        kit::side_bar(text::NAVIGATION, places, status, window, cx)
+    }
+
+    /// The screens beside this one in its place. A screen of one thing has
+    /// none: Back leads from it to where it was opened.
+    fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let route = self.route();
+        let area = route.area();
+        if area.routes.len() < 2 || !area.routes.contains(&route) {
+            return None;
+        }
+        let places = Route::all()
+            .zip(&self.tabs)
+            .filter(|(tab, _)| area.routes.contains(tab))
+            .map(|(tab, focus)| self.place(tab.tab(), None, tab, tab == route, focus, cx))
+            .collect();
+        Some(kit::tabs(area.title, places, window, cx).into_any_element())
+    }
+
+    /// The name of the place or of the one thing on screen.
+    fn title(&self, cx: &App) -> String {
+        let route = self.route();
+        self.screens.name(route, cx).unwrap_or_else(|| {
+            let area = route.area();
+            if area.routes.contains(&route) {
+                area.title.into()
+            } else {
+                route.title().into()
+            }
+        })
+    }
+
+    /// How the connection is doing, while that needs attention.
+    fn notice(&self, cx: &App) -> Option<AnyElement> {
+        let session = self.session.read(cx);
+        let tone = match session.state() {
+            State::SignedIn(_) => return None,
+            State::Connecting => Tone::Busy,
+            State::SignedOut(_) => Tone::Idle,
+            State::Expired => Tone::Warning,
+            State::ConnectionLost(_) => Tone::Danger,
+        };
+        let word = text::session_status(session.state(), session.profile());
+        Some(kit::status("session", tone, word, cx).into_any_element())
+    }
+
+    fn top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let back = kit::icon_button(
+            "back",
+            Icon::ChevronLeft,
+            text::BACK,
+            self.history.can_go_back(),
+            &self.back,
+            cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
+        );
+        let forward = kit::icon_button(
+            "forward",
+            Icon::ChevronRight,
+            text::FORWARD,
+            self.history.can_go_forward(),
+            &self.forward,
+            cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
+        );
+        kit::top_bar(
+            vec![back.into_any_element(), forward.into_any_element()],
+            self.title(cx),
+            self.notice(cx),
+            self.screens.main_action(self.route(), cx),
         )
     }
 
-    fn screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn screen(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
+        // The screen is made first: the bar above it shows its name.
         let content = self.content(route, cx);
-        let name = self.screens.name(route, cx);
-        let title = name.map_or_else(|| route.title().into(), SharedString::from);
         div()
             .id("main")
             .test_support()
             .role(Role::Main)
             .aria_label(route.title())
-            .track_focus(&self.content)
             .flex_1()
             .min_w_0()
             .h_full()
             .flex()
             .flex_col()
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_1()
-                    .px_6()
-                    .pt_5()
-                    .child(kit::icon_button(
-                        "back",
-                        Icon::ChevronLeft,
-                        text::BACK,
-                        self.history.can_go_back(),
-                        &self.back,
-                        cx.listener(|shell, _, window, cx| shell.go_back(window, cx)),
-                    ))
-                    .child(kit::icon_button(
-                        "forward",
-                        Icon::ChevronRight,
-                        text::FORWARD,
-                        self.history.can_go_forward(),
-                        &self.forward,
-                        cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
-                    ))
-                    .child(div().pl_2().child(kit::title(title))),
+            .child(self.top_bar(cx))
+            .children(
+                self.tabs(window, cx)
+                    .map(|tabs| div().flex_none().px_6().child(tabs)),
             )
             .child(
                 div()
                     .id("content")
+                    .test_support()
+                    .role(Role::ScrollView)
+                    .aria_label(route.title())
+                    // Below the bars, so the first stop for Tab is on the screen.
+                    .track_focus(&self.content)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_6()
-                    .pt_6()
-                    .pb_6()
+                    .p_6()
                     .child(content),
             )
             .child(kit::announcement("screen", route.title()))
@@ -248,7 +321,7 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .flex()
@@ -267,23 +340,16 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .child(self.navigation(cx))
-            .child(self.screen(cx))
+            .child(self.navigation(window, cx))
+            .child(self.screen(window, cx))
     }
 }
 
-fn icon(route: Route) -> Icon {
-    match route {
-        Route::Connection => Icon::Globe,
-        Route::Account => Icon::CircleUser,
-        Route::Installation => Icon::Settings,
-        Route::Organisations | Route::Organisation(_) => Icon::Building2,
-        Route::Nodes | Route::Node(_) | Route::Placement => Icon::HardDrive,
-        Route::Projects | Route::Project(..) => Icon::Folder,
-        Route::Services | Route::Service(..) => Icon::Frame,
-        Route::VirtualMachines | Route::Vm(..) => Icon::Cpu,
-        Route::Queue | Route::Ephemeral(..) => Icon::Inbox,
-        Route::Routes | Route::RouteDetail(..) => Icon::Network,
-        Route::Databases => Icon::GalleryVerticalEnd,
+fn symbol(area: &Area) -> Symbol {
+    match area.main() {
+        Route::Nodes => Symbol::Cluster,
+        Route::Databases => Symbol::Storage,
+        Route::Account => Symbol::Account,
+        _ => Symbol::Projects,
     }
 }

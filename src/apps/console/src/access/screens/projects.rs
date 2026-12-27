@@ -2,15 +2,17 @@
 //! the screen first offers the organisations the account can see, then lists
 //! the projects of the one chosen. An owner of the organisation creates one.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, OrganisationListItem, OrganisationRole, Project};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, ListRow, MainAction},
     model::{route::Route, text, text::projects as words},
 };
 
@@ -115,6 +117,23 @@ impl ProjectsScreen {
                 membership.organisation_id == organisation
                     && membership.role == OrganisationRole::Owner
             })
+        })
+    }
+
+    /// "New project", for an owner of the organisation chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        if !screen.owns(screen.organisation()?, cx) {
+            return None;
+        }
+        let this = this.clone();
+        Some(MainAction {
+            id: "new-project",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
         })
     }
 
@@ -243,9 +262,6 @@ impl Render for ProjectsScreen {
             )
             .into_any_element();
         };
-        let owner = self
-            .organisation()
-            .is_some_and(|organisation| self.owns(organisation, cx));
         let choice = self.choice(&items, cx);
         let list = self.list(cx);
         div()
@@ -254,15 +270,6 @@ impl Render for ProjectsScreen {
             .gap_6()
             .max_w_128()
             .child(choice)
-            .when(owner, |this| {
-                this.child(kit::action(
-                    "new-project",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                ))
-            })
             .children(list)
             .into_any_element()
     }
