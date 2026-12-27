@@ -2331,12 +2331,23 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 
     fn fence_network(&mut self) -> Result<(), Failure> {
-        let fence = self.host.networks()?.execute(
-            self.op(8),
-            network::Command::Fence(self.network_id, self.assignment),
-            None,
-        )?;
-        if fence != network::Outcome::Fenced {
+        let mut networks = self.host.networks()?;
+        let mut fence = |operation| {
+            networks.execute(
+                operation,
+                network::Command::Fence(self.network_id, self.assignment),
+                None,
+            )
+        };
+        // An earlier attempt may have been refused while a reboot had taken
+        // the network. This execution still owns the assignment, so a new
+        // operation decides against the network that is there now.
+        let stale = network::Outcome::Refused(network::Refusal::Stale);
+        let mut fenced = fence(self.op(8))?;
+        if fenced == stale {
+            fenced = fence(self.op(11))?;
+        }
+        if fenced != network::Outcome::Fenced {
             return Err(local("host_executor_network_fence_unconfirmed"));
         }
         Ok(())

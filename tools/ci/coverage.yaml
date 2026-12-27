@@ -13281,6 +13281,7 @@ coverage:
           - canaveral_network::tests::a_restored_network_never_fences_an_assignment_that_is_live_elsewhere
           - canaveral_network::tests::a_lost_handle_is_settled_after_the_network_was_restored
           - canaveral_network::tests::a_full_journal_never_replaces_a_recoverable_detach
+          - canaveral_network::tests::a_network_is_restored_after_a_reboot_during_any_operation
           - canaveral_network::tests::same_boot_loss_and_newer_authority_never_restore_a_generation
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]

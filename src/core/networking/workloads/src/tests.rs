@@ -1098,10 +1098,12 @@ fn fresh_boot_and_absence_retire_both_installed_and_pending_generations() {
         run(&mut driver, 3, Command::Ensure(b)),
         Outcome::Refused(Refusal::Retired)
     );
-    assert_eq!(
+    // Its absence is proven, so the confirmed reservation can be built again.
+    engine.0.lock().unwrap().fail_project = None;
+    assert!(matches!(
         run(&mut driver, 5, assigned(&spec(b, 12), None)),
-        Outcome::Refused(Refusal::Stale)
-    );
+        Outcome::Ensured(_)
+    ));
 }
 
 fn assigned(spec: &AttachmentSpec, routed: Option<Subnet>) -> Command {
@@ -1601,6 +1603,75 @@ fn a_full_journal_never_replaces_a_recoverable_detach() {
         Outcome::Refused(Refusal::Capacity)
     );
     assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+}
+
+/// Deadlines are renewed every few seconds, so a reboot often lands on an
+/// unfinished operation. It must not cost the host its network.
+#[test]
+fn a_network_is_restored_after_a_reboot_during_any_operation() {
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [old, late, next] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(10_000)),
+        ..spec(net, number)
+    });
+    let attach = |spec: &AttachmentSpec, host| {
+        Command::AttachRouted(spec.clone(), Ipv4Addr::new(10, 128, 0, host))
+    };
+    for interrupted in [
+        "ensure", "attach", "renew", "ready", "fence", "detach", "held", "remove",
+    ] {
+        let dir = directory();
+        let engine = Fake::default();
+        engine.0.lock().unwrap().routed = true;
+        let mut driver = opened(&dir, &engine, &floors);
+        let fail = |on: bool| engine.0.lock().unwrap().unavailable = on;
+        if interrupted == "ensure" {
+            fail(true);
+            run(&mut driver, 1, assigned(&old, Some(subnet)));
+        } else {
+            run(&mut driver, 1, assigned(&old, Some(subnet)));
+            let Outcome::Attached(handle, _) = run(&mut driver, 2, attach(&old, 66)) else {
+                panic!("not attached")
+            };
+            if interrupted == "remove" {
+                assert_eq!(detach(&mut driver, 3, handle), Outcome::Detached);
+            }
+            fail(true);
+            match interrupted {
+                "attach" => drop(run(&mut driver, 4, attach(&late, 67))),
+                "renew" => drop(
+                    driver
+                        .renew_deadline(handle, now(10_000), now(20_000), &floors)
+                        .unwrap(),
+                ),
+                "ready" => drop(run(&mut driver, 4, Command::Ready(handle, true))),
+                "fence" => drop(run(&mut driver, 4, Command::Fence(net, old.assignment))),
+                "detach" => drop(detach(&mut driver, 4, handle)),
+                "remove" => drop(run(&mut driver, 4, Command::Remove(net))),
+                _ => {
+                    driver.state.projects.values_mut().next().unwrap().held = true;
+                    driver.save().unwrap();
+                }
+            }
+        }
+        drop(driver);
+        fail(false);
+        lose_bridges_on_reboot(&engine);
+        let mut driver = opened(&dir, &engine, &floors);
+        // Only a removal says that the network should be gone.
+        let expected = if interrupted == "remove" {
+            Outcome::Refused(Refusal::Stale)
+        } else {
+            Outcome::Ensured(subnet)
+        };
+        assert_eq!(
+            run(&mut driver, 9, assigned(&next, Some(subnet))),
+            expected,
+            "{interrupted}"
+        );
+    }
 }
 
 #[test]

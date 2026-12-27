@@ -967,7 +967,7 @@ impl<E: Engine> ProjectNetworks<E> {
 
     /// A saved answer that says nothing final. A cleanup refusal stops being
     /// final once evidence settles it, and earlier releases saved some after a
-    /// reboot. A held inventory only says that the engine could not read it.
+    /// reboot. An inventory is only true when it is read.
     fn undecided(&self, command: &Command, saved: &Outcome) -> bool {
         match (command, saved) {
             (
@@ -975,9 +975,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 Outcome::Refused(Refusal::Stale | Refusal::Capacity),
             ) => self.no_port(*network, *assignment),
             (Command::Detach(handle, proof), Outcome::Refused(_)) => self.detached(*handle, *proof),
-            (Command::Recover, Outcome::Observed(inventories)) => {
-                inventories.iter().any(|inventory| inventory.held)
-            }
+            (Command::Recover, Outcome::Observed(_)) => true,
             _ => false,
         }
     }
@@ -1410,13 +1408,15 @@ impl<E: Engine> ProjectNetworks<E> {
                 inventories.push(pending.committed.installed());
             }
             if matches!(self.engine.gone(self.state.root, &inventories), Ok(true)) {
-                // Only a previously committed, unambiguous network can
-                // belong to a reservation that survived this boot change.
+                // The reservation can survive this boot change unless the
+                // network was being removed. Whatever else was unfinished or
+                // held is gone with it, and control confirms the reservation
+                // again before anything is restored.
                 let lost_at_reboot = rebooted
-                    && pending.is_none()
-                    && self.state.projects.get(&id).is_some_and(|project| {
-                        !project.removed && !project.held && self.current(project.network)
-                    });
+                    && pending
+                        .map(|pending| &pending.committed)
+                        .or_else(|| self.state.projects.get(&id))
+                        .is_some_and(|project| !project.removed && self.current(project.network));
                 self.retire_missing(id, &inventories, lost_at_reboot)?;
             }
         }
