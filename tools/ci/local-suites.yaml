@@ -113,7 +113,7 @@ core/vm-firecracker:
     - run: node tools/ci/check-coverage.mjs --job core/vm-firecracker
 
 core/microvm-native:
-  platforms: [ubuntu-24.04]
+  platforms: [ubuntu-24.04, ubuntu-24.04-arm]
   requires: Disposable Linux guest with KVM, cgroup v2, e2fsprogs and sudo.
   steps:
     - run: bash tools/ci/microvm-fixture.sh
