@@ -241,7 +241,7 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_focus_survives_the_ends_of_the_history(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-3", "tab"]);
+        press(window, cx, &["secondary-3", "shift-tab"]);
         assert_eq!(focus(window), text::BACK);
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
