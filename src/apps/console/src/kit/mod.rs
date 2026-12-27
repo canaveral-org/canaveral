@@ -473,47 +473,71 @@ pub fn rows(
     rows: Vec<ListRow>,
     cx: &App,
 ) -> impl IntoElement {
+    let rows = rows.into_iter().map(|row| (row, Vec::new())).collect();
+    rows_with_problems(id, name, rows, cx)
+}
+
+/// A list of rows, some with problems, which stand out below the main text.
+/// The name of a row says them too: a screen reader reads only that.
+pub fn rows_with_problems(
+    id: &'static str,
+    name: &'static str,
+    rows: Vec<(ListRow, Vec<String>)>,
+    cx: &App,
+) -> impl IntoElement {
+    let warning = cx.theme().warning;
     let quiet = cx.theme().muted_foreground;
     let tone = cx.theme().sidebar_accent;
     let dot = cx.theme().sidebar_accent_foreground;
-    let rows = rows.into_iter().enumerate().map(move |(index, row)| {
-        div()
-            .id(index)
-            .role(Role::ListItem)
-            .aria_label(SharedString::from(row.name))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .px_2()
-            .py_2()
-            .rounded_md()
-            .when(row.current, |this| this.bg(tone))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .min_w_0()
-                    .when(row.current, |this| {
-                        this.child(div().flex_none().size_1p5().rounded_full().bg(dot))
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .child(Label::new(row.main).id("main"))
-                            .child(
-                                Label::new(row.beside)
-                                    .id("beside")
-                                    .text_sm()
-                                    .text_color(quiet),
-                            ),
-                    ),
-            )
-            .child(div().flex().flex_none().gap_2().children(row.actions))
-    });
+    let rows = rows
+        .into_iter()
+        .enumerate()
+        .map(move |(index, (row, problems))| {
+            div()
+                .id(index)
+                .role(Role::ListItem)
+                .aria_label(SharedString::from(row.name))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .px_2()
+                .py_2()
+                .rounded_md()
+                .when(row.current, |this| this.bg(tone))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .min_w_0()
+                        .when(row.current, |this| {
+                            this.child(div().flex_none().size_1p5().rounded_full().bg(dot))
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(Label::new(row.main).id("main"))
+                                .children(problems.into_iter().enumerate().map(
+                                    |(index, problem)| {
+                                        Label::new(problem)
+                                            .id(("problem", index))
+                                            .text_sm()
+                                            .text_color(warning)
+                                    },
+                                ))
+                                .child(
+                                    Label::new(row.beside)
+                                        .id("beside")
+                                        .text_sm()
+                                        .text_color(quiet),
+                                ),
+                        ),
+                )
+                .child(div().flex().flex_none().gap_2().children(row.actions))
+        });
     div()
         .id(id)
         .role(Role::List)
@@ -642,6 +666,25 @@ pub fn has_dialog(window: &mut Window, cx: &mut App) -> bool {
 /// Puts text on the system clipboard.
 pub fn copy(text: &str, cx: &mut App) {
     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text.to_owned()));
+}
+
+/// What needs attention, one line each, set apart in the colour of a warning.
+pub fn problems(id: &'static str, texts: Vec<String>, cx: &App) -> impl IntoElement {
+    let warning = cx.theme().warning;
+    div()
+        .id(id)
+        .p_3()
+        .rounded_md()
+        .bg(cx.theme().muted)
+        .flex()
+        .flex_col()
+        .gap_1()
+        .children(
+            texts
+                .into_iter()
+                .enumerate()
+                .map(move |(index, text)| Label::new(text).id(index).text_color(warning)),
+        )
 }
 
 /// Paragraphs of text set apart, such as a warning in a dialog.

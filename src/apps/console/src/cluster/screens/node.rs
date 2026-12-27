@@ -1,18 +1,19 @@
 //! One node, reached from the Nodes screen: every field of it, its capacity,
 //! and the changes an operator can make to it.
 
-use canaveral_sdk::types::{Id, Node, NodeUsage};
+use canaveral_sdk::types::{Id, Node, NodeUsage, OrganisationListItem};
 use gpui_kit::{
-    div, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, prelude::FluentBuilder as _, Context, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, Session},
     kit,
     model::{
+        format,
         forms::{self, BudgetForm},
-        text::nodes as words,
+        text::nodes::{self as words, Names},
     },
 };
 
@@ -22,7 +23,10 @@ use super::change_dialog::{self, Change, ChangeDialog, FieldSpec};
 struct Reads {
     node: Entity<Live<Node>>,
     usage: Entity<Live<NodeUsage>>,
-    _observing: [Subscription; 2],
+    /// The names behind the IDs that a node's record has.
+    nodes: Entity<Live<Vec<Node>>>,
+    organisations: Entity<Live<Vec<OrganisationListItem>>>,
+    _observing: [Subscription; 4],
 }
 
 pub struct NodeScreen {
@@ -75,13 +79,19 @@ impl NodeScreen {
         }
         let node = live::node(self.id, cx);
         let usage = live::node_usage(self.id, cx);
+        let nodes = live::nodes(cx);
+        let organisations = live::organisations(cx);
         self.reads = Some(Reads {
             _observing: [
                 cx.observe(&node, |_, _, cx| cx.notify()),
                 cx.observe(&usage, |_, _, cx| cx.notify()),
+                cx.observe(&nodes, |_, _, cx| cx.notify()),
+                cx.observe(&organisations, |_, _, cx| cx.notify()),
             ],
             node,
             usage,
+            nodes,
+            organisations,
         });
     }
 
@@ -228,6 +238,16 @@ impl Render for NodeScreen {
             return kit::paragraphs("operator-only", words::operator_only(), cx).into_any_element();
         };
         let node = reads.node.clone();
+        let nodes = super::nodes::names(&reads.nodes, cx);
+        let organisations: Names = reads
+            .organisations
+            .read(cx)
+            .state()
+            .loaded()
+            .into_iter()
+            .flatten()
+            .map(|organisation| (organisation.id, organisation.name.clone()))
+            .collect();
         let details = kit::live(
             "node-data",
             reads.node.read(cx).state(),
@@ -237,10 +257,15 @@ impl Render for NodeScreen {
             },
             move |_, _, cx| node.update(cx, |live, cx| live.reload(cx)),
             |node| {
+                let now = format::now();
+                let problems = words::problems(node, now);
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
+                    .when(!problems.is_empty(), |this| {
+                        this.child(kit::problems("problems", problems, cx))
+                    })
                     .child(kit::row(
                         "node-actions",
                         vec![
@@ -260,29 +285,46 @@ impl Render for NodeScreen {
                                 cx.listener(|this, _, window, cx| this.rotate(window, cx)),
                             )
                             .into_any_element(),
-                            kit::action(
-                                "remove",
-                                words::REMOVE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.remove(false, window, cx)),
-                            )
-                            .into_any_element(),
-                            kit::action(
-                                "force-remove",
-                                words::FORCE_REMOVE,
-                                None,
-                                true,
-                                cx.listener(|this, _, window, cx| this.remove(true, window, cx)),
-                            )
-                            .into_any_element(),
                         ],
                     ))
-                    .child(kit::fields("node-fields", words::fields(node), cx))
+                    .child(kit::fields(
+                        "node-fields",
+                        words::summary(node, &organisations, now),
+                        cx,
+                    ))
                     .into_any_element()
             },
             cx,
         );
+        let parts = reads.node.read(cx).state().loaded().map(|node| {
+            words::parts(node, &nodes)
+                .map(|part| {
+                    let fields = kit::fields("fields", part.fields, cx);
+                    kit::section(part.id, part.title, fields, cx)
+                })
+                .into_iter()
+        });
+        let remove = parts.is_some().then(|| {
+            let action = |id, label, force| {
+                kit::action(
+                    id,
+                    label,
+                    None,
+                    true,
+                    cx.listener(move |this, _, window, cx| this.remove(force, window, cx)),
+                )
+                .into_any_element()
+            };
+            let actions = kit::row(
+                "remove-actions",
+                vec![
+                    action("remove", words::REMOVE, false),
+                    action("force-remove", words::FORCE_REMOVE, true),
+                ],
+            );
+            // Apart from the everyday actions at the top of the screen.
+            kit::section("remove-section", words::REMOVE_SECTION, actions, cx)
+        });
         let usage = reads.usage.clone();
         let capacity = kit::live(
             "usage-data",
@@ -315,6 +357,8 @@ impl Render for NodeScreen {
                     .child(capacity),
                 cx,
             ))
+            .children(parts.into_iter().flatten())
+            .children(remove)
             .into_any_element()
     }
 }

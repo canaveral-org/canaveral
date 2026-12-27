@@ -194,21 +194,7 @@ pub enum Bucket {
     Ephemeral,
 }
 
-/// What a person typed into the placement form, field by field.
-pub struct PlacementForm<'a> {
-    pub architecture: &'a str,
-    pub role: &'a str,
-    pub bucket: &'a str,
-    pub cpu_millicores: &'a str,
-    pub memory: &'a str,
-    pub disk: &'a str,
-    pub gpu_memory: &'a str,
-    pub organisation: &'a str,
-    pub failover: &'a str,
-    pub required_node: &'a str,
-}
-
-/// A placement query that checks out, ready to send.
+/// A placement query, ready to send.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacementQuery {
     pub architecture: String,
@@ -220,49 +206,17 @@ pub struct PlacementQuery {
     pub required_node: Option<Id>,
 }
 
-/// Checks the placement form against the contract's limits, so nothing that
-/// the API would refuse for its form is sent.
-pub fn placement(form: &PlacementForm<'_>) -> Result<PlacementQuery, Wording> {
-    let architecture = form.architecture.trim();
-    if architecture.is_empty() || architecture.chars().count() > 64 {
-        return Err(errors::ARCHITECTURE_INVALID);
-    }
-    let role = match HostRoleV1::from(form.role.trim().to_ascii_lowercase().as_str()) {
-        HostRoleV1::Unknown(_) => return Err(errors::ROLE_INVALID),
-        role => role,
-    };
-    let bucket = match form.bucket.trim().to_ascii_lowercase().as_str() {
-        "permanent" => Bucket::Permanent,
-        "ephemeral" => Bucket::Ephemeral,
-        _ => return Err(errors::BUCKET_INVALID),
-    };
-    let cpu_millicores = millicores(form.cpu_millicores).ok_or(errors::CPU_INVALID)?;
+/// The amounts of a placement query as a person types them, one field each:
+/// CPU millicores, memory, disk and GPU memory.
+pub fn placement_amounts(
+    [cpu, memory, disk, gpu_memory]: [&str; 4],
+) -> Result<ResourceAmounts, Wording> {
     let size = |text: &str| format::parse_bytes(text).ok_or(errors::SIZE_INVALID);
-    let amounts = ResourceAmounts {
-        cpu_millicores,
-        memory_bytes: size(form.memory)?,
-        disk_bytes: size(form.disk)?,
-        gpu_memory_bytes: size(form.gpu_memory)?,
-    };
-    let optional_id = |text: &str, wording: Wording| match text.trim() {
-        "" => Ok(None),
-        text => Id::parse_str(text).map(Some).map_err(|_| wording),
-    };
-    let organisation = optional_id(form.organisation, errors::ORGANISATION_ID_INVALID)?;
-    let failover = match form.failover.trim().to_ascii_lowercase().as_str() {
-        "" | "no" => false,
-        "yes" => true,
-        _ => return Err(errors::YES_NO_INVALID),
-    };
-    let required_node = optional_id(form.required_node, errors::NODE_ID_INVALID)?;
-    Ok(PlacementQuery {
-        architecture: architecture.to_owned(),
-        role,
-        bucket,
-        amounts,
-        organisation,
-        failover,
-        required_node,
+    Ok(ResourceAmounts {
+        cpu_millicores: millicores(cpu).ok_or(errors::CPU_INVALID)?,
+        memory_bytes: size(memory)?,
+        disk_bytes: size(disk)?,
+        gpu_memory_bytes: size(gpu_memory)?,
     })
 }
 
@@ -379,111 +333,19 @@ mod tests {
         assert_eq!(optional_name(" Rack 1 "), Some("Rack 1".into()));
     }
 
-    fn form() -> PlacementForm<'static> {
-        PlacementForm {
-            architecture: " aarch64 ",
-            role: "VM",
-            bucket: "ephemeral",
-            cpu_millicores: "2000",
-            memory: "4 GiB",
-            disk: "20 GiB",
-            gpu_memory: "0",
-            organisation: "",
-            failover: "",
-            required_node: "",
-        }
-    }
-
     #[test]
-    fn a_placement_query_is_checked_before_it_is_sent() {
-        let query = placement(&form()).unwrap();
-        assert_eq!(query.architecture, "aarch64");
-        assert_eq!(query.role, HostRoleV1::Vm);
-        assert_eq!(query.bucket, Bucket::Ephemeral);
-        assert_eq!(query.amounts.memory_bytes, 4 << 30);
+    fn the_amounts_of_a_placement_query_are_checked() {
+        let read = placement_amounts(["2000", "4 GiB", "20 GiB", "0"]).unwrap();
         assert_eq!(
-            (query.organisation, query.failover, query.required_node),
-            (None, false, None)
+            (read.cpu_millicores, read.memory_bytes, read.disk_bytes),
+            (2000, 4 << 30, 20 << 30)
         );
-
-        let id = "0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5";
-        let full = placement(&PlacementForm {
-            organisation: id,
-            failover: "Yes",
-            required_node: id,
-            ..form()
-        })
-        .unwrap();
-        assert_eq!(full.organisation.unwrap().to_string(), id);
-        assert!(full.failover);
-
-        let long = "a".repeat(65);
         for (wrong, wording) in [
-            (
-                PlacementForm {
-                    architecture: " ",
-                    ..form()
-                },
-                errors::ARCHITECTURE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    architecture: &long,
-                    ..form()
-                },
-                errors::ARCHITECTURE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    role: "control",
-                    ..form()
-                },
-                errors::ROLE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    bucket: "both",
-                    ..form()
-                },
-                errors::BUCKET_INVALID,
-            ),
-            (
-                PlacementForm {
-                    cpu_millicores: "2 CPUs",
-                    ..form()
-                },
-                errors::CPU_INVALID,
-            ),
-            (
-                PlacementForm {
-                    memory: "4 GB",
-                    ..form()
-                },
-                errors::SIZE_INVALID,
-            ),
-            (
-                PlacementForm {
-                    organisation: "lab",
-                    ..form()
-                },
-                errors::ORGANISATION_ID_INVALID,
-            ),
-            (
-                PlacementForm {
-                    failover: "maybe",
-                    ..form()
-                },
-                errors::YES_NO_INVALID,
-            ),
-            (
-                PlacementForm {
-                    required_node: "n1",
-                    ..form()
-                },
-                errors::NODE_ID_INVALID,
-            ),
+            (["2 CPUs", "0", "0", "0"], errors::CPU_INVALID),
+            (["1", "4 GB", "0", "0"], errors::SIZE_INVALID),
+            (["1", "0", "0", ""], errors::SIZE_INVALID),
         ] {
-            assert_eq!(placement(&wrong), Err(wording));
+            assert_eq!(placement_amounts(wrong), Err(wording));
         }
     }
 }

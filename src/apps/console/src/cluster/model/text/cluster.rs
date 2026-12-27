@@ -13,7 +13,7 @@ use canaveral_sdk::{
 
 use super::{
     super::{errors, format},
-    nodes,
+    nodes::{self, Names},
 };
 
 // The control set.
@@ -35,33 +35,36 @@ fn confirmation(confirmation: &ControlSetConfirmation) -> String {
     format!("Entry {}, term {}", confirmation.index, confirmation.term)
 }
 
-fn ids(ids: &[Id]) -> String {
+fn named(ids: &[Id], names: &Names) -> String {
     if ids.is_empty() {
         return nodes::NONE.into();
     }
-    ids.iter().map(Id::to_string).collect::<Vec<_>>().join(", ")
+    ids.iter()
+        .map(|id| names.of(*id))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// The voters of a confirmation: one set, or both sets of a joint
 /// configuration.
-fn voters(sets: &[Vec<Id>]) -> String {
+fn voters(sets: &[Vec<Id>], names: &Names) -> String {
     match sets {
-        [one] => ids(one),
+        [one] => named(one, names),
         sets => sets
             .iter()
             .enumerate()
-            .map(|(index, set)| format!("set {}: {}", index + 1, ids(set)))
+            .map(|(index, set)| format!("set {}: {}", index + 1, named(set, names)))
             .collect::<Vec<_>>()
             .join("; "),
     }
 }
 
 /// The committed control set, with plain labels.
-pub fn committed(report: &ControlSetReport) -> Vec<(&'static str, String)> {
+pub fn committed(report: &ControlSetReport, names: &Names) -> Vec<(&'static str, String)> {
     let current = &report.current;
     vec![
-        ("Voters", voters(&current.voter_sets)),
-        ("Leader", current.leader.to_string()),
+        ("Voters", voters(&current.voter_sets, names)),
+        ("Leader", names.of(current.leader)),
         ("Committed at", confirmation(current)),
         ("Epoch", current.epoch.to_string()),
     ]
@@ -79,11 +82,11 @@ fn kind(kind: &ControlSetReportPendingKind) -> &str {
 }
 
 /// The waiting change, with plain labels, if there is one.
-pub fn pending(report: &ControlSetReport) -> Option<Vec<(&'static str, String)>> {
+pub fn pending(report: &ControlSetReport, names: &Names) -> Option<Vec<(&'static str, String)>> {
     let pending = report.pending.as_ref()?;
     let mut fields = vec![
         ("Change", kind(&pending.kind).into()),
-        ("Nodes", ids(&pending.nodes)),
+        ("Nodes", named(&pending.nodes, names)),
         ("Prepared at", position(&pending.intent_position)),
         ("Prepared against", position(&pending.expected_revision)),
         (
@@ -112,9 +115,12 @@ pub fn pending(report: &ControlSetReport) -> Option<Vec<(&'static str, String)>>
 }
 
 /// A member awaiting confirmation: its node, and what it last confirmed.
-pub fn awaiting(item: &ControlSetReportAwaitingConfirmationItem) -> (String, String) {
+pub fn awaiting(
+    item: &ControlSetReportAwaitingConfirmationItem,
+    names: &Names,
+) -> (String, String) {
     (
-        item.node_id.to_string(),
+        names.of(item.node_id),
         item.last_confirmed.as_ref().map_or_else(
             || "Has not confirmed a control set".into(),
             |last| format!("Last confirmed {}", confirmation(last).to_lowercase()),
@@ -136,8 +142,20 @@ fn blocker(blocker: &ControlSetReportProgressItemPromotionBlocker) -> &str {
     }
 }
 
-/// How far a member has replicated the control log.
-pub fn progress(item: &ControlSetReportProgressItem) -> (String, String) {
+/// How far a member has replicated the control log. The `leader` matches and
+/// hears itself, which the report leaves out.
+pub fn progress(
+    item: &ControlSetReportProgressItem,
+    leader: Id,
+    names: &Names,
+) -> (String, String) {
+    if item.node_id == leader {
+        let mut detail = String::from("Leads the control set");
+        if let Some(applied) = &item.applied {
+            detail.push_str(&format!(", applied {}", position(applied).to_lowercase()));
+        }
+        return (names.of(leader), detail);
+    }
     let mut parts = vec![
         match &item.applied {
             Some(applied) => format!("Applied {}", position(applied).to_lowercase()),
@@ -155,7 +173,7 @@ pub fn progress(item: &ControlSetReportProgressItem) -> (String, String) {
     if let Some(reason) = &item.promotion_blocker {
         parts.push(format!("cannot be promoted: {}", blocker(reason)));
     }
-    (item.node_id.to_string(), parts.join(", "))
+    (names.of(item.node_id), parts.join(", "))
 }
 
 pub const PREPARE: &str = "Prepare a change";
@@ -217,26 +235,34 @@ pub fn token_name(token: &JoinToken) -> String {
 }
 
 /// What a row of the tokens says below the token's name.
-pub fn token_detail(token: &JoinToken) -> String {
+pub fn token_detail(token: &JoinToken, names: &Names) -> String {
     let roles = token
         .roles
         .as_ref()
         .map_or_else(|| "the default roles".into(), nodes::roles);
-    let mut detail = format!(
-        "{} · {} · expires {}",
-        token_state(&token.state),
-        roles,
-        format::date(token.expires_at)
-    );
-    if let Some(node) = token.used_by {
-        detail.push_str(&format!(" · used by node {node}"));
-    }
-    detail
+    // When it would have expired matters no more once a node has used it.
+    let end = match token.used_by {
+        Some(node) => format!("used by {}", names.of(node)),
+        None => format!("expires {}", format::date(token.expires_at)),
+    };
+    let state = match token.state {
+        JoinTokenState::Used if token.used_by.is_some() => return format!("{roles} · {end}"),
+        ref state => token_state(state),
+    };
+    format!("{state} · {roles} · {end}")
 }
 
 /// What a screen reader reads for a row of the tokens.
-pub fn token_row_name(token: &JoinToken) -> String {
-    format!("{}, {}", token_name(token), token_detail(token))
+pub fn token_row_name(token: &JoinToken, names: &Names) -> String {
+    format!("{}, {}", token_name(token), token_detail(token, names))
+}
+
+/// The tokens in the order of the list: those a node can still join with
+/// first.
+pub fn tokens_in_order(tokens: &[JoinToken]) -> Vec<&JoinToken> {
+    let mut tokens: Vec<_> = tokens.iter().collect();
+    tokens.sort_by_key(|token| token.state != JoinTokenState::Available);
+    tokens
 }
 
 /// The name of the button that revokes a token, for a screen reader.
@@ -246,16 +272,18 @@ pub fn revoke(token: &JoinToken) -> String {
 
 // Placement.
 pub const EXPLAIN_PLACEMENT: &str = "Explain placement";
-pub const ARCHITECTURE: &str = "Architecture, such as x86_64 or aarch64";
-pub const ROLE: &str = "Host role, such as vm or container";
-pub const BUCKET: &str = "Bucket: permanent or ephemeral";
-pub const CPU: &str = "CPU millicores, such as 2000";
+pub const ARCHITECTURE: &str = "Architecture";
+pub const ROLE: &str = "What it is";
+pub const BUCKET: &str = "How long it runs";
+pub const CPU: &str = "CPU, in thousandths of a core";
 pub const MEMORY: &str = "Memory, such as 8 GiB";
 pub const DISK: &str = "Disk, such as 100 GiB";
-pub const GPU_MEMORY: &str = "GPU memory, such as 0";
-pub const ORGANISATION: &str = "Organisation ID (optional)";
-pub const FAILOVER: &str = "Simulate a failover: yes or no";
-pub const REQUIRED_NODE: &str = "Required node ID (optional)";
+pub const GPU_MEMORY: &str = "GPU memory";
+pub const ORGANISATION: &str = "Organisation";
+pub const ANY_ORGANISATION: &str = "None in particular";
+pub const FAILOVER: &str = "As if another node had just failed";
+pub const REQUIRED_NODE: &str = "Node";
+pub const ANY_NODE: &str = "Any node";
 pub const EXPLAIN: &str = "Explain";
 pub const LOADING_PLACEMENT: &str = "Asking the installation…";
 pub const DECISIONS: &str = "Each node's decision";
@@ -303,11 +331,11 @@ pub fn decision(decision: &PlacementDecision) -> String {
 }
 
 /// The node the installation would choose, if any.
-pub fn selected(explanation: &PlacementExplanation) -> String {
+pub fn selected(explanation: &PlacementExplanation, names: &Names) -> String {
     match &explanation.decision {
         PlacementDecision::Place(place) => format!(
-            "The installation would place it on node {}.",
-            place.node.node_id
+            "The installation would place it on {}.",
+            names.of(place.node.node_id)
         ),
         PlacementDecision::Blocked(blocked) => format!(
             "No node would take it. {}",

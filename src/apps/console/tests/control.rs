@@ -95,7 +95,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     for expected in [
         words::DEFAULTS_INTRO,
         "container",
-        "2 CPUs, 4.0 GiB memory, 50.0 GiB disk, 0 bytes GPU memory",
+        "2 CPUs, 4.0 GiB memory, 50.0 GiB disk",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -141,6 +141,9 @@ async fn an_operator_rotates_a_node_identity(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
     fixture.answer_node();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, common::nodes()));
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     let node = Route::Node(NODE_ONE.parse().unwrap());
@@ -198,10 +201,10 @@ async fn the_control_set_shows_voters_and_members_awaiting_confirmation(cx: &mut
         cluster::NO_PENDING,
         cluster::PREPARE,
         // The voters, and the leader.
-        NODE_ONE,
+        "Node One",
         "Entry 412, term 2",
         // Node Two last confirmed an older control set.
-        &format!("{NODE_TWO}, Last confirmed entry 40, term 1"),
+        "Node Two, Last confirmed entry 40, term 1",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }

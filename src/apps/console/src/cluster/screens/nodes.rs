@@ -9,7 +9,7 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, ElementId, Entity, IntoElement,
+    div, prelude::FluentBuilder as _, AnyElement, App, Context, ElementId, Entity, IntoElement,
     ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -17,10 +17,13 @@ use crate::{
     api::{self, live, Live, Membership, Session},
     kit::{self, ListRow},
     model::{
-        errors,
+        errors, format,
         forms::{self, BudgetForm},
         route::Route,
-        text::{self, cluster, nodes as words},
+        text::{
+            self, cluster,
+            nodes::{self as words, Names},
+        },
     },
 };
 
@@ -57,6 +60,16 @@ fn field(id: &'static str, label: &'static str, value: String) -> FieldSpec {
         secret: false,
         value,
     }
+}
+
+/// The names of the nodes read, for a record that has only their IDs.
+pub(super) fn names(nodes: &Entity<Live<Vec<Node>>>, cx: &App) -> Names {
+    let nodes = nodes.read(cx).state().loaded();
+    nodes
+        .into_iter()
+        .flatten()
+        .map(|node| (node.id, node.name.clone()))
+        .collect()
 }
 
 impl NodesScreen {
@@ -323,15 +336,16 @@ impl NodesScreen {
             },
             move |_, _, cx| nodes.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
+                let now = format::now();
+                let rows = words::in_order(items, now)
+                    .into_iter()
                     .map(|node| {
                         let navigate = navigate.clone();
                         let route = Route::Node(node.id);
-                        ListRow {
+                        let row = ListRow {
                             main: node.name.clone(),
                             beside: words::row_detail(node),
-                            name: words::row_name(node),
+                            name: words::row_name(node, now),
                             current: false,
                             actions: vec![kit::action(
                                 ElementId::Name(format!("open-{}", node.id).into()),
@@ -341,10 +355,11 @@ impl NodesScreen {
                                 move |_, window, cx| navigate(route, window, cx),
                             )
                             .into_any_element()],
-                        }
+                        };
+                        (row, words::problems(node, now))
                     })
                     .collect();
-                kit::rows("nodes", words::LIST, rows, cx).into_any_element()
+                kit::rows_with_problems("nodes", words::LIST, rows, cx).into_any_element()
             },
             cx,
         );
@@ -424,6 +439,7 @@ impl NodesScreen {
             cx,
         );
         let tokens = reads.tokens.clone();
+        let names = names(&reads.nodes, cx);
         let list = kit::live(
             "tokens-data",
             reads.tokens.read(cx).state(),
@@ -433,8 +449,8 @@ impl NodesScreen {
             },
             move |_, _, cx| tokens.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
+                let rows = cluster::tokens_in_order(items)
+                    .into_iter()
                     .map(|token| {
                         let (id, version) = (token.id, token.version);
                         let actions = if token.state == JoinTokenState::Available {
@@ -453,8 +469,8 @@ impl NodesScreen {
                         };
                         ListRow {
                             main: cluster::token_name(token),
-                            beside: cluster::token_detail(token),
-                            name: cluster::token_row_name(token),
+                            beside: cluster::token_detail(token, &names),
+                            name: cluster::token_row_name(token, &names),
                             current: false,
                             actions,
                         }
@@ -482,6 +498,7 @@ impl NodesScreen {
 
     fn control_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let control = reads.control.clone();
+        let names = names(&reads.nodes, cx);
         kit::live(
             "control-data",
             reads.control.read(cx).state(),
@@ -503,7 +520,7 @@ impl NodesScreen {
                     )
                     .into_any_element()
                 };
-                let pending = match cluster::pending(report) {
+                let pending = match cluster::pending(report, &names) {
                     None => div()
                         .flex()
                         .flex_col()
@@ -539,7 +556,7 @@ impl NodesScreen {
                     .awaiting_confirmation
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::awaiting(item);
+                        let (node, detail) = cluster::awaiting(item, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -553,7 +570,7 @@ impl NodesScreen {
                     .progress
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::progress(item);
+                        let (node, detail) = cluster::progress(item, report.current.leader, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -574,7 +591,7 @@ impl NodesScreen {
                     ))
                     .child(kit::fields(
                         "control-fields",
-                        cluster::committed(report),
+                        cluster::committed(report, &names),
                         cx,
                     ))
                     .child(kit::section(
@@ -619,15 +636,15 @@ impl Render for NodesScreen {
             .gap_8()
             .child(kit::section("nodes-section", words::LIST, nodes, cx))
             .child(kit::section(
-                "defaults",
-                words::DEFAULTS_SECTION,
-                defaults,
-                cx,
-            ))
-            .child(kit::section(
                 "join-tokens",
                 cluster::JOIN_SECTION,
                 tokens,
+                cx,
+            ))
+            .child(kit::section(
+                "defaults",
+                words::DEFAULTS_SECTION,
+                defaults,
                 cx,
             ))
             .child(kit::section(

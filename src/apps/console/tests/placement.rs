@@ -9,8 +9,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click, click_far, open, operations, press, retype, settle, spoken, visit, Fixture, NODE_ONE,
-    NODE_TWO,
+    choose, click, click_far, open, operations, press, retype, settle, spoken, visit, Fixture,
+    NODE_ONE, NODE_TWO,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -39,10 +39,15 @@ fn screen(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Entity<PlacementScr
 fn fill(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity<Shell>, values: &[&str]) {
     let screen = screen(cx, shell);
     let fields = cx.update(|cx| screen.read(cx).fields().to_vec());
-    assert_eq!(fields.len(), 10);
+    assert_eq!(fields.len(), 4);
     for (field, value) in fields.iter().zip(values) {
         retype(cx, window, field, value);
     }
+}
+
+fn last_field(cx: &mut TestAppContext, shell: &Entity<Shell>) -> canaveral_console::kit::Field {
+    let screen = screen(cx, shell);
+    cx.update(|cx| screen.read(cx).fields()[3].clone())
 }
 
 fn amounts(cpu: u64, memory: u64) -> Value {
@@ -67,24 +72,14 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     let (window, shell) = on_placement(cx, &fixture).await;
     let tree = spoken(cx, window);
     assert!(tree.contains(&cluster::placement_intro()[1]), "{tree}");
-    let organisation = "7e000000-0000-4000-8000-000000000001";
-    fill(
-        cx,
-        window,
-        &shell,
-        &[
-            "aarch64",
-            "vm",
-            "Ephemeral",
-            "2000",
-            "4 GiB",
-            "20 GiB",
-            "0",
-            organisation,
-            "yes",
-            NODE_TWO,
-        ],
-    );
+    let organisation = common::LAB;
+    choose(cx, window, "role", "A virtual machine");
+    choose(cx, window, "architecture", "ARM64");
+    choose(cx, window, "bucket", "For a while");
+    choose(cx, window, "organisation", "Example Lab");
+    choose(cx, window, "required-node", "Node Two");
+    fill(cx, window, &shell, &["2000", "4 GiB", "20 GiB", "0"]);
+    click_far(cx, window, "failover");
     fixture.api.reply(
         "explainPlacement",
         FakeResponse::new(
@@ -101,6 +96,8 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
         ),
     );
     // Enter in a field asks, as Explain does.
+    let last = last_field(cx, &shell);
+    retype(cx, window, &last, "0");
     press(cx, window, &["enter"]);
 
     let asked = fixture
@@ -130,11 +127,9 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     let mismatch = errors::code(&ErrorCode::NodeAffinityMismatch);
     for expected in [
-        format!("The installation would place it on node {NODE_TWO}."),
-        format!("{NODE_ONE}, Would not take it. {}", mismatch.what),
-        format!(
-            "{NODE_TWO}, Would take it: 2 CPUs, 4.0 GiB memory, 0 bytes disk, 0 bytes GPU memory."
-        ),
+        "The installation would place it on Node Two.".to_owned(),
+        format!("Node One, Would not take it. {}", mismatch.what),
+        "Node Two, Would take it: 2 CPUs, 4.0 GiB memory, 0 bytes disk.".to_owned(),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
     }
@@ -144,20 +139,7 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
 async fn no_node_selected_says_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_placement(cx, &fixture).await;
-    fill(
-        cx,
-        window,
-        &shell,
-        &[
-            "x86_64",
-            "container",
-            "permanent",
-            "64000",
-            "1 TiB",
-            "0",
-            "0",
-        ],
-    );
+    fill(cx, window, &shell, &["64000", "1 TiB", "0", "0"]);
     fixture.api.reply(
         "explainPlacement",
         FakeResponse::new(
@@ -179,7 +161,7 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
             errors::code(&ErrorCode::NoEligibleNode).what
         ),
         format!(
-            "{NODE_ONE}, Would not take it. {}",
+            "Node One, Would not take it. {}",
             errors::code(&ErrorCode::InsufficientCpu).what
         ),
     ] {
@@ -203,26 +185,8 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_placement(cx, &fixture).await;
     for (values, wording) in [
-        (
-            vec!["", "vm", "permanent", "1", "0", "0", "0"],
-            errors::ARCHITECTURE_INVALID,
-        ),
-        (
-            vec!["x86_64", "gpu", "permanent", "1", "0", "0", "0"],
-            errors::ROLE_INVALID,
-        ),
-        (
-            vec!["x86_64", "vm", "later", "1", "0", "0", "0"],
-            errors::BUCKET_INVALID,
-        ),
-        (
-            vec!["x86_64", "vm", "permanent", "two", "0", "0", "0"],
-            errors::CPU_INVALID,
-        ),
-        (
-            vec!["x86_64", "vm", "permanent", "1", "4 GB", "0", "0"],
-            errors::SIZE_INVALID,
-        ),
+        (["two", "0", "0", "0"], errors::CPU_INVALID),
+        (["1", "4 GB", "0", "0"], errors::SIZE_INVALID),
     ] {
         fill(cx, window, &shell, &values);
         click_far(cx, window, "explain");

@@ -7958,11 +7958,16 @@ coverage:
       - job: core/console
         tests:
           - nodes::an_operator_lists_the_nodes_and_opens_one
+          - nodes::a_node_in_trouble_is_first_and_says_why
           - nodes::only_an_operator_reads_the_nodes
           - nodes::an_edit_sends_only_what_changed
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
           - canaveral_console::model::text::nodes::tests::capacity_is_written_with_units
+          - canaveral_console::model::text::nodes::tests::a_node_that_stops_reporting_is_not_healthy
+          - canaveral_console::model::text::nodes::tests::nodes_that_need_attention_come_first
+          - canaveral_console::model::text::nodes::tests::what_a_node_did_not_report_is_not_a_zero
+          - canaveral_console::model::text::nodes::tests::the_largest_amount_means_no_limit
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
           - canaveral_console::model::format::tests::exact_sizes_read_back
           - canaveral_console::model::forms::tests::roles_are_known_kept_once_and_in_order
@@ -8002,7 +8007,7 @@ coverage:
           - placement::a_query_is_sent_as_the_contract_encodes_it
           - placement::no_node_selected_says_why
           - placement::the_form_is_checked_before_anything_is_sent
-          - canaveral_console::model::forms::tests::a_placement_query_is_checked_before_it_is_sent
+          - canaveral_console::model::forms::tests::the_amounts_of_a_placement_query_are_checked
           - canaveral_console::model::format::tests::typed_sizes_take_binary_units
   - capabilities:
       - feature:console-organisation-members

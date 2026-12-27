@@ -244,7 +244,7 @@ pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
-/// Scrolls the screen to its end, then clicks the control with this id and
+/// Scrolls the screen until the control with this id shows, then clicks it and
 /// waits for the SDK, for a control below the fold.
 pub fn click_far(
     cx: &mut TestAppContext,
@@ -254,17 +254,28 @@ pub fn click_far(
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        // A wheel over the middle of the screen, right of the navigation.
-        let event = gpui_kit::ScrollEvent {
-            position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
-            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                gpui_kit::px(0.),
-                gpui_kit::px(-100_000.),
-            )),
-            ..Default::default()
+        let shown = |window: &gpui_kit::Window| {
+            window
+                .elements()
+                .iter()
+                .any(|element| element.path().last() == Some(&id) && element.visible())
         };
-        window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
-        window.render_frame(cx);
+        for _ in 0..100 {
+            if shown(window) {
+                break;
+            }
+            // A wheel over the middle of the screen, right of the navigation.
+            let event = gpui_kit::ScrollEvent {
+                position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
+                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                    gpui_kit::px(0.),
+                    gpui_kit::px(-200.),
+                )),
+                ..Default::default()
+            };
+            window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
+            window.render_frame(cx);
+        }
         window.click(id, cx);
     })
     .unwrap();

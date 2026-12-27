@@ -15,6 +15,13 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// The time now, as a Unix time.
+pub fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
+}
+
 /// A Unix time as a date in UTC, such as "15 December 2026".
 pub fn date(unix_seconds: u64) -> String {
     // Howard Hinnant's days-to-civil algorithm, for days since 1970-01-01.

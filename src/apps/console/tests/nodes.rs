@@ -12,7 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture, NODE_ONE,
+    click, click_far, dialog_open, open, operations, press, retype, settle, spoken, visit, Fixture,
+    NODE_ONE, NODE_TWO,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::json;
@@ -34,6 +35,9 @@ async fn on_node_one(
 ) -> (AnyWindowHandle, Entity<Shell>) {
     fixture.answer_operator();
     fixture.answer_node();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, common::nodes()));
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, node_one());
@@ -86,8 +90,8 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     let (window, shell) = on_nodes(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "Node One, Active · control, vm, container · aarch64",
-        "Node Two, Active · vm, container · aarch64",
+        "Node One, Active · control, virtual machines, containers · ARM64",
+        "Node Two, Active · virtual machines, containers · ARM64",
         &words::open("Node One"),
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -102,13 +106,13 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         NODE_ONE,
-        "Debian 12",
+        "Debian 12, ARM64",
         "16.0 GiB",
         "100.0 GiB free of 200.0 GiB",
-        "Shared by every organisation",
+        "Every organisation",
         "mesh-key-one",
         "192.0.2.10:7000",
-        "4 CPUs, 8.0 GiB memory, 100.0 GiB disk, 0 bytes GPU memory",
+        "4 CPUs, 8.0 GiB memory, 100.0 GiB disk",
         // The capacity, each budget beside its use.
         "1.5 CPUs reserved of 4 CPUs, 2.5 CPUs free",
         "2.0 GiB reserved of 8.0 GiB, 6.0 GiB free",
@@ -225,6 +229,9 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
         .reply("getNode", FakeResponse::new(200, changed.clone()));
     fixture
         .api
+        .reply("listNodes", FakeResponse::new(200, common::nodes()));
+    fixture
+        .api
         .reply("getNodeUsage", FakeResponse::new(200, common::node_usage()));
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(15));
@@ -289,7 +296,7 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
         "node_has_direct_reservations",
         "last_control_node",
     ] {
-        click(cx, window, "remove");
+        click_far(cx, window, "remove");
         fixture
             .api
             .reply("removeNode", FakeResponse::problem(409, code));
@@ -308,7 +315,7 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     }
 
     // Removal with reservations says so, and then reads the node again.
-    click(cx, window, "force-remove");
+    click_far(cx, window, "force-remove");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::FORCE_REMOVE_INTRO), "{tree}");
     fixture
@@ -327,4 +334,39 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     assert_eq!(removal.query, [("force".to_owned(), "true".to_owned())]);
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("Removed"));
+}
+
+#[gpui_kit::test]
+async fn a_node_in_trouble_is_first_and_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    let mut nodes = common::nodes();
+    // Node Two said that it was well, a year ago.
+    nodes["items"][1]["inventory"]["health"] =
+        json!({ "healthy": true, "reportedAt": 1_765_756_800 });
+    nodes["items"][1]["cluster"]["overCommitted"] = json!(true);
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, nodes.clone()));
+    fixture.answer_nodes();
+    let (window, shell) = on_nodes(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    let two = tree
+        .find("Node Two, Not heard from for")
+        .expect("a warning");
+    assert!(two < tree.find("Node One, Active").unwrap(), "{tree}");
+    assert!(tree
+        .contains("It holds more work or volumes than its budgets allow, so it takes no new work"));
+
+    fixture
+        .api
+        .reply("getNode", FakeResponse::new(200, nodes["items"][1].clone()));
+    fixture
+        .api
+        .reply("getNodeUsage", FakeResponse::new(200, common::node_usage()));
+    visit(cx, window, &shell, Route::Node(NODE_TWO.parse().unwrap()));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Not heard from for"), "{tree}");
+    assert!(tree.contains("No report since 15 December 2025"), "{tree}");
+    assert!(!tree.contains("Healthy"), "{tree}");
 }
