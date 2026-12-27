@@ -503,7 +503,6 @@ jobs:
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
         working-directory: src/apps/console
-      - run: cargo build --locked -p canaverald --bin canaverald
       - name: Install checksum-pinned cargo-deny
         env:
           DENY_TARGET: ${{ matrix.deny-target }}
@@ -525,3 +524,31 @@ jobs:
             src/apps/console/target/debug/build/*
             !src/apps/console/target/debug/build/canaveral-console
           key: ${{ steps.console-cache.outputs.cache-primary-key }}
+
+  # The daemon the Console integration tests start. It builds beside the Console
+  # job, so a queue candidate does not wait for the two in turn.
+  console-daemon:
+    if: inputs.jobs == '' || fromJSON(inputs.jobs)['console-daemon'] == true
+    name: Canaveral Console daemon (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/cargo-cache
+        id: cargo-cache
+        with:
+          platform: ${{ matrix.os }}
+          build: daemon-binary
+      - run: cargo build --locked -p canaverald --bin canaverald
+      - uses: ./.github/actions/cargo-cache
+        with:
+          mode: save
+          build-key: ${{ steps.cargo-cache.outputs.build-key }}
