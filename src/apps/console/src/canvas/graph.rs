@@ -6,10 +6,11 @@ use std::{
 };
 
 use super::{
-    Action, BlockId, BlockVisual, ConnectionRequest, Port, Provider, Refusal, Registry, Zoom,
+    Action, BlockId, BlockKind, BlockVisual, ConnectionRequest, Port, Provider, Refusal, Registry,
+    Zoom,
 };
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum BlockView {
     Known(BlockVisual),
     Unknown { kind: String },
@@ -103,7 +104,7 @@ struct Group {
     collapsed: bool,
 }
 
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum DisplayNode<'a> {
     Block {
         id: BlockId,
@@ -137,7 +138,8 @@ pub struct Canvas {
     registry: Registry,
     blocks: BTreeMap<BlockId, Block>,
     connections: BTreeMap<ConnectionId, Connection>,
-    moves: Vec<(BlockId, BlockPosition)>,
+    /// Where the blocks of each step were before it.
+    moves: Vec<Vec<(BlockId, BlockPosition)>>,
 }
 
 impl Canvas {
@@ -183,29 +185,59 @@ impl Canvas {
 
     /// Commit the final position of a drag as one undoable move.
     pub fn move_block(&mut self, id: BlockId, position: BlockPosition) -> Result<(), Refusal> {
-        position.validate()?;
-        let block = self.movable_block(id)?;
-        if block.position != position {
-            let previous = std::mem::replace(&mut block.position, position);
-            self.moves.push((id, previous));
+        self.move_blocks(&[(id, position)])
+    }
+
+    /// Commit blocks that moved together as one undoable step. If one of them
+    /// may not move, none do.
+    pub fn move_blocks(&mut self, moves: &[(BlockId, BlockPosition)]) -> Result<(), Refusal> {
+        for (id, position) in moves {
+            position.validate()?;
+            self.movable_block(*id)?;
+        }
+        let mut step = Vec::new();
+        for &(id, position) in moves {
+            let block = self.movable_block(id)?;
+            if block.position != position {
+                step.push((id, std::mem::replace(&mut block.position, position)));
+            }
+        }
+        if !step.is_empty() {
+            self.moves.push(step);
         }
         Ok(())
     }
 
-    /// Restore the most recent move. A denied undo keeps the move in history.
-    pub fn undo_move(&mut self) -> Result<Option<BlockId>, Refusal> {
-        let Some(&(id, previous)) = self.moves.last() else {
-            return Ok(None);
+    /// Restore the most recent step and name its blocks. A denied undo moves
+    /// nothing and keeps the step in history.
+    pub fn undo_move(&mut self) -> Result<Vec<BlockId>, Refusal> {
+        let Some(step) = self.moves.pop() else {
+            return Ok(Vec::new());
         };
-        self.movable_block(id)?.position = previous;
-        self.moves.pop();
-        Ok(Some(id))
+        for &(id, _) in &step {
+            if let Err(refusal) = self.movable_block(id) {
+                self.moves.push(step);
+                return Err(refusal);
+            }
+        }
+        let mut restored = Vec::new();
+        for (id, previous) in step.into_iter().rev() {
+            self.movable_block(id)?.position = previous;
+            restored.push(id);
+        }
+        Ok(restored)
     }
 
     fn movable_block(&mut self, id: BlockId) -> Result<&mut Block, Refusal> {
         self.action(id, Action::Look)?;
         self.action(id, Action::Move)?;
         Ok(self.blocks.get_mut(&id).expect("authorized block exists"))
+    }
+
+    /// The registered kind of a block, unless this version does not know it.
+    pub(super) fn kind(&self, id: BlockId) -> Option<&BlockKind> {
+        let block = self.blocks.get(&id)?;
+        self.registry.get(&block.kind).map(|entry| &entry.kind)
     }
 
     pub fn action(&self, id: BlockId, action: Action) -> Result<(), Refusal> {

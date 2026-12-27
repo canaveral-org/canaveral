@@ -8,6 +8,16 @@
 mod render;
 
 #[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "../examples/canvas/render.rs"]
+mod canvas;
+
+#[cfg(target_os = "macos")]
+#[allow(dead_code)]
+#[path = "../examples/canvas/samples/mod.rs"]
+mod samples;
+
+#[cfg(target_os = "macos")]
 fn main() {
     use std::collections::HashSet;
 
@@ -46,6 +56,46 @@ fn main() {
         images.push(image);
     }
     println!("snapshot: drew {} images", images.len());
+    canvas_pictures();
+}
+
+/// Two kinds of block and their lines, drawn by the canvas itself.
+#[cfg(target_os = "macos")]
+fn canvas_pictures() {
+    use canaveral_console::model::palette::{Appearance, Palette, Rgb};
+    use canvas::Moment;
+
+    let colour = |Rgb(value): Rgb| {
+        let [_, red, green, blue] = value.to_be_bytes();
+        [red, green, blue, 255]
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("canvas.png");
+    for (appearance, scale) in [(Appearance::Light, 1.), (Appearance::Dark, 2.)] {
+        let palette = Palette::of(appearance);
+        for moment in [Moment::Rest, Moment::Fits] {
+            canvas::render(samples::sample(), moment, appearance, (1000, 720), scale)
+                .unwrap()
+                .save(&file)
+                .unwrap();
+            let image = image::open(&file).unwrap().into_rgba8();
+            let pixels = scale as u32;
+            assert_eq!(image.dimensions(), (1000 * pixels, 720 * pixels));
+            let at = |x: u32, y: u32| image.get_pixel(x * pixels, y * pixels).0;
+            let context = format!("{appearance:?} {moment:?}");
+            assert_eq!(at(999, 719), colour(palette.canvas), "{context}");
+            // The first counter and the first readout, right of its name.
+            for (x, y) in [(380, 90), (810, 150)] {
+                let faded = moment == Moment::Fits && x == 380;
+                let card = at(x, y) == colour(palette.raised);
+                assert_eq!(card, !faded, "{context} at {x}, {y}");
+            }
+            // The line that is being drawn leaves the third counter.
+            let drawn = at(450, 490) == colour(palette.accent);
+            assert_eq!(drawn, moment == Moment::Fits, "{context}");
+        }
+    }
+    println!("snapshot: drew the canvas in both appearances");
 }
 
 #[cfg(not(target_os = "macos"))]

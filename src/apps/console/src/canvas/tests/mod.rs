@@ -1,5 +1,7 @@
 mod counter;
+mod geometry;
 mod readout;
+mod view;
 
 use super::*;
 use std::{fs, path::Path};
@@ -53,6 +55,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         registry.register(
             BlockKind {
                 name: counter::KIND,
+                icon: "",
                 ports: &[]
             },
             Unanswered
@@ -61,6 +64,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
     );
     const PORT: Port = Port {
         name: "value",
+        side: Side::Left,
         kind: PortType("number"),
         direction: Direction::Input,
         capacity: None,
@@ -69,6 +73,7 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         registry.register(
             BlockKind {
                 name: readout::KIND,
+                icon: "",
                 ports: &[PORT, PORT]
             },
             Unanswered
@@ -84,12 +89,12 @@ fn registrations_refuse_duplicate_kinds_and_ambiguous_ports() {
         (Zoom::Normal, Some("Counting".into())),
         (Zoom::Overview, None),
     ] {
+        let Some(BlockView::Known(visual)) = canvas.view(COUNTER, zoom) else {
+            panic!("a registered kind draws its own blocks");
+        };
         assert_eq!(
-            canvas.view(COUNTER, zoom),
-            Some(BlockView::Known(BlockVisual {
-                label: "Counter 1".into(),
-                detail
-            }))
+            (visual.label.as_str(), visual.detail),
+            ("Counter 1", detail)
         );
     }
 }
@@ -264,21 +269,21 @@ fn committed_moves_undo_in_order_without_changing_connections() {
         .unwrap();
     let destination = BlockPosition { x: -12.5, y: 30.0 };
 
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
     canvas.move_block(COUNTER, destination).unwrap();
     canvas.move_block(placed_readout, destination).unwrap();
     canvas.move_block(COUNTER, destination).unwrap();
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     assert_eq!(canvas.block_position(placed_readout), Some(destination));
 
-    assert_eq!(canvas.undo_move(), Ok(Some(placed_readout)));
+    assert_eq!(canvas.undo_move(), Ok(vec![placed_readout]));
     assert_eq!(canvas.block_position(placed_readout), Some(initial));
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
     assert_eq!(
         canvas.visible_connections().next(),
         Some((
@@ -315,7 +320,7 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 
     counter.action_override.replace(None);
     canvas.move_block(COUNTER, destination).unwrap();
@@ -330,12 +335,12 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     assert_eq!(canvas.undo_move(), Err(refusal));
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 }
 
 #[test]
@@ -357,12 +362,12 @@ fn revoking_look_blocks_move_and_undo_until_access_returns() {
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
 
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(Some(COUNTER)));
+    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(None));
+    assert_eq!(canvas.undo_move(), Ok(vec![]));
 }
 
 #[test]
@@ -419,6 +424,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
         .register(
             BlockKind {
                 name: "broken",
+                icon: "",
                 ports: &[],
             },
             PanickingVisual,
@@ -428,6 +434,7 @@ fn missing_and_failing_providers_do_not_break_other_blocks() {
         .register(
             BlockKind {
                 name: "unanswered",
+                icon: "",
                 ports: &[],
             },
             Unanswered,
