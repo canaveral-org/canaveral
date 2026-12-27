@@ -8318,6 +8318,7 @@ coverage:
           - ci-scoping::unchanged-input events neither cancel the full run nor leave the head without ci-required
           - ci-scoping::a carried run reads only the newest full run for its head
           - ci-scoping::a carried run waits for the full run and fails closed
+          - ci-scoping::a cancelled carried run ends for the newer one that waits behind it
           - ci-scoping::a carried run never carries another pull request's or an earlier base's run for the same commit
           - ci-scoping::the actual gate re-reads the pull request base on ready pull requests
           - ci-scoping::a finished run is judged by its jobs, not by an author-controlled title
@@ -12580,6 +12581,12 @@ coverage:
           - canaveral_container::runtime::tests::every_journal_cut_fences_or_recovers_without_redispatch
           - canaveral_container::runtime::tests::restoring_checkpoint_or_removing_it_refuses_reopen
           - canaveral_container::runtime::tests::flushes_precede_each_effect_and_receipt
+  - capabilities:
+      - feature:container-unchanged-observation-writes-nothing
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::an_observation_that_changes_nothing_writes_nothing
   - capabilities:
       - feature:containerd-runc-native-lifecycle
       - feature:containerd-private-socket-and-pinned-artifacts
