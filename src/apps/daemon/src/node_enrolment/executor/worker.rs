@@ -1293,6 +1293,9 @@ impl Host {
         let private = self.queue.root.join(intent.generation.to_string());
         let exit_path = private.join("natural-exit.json");
         if recovering {
+            if let Some(armed) = self.queue.renewed_deadline(&intent) {
+                cut.armed_deadline = armed;
+            }
             if cut.may_have_started
                 && !cut.done
                 && cut.recover_exits(&exit_path, self.restart_contained_at, || {
@@ -1356,7 +1359,11 @@ impl Host {
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
             let owner = SupervisorToken::issue();
-            let mut store = ss::FileStore::new(private.join("authority"));
+            let record = self
+                .queue
+                .live_execution(intent.generation)
+                .unwrap_or_else(|_| private.clone());
+            let mut store = ss::FileStore::new(record.join("authority"));
             let first = ss::FirstPlacement::from_verified_new_placement(
                 ss::AppliedPlacement { target, placement },
                 owner,
@@ -1996,7 +2003,7 @@ impl Host {
                         });
                     if cut.armed_deadline != armed_deadline {
                         cut.armed_deadline = armed_deadline;
-                        save(cut_file, cut, true)?;
+                        self.queue.save_renewed_deadline(intent, armed_deadline)?;
                     }
                     // Dispatch checks inventory before applying a grant.
                     // A workload can exit while the reply is in flight.

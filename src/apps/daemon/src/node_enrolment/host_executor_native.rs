@@ -1946,12 +1946,16 @@ async fn run(case: Case) {
     .await
     .expect("server worker did not park");
     assert!(populated(), "workload was absent before control loss");
-    let cut: serde_json::Value = load(&queue_path.join(format!("{server_permit}-execution.json")))
-        .unwrap()
-        .unwrap();
-    let due = cut["armed_deadline"]["due"].as_u64().unwrap();
+    let renewed: serde_json::Value = load(
+        &queue_path
+            .with_extension("live")
+            .join(format!("{server_permit}-armed.json")),
+    )
+    .unwrap()
+    .unwrap();
+    let due = renewed["armed"]["due"].as_u64().unwrap();
     let (boot, observed) = queue.sample().unwrap();
-    assert_eq!(cut["armed_deadline"]["boot"], serde_json::json!(boot));
+    assert_eq!(renewed["armed"]["boot"], serde_json::json!(boot));
     assert!(observed.0 < due, "the running workload had no live lease");
     drop(stop);
     server.await.unwrap();

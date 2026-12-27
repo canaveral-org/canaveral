@@ -188,6 +188,15 @@ impl Queue {
         save(&self.path(work, suffix), row, true)
     }
 
+    /// A directory for one execution's supervisor record. The execution's
+    /// durable cut lets a restarted executor only clean it up, so the record
+    /// serves the process that made it and nothing else reads it.
+    fn live_execution(&self, generation: Uuid) -> std::io::Result<PathBuf> {
+        let directory = self.live.join(generation.to_string());
+        private_file::private_state_dir(&directory)?;
+        Ok(directory)
+    }
+
     fn load_live<T: DeserializeOwned>(
         &self,
         work: PermanentWork,
@@ -407,12 +416,13 @@ impl Queue {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(local("host_executor_prune_failed")),
         }
-        for suffix in ["running", "probes", "probe-acks"] {
+        for suffix in ["running", "probes", "probe-acks", "armed"] {
             let _ = private_file::remove(&self.live_path(intent.dispatch.work, suffix));
         }
+        let _ = std::fs::remove_dir_all(self.live.join(intent.generation.to_string()));
         self.remove_execution_rows(
             intent,
-            &["receipt", "probes", "probe-acks", "renewal-status"],
+            &["receipt", "probes", "probe-acks", "armed", "renewal-status"],
         )
     }
 
@@ -1451,6 +1461,59 @@ pub(super) mod tests {
             queue.save_started(&intent, boot, Instant(now + 3)).unwrap();
             assert_eq!(queue.result(&dispatch, at(now + 2)), RemoteResult::Started);
         }
+    }
+
+    /// Every replica renews its lease every few seconds. An SD card cannot
+    /// take the flushed files of each renewal.
+    #[test]
+    fn lease_renewals_leave_the_disk_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let mut queue =
+            Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let files = |queue: &Queue| {
+            std::fs::read_dir(&queue.root)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .map(|entry| (entry.file_name(), entry.metadata().unwrap().ino()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = files(&queue);
+        let armed = |due| {
+            Some(recovery::ArmedDeadline {
+                boot: Uuid::from_u128(33),
+                due: Instant(due),
+            })
+        };
+        assert_eq!(queue.renewed_deadline(&intent), None);
+        let record = queue.live_execution(intent.generation).unwrap();
+        assert!(!record.starts_with(&queue.root));
+        for due in 1..100 {
+            queue.save_renewed_deadline(&intent, armed(due)).unwrap();
+        }
+        assert_eq!(files(&queue), before);
+        // A restarted executor knows how long the workload may have run.
+        let reopened = Queue::open_with_clock(queue.root.clone(), subject, None).unwrap();
+        assert_eq!(reopened.renewed_deadline(&intent), Some(armed(99)));
+        reopened.save_renewed_deadline(&intent, None).unwrap();
+        assert_eq!(reopened.renewed_deadline(&intent), Some(None));
+        let other = Intent {
+            generation: Uuid::from_u128(98),
+            ..intent.clone()
+        };
+        assert_eq!(reopened.renewed_deadline(&other), None);
+        // Retirement leaves nothing behind in memory.
+        reopened.prune_retired_sidecars(&intent).unwrap();
+        assert_eq!(std::fs::read_dir(&reopened.live).unwrap().count(), 0);
+        // Without a memory-backed directory the deadline stays durable.
+        queue.live = queue.path(dispatch.work, "intent").join("live");
+        assert!(queue.live_execution(intent.generation).is_err());
+        queue.save_renewed_deadline(&intent, armed(200)).unwrap();
+        assert_ne!(files(&queue), before);
+        assert_eq!(queue.renewed_deadline(&intent), Some(armed(200)));
     }
 
     #[test]

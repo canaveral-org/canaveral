@@ -15023,6 +15023,12 @@ coverage:
           - canaverald-bin::node_enrolment::placement::tests::reports_that_a_replica_still_runs_leave_the_disk_alone
           - canaverald-bin::node_enrolment::executor::probes::tests::health_checks_leave_the_disk_alone
   - capabilities:
+      - feature:host-executor-lease-renewals-write-nothing-durable
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::lease_renewals_leave_the_disk_alone
+  - capabilities:
       - feature:host-executor-natural-exit-is-not-lease-expiry
     checks:
       - job: core/foundation
