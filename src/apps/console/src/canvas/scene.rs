@@ -191,7 +191,7 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
             trouble(
                 kind.clone(),
                 Tone::Idle,
-                "This version cannot show this kind.".into(),
+                "This version cannot show it.".into(),
             ),
             kind,
         ),

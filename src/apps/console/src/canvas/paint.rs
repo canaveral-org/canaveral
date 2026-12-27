@@ -305,10 +305,17 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         pen.colors = if takes_part { &colors } else { &faded };
         let area = node.area.moved(moved(node.id));
         pen.layer(|pen| pen.node(view, node, area));
-        // The ports sit on the edge, over it.
+        // The ports sit on the edge, over it. One without a line only shows
+        // when it can be of use, which keeps a canvas at rest calm.
+        let wanted = connecting.is_some()
+            || view.hovered == Some(node.id)
+            || view.selection.contains(&node.id);
         pen.layer(|pen| {
-            for (dot, _) in node.dots.iter().enumerate() {
-                pen.port(view, Tip { node: index, dot }, moved(node.id));
+            for (dot, port) in node.dots.iter().enumerate() {
+                let tip = Tip { node: index, dot };
+                if wanted || port.connected || view.hovered_port == Some(tip) {
+                    pen.port(view, tip, moved(node.id));
+                }
             }
         });
     }

@@ -545,6 +545,31 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let drawn = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let rest = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!(drawn(window, cx), rest + 2);
+        window.simulate_mouse_move(stage.on(COUNTER, 300., 150., cx), cx);
+        assert_eq!(drawn(window, cx), rest);
+
+        stage.view.update(cx, |view, cx| {
+            let (start, end) = points();
+            view.update(cx, |canvas| canvas.observe_connection(start, end))
+                .unwrap();
+        });
+        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        let connected = drawn(window, cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!(drawn(window, cx), connected + 1);
+    });
+}
+
+#[gpui_kit::test]
 fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         stage.readout.warning.set(true);
