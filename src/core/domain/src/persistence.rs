@@ -194,6 +194,10 @@ pub fn check_snapshot_row(
         (RecordKey::DatabaseService(_), _) | (_, Record::DatabaseServiceCount(_)) => {
             return Err("invalid database binding row in snapshot");
         }
+        (RecordKey::ProjectCanvas(_), Record::ProjectCanvas(canvas)) if canvas.valid() => {}
+        (RecordKey::ProjectCanvas(_), _) | (_, Record::ProjectCanvas(_)) => {
+            return Err("invalid project canvas row in snapshot");
+        }
         (RecordKey::MeshFences, Record::MeshFences(fences)) if fences.valid() => {}
         (RecordKey::MeshFences, _) | (_, Record::MeshFences(_)) => {
             return Err("invalid mesh fencing row in snapshot");

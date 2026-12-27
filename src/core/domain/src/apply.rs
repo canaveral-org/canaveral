@@ -126,6 +126,7 @@ pub enum RecordKey {
     AssignmentNode(Uuid),
     EphemeralAssignment(Uuid),
     LeaseCredential(Object),
+    ProjectCanvas(ProjectScope),
     EphemeralPolicy(EphemeralScope),
     EphemeralCeiling(Uuid),
     PermanentUsage(EphemeralScope),
@@ -376,6 +377,7 @@ pub enum Record {
     AssignmentNode(Uuid),
     EphemeralObject(Object),
     LeaseCredential(LeaseCredential),
+    ProjectCanvas(ProjectCanvas),
     EphemeralPolicy(EphemeralPolicy),
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
@@ -1321,6 +1323,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             limit,
         } => View::Page(list(reader, identity, collection, after, limit, at)?),
         kind @ (QueryKind::GrantCandidates { .. }
+        | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
         | QueryKind::CheckSetup

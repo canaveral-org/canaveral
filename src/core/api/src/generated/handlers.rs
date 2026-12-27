@@ -1526,6 +1526,29 @@ pub fn register_get_project<R: Registrar + ?Sized>(registrar: &mut R, handler: A
     registrar.add(operation(OperationId::GetProject), call);
 }
 
+/// `getProjectCanvas`: GET /organisations/{organisationId}/projects/{projectId}/canvas.
+pub trait GetProjectCanvas: Send + Sync {
+    fn get_project_canvas(&self, cx: &Context, params: GetProjectCanvasParams) -> impl Future<Output = Result<GetProjectCanvasResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getProjectCanvas`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_project_canvas<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetProjectCanvas + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_project_canvas(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetProjectCanvas), call);
+}
+
 /// `getProjectEphemeralPolicy`: GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy.
 pub trait GetProjectEphemeralPolicy: Send + Sync {
     fn get_project_ephemeral_policy(&self, cx: &Context, params: GetProjectEphemeralPolicyParams) -> impl Future<Output = Result<GetProjectEphemeralPolicyResponse, Problem>> + Send;
@@ -2367,6 +2390,33 @@ pub fn register_manage_vm<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc
     registrar.add(operation(OperationId::ManageVm), call);
 }
 
+/// `placeCanvasBlocks`: PUT /organisations/{organisationId}/projects/{projectId}/canvas.
+pub trait PlaceCanvasBlocks: Send + Sync {
+    fn place_canvas_blocks(&self, cx: &Context, params: PlaceCanvasBlocksParams, body: PlaceCanvasBlocksRequest) -> impl Future<Output = Result<PlaceCanvasBlocksResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `placeCanvasBlocks`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_place_canvas_blocks<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl PlaceCanvasBlocks + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.place_canvas_blocks(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::PlaceCanvasBlocks), call);
+}
+
 /// `publishIngress`: PUT /organisations/{organisationId}/projects/{projectId}/routes/{resourceId}/publication.
 pub trait PublishIngress: Send + Sync {
     fn publish_ingress(&self, cx: &Context, params: PublishIngressParams, body: PublishIngressRequest) -> impl Future<Output = Result<PublishIngressResponse, Problem>> + Send;
@@ -3180,9 +3230,9 @@ pub fn register_foundation<R: Registrar + ?Sized, H: FoundationApi + 'static>(re
 
 /// Every `identity` operation the API registers: implement each trait and
 /// pass the handler to [`register_identity`].
-pub trait IdentityApi: CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOrganisation + GetOrganisationMember + GetProject + GetProjectKey + GetProjectMember + GetSetupAudit + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListGrantCandidates + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjects + ListSetupAudit + RedeemSetup + SignIn + SignOut {}
+pub trait IdentityApi: CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListGrantCandidates + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + SignIn + SignOut {}
 
-impl<T: ?Sized + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOrganisation + GetOrganisationMember + GetProject + GetProjectKey + GetProjectMember + GetSetupAudit + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListGrantCandidates + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjects + ListSetupAudit + RedeemSetup + SignIn + SignOut> IdentityApi for T {}
+impl<T: ?Sized + CreateOrganisation + CreateOrganisationMember + CreateProject + CreateProjectKey + CreateProjectMember + DeleteOrganisationMember + DeleteProject + DeleteProjectKey + DeleteProjectMember + EditMe + EditOrganisation + EditOrganisationMember + EditProject + EditProjectMember + GetMe + GetOrganisation + GetOrganisationMember + GetProject + GetProjectCanvas + GetProjectKey + GetProjectMember + GetSetupAudit + IssueFirstOwnerSetup + IssueLeaseKey + IssueSetupCredential + ListGrantCandidates + ListOrganisationMembers + ListOrganisations + ListProjectKeys + ListProjectMembers + ListProjects + ListSetupAudit + PlaceCanvasBlocks + RedeemSetup + SignIn + SignOut> IdentityApi for T {}
 
 /// Registers every `identity` operation of `handler`.
 pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3204,6 +3254,7 @@ pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(regist
     register_get_organisation(registrar, Arc::clone(&handler));
     register_get_organisation_member(registrar, Arc::clone(&handler));
     register_get_project(registrar, Arc::clone(&handler));
+    register_get_project_canvas(registrar, Arc::clone(&handler));
     register_get_project_key(registrar, Arc::clone(&handler));
     register_get_project_member(registrar, Arc::clone(&handler));
     register_get_setup_audit(registrar, Arc::clone(&handler));
@@ -3217,6 +3268,7 @@ pub fn register_identity<R: Registrar + ?Sized, H: IdentityApi + 'static>(regist
     register_list_project_members(registrar, Arc::clone(&handler));
     register_list_projects(registrar, Arc::clone(&handler));
     register_list_setup_audit(registrar, Arc::clone(&handler));
+    register_place_canvas_blocks(registrar, Arc::clone(&handler));
     register_redeem_setup(registrar, Arc::clone(&handler));
     register_sign_in(registrar, Arc::clone(&handler));
     register_sign_out(registrar, Arc::clone(&handler));

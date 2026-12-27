@@ -1107,6 +1107,47 @@
         "pattern": "^[a-f0-9]{64}$",
         "type": "string"
       },
+      "CanvasKind": {
+        "enum": [
+          "service",
+          "vm",
+          "route",
+          "volume",
+          "database"
+        ],
+        "type": "string"
+      },
+      "CanvasPlace": {
+        "additionalProperties": false,
+        "description": "Where a block stands, by its top left corner.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/CanvasKind"
+          },
+          "x": {
+            "format": "int32",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "integer"
+          },
+          "y": {
+            "format": "int32",
+            "maximum": 1000000,
+            "minimum": -1000000,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
       "CapabilityByteRange": {
         "additionalProperties": false,
         "properties": {
@@ -6916,6 +6957,22 @@
           "version",
           "project",
           "name"
+        ],
+        "type": "object"
+      },
+      "ProjectCanvas": {
+        "additionalProperties": false,
+        "properties": {
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasPlace"
+            },
+            "maxItems": 1000,
+            "type": "array"
+          }
+        },
+        "required": [
+          "places"
         ],
         "type": "object"
       },
@@ -13781,6 +13838,163 @@
           }
         ],
         "x-domain-binding": "Mutation::CreateProject"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/canvas": {
+      "get": {
+        "operationId": "getProjectCanvas",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectCanvas"
+                }
+              }
+            },
+            "description": "The placed blocks. A block without a place has not been moved yet. A place can name something that was removed since."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Read where the blocks of a project's canvas stand",
+        "x-authorization": [
+          {
+            "action": "read_permanent",
+            "actors": [
+              "project_owner",
+              "member",
+              "viewer",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ProjectCanvas"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "$ref": "#/components/parameters/projectId"
+        }
+      ],
+      "put": {
+        "description": "Sets the place of each block named. Every other block stays where it is, so two people can arrange a canvas at the same time. The last place given to a block wins.",
+        "operationId": "placeCanvasBlocks",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCanvas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The blocks were placed. A block that stands for nothing in the project is left out."
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Place blocks on a project's canvas",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_owner",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::PlaceCanvasBlocks"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/databases": {

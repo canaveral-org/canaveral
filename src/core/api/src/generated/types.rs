@@ -288,6 +288,62 @@ impl Validate for CaFingerprint {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum CanvasKind {
+    #[serde(rename = "service")]
+    Service,
+    #[serde(rename = "vm")]
+    Vm,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "volume")]
+    Volume,
+    #[serde(rename = "database")]
+    Database,
+}
+
+impl CanvasKind {
+    pub const ALL: &'static [Self] = &[Self::Service, Self::Vm, Self::Route, Self::Volume, Self::Database];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Service => "service",
+            Self::Vm => "vm",
+            Self::Route => "route",
+            Self::Volume => "volume",
+            Self::Database => "database",
+        }
+    }
+}
+
+impl Validate for CanvasKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CanvasPlace {
+    pub id: Id,
+    pub kind: CanvasKind,
+    pub x: i64,
+    pub y: i64,
+}
+
+impl Validate for CanvasPlace {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.id.validate().map_err(|e| e.within("id"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        validate::field(&self.x, "x", &[Check::Minimum(Num::Int(-1000000)), Check::Maximum(Num::Int(1000000))])?;
+        self.x.validate().map_err(|e| e.within("x"))?;
+        validate::field(&self.y, "y", &[Check::Minimum(Num::Int(-1000000)), Check::Maximum(Num::Int(1000000))])?;
+        self.y.validate().map_err(|e| e.within("y"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CapabilityByteRange {
@@ -8720,6 +8776,20 @@ impl Validate for Project {
         self.name.validate().map_err(|e| e.within("name"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectCanvas {
+    pub places: Vec<CanvasPlace>,
+}
+
+impl Validate for ProjectCanvas {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.places, "places", &[Check::MaxItems(1000)])?;
+        self.places.validate().map_err(|e| e.within("places"))?;
         Ok(())
     }
 }

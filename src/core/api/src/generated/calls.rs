@@ -1527,6 +1527,21 @@ impl Validate for GetOrganisationParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetProjectCanvasParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for GetProjectCanvasParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetProjectEphemeralPolicyParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -2385,6 +2400,23 @@ impl Validate for ManageVmParams {
 }
 
 pub type ManageVmRequest = PermanentManagement;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaceCanvasBlocksParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for PlaceCanvasBlocksParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+pub type PlaceCanvasBlocksRequest = ProjectCanvas;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -4120,6 +4152,52 @@ impl CreateProjectResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `getProjectCanvas`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetProjectCanvasResponse {
+    /// 200
+    Ok(ProjectCanvas),
+}
+
+impl GetProjectCanvasResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `placeCanvasBlocks`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlaceCanvasBlocksResponse {
+    /// 204
+    NoContent,
+}
+
+impl PlaceCanvasBlocksResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
         }
     }
 }

@@ -59,11 +59,12 @@ pub use canaveral_domain_environment::{
     EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
-    authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Organisation, OrganisationMember, OrganisationProjection, OrganisationRole,
-    OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey, ProjectMember,
-    ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier, Visibility,
-    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
+    authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
+    CredentialKind, KeyAction, Organisation, OrganisationMember, OrganisationProjection,
+    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project,
+    ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit,
+    SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES, MAX_PASSWORD_BYTES,
+    MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,

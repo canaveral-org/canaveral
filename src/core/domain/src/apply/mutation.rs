@@ -413,6 +413,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 &[project.organisation_id, project.project_id],
             ),
         },
+        PlaceCanvasBlocks { project, .. } => (
+            route(OperationId::PlaceCanvasBlocks),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id],
+        ),
         SubmitEphemeral {
             project,
             request_id,
@@ -793,6 +798,11 @@ pub(super) fn prepare_under(
         Mutation::SignIn { .. } | Mutation::SignOut | Mutation::EditMe { .. } => {
             identity::session::prepare(reader, identity, command)
         }
+        Mutation::PlaceCanvasBlocks { project, places } => {
+            identity::canvas::place(reader, *project, places, |place| {
+                Ok(object_resource(reader, block_object(*project, place))?.is_some())
+            })
+        }
         Mutation::CreateOrganisation { .. }
         | Mutation::EditOrganisation { .. }
         | Mutation::CreateOrganisationMember { .. }
@@ -865,6 +875,24 @@ pub(super) fn bumped(mut value: Resource) -> Decision<Resource> {
     let version = value.version().checked_add(1).ok_or(StoreError::Corrupt)?;
     value.set_version(version);
     Ok(value)
+}
+
+/// What a block on a project's canvas stands for.
+fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
+    let permanent = |resource_kind| Collection::Permanent {
+        project,
+        resource_kind,
+    };
+    Object {
+        collection: match place.kind {
+            CanvasKind::Service => permanent(PermanentKind::Service),
+            CanvasKind::Vm => permanent(PermanentKind::Vm),
+            CanvasKind::Route => permanent(PermanentKind::Route),
+            CanvasKind::Volume => Collection::Volumes { project },
+            CanvasKind::Database => Collection::Databases { project },
+        },
+        id: place.id,
+    }
 }
 
 /// Composition for Identity's tenant commands: other owners' facts go in,

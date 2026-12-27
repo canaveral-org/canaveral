@@ -186,6 +186,7 @@ enum Endpoint {
     OrganisationEphemeralPolicy,
     OrganisationEphemeralCeiling,
     ProjectEphemeralPolicy,
+    ProjectCanvas,
     EphemeralQueue,
     Node,
     NodeUsage,
@@ -1052,6 +1053,7 @@ async fn get<S: Store>(
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
+        View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
         _ => Err(ErrorCode::Internal.into()),
     }

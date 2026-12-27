@@ -558,6 +558,26 @@ pub(crate) const DELETE_PROJECT: Route = Route {
     body: false,
 };
 
+/// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const GET_PROJECT_CANVAS: Route = Route {
+    operation_id: "getProjectCanvas",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
+    operation_id: "placeCanvasBlocks",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
 pub(crate) const LIST_DATABASES: Route = Route {
     operation_id: "listDatabases",
@@ -1305,6 +1325,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_PROJECT,
     EDIT_PROJECT,
     DELETE_PROJECT,
+    GET_PROJECT_CANVAS,
+    PLACE_CANVAS_BLOCKS,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,

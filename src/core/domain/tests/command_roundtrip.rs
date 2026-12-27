@@ -984,6 +984,18 @@ fn samples() -> Golden {
             },
         ),
         (
+            Actor::Session(verifier),
+            Mutation::PlaceCanvasBlocks {
+                project,
+                places: vec![CanvasPlace {
+                    kind: CanvasKind::Service,
+                    id,
+                    x: -40,
+                    y: 340,
+                }],
+            },
+        ),
+        (
             Actor::ProjectKey(verifier),
             Mutation::SubmitEphemeral {
                 project,

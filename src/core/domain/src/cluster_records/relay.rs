@@ -308,6 +308,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RedeemSetup { .. }
         | Mutation::AcceptSetup { .. }
         | Mutation::SignOut
+        | Mutation::PlaceCanvasBlocks { .. }
         | Mutation::SetEphemeralCeiling { .. }
         | Mutation::SetEphemeralPolicy { .. }
         | Mutation::SubmitEphemeral { .. }

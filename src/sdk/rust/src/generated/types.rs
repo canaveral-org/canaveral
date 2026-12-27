@@ -267,6 +267,38 @@ impl Fits for BucketUsage {
 
 pub type CaFingerprint = String;
 
+string_enum! {
+    CanvasKind {
+        Service => "service",
+        Vm => "vm",
+        Route => "route",
+        Volume => "volume",
+        Database => "database",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasPlace {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: CanvasKind,
+    #[serde(rename = "x")]
+    pub x: i64,
+    #[serde(rename = "y")]
+    pub y: i64,
+}
+
+impl Fits for CanvasPlace {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.x.fits()
+            && self.y.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityByteRange {
     #[serde(rename = "data")]
@@ -5625,6 +5657,19 @@ impl Fits for Project {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectCanvas {
+    #[serde(rename = "places")]
+    pub places: Vec<CanvasPlace>,
+}
+
+impl Fits for ProjectCanvas {
+    fn fits(&self) -> bool {
+        true
+            && self.places.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectKey {
     #[serde(rename = "actions")]
     pub actions: Vec<KeyAction>,
@@ -7519,6 +7564,8 @@ pub fn round_trip(
         "BrowserSession" => again::<BrowserSession>(value),
         "BucketUsage" => again::<BucketUsage>(value),
         "CaFingerprint" => again::<CaFingerprint>(value),
+        "CanvasKind" => again::<CanvasKind>(value),
+        "CanvasPlace" => again::<CanvasPlace>(value),
         "CapabilityByteRange" => again::<CapabilityByteRange>(value),
         "CapabilityBytes" => again::<CapabilityBytes>(value),
         "CapabilityCall" => again::<CapabilityCall>(value),
@@ -7847,6 +7894,7 @@ pub fn round_trip(
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
         "Problem" => again::<Problem>(value),
         "Project" => again::<Project>(value),
+        "ProjectCanvas" => again::<ProjectCanvas>(value),
         "ProjectKey" => again::<ProjectKey>(value),
         "ProjectKeyPage" => again::<ProjectKeyPage>(value),
         "ProjectKeyPut" => again::<ProjectKeyPut>(value),

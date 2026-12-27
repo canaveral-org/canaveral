@@ -11787,6 +11787,26 @@ coverage:
           - http::reconcile_dispatch::no_second_writer_while_the_old_volume_run_is_held
 
   - capabilities:
+      - api:getProjectCanvas
+      - api:placeCanvasBlocks
+      - query:ProjectCanvas
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+  - capabilities:
+      - command:PlaceCanvasBlocks
+      - feature:project-canvas-places
+    checks:
+      - job: core/foundation-store
+        tests:
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain::apply::cluster_tests::canvas_tests::a_move_keeps_every_other_block_where_it_is_for_everyone
+          - canaveral_domain::apply::cluster_tests::canvas_tests::only_what_the_project_holds_keeps_a_place
+          - canaveral_domain::apply::cluster_tests::canvas_tests::a_canvas_refuses_places_it_cannot_keep
+          - canaveral_domain::apply::cluster_tests::canvas_tests::a_removed_project_takes_its_canvas_along
+          - canaveral_domain::apply::cluster_tests::canvas_tests::a_snapshot_with_a_broken_canvas_is_refused
+  - capabilities:
       - command:CreateDatabase
       - command:BindDatabase
     checks:

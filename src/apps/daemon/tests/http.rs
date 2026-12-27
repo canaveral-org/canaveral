@@ -1850,6 +1850,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "cancelEphemeral" | "releaseEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
+        "placeCanvasBlocks" => Some(json!({
+            "places": [{"kind": "service", "id": id(990), "x": 340, "y": -120}]
+        })),
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),

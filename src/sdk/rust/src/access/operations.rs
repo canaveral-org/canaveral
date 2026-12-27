@@ -130,6 +130,18 @@ crate::operations::operations! {
     delete_project: DELETE_PROJECT
         (organisation_id, project_id) if_match [version]
         -> ();
+    /// Read where the blocks of a project's canvas stand.
+    ///
+    /// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
+    get_project_canvas: GET_PROJECT_CANVAS
+        (organisation_id, project_id)
+        -> crate::types::ProjectCanvas;
+    /// Place blocks on a project's canvas.
+    ///
+    /// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
+    place_canvas_blocks: PLACE_CANVAS_BLOCKS
+        (organisation_id, project_id) json [body: crate::types::ProjectCanvas]
+        -> ();
     /// Discover a lease's target capabilities.
     ///
     /// `getCapabilities`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/leases/{leaseId}/capabilities`

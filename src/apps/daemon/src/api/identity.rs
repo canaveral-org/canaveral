@@ -63,6 +63,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::CreateProject, Endpoint::Project),
     (OperationId::EditProject, Endpoint::Project),
     (OperationId::DeleteProject, Endpoint::Project),
+    (OperationId::GetProjectCanvas, Endpoint::ProjectCanvas),
+    (OperationId::PlaceCanvasBlocks, Endpoint::ProjectCanvas),
     (OperationId::ListProjectMembers, Endpoint::ProjectMembers),
     (OperationId::GetProjectMember, Endpoint::ProjectMember),
     (OperationId::CreateProjectMember, Endpoint::ProjectMember),
@@ -102,6 +104,7 @@ pub(super) async fn query<S: Store>(
 ) -> ApiResult<Option<Read>> {
     Ok(Some(match endpoint {
         Endpoint::Me => Read::Query(QueryKind::Me),
+        Endpoint::ProjectCanvas => Read::Query(QueryKind::ProjectCanvas(ids.project()?)),
         Endpoint::GrantCandidates => {
             Read::Response(grant_candidates(state, actor, ids, query).await?)
         }
@@ -290,6 +293,7 @@ pub(super) async fn mutation(
         | (SetupCredential, &Method::PUT)
         | (FirstOwnerSetup, &Method::PUT)
         | (Project, &Method::PUT | &Method::PATCH)
+        | (ProjectCanvas, &Method::PUT)
         | (ProjectMember, &Method::PUT | &Method::PATCH)
         | (Key, &Method::PUT) => Ok(decode(endpoint, method, ids, request).await),
         _ => Err(Box::new(request)),
@@ -414,6 +418,12 @@ async fn decode(
         (Project, &Method::PATCH) => Mutation::EditProject {
             project: ids.project()?,
             name: name(body::<Name>(request).await?.name)?,
+        },
+        (ProjectCanvas, &Method::PUT) => Mutation::PlaceCanvasBlocks {
+            project: ids.project()?,
+            places: body::<canaveral_domain::ProjectCanvas>(request)
+                .await?
+                .places,
         },
         (ProjectMember, &Method::PUT) => {
             let ProjectMemberPut {

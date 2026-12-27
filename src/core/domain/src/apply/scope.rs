@@ -201,6 +201,7 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Co, F, "lab_loss_timing", Composed),
     row(Co, F, "maintenance", Composed),
     row(Co, F, "protected_host_failover", Composed),
+    row(Co, I, "project_canvas", Composed),
     row(Co, I, "subject", Composed),
     row(Co, C, "subject", Composed),
     row(Co, E, "ephemeral_history", Composed),
@@ -317,6 +318,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         K::LeaseCredential(_)
         | K::OrganisationGrant(..)
         | K::ProjectGrant(..)
+        | K::ProjectCanvas(_)
         | K::Password(_)
         | K::AccountMemberships(_)
         | K::MembershipRevision(..)
@@ -503,6 +505,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::AcceptSetup { .. }
         | M::SignIn { .. }
         | M::SignOut
+        | M::PlaceCanvasBlocks { .. }
         | M::RefreshOperatorSetup { .. }
         | M::IssueLeaseKey { .. } => Owner::Identity,
         M::SetEphemeralCeiling { .. }

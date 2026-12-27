@@ -1974,6 +1974,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::PlaceCanvasBlocks { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateVolume { .. }
@@ -4774,6 +4775,8 @@ mod ephemeral_tests;
 #[path = "permanent_tests.rs"]
 mod permanent_tests;
 
+#[path = "canvas_tests.rs"]
+mod canvas_tests;
 #[path = "database_tests.rs"]
 mod database_tests;
 #[path = "project_role_tests.rs"]

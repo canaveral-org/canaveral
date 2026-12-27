@@ -10,12 +10,14 @@
 
 use canaveral_domain_foundation::*;
 
+mod canvas;
 #[path = "authentication/credentials.rs"]
 mod credentials;
 #[path = "permissions/policy.rs"]
 mod policy;
 mod resources;
 
+pub use canvas::*;
 pub use credentials::*;
 pub use policy::*;
 pub use resources::*;
