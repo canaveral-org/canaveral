@@ -12421,6 +12421,11 @@ coverage:
           - canaveral_container::runtime::tests::partial_replica_and_lost_engine_are_held
           - canaveral_container::runtime::tests::matching_object_stamp_is_required_to_clear_a_hold
   - capabilities:
+      - feature:container-stop-after-reboot-took-its-tasks
+    checks:
+      - job: core/container
+        tests: [canaveral_container::runtime::tests::a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed]
+  - capabilities:
       - container-refusal:Ownership
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
@@ -13263,6 +13268,8 @@ coverage:
           - canaveral_network::tests::fresh_boot_and_absence_retire_both_installed_and_pending_generations
           - canaveral_network::tests::renewed_reservation_after_reboot_restores_only_the_empty_bridge
           - canaveral_network::tests::reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup
+          - canaveral_network::tests::interrupted_cleanup_finishes_after_a_reboot_took_the_network
+          - canaveral_network::tests::a_stale_fence_receipt_is_decided_again_after_an_upgrade
           - canaveral_network::tests::same_boot_loss_and_newer_authority_never_restore_a_generation
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]

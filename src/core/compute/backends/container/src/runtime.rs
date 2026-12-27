@@ -34,9 +34,11 @@ pub(crate) fn retain_member_exit(
     empty: bool,
 ) -> EngineMember {
     match (inventory, waited, empty) {
-        (EngineMember::Unknown | EngineMember::Stopped, Some(status), true) => {
-            EngineMember::Exited(status)
-        }
+        (
+            EngineMember::Unknown | EngineMember::Stopped | EngineMember::Containable,
+            Some(status),
+            true,
+        ) => EngineMember::Exited(status),
         _ => inventory,
     }
 }
@@ -1086,7 +1088,10 @@ impl Runtime {
                 }
                 match entry.phase {
                     Phase::Created => matches!(member, Prepared | Stopped),
-                    Phase::Started => matches!(member, Running | Exited(_) | Stopped),
+                    Phase::Started => {
+                        matches!(member, Running | Exited(_) | Stopped)
+                            || (effect == Effect::Stop && *member == Containable)
+                    }
                     Phase::Stopped => matches!(member, Stopped | Removed | Missing),
                     _ => false,
                 }
@@ -1094,7 +1099,9 @@ impl Runtime {
         if !accounted {
             return Ok(Outcome::Held);
         }
+        // Converging stop proves task absence and an empty cgroup itself.
         let converging = probe.directory_authority_lost
+            || probe.states.contains(&EngineMember::Containable)
             || (effect == Effect::Destroy
                 && probe
                     .states

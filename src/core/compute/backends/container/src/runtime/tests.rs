@@ -8,6 +8,8 @@ fn retained_exit_survives_missing_task_without_faking_stop_proof() {
     use EngineMember::*;
     assert_eq!(retain_member_exit(Unknown, Some(0), true), Exited(0));
     assert_eq!(retain_member_exit(Stopped, Some(17), true), Exited(17));
+    assert_eq!(retain_member_exit(Containable, Some(3), true), Exited(3));
+    assert_eq!(retain_member_exit(Containable, None, true), Containable);
     assert_eq!(retain_member_exit(Unknown, None, true), Unknown);
     assert_eq!(retain_member_exit(Unknown, Some(0), false), Unknown);
     assert_eq!(retain_member_exit(Running, Some(0), true), Running);
@@ -1605,6 +1607,39 @@ fn directory_authority_loss_keeps_start_held_and_retries_containment() {
         fake.0.lock().unwrap().calls,
         [Effect::Create, Effect::Stop, Effect::Stop, Effect::Destroy]
     );
+}
+
+/// A reboot takes the task and its cgroup, but leaves the container record of
+/// an execution that needs no host directory.
+#[test]
+fn a_started_replica_whose_tasks_a_reboot_took_can_be_stopped_and_destroyed() {
+    let (dir, fake, mut driver) = fixture();
+    advance(&mut driver, 2);
+    let floors = AuthorityFloors::empty();
+    drop(driver);
+    for object in fake.0.lock().unwrap().objects.values_mut() {
+        assert_eq!(object.state, EngineMember::Running);
+        object.state = EngineMember::Containable;
+    }
+    let mut driver = reopen(&dir, &fake);
+    // It is no evidence of an exit, so the execution stays unknown.
+    let observation = driver.observe_current(req(3).execution, &floors).unwrap();
+    assert!(observation.held);
+    assert_eq!(observation.replica, Lifecycle::Unknown);
+    // One interrupted pass must not strand the rest.
+    fake.0.lock().unwrap().stop_after = Some(1);
+    assert_eq!(driver.stop(req(3), &floors).unwrap(), Outcome::Held);
+    drop(driver);
+    let mut driver = reopen(&dir, &fake);
+    assert_eq!(
+        driver.stop(req(3), &floors).unwrap(),
+        Outcome::Applied(Effect::Stop)
+    );
+    assert_eq!(
+        driver.destroy(req(4), &floors).unwrap(),
+        Outcome::Applied(Effect::Destroy)
+    );
+    assert!(fake.0.lock().unwrap().objects.is_empty());
 }
 
 #[test]

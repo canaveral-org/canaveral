@@ -980,6 +980,10 @@ impl Native {
                                 ) {
                                     (Ok(None), Some("prepared")) => Prepared,
                                     (Ok(None), Some("stopped")) => Stopped,
+                                    // A reboot takes the task and cgroup of
+                                    // a started member. It can be stopped,
+                                    // but nothing shows how it ended.
+                                    (Ok(None), Some("starting")) => Containable,
                                     _ => Unknown,
                                 };
                                 match (task, waited) {

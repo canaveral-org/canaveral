@@ -703,7 +703,11 @@ impl<E: Engine> ProjectNetworks<E> {
             {
                 return Ok(Outcome::Refused(Refusal::Retired));
             }
-            if !authority_held {
+            // Fencing only ever restricts, so a refusal for a network that was
+            // already retired is decided again instead of being replayed.
+            let undecided = matches!(command, Command::Fence(..))
+                && receipt.outcome == Outcome::Refused(Refusal::Stale);
+            if !authority_held && !undecided {
                 return Ok(receipt.outcome.clone());
             }
         }
@@ -805,6 +809,13 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         if let Command::Fence(network, assignment) = command {
             return self.fence(id, fingerprint, network, assignment);
+        }
+        // Recovery retires an attachment only after proving its port is gone.
+        // A cleanup that the reboot interrupted still has to acknowledge it.
+        if let Command::Detach(handle, proof) = &command {
+            if proof.retired == *handle && self.state.retired.contains(&handle.attachment) {
+                return self.record(id, fingerprint, Outcome::Detached);
+            }
         }
         let project_id = match &command {
             Command::Attach(spec) | Command::AttachRouted(spec, _) => spec.network.project,
@@ -1426,7 +1437,17 @@ impl<E: Engine> ProjectNetworks<E> {
                     })
                     .map(|pending| &pending.committed)
             });
-        if project.is_none() {
+        // Recovery proved after a boot change that this network and all its
+        // ports are gone. Only the assignment still has to stay out.
+        let lost = project.is_none()
+            && self
+                .state
+                .projects
+                .get(&network.project)
+                .is_some_and(|project| {
+                    project.removed && project.lost_at_reboot && project.network == network
+                });
+        if project.is_none() && !lost {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Stale));
         }
         let requested: BTreeSet<_> = self
@@ -1441,6 +1462,10 @@ impl<E: Engine> ProjectNetworks<E> {
             && !requested.contains(&assignment)
         {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Capacity));
+        }
+        if lost {
+            self.state.fenced.insert(assignment);
+            return self.record(id, fingerprint, Outcome::Fenced);
         }
         self.state.fences.insert(id, (network, assignment));
         self.record(id, fingerprint, Outcome::Refused(Refusal::Held))?;

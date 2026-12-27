@@ -1219,6 +1219,91 @@ fn reboot_recovery_requires_the_original_routed_slice_and_respects_cleanup() {
 }
 
 #[test]
+fn interrupted_cleanup_finishes_after_a_reboot_took_the_network() {
+    let dir = directory();
+    let engine = Fake::default();
+    engine.0.lock().unwrap().routed = true;
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let subnet = slice([10, 128, 0, 64]);
+    let [first, second, next] = [11, 12, 13].map(|number| AttachmentSpec {
+        deadline: Some(now(100)),
+        ..spec(net, number)
+    });
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, assigned(&first, Some(subnet)));
+    let mut handles = Vec::new();
+    for (id, spec, host) in [(2, &first, 66), (3, &second, 67)] {
+        let address = Ipv4Addr::new(10, 128, 0, host);
+        let command = Command::AttachRouted(spec.clone(), address);
+        let Outcome::Attached(handle, _) = run(&mut driver, id, command) else {
+            panic!("attachment {id} was not created")
+        };
+        handles.push(handle);
+    }
+    // The host loses power before either execution is fenced.
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, first.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 5, handles[0]), Outcome::Detached);
+    // A new permit may rebuild the bridge before the other one is clean.
+    assert_eq!(
+        run(&mut driver, 6, assigned(&next, Some(subnet))),
+        Outcome::Ensured(subnet)
+    );
+    assert_eq!(
+        run(&mut driver, 7, Command::Fence(net, second.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(detach(&mut driver, 8, handles[1]), Outcome::Detached);
+    // Neither the assignments nor the attachments can come back.
+    for (id, old) in [(9, &first), (10, &second)] {
+        assert_eq!(
+            run(&mut driver, id, assigned(old, Some(subnet))),
+            Outcome::Refused(Refusal::Retired)
+        );
+    }
+}
+
+#[test]
+fn a_stale_fence_receipt_is_decided_again_after_an_upgrade() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    let fence = Command::Fence(net, old.assignment);
+    run(&mut driver, 3, fence.clone());
+    // Earlier releases saved this refusal and replayed it forever.
+    driver.state.receipts.get_mut(&n(3)).unwrap().outcome = Outcome::Refused(Refusal::Stale);
+    driver.state.fenced.clear();
+    driver.save().unwrap();
+    drop(driver);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(run(&mut driver, 3, fence.clone()), Outcome::Fenced);
+    assert_eq!(run(&mut driver, 3, fence), Outcome::Fenced);
+    // A generation this host never had proves nothing.
+    assert_eq!(
+        run(
+            &mut driver,
+            4,
+            Command::Fence(generation(1, 4), old.assignment)
+        ),
+        Outcome::Refused(Refusal::Stale)
+    );
+}
+
+#[test]
 fn same_boot_loss_and_newer_authority_never_restore_a_generation() {
     let floors = AuthorityFloors::empty();
     let net = generation(1, 5);
