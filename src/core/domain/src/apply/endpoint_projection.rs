@@ -168,8 +168,9 @@ pub(super) fn project_candidates(
 }
 
 /// Only publish names that are unique among the project's declared services.
-/// A service without ready replicas still blocks an ambiguous label. Bound
-/// the read by the endpoint budget and omit aliases if uniqueness cannot be
+/// A service without ready replicas still blocks an ambiguous label, but one
+/// that is being deleted has given its name up: its host may stay away, and
+/// its replacement must not wait for that. Bound the read by the endpoint budget and omit aliases if uniqueness cannot be
 /// determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
@@ -199,7 +200,7 @@ pub(crate) fn project_endpoint_aliases(
         {
             return Err(StoreError::Corrupt);
         }
-        if valid_alias(&value.spec.name) {
+        if value.state == PermanentState::Desired && valid_alias(&value.spec.name) {
             names
                 .entry(value.spec.name)
                 .and_modify(|id| *id = None)
@@ -384,6 +385,29 @@ mod tests {
         };
         let expected = BTreeMap::from([
             ("svc-friendly".into(), Uuid::from_u128(18)),
+            ("web".into(), Uuid::from_u128(11)),
+        ]);
+        assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);
+
+        // A service being deleted holds no name, ready or not.
+        let delete = |tx: &mut MemoryTransaction, id| {
+            let collection = Collection::PermanentLive {
+                project,
+                resource_kind: PermanentKind::Service,
+            };
+            let key = RecordKey::Subject(Subject::Object(obj(collection, Uuid::from_u128(id))));
+            let Some(Record::Resource(Resource::Permanent(mut value))) = tx.get(&key).unwrap()
+            else {
+                panic!("the service exists");
+            };
+            value.state = PermanentState::Deleting;
+            tx.put(key, Record::Resource(Resource::Permanent(value)))
+                .unwrap();
+        };
+        delete(&mut tx, 13);
+        delete(&mut tx, 18);
+        let expected = BTreeMap::from([
+            ("duplicate".into(), Uuid::from_u128(12)),
             ("web".into(), Uuid::from_u128(11)),
         ]);
         assert_eq!(project_endpoint_aliases(&tx, &snapshot).unwrap(), expected);

@@ -607,6 +607,21 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     shop.retry_names();
     shop.read(&current, subject, waiting).await.unwrap();
     assert_eq!(shop.answer("web"), alias(web).await);
+    // A control that published names and now closes one read may just have
+    // stopped: the name keeps answering. The second one in a row settles it.
+    let mut settled = executor::ReadingHost::default();
+    for _ in 0..2 {
+        settled.read(&current, subject, waiting).await.unwrap();
+        advance().await;
+    }
+    assert!(matches!(
+        settled.read(&previous, subject, waiting).await,
+        Err(Failure::Network)
+    ));
+    assert_eq!(settled.answer("web"), alias(web).await);
+    settled.read(&previous, subject, waiting).await.unwrap();
+    assert_eq!(settled.answer("web"), ProjectAnswer::Unavailable);
+    assert_eq!(settled.answer(&technical(web)), records);
     // A control that cannot be reached says nothing about its version.
     legacy.abort();
     let _ = legacy.await;

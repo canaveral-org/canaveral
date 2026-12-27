@@ -15600,6 +15600,7 @@ coverage:
           - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_renamed_project_moves_its_names_and_a_withheld_label_keeps_the_others
           - canaverald-bin::node_enrolment::executor::project_endpoints::tests::readable_names_stay_in_their_project_and_withheld_ones_leave_technical_names
           - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_page_without_names_answers_only_technical_ones
+          - canaverald-bin::node_enrolment::executor::project_endpoints::tests::a_control_that_published_names_must_leave_two_reads_in_a_row_unanswered
       - job: core/project-network
         tests:
           - canaveral_network::tests::project_answers_keep_possible_names_unavailable_and_impossible_ones_absent
