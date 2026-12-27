@@ -7,7 +7,7 @@ mod summary;
 mod transport;
 
 use network::AccessPolicy;
-pub use summary::{ImageConfig, ImageProblem, ImageSummary, PlatformSummary};
+pub use summary::{ImageConfig, ImageProblem, ImageSummary, ImageVolumes, PlatformSummary};
 
 use crate::{Id, ImageDigest};
 use document::{Blob, Document, ImageConfiguration, Manifest, Platform, MANIFEST_ACCEPT};

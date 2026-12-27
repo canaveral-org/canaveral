@@ -69,7 +69,7 @@ impl Options {
         let platform = self.platform(&found)?;
         let mut notes = vec![pinned(&found, platform)];
         for problem in &platform.problems {
-            let solved = self.command.is_some() && problem.code.as_str() == "start_command";
+            let solved = problem.code.as_str() == "start_command" && self.names_program(platform);
             if problem.blocking && !solved {
                 return Err(Failure::Image(format!(
                     "{}. {} To change more than these options do, use --spec.",
@@ -85,6 +85,14 @@ impl Options {
             eprintln!("{}", printable(&note));
         }
         self.write(&found, platform)
+    }
+
+    /// Whether the service itself says what to start: with `--command`, or
+    /// with the arguments when the image has no command of its own to put
+    /// before them.
+    fn names_program(&self, platform: &ImagePlatform) -> bool {
+        let first = self.args.first().filter(|_| platform.command.is_empty());
+        self.command.is_some() || first.is_some_and(|program| program.starts_with('/'))
     }
 
     fn platform<'a>(&self, found: &'a ImageLookup) -> Result<&'a ImagePlatform, Failure> {
@@ -275,6 +283,20 @@ mod tests {
         assert_eq!(platform.architecture.as_str(), "aarch64");
         let unknown = options(&["--image", "app", "--arch", "riscv64"]);
         assert!(refusal(&unknown, [true, true]).contains("no version for riscv64"));
+    }
+
+    #[test]
+    fn arguments_name_the_program_only_for_an_image_without_a_command() {
+        let mut found = found([true, false]);
+        let start = |args: &[&str], found: &ImageLookup| {
+            options(&[&["--image", "base:3"], args].concat()).names_program(&found.platforms[0])
+        };
+        assert!(!start(&["--", "/usr/bin/app"], &found));
+        assert!(start(&["--command", "/usr/bin/app"], &found));
+        found.platforms[0].command.clear();
+        assert!(start(&["--", "/usr/bin/app", "-V"], &found));
+        assert!(!start(&["--", "app"], &found));
+        assert!(!start(&[], &found));
     }
 
     #[test]
