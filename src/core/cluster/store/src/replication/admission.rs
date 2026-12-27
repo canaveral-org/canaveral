@@ -162,6 +162,8 @@ mod tests {
             | "unassign" => Some(Relay::Voter),
             "create_database"
             | "bind_database"
+            | "set_database_running"
+            | "delete_database"
             | "create_volume"
             | "grow_volume"
             | "delete_volume"
@@ -493,7 +495,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 108, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 110, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
