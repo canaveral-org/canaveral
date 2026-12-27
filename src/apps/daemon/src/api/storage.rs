@@ -21,7 +21,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ListVolumes, Endpoint::Volumes),
     (OperationId::GetVolume, Endpoint::Volume),
     (OperationId::CreateVolume, Endpoint::Volume),
-    (OperationId::GrowVolume, Endpoint::Volume),
+    (OperationId::EditVolume, Endpoint::Volume),
+    (OperationId::ManageVolume, Endpoint::VolumeManagement),
     (OperationId::DeleteVolume, Endpoint::Volume),
     (OperationId::GetVolumeRecovery, Endpoint::VolumeRecovery),
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
@@ -40,7 +41,20 @@ struct DatabaseBinding {
     service_id: Option<Uuid>,
 }
 
-input!(VolumeGrow { size_bytes: u64 });
+input!(VolumeCreate {
+    name: Option<String>,
+    size_bytes: u64,
+    placement: VolumePlacement,
+    manager: Option<PermanentManager>
+});
+input!(VolumeEdit {
+    name: Option<String>,
+    size_bytes: Option<u64>,
+    manager: Option<PermanentManager>
+});
+input!(VolumeManagementPut {
+    manager: PermanentManager
+});
 input!(VolumeRecoveryInput {
     copy_id: Uuid,
     epoch: u64
@@ -70,7 +84,7 @@ pub(super) async fn mutation(
 ) -> Decoded {
     use Endpoint::*;
     match (endpoint, method) {
-        (ClearVolumeHold | DiscardVolumeCopy, &Method::PUT)
+        (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
         | (Database, &Method::PUT | &Method::PATCH)
         | (Volume, &Method::PUT | &Method::PATCH | &Method::DELETE) => {
             Ok(decode(endpoint, method, ids, request).await)
@@ -112,13 +126,35 @@ async fn decode(
             object: endpoint.object(ids)?,
             service_id: body::<DatabaseBinding>(request).await?.service_id,
         },
-        (Volume, &Method::PUT) => Mutation::CreateVolume {
+        (Volume, &Method::PUT) => {
+            let input: VolumeCreate = body(request).await?;
+            let object = endpoint.object(ids)?;
+            // Only log entries from before volumes had names have none.
+            if input.name.as_deref() == Some("") {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Mutation::CreateVolume {
+                object,
+                spec: VolumeSpec {
+                    name: input.name.unwrap_or_else(|| default_volume_name(object.id)),
+                    size_bytes: input.size_bytes,
+                    placement: input.placement,
+                },
+                manager: input.manager.unwrap_or_default(),
+            }
+        }
+        (Volume, &Method::PATCH) => {
+            let input: VolumeEdit = body(request).await?;
+            Mutation::EditVolume {
+                object: endpoint.object(ids)?,
+                name: input.name,
+                size_bytes: input.size_bytes,
+                manager: input.manager.unwrap_or_default(),
+            }
+        }
+        (VolumeManagement, &Method::PUT) => Mutation::ManageVolume {
             object: endpoint.object(ids)?,
-            spec: body::<VolumeSpec>(request).await?,
-        },
-        (Volume, &Method::PATCH) => Mutation::GrowVolume {
-            object: endpoint.object(ids)?,
-            size_bytes: body::<VolumeGrow>(request).await?.size_bytes,
+            manager: body::<VolumeManagementPut>(request).await?.manager,
         },
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,

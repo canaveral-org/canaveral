@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/statvfs.h>
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
@@ -280,7 +281,61 @@ static int persist(int hold) {
     return write_stdio(STDOUT_FILENO, actual, sizeof value - 1) ? 0 : 84;
 }
 
+static int larger_than(int directory, unsigned mebibytes) {
+    struct statvfs volume;
+    return !fstatvfs(directory, &volume)
+        && (uint64_t)volume.f_blocks * volume.f_frsize > (uint64_t)mebibytes << 20;
+}
+
+/* Fill `bulk` with one byte per MiB block, from `first` up to `last`. */
+static int fill(int directory, unsigned first, unsigned last) {
+    static char block[1 << 20];
+    int fd = openat(directory, "bulk", O_CREAT | O_WRONLY | O_APPEND | O_NOFOLLOW, 0600);
+    if (fd < 0) return 0;
+    for (unsigned at = first; at < last; ++at) {
+        memset(block, 'a' + (int)(at % 26), sizeof block);
+        if (!write_stdio(fd, block, sizeof block)) return 0;
+    }
+    return !fsync(fd) && !close(fd);
+}
+
+static int filled(int directory, unsigned last) {
+    static char block[1 << 16];
+    int fd = openat(directory, "bulk", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return 0;
+    for (unsigned at = 0; at < last * 16; ++at) {
+        if (read(fd, block, sizeof block) != (ssize_t)sizeof block) return 0;
+        for (size_t i = 0; i < sizeof block; ++i)
+            if (block[i] != 'a' + (int)(at / 16 % 26)) return 0;
+    }
+    return !close(fd);
+}
+
+/* The volume starts at 16 MiB. The first run uses it, waits until it is 32 MiB
+ * and writes past the old end. The next run must find 48 MiB at once. */
+static int grow(void) {
+    const char value[] = "fixture-volume-marker\n";
+    const struct timespec retry = { .tv_nsec = 100000000 };
+    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return 80;
+    int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        if (errno != EEXIST || !larger_than(directory, 36)) return 85;
+        if (!filled(directory, 20) || !fill(directory, 20, 34) || !filled(directory, 34)) return 86;
+        return write_stdio(STDOUT_FILENO, value, sizeof value - 1) ? 0 : 84;
+    }
+    if (larger_than(directory, 16) || fsync(directory)) return 81;
+    for (unsigned attempt = 0; !larger_than(directory, 20); ++attempt) {
+        if (attempt == 600) return 87;
+        (void)nanosleep(&retry, NULL);
+    }
+    if (!fill(directory, 0, 20)) return 88;
+    if (openat(directory, "grown", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600) < 0) return 89;
+    for (;;) (void)pause();
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "persist-grow")) return grow();
     if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
     if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);
     unsigned long seconds;

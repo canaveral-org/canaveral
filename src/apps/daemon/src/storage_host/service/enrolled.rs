@@ -71,7 +71,12 @@ impl ServiceWriters {
             unpin(&mut runtime, work)
         };
         let releasing = dispatch.operation == VolumeOperation::Detach;
-        let slot = if releasing {
+        let growing = dispatch.operation == VolumeOperation::Grow;
+        let slot = if growing {
+            // A restarted executor has no writer. It cannot grow under the
+            // old one, which control stops and detaches first.
+            slots.get_mut(&key).ok_or(HELD)?
+        } else if releasing {
             let Some(slot) = slots.get_mut(&key) else {
                 driver
                     .recover_service_writer(self.host, job, before_release, |file| {
@@ -99,6 +104,8 @@ impl ServiceWriters {
         }
         let action = if releasing {
             ServiceVolumeAction::Release
+        } else if growing {
+            ServiceVolumeAction::Grow
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };

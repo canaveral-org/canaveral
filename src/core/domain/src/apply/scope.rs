@@ -261,6 +261,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkHost(_)
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
+        | K::VolumeName(..)
         | K::DatabaseService(_)
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
@@ -429,6 +430,9 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BindDatabase { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
+        | M::EditVolume { .. }
+        | M::ManageVolume { .. }
+        | M::ReportVolumeUsage { .. }
         | M::DeleteVolume { .. }
         | M::AllocateVolume { .. }
         | M::GrantVolumeAttachments { .. }

@@ -783,6 +783,13 @@ fn volume_step(
         return Ok(storage::service_copies(reader, work, grants)?
             .map(|copies| RemoteVolumeWork::Release { work, copies }));
     }
+    if view.volumes.access == VolumeAccess::Ready
+        && view.volumes.node == Some(work.node())
+        && storage::growing(reader, grants)?
+    {
+        return Ok(storage::service_copies(reader, work, grants)?
+            .map(|copies| RemoteVolumeWork::Grow { work, copies }));
+    }
     if view.volumes.access != VolumeAccess::RequiresAttachment
         || view.volumes.node != Some(work.node())
         || run.hold.is_some()

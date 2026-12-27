@@ -681,8 +681,7 @@ impl LocalVolumes {
             .outcome)
     }
 
-    /// Logical grow is supported on detached volumes. Running consumers need
-    /// a later driver-specific resize handshake.
+    /// Grow a detached volume. See `grow_attached` for one in use.
     pub fn grow(
         &self,
         request: Request,
@@ -690,6 +689,21 @@ impl LocalVolumes {
         floors: &Floors,
     ) -> Result<Outcome, Error> {
         self.mutate(request, Action::Grow(logical_bytes), floors)
+    }
+
+    /// Grow the data file under the writer that holds it. The writer then
+    /// extends its own device and filesystem, so those are never larger than
+    /// the file. An interrupted grow is finished by the next journal read,
+    /// also when the writer is gone.
+    pub fn grow_attached(
+        &self,
+        request: Request,
+        logical_bytes: u64,
+        attachment: &mut Attachment,
+        floors: &Floors,
+    ) -> Result<Outcome, Error> {
+        let action = Action::Grow(logical_bytes);
+        Ok(self.run(request, action, Some(attachment), floors)?.outcome)
     }
 
     pub fn delete(&self, request: Request, floors: &Floors) -> Result<Outcome, Error> {
@@ -1182,9 +1196,22 @@ impl LocalVolumes {
         if entry.deleted {
             return refused(Refusal::Missing);
         }
+        let holds = |handle: &Attachment| {
+            handle.identity == id && handle.root == self.root.id && handle.file.is_some()
+        };
         match intent.action {
-            Action::Attach(_) | Action::Grow(_) | Action::Delete if entry.attached.is_some() => {
+            Action::Attach(_) | Action::Delete if entry.attached.is_some() => {
                 return refused(Refusal::NotDetached)
+            }
+            Action::Grow(_) if entry.attached.is_some() && attachment.is_none() => {
+                return refused(Refusal::NotDetached)
+            }
+            Action::Grow(_)
+                if attachment.is_some_and(|handle| {
+                    entry.attached.is_none() || entry.last_holder != Some(id) || !holds(handle)
+                }) =>
+            {
+                return refused(Refusal::AttachmentRequired)
             }
             // Every attachment raises the epoch, so a committed attach always
             // raises the floor above the state before it.
@@ -1194,11 +1221,7 @@ impl LocalVolumes {
             Action::Detach(_)
                 if entry.attached.is_none()
                     || entry.last_holder != Some(id)
-                    || attachment.is_none_or(|handle| {
-                        handle.identity != id
-                            || handle.root != self.root.id
-                            || handle.file.is_none()
-                    }) =>
+                    || !attachment.is_some_and(holds) =>
             {
                 return refused(Refusal::AttachmentRequired)
             }
@@ -1394,13 +1417,17 @@ impl LocalVolumes {
             Ok(data) => data,
             Err(error) => return Ok(Outcome::Refused(error)),
         };
-        let Some(_held) = exclusive(&file)? else {
-            return Ok(Outcome::Refused(Refusal::Busy));
-        };
         let Some(entry) = entry else {
             return Err(Error::Journal);
         };
-        if entry.marker() != marker || entry.attached.is_some() {
+        // The writer keeps its lock while its file grows. Extending the file
+        // under the journal lock cannot disturb what it reads or writes.
+        let in_use = entry.attached.is_some() && matches!(intent.action, Action::Grow(_));
+        let held = exclusive(&file)?;
+        if held.is_none() && !in_use {
+            return Ok(Outcome::Refused(Refusal::Busy));
+        }
+        if entry.marker() != marker || (entry.attached.is_some() && !in_use) {
             return Ok(Outcome::Refused(Refusal::JournalBehind));
         }
         let current = usage(&file)?.logical;

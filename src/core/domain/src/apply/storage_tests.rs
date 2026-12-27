@@ -1,6 +1,9 @@
 use super::*;
 use crate::apply::storage::keys::testing as storage_keys;
 
+#[path = "storage_tests/growth.rs"]
+mod growth;
+
 struct Volumes {
     tx: MemoryTransaction,
     operator: Actor,
@@ -59,8 +62,10 @@ impl Volumes {
             self.owner,
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes,
                     placement: VolumePlacement::Scheduled,
                 },
@@ -233,8 +238,10 @@ fn local_volume_discovery_requires_current_control_and_skips_assigned_copies() {
             f.owner,
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Local {
                         node_id: if n == 303 {
@@ -1062,8 +1069,10 @@ fn volume_parent_and_references_are_project_scoped() {
             foreign_owner,
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Scheduled
                 },

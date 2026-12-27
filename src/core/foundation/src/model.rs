@@ -172,6 +172,7 @@ errors! {
     VolumeSizeInvalid => ("volume_size_invalid", 400, "Invalid logical volume size"),
     VolumeShrink => ("volume_shrink", 409, "A volume cannot shrink"),
     VolumeTopologyUnsupported => ("volume_topology_unsupported", 409, "Volume placement class is unsupported"),
+    VolumeNameTaken => ("volume_name_taken", 409, "Volume name is in use or reserved"),
     VolumeQuota => ("volume_quota", 409, "Volume logical quota exceeded"),
     VolumeContribution => ("volume_contribution", 409, "Node volume contribution exceeded"),
     VolumeReferenced => ("volume_referenced", 409, "Volume is referenced by a workload"),

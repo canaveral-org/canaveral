@@ -4142,6 +4142,8 @@ pub enum ErrorCode {
     VolumeSizeInvalid,
     #[serde(rename = "volume_shrink")]
     VolumeShrink,
+    #[serde(rename = "volume_name_taken")]
+    VolumeNameTaken,
     #[serde(rename = "volume_topology_unsupported")]
     VolumeTopologyUnsupported,
     #[serde(rename = "volume_quota")]
@@ -4373,7 +4375,7 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
-    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
+    pub const ALL: &'static [Self] = &[Self::HostnameReserved, Self::HostnameVerificationLimited, Self::HostnameInvalid, Self::HostnameAlreadyClaimed, Self::HostnameUnavailable, Self::HostnameProofStale, Self::HostnameLimit, Self::HostnameConnectionLimit, Self::HostnameProjectOrderLimit, Self::HostnameInstallationOrderLimit, Self::HostnameOrderNotDue, Self::HostnameOrderTransition, Self::HostnameOrderPending, Self::SharedWebListenerRequired, Self::SharedWebListenerInUse, Self::IngressInvalid, Self::IngressAlreadyPublished, Self::IngressRefreshRateTooLow, Self::IngressWildcardAddress, Self::IngressLoopbackAddress, Self::IngressMeshAddress, Self::IngressProjectAddress, Self::IngressAddressDenied, Self::IngressPortNotDelegated, Self::IngressPortTaken, Self::IngressRouteLimit, Self::IngressListenerLimit, Self::IngressAttachmentUnavailable, Self::HostProjectNetworkLimit, Self::ProjectHostAddressesExhausted, Self::ProjectHostSlicesExhausted, Self::ProjectNetworkPoolExhausted, Self::ProjectNetworkCleanupPending, Self::IngressNodeUnavailable, Self::IngressPlatformUnavailable, Self::IngressWithdrawalPending, Self::IngressClaimStale, Self::VolumeSizeInvalid, Self::VolumeShrink, Self::VolumeNameTaken, Self::VolumeTopologyUnsupported, Self::VolumeQuota, Self::VolumeContribution, Self::VolumeReferenced, Self::VolumeNotReady, Self::VolumeWriterBusy, Self::VolumeDetachHeld, Self::VolumeReportStale, Self::VolumeReportAuthority, Self::LeaseKeyAlreadyIssued, Self::LeaseKeyClaimRaced, Self::CapabilityNotFound, Self::CapabilityUnsupported, Self::CapabilityUnavailable, Self::CapabilityRemote, Self::CapabilityBusy, Self::CapabilityLeaseEnded, Self::CapabilityChannelLost, Self::CapabilityPublishUncertain, Self::SshHostKeyChanged, Self::InvalidPath, Self::PermissionDenied, Self::Conflict, Self::LimitExceeded, Self::DisplaySizeExceeded, Self::IntegrityMismatch, Self::Cancelled, Self::DeadlineExceeded, Self::Io, Self::InvalidRequest, Self::Unauthenticated, Self::InvalidCredentials, Self::Forbidden, Self::OriginRejected, Self::NotFound, Self::MethodNotAllowed, Self::RequestTimeout, Self::OperationConflict, Self::ControlMembershipRequired, Self::ControlCheckpointRequired, Self::ControlLeafKeyInactive, Self::AlreadyExists, Self::FirstOwnerSetupComplete, Self::ParentNotEmpty, Self::MembershipFanoutExceeded, Self::LastOwner, Self::CursorExpired, Self::VersionConflict, Self::PayloadTooLarge, Self::UnsupportedMediaType, Self::UpgradeRequired, Self::PreconditionRequired, Self::ReceiptQuotaExceeded, Self::RateLimited, Self::CertificateChangeForbidden, Self::RecoveryKeySignatureInvalid, Self::RecoveryKeyNonceUsed, Self::NodeIdentityInUse, Self::UntrustedCertificateIssuer, Self::RoleHasReservations, Self::AssignmentAlreadyReserved, Self::ReservationLimitExceeded, Self::StaleIncarnation, Self::LastControlNode, Self::NodeHasReservations, Self::NodeHasDirectReservations, Self::NodeNotActive, Self::NoEligibleNode, Self::NodeAffinityMismatch, Self::NodeExcluded, Self::NodeFenced, Self::NodeDraining, Self::NodeOverCommitted, Self::NodeTenancyMismatch, Self::PlatformMismatch, Self::MacosGuestLimit, Self::PreemptionRequired, Self::NoRole, Self::ArchitectureMismatch, Self::InsufficientCpu, Self::InsufficientMemory, Self::InsufficientDisk, Self::InsufficientGpuMemory, Self::InsufficientFailoverReserve, Self::FailoverReserveOccupied, Self::BudgetCpuExceeded, Self::BudgetMemoryExceeded, Self::BudgetDiskExceeded, Self::BudgetGpuMemoryExceeded, Self::InvalidFailoverReserve, Self::PermanentQuota, Self::PermanentBusy, Self::PermanentManagementConflict, Self::PermanentReportAuthority, Self::PermanentReportStale, Self::PermanentPlacementStale, Self::EphemeralIntentConflict, Self::EphemeralTransition, Self::EphemeralQuota, Self::EphemeralClockUnavailable, Self::ServiceClockUnavailable, Self::HostnameWrappingKeyUnavailable, Self::EphemeralPolicyDenied, Self::EphemeralUnsatisfiable, Self::EphemeralAdmissionChanged, Self::Internal, Self::Unavailable, Self::VoterRequired, Self::MeshFenceCapacity, Self::LossRetentionFull, Self::ControlQuorumUnavailable, Self::ControlLeaderRequired, Self::ControlLeaderAddressUnavailable, Self::EnrolmentUnavailable];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -4417,6 +4419,7 @@ impl ErrorCode {
             Self::IngressClaimStale => "ingress_claim_stale",
             Self::VolumeSizeInvalid => "volume_size_invalid",
             Self::VolumeShrink => "volume_shrink",
+            Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeTopologyUnsupported => "volume_topology_unsupported",
             Self::VolumeQuota => "volume_quota",
             Self::VolumeContribution => "volume_contribution",
@@ -10579,10 +10582,14 @@ pub enum VolumeCondition {
     EngineRefused,
     #[serde(rename = "stale_copy")]
     StaleCopy,
+    #[serde(rename = "management_drift")]
+    ManagementDrift,
+    #[serde(rename = "nearly_full")]
+    NearlyFull,
 }
 
 impl VolumeCondition {
-    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy];
+    pub const ALL: &'static [Self] = &[Self::AllocationPending, Self::ProvisionPending, Self::GrowthPending, Self::DeletionPending, Self::AttachmentPending, Self::DetachUnconfirmed, Self::Unavailable, Self::EngineRefused, Self::StaleCopy, Self::ManagementDrift, Self::NearlyFull];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -10596,6 +10603,8 @@ impl VolumeCondition {
             Self::Unavailable => "unavailable",
             Self::EngineRefused => "engine_refused",
             Self::StaleCopy => "stale_copy",
+            Self::ManagementDrift => "management_drift",
+            Self::NearlyFull => "nearly_full",
         }
     }
 }
@@ -10608,13 +10617,83 @@ impl Validate for VolumeCondition {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct VolumeGrow {
+pub struct VolumeCreate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    pub placement: VolumePlacement,
     pub size_bytes: VolumeBytes,
 }
 
-impl Validate for VolumeGrow {
+impl Validate for VolumeCreate {
     fn validate(&self) -> Result<(), Invalid> {
+        self.manager.validate().map_err(|e| e.within("manager"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.placement.validate().map_err(|e| e.within("placement"))?;
         self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeEdit {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<VolumeName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<VolumeBytes>,
+}
+
+impl Validate for VolumeEdit {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.manager.validate().map_err(|e| e.within("manager"))?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct VolumeName(String);
+
+impl VolumeName {
+    pub const CHECKS: &'static [Check] = &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")];
+
+    /// The value, once it meets the contract.
+    pub fn new(value: String) -> Result<Self, Invalid> {
+        validate::value(&value, Self::CHECKS)?;
+        Ok(Self(value))
+    }
+
+    pub fn get(&self) -> &String {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> String {
+        self.0
+    }
+}
+
+impl TryFrom<String> for VolumeName {
+    type Error = Invalid;
+
+    fn try_from(value: String) -> Result<Self, Invalid> {
+        Self::new(value)
+    }
+}
+
+impl From<VolumeName> for String {
+    fn from(value: VolumeName) -> Self {
+        value.0
+    }
+}
+
+impl Validate for VolumeName {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }
@@ -10798,25 +10877,33 @@ impl Validate for VolumeRef {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeResource {
     pub conditions: Vec<VolumeCondition>,
+    #[serde(deserialize_with = "validate::present")]
+    pub drift: Option<PermanentManager>,
     pub generation: Version,
     pub id: Id,
+    pub managed_by: PermanentManager,
     #[serde(deserialize_with = "validate::present")]
     pub observed: Option<VolumeObservation>,
     pub project: ProjectScope,
     pub spec: VolumeSpec,
     pub state: VolumeState,
+    #[serde(deserialize_with = "validate::present")]
+    pub usage: Option<VolumeUsage>,
     pub version: Version,
 }
 
 impl Validate for VolumeResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.conditions.validate().map_err(|e| e.within("conditions"))?;
+        self.drift.validate().map_err(|e| e.within("drift"))?;
         self.generation.validate().map_err(|e| e.within("generation"))?;
         self.id.validate().map_err(|e| e.within("id"))?;
+        self.managed_by.validate().map_err(|e| e.within("managedBy"))?;
         self.observed.validate().map_err(|e| e.within("observed"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.spec.validate().map_err(|e| e.within("spec"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
+        self.usage.validate().map_err(|e| e.within("usage"))?;
         self.version.validate().map_err(|e| e.within("version"))?;
         Ok(())
     }
@@ -10825,12 +10912,14 @@ impl Validate for VolumeResource {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSpec {
+    pub name: VolumeName,
     pub placement: VolumePlacement,
     pub size_bytes: VolumeBytes,
 }
 
 impl Validate for VolumeSpec {
     fn validate(&self) -> Result<(), Invalid> {
+        self.name.validate().map_err(|e| e.within("name"))?;
         self.placement.validate().map_err(|e| e.within("placement"))?;
         self.size_bytes.validate().map_err(|e| e.within("sizeBytes"))?;
         Ok(())
@@ -10859,6 +10948,26 @@ impl VolumeState {
 
 impl Validate for VolumeState {
     fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeUsage {
+    pub available_bytes: u64,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+}
+
+impl Validate for VolumeUsage {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.available_bytes, "availableBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.available_bytes.validate().map_err(|e| e.within("availableBytes"))?;
+        validate::field(&self.total_bytes, "totalBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.total_bytes.validate().map_err(|e| e.within("totalBytes"))?;
+        validate::field(&self.used_bytes, "usedBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(1099511627776))])?;
+        self.used_bytes.validate().map_err(|e| e.within("usedBytes"))?;
         Ok(())
     }
 }

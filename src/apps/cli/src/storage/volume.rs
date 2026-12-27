@@ -1,6 +1,9 @@
 use super::{permanent, resources::Page, Api, Failure};
 use canaveral_sdk::{
-    types::{VolumePlacement, VolumeSpec},
+    types::{
+        PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack,
+        VolumeCreate, VolumePlacement,
+    },
     Body,
 };
 use clap::Subcommand;
@@ -14,17 +17,43 @@ pub(super) enum Command {
         id: Uuid,
         #[arg(long)]
         spec: PathBuf,
+        /// Unique among the project's volumes. Replaces the name in the spec
+        #[arg(long)]
+        name: Option<String>,
     },
     List(Page),
     Show {
         id: Uuid,
     },
+    /// Give the volume another name. Its data and its service stay as they are
+    Rename {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+        #[arg(long)]
+        name: String,
+    },
+    /// Make the volume larger, also while a service uses it
     Grow {
         id: Uuid,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         size_bytes: u64,
+    },
+    /// Let a stack manage the volume
+    Adopt {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+        #[arg(long)]
+        stack: Uuid,
+    },
+    /// Manage the volume directly
+    Release {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
     },
     Delete {
         id: Uuid,
@@ -57,11 +86,23 @@ pub(super) enum Command {
 impl Command {
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
+        let edit = |id, version, body: Value| {
+            client
+                .edit_volume(org, project, id, version, Body::raw(body))
+                .untyped()
+        };
+        let manage = |id, version, manager: PermanentWriteManager| {
+            let body = json!({"manager": manager});
+            client
+                .manage_volume(org, project, id, version, Body::raw(body))
+                .untyped()
+        };
         let call = match self {
-            Self::Create { id, spec } => {
-                let spec: VolumeSpec = super::decode_known(&permanent::read_spec(&spec)?)
+            Self::Create { id, spec, name } => {
+                let mut spec: VolumeCreate = super::decode_known(&permanent::read_spec(&spec)?)
                     .filter(placement_known)
                     .ok_or_else(|| crate::local("invalid volume spec"))?;
+                spec.name = name.or(spec.name);
                 client
                     .create_volume(org, project, id, Body::raw(json!(spec)))
                     .untyped()
@@ -78,12 +119,23 @@ impl Command {
                 id,
                 version,
                 size_bytes,
-            } => {
-                let body = json!({"sizeBytes": size_bytes});
-                client
-                    .grow_volume(org, project, id, version, Body::raw(body))
-                    .untyped()
-            }
+            } => edit(id, version, json!({"sizeBytes": size_bytes})),
+            Self::Rename { id, version, name } => edit(id, version, json!({"name": name})),
+            Self::Adopt { id, version, stack } => manage(
+                id,
+                version,
+                PermanentWriteManager::Stack(PermanentWriteManagerStack {
+                    id: stack,
+                    kind: "stack".into(),
+                }),
+            ),
+            Self::Release { id, version } => manage(
+                id,
+                version,
+                PermanentWriteManager::Direct(PermanentWriteManagerDirect {
+                    kind: "direct".into(),
+                }),
+            ),
             Self::Delete { id, version } => client.delete_volume(org, project, id, version),
             Self::Recovery { id } => client.get_volume_recovery(org, project, id).untyped(),
             Self::ClearHold { id, copy_id, epoch } => {
@@ -108,7 +160,7 @@ impl Command {
 
 /// Whether the placement is one that the API defines, with a copy count that
 /// fits the 16 bits the API keeps for it.
-fn placement_known(spec: &VolumeSpec) -> bool {
+fn placement_known(spec: &VolumeCreate) -> bool {
     match &spec.placement {
         VolumePlacement::Local(local) => local.kind == "local",
         VolumePlacement::Scheduled(scheduled) => scheduled.kind == "scheduled",

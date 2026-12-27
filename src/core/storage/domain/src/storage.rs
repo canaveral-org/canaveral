@@ -1,5 +1,5 @@
-use crate::{NodeActor, Object, PermanentWork, ProjectScope, Version};
-use serde::{Deserialize, Serialize};
+use crate::{NodeActor, Object, PermanentManager, PermanentWork, ProjectScope, Version};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
 /// The engine Canaveral is asked to provision for a project.
@@ -65,9 +65,13 @@ pub enum VolumePlacement {
     Replicated { copies: u16 },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct VolumeSpec {
+    /// Empty only in rows and log entries from before volumes had names. A
+    /// volume that is read always has one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub size_bytes: u64,
     pub placement: VolumePlacement,
 }
@@ -91,6 +95,8 @@ pub enum VolumeCondition {
     Unavailable,
     EngineRefused,
     StaleCopy,
+    ManagementDrift,
+    NearlyFull,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -101,8 +107,17 @@ pub struct VolumeObservation {
     pub attached: bool,
 }
 
+/// What the filesystem in a volume last reported.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VolumeUsage {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Volume {
     pub id: Uuid,
     pub project: ProjectScope,
@@ -110,8 +125,54 @@ pub struct Volume {
     pub generation: Version,
     pub version: Version,
     pub state: VolumeState,
+    #[serde(default)]
+    pub managed_by: PermanentManager,
+    #[serde(default)]
+    pub drift: Option<PermanentManager>,
     pub observed: Option<VolumeObservation>,
+    #[serde(default)]
+    pub usage: Option<VolumeUsage>,
     pub conditions: Vec<VolumeCondition>,
+}
+
+impl Serialize for Volume {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Volume {
+    /// A row from before volumes had names gets the name its ID gives it.
+    /// Every voter derives the same one, whenever it upgrades.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let mut volume = Self::deserialize(deserializer)?;
+        if volume.spec.name.is_empty() {
+            volume.spec.name = default_volume_name(volume.id);
+        }
+        Ok(volume)
+    }
+}
+
+const DEFAULT_NAME: &str = "volume-";
+const SHORT_ID: usize = 12;
+
+/// The name of a volume that was not given one: the end of its ID, which is
+/// random in every kind of ID that clients make.
+pub fn default_volume_name(id: Uuid) -> String {
+    let id = id.simple().to_string();
+    format!("{DEFAULT_NAME}{}", &id[id.len() - SHORT_ID..])
+}
+
+/// Whether `name` has the form of a default name of another volume. Volumes
+/// from before names have no name row, so only this keeps theirs free.
+pub fn reserved_volume_name(name: &str, id: Uuid) -> bool {
+    name != default_volume_name(id)
+        && name.strip_prefix(DEFAULT_NAME).is_some_and(|rest| {
+            rest.len() == SHORT_ID
+                && rest
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        })
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

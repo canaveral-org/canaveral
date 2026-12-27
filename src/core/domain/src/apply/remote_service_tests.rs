@@ -255,8 +255,10 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     put_node(&mut tx, node.clone());
     let object = volume_object(project, id(1403));
     let create = Mutation::CreateVolume {
+        manager: Default::default(),
         object,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4096,
             placement: VolumePlacement::Local {
                 node_id: HOST.node_id,
@@ -448,8 +450,10 @@ fn provision_service_volume(
                 seq,
                 None,
                 Mutation::CreateVolume {
+                    manager: Default::default(),
                     object: volume,
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Local {
                             node_id: SECOND.node_id

@@ -312,8 +312,10 @@ impl<S: Store> Fixture<S> {
             &store,
             owner,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 2 * BLOCK,
                     placement: VolumePlacement::Scheduled,
                 },
@@ -545,8 +547,10 @@ async fn pinned_fixture<S: Store>(store: S) -> (Fixture<S>, Object) {
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object: f.object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: BLOCK,
                 placement: VolumePlacement::Local {
                     node_id: f.node.node_id,
@@ -670,8 +674,10 @@ async fn discover_local_intent_then_provision_after_restart(root: impl Root) {
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: BLOCK,
                 placement: VolumePlacement::Local {
                     node_id: f.node.node_id,
@@ -811,8 +817,10 @@ async fn provision_grow_restart_and_delete(root: impl Root) {
         &next.store,
         next.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object: next.object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 2 * BLOCK,
                 placement: VolumePlacement::Scheduled,
             },

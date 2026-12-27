@@ -29,7 +29,8 @@ sudo mount --make-private "$fixture/service-mounts"
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -37,6 +38,8 @@ do
       namespace=org-00000000000000000000000000000002 ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
       namespace=org-00000000000000000000000000000003 ;;
+    *::enrolled_container_sees_its_managed_volume_grow)
+      namespace=org-00000000000000000000000000000004 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up

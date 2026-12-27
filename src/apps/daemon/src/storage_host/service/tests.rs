@@ -295,9 +295,13 @@ impl Store for Fixture {
         let value = match query.kind {
             QueryKind::VolumeCopy { object } if object == self.object => View::VolumeCopy {
                 volume: Box::new(Volume {
+                    managed_by: Default::default(),
+                    drift: None,
+                    usage: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: 4096,
                         placement: VolumePlacement::Scheduled,
                     },
@@ -392,6 +396,17 @@ impl ServiceVolumeDriver for Driver {
             return Err(VolumeFault::Diverged("fixture mount was lost".into()));
         }
         Ok(())
+    }
+
+    fn grow_writer(
+        &self,
+        _: NodeActor,
+        holder: &mut u64,
+        copy: &VolumeCopy,
+        _: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        assert_eq!(*holder, copy.epoch);
+        Ok(copy.dispatch.unwrap().size_bytes.unwrap())
     }
 
     fn release_writer(

@@ -218,6 +218,7 @@ components:
                 code:
                   enum:
                   - volume_shrink
+                  - volume_name_taken
                   - volume_topology_unsupported
                   - volume_quota
                   - volume_contribution
@@ -2328,6 +2329,7 @@ components:
       - ingress_claim_stale
       - volume_size_invalid
       - volume_shrink
+      - volume_name_taken
       - volume_topology_unsupported
       - volume_quota
       - volume_contribution
@@ -5960,7 +5962,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.
       enum:
       - allocation_pending
       - provision_pending
@@ -5971,15 +5973,42 @@ components:
       - unavailable
       - engine_refused
       - stale_copy
+      - management_drift
+      - nearly_full
       type: string
-    VolumeGrow:
+    VolumeCreate:
       additionalProperties: false
       properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        placement:
+          $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
       - sizeBytes
+      - placement
       type: object
+    VolumeEdit:
+      additionalProperties: false
+      description: Give a name, a size or both.
+      minProperties: 1
+      properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+      type: object
+    VolumeName:
+      description: Unique among the volumes of the project, including one that is being deleted.
+      maxLength: 63
+      minLength: 1
+      pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+      type: string
     VolumeObservation:
       additionalProperties: false
       properties:
@@ -6090,10 +6119,16 @@ components:
           items:
             $ref: '#/components/schemas/VolumeCondition'
           type: array
+        drift:
+          anyOf:
+          - $ref: '#/components/schemas/PermanentManager'
+          - type: 'null'
         generation:
           $ref: '#/components/schemas/Version'
         id:
           $ref: '#/components/schemas/Id'
+        managedBy:
+          $ref: '#/components/schemas/PermanentManager'
         observed:
           anyOf:
           - $ref: '#/components/schemas/VolumeObservation'
@@ -6104,6 +6139,10 @@ components:
           $ref: '#/components/schemas/VolumeSpec'
         state:
           $ref: '#/components/schemas/VolumeState'
+        usage:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeUsage'
+          - type: 'null'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -6113,17 +6152,23 @@ components:
       - generation
       - spec
       - state
+      - managedBy
+      - drift
       - observed
+      - usage
       - conditions
       type: object
     VolumeSpec:
       additionalProperties: false
       properties:
+        name:
+          $ref: '#/components/schemas/VolumeName'
         placement:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
+      - name
       - sizeBytes
       - placement
       type: object
@@ -6132,6 +6177,27 @@ components:
       - desired
       - deleting
       type: string
+    VolumeUsage:
+      additionalProperties: false
+      description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
+      properties:
+        availableBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        totalBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        usedBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - totalBytes
+      - usedBytes
+      - availableBytes
+      type: object
     WatchCheckpoint:
       additionalProperties: false
       properties:
@@ -12933,8 +12999,8 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
-      operationId: growVolume
+      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
+      operationId: editVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
       - $ref: '#/components/parameters/IfMatch'
@@ -12942,7 +13008,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeGrow'
+              $ref: '#/components/schemas/VolumeEdit'
         required: true
       responses:
         '200':
@@ -12994,15 +13060,16 @@ paths:
       - sessionCookie: []
       - sessionBearer: []
       - projectKey: []
-      summary: Grow a volume
+      summary: Rename or grow a volume
       x-authorization:
       - action: write_volume
         actors:
         - project_owner
         - permanent_key
         scope: project
-      x-domain-binding: Mutation::GrowVolume
+      x-domain-binding: Mutation::EditVolume
     put:
+      description: Without a name the volume is called volume- and the end of its ID. A stack assertion requires a project owner.
       operationId: createVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -13010,7 +13077,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeSpec'
+              $ref: '#/components/schemas/VolumeCreate'
         required: true
       responses:
         '201':
@@ -13186,6 +13253,82 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::DiscardVolumeCopy
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      operationId: manageVolume
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PermanentManagement'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set who manages a volume
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_owner
+        scope: project
+      x-domain-binding: Mutation::ManageVolume
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     get:
       operationId: getVolumeRecovery

@@ -246,6 +246,7 @@ paths:
       operationId: createVolume
       x-domain-binding: "Mutation::CreateVolume"
       summary: Create volume
+      description: Without a name the volume is called volume- and the end of its ID. A stack assertion requires a project owner.
       x-authorization:
         - action: write_volume
           actors: [project_owner, permanent_key]
@@ -260,7 +261,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeSpec"}
+            schema: {$ref: "#/components/schemas/VolumeCreate"}
       responses:
         "201":
           description: Success
@@ -287,10 +288,14 @@ paths:
         "500": {$ref: "#/components/responses/Problem500"}
         "503": {$ref: "#/components/responses/Problem503"}
     patch:
-      operationId: growVolume
-      x-domain-binding: "Mutation::GrowVolume"
-      summary: Grow a volume
-      description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
+      operationId: editVolume
+      x-domain-binding: "Mutation::EditVolume"
+      summary: Rename or grow a volume
+      description: >-
+        A volume grows in place, also while a service uses it. The larger size is committed at once and
+        growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service
+        is starting or stopping with the volume, or that its host is working on it. Try again then. A volume
+        never becomes smaller. A stack assertion requires a project owner.
       x-authorization:
         - action: write_volume
           actors: [project_owner, permanent_key]
@@ -306,7 +311,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: {$ref: "#/components/schemas/VolumeGrow"}
+            schema: {$ref: "#/components/schemas/VolumeEdit"}
       responses:
         "200":
           description: Success
@@ -361,6 +366,54 @@ paths:
                 anyOf:
                   - {$ref: "#/components/schemas/VolumeResource"}
                   - {$ref: "#/components/schemas/PermanentWriteReceipt"}
+          headers:
+            ETag:
+              schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "401": {$ref: "#/components/responses/Problem401"}
+        "403": {$ref: "#/components/responses/Problem403"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "409": {$ref: "#/components/responses/Problem409"}
+        "410": {$ref: "#/components/responses/Problem410"}
+        "412": {$ref: "#/components/responses/Problem412"}
+        "413": {$ref: "#/components/responses/Problem413"}
+        "415": {$ref: "#/components/responses/Problem415"}
+        "428": {$ref: "#/components/responses/Problem428"}
+        "429": {$ref: "#/components/responses/Problem429"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
+    parameters:
+      - {$ref: "#/components/parameters/organisationId"}
+      - {in: path, name: projectId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+      - {in: path, name: resourceId, required: true, schema: {$ref: "#/components/schemas/Id"}}
+    put:
+      operationId: manageVolume
+      x-domain-binding: "Mutation::ManageVolume"
+      summary: Set who manages a volume
+      x-authorization:
+        - action: manage_permanent
+          actors: [project_owner]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {$ref: "#/components/parameters/OperationId"}
+        - {$ref: "#/components/parameters/IfMatch"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PermanentManagement"}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/VolumeResource"}
           headers:
             ETag:
               schema: {type: string, pattern: '^"[1-9][0-9]*"$'}
@@ -581,16 +634,44 @@ components:
     VolumeSpec:
       type: object
       additionalProperties: false
-      required: [sizeBytes, placement]
+      required: [name, sizeBytes, placement]
       properties:
+        name: {$ref: '#/components/schemas/VolumeName'}
         sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
         placement: {$ref: '#/components/schemas/VolumePlacement'}
-    VolumeGrow:
+    VolumeName:
+      type: string
+      description: Unique among the volumes of the project, including one that is being deleted.
+      minLength: 1
+      maxLength: 63
+      pattern: '^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$'
+    VolumeCreate:
       type: object
       additionalProperties: false
-      required: [sizeBytes]
+      required: [sizeBytes, placement]
       properties:
+        name: {$ref: '#/components/schemas/VolumeName'}
         sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
+        placement: {$ref: '#/components/schemas/VolumePlacement'}
+        manager: {$ref: '#/components/schemas/PermanentWriteManager'}
+    VolumeEdit:
+      type: object
+      description: Give a name, a size or both.
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {$ref: '#/components/schemas/VolumeName'}
+        sizeBytes: {$ref: '#/components/schemas/VolumeBytes'}
+        manager: {$ref: '#/components/schemas/PermanentWriteManager'}
+    VolumeUsage:
+      type: object
+      description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
+      additionalProperties: false
+      required: [totalBytes, usedBytes, availableBytes]
+      properties:
+        totalBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        usedBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        availableBytes: {type: integer, minimum: 0, maximum: 1099511627776}
     VolumeRecoveryInput:
       type: object
       additionalProperties: false
@@ -612,8 +693,8 @@ components:
       enum: [desired, deleting]
     VolumeCondition:
       type: string
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.
-      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy]
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.
+      enum: [allocation_pending, provision_pending, growth_pending, deletion_pending, attachment_pending, detach_unconfirmed, unavailable, engine_refused, stale_copy, management_drift, nearly_full]
     VolumeObservation:
       type: object
       additionalProperties: false
@@ -628,7 +709,7 @@ components:
     VolumeResource:
       type: object
       additionalProperties: false
-      required: [id, project, version, generation, spec, state, observed, conditions]
+      required: [id, project, version, generation, spec, state, managedBy, drift, observed, usage, conditions]
       properties:
         id: {$ref: '#/components/schemas/Id'}
         project: {$ref: '#/components/schemas/ProjectScope'}
@@ -636,9 +717,18 @@ components:
         generation: {$ref: '#/components/schemas/Version'}
         spec: {$ref: '#/components/schemas/VolumeSpec'}
         state: {$ref: '#/components/schemas/VolumeState'}
+        managedBy: {$ref: '#/components/schemas/PermanentManager'}
+        drift:
+          anyOf:
+            - {$ref: '#/components/schemas/PermanentManager'}
+            - type: "null"
         observed:
           anyOf:
             - {$ref: '#/components/schemas/VolumeObservation'}
+            - type: "null"
+        usage:
+          anyOf:
+            - {$ref: '#/components/schemas/VolumeUsage'}
             - type: "null"
         conditions:
           type: array

@@ -26,6 +26,14 @@ pub struct ServiceVolumeCopy {
     pub epoch: Version,
 }
 
+impl ServiceVolumeCopy {
+    /// The same writer's copy. Its generation rises when the volume grows
+    /// under that writer.
+    pub fn same_writer(&self, other: &Self) -> bool {
+        (self.object, self.copy_id, self.epoch) == (other.object, other.copy_id, other.epoch)
+    }
+}
+
 /// One service permit's next storage step. This in-process view neither
 /// authorizes a mount nor carries a launchable dispatch.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -33,6 +41,11 @@ pub enum RemoteVolumeWork {
     /// Request the whole set, then read again for the granted epochs.
     Grant { work: PermanentWork },
     Prepare {
+        work: PermanentWork,
+        copies: Vec<ServiceVolumeCopy>,
+    },
+    /// Grow volumes in place, under the running service that uses them.
+    Grow {
         work: PermanentWork,
         copies: Vec<ServiceVolumeCopy>,
     },

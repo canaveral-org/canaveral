@@ -186,6 +186,9 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 return Ok(Visited { work, step });
             }
             RemoteVolumeWork::Prepare { work, copies } => (work, copies, false),
+            // Only an enrolled host grows a volume in place. Here it grows
+            // once the service has stopped.
+            RemoteVolumeWork::Grow { .. } => return Ok(Skipped),
             RemoteVolumeWork::Release { work, copies } => (work, copies, true),
         };
         if work.node() != self.node {
@@ -197,11 +200,11 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
             Entry::Occupied(entry) => entry.into_mut(),
         };
         if set.work != work
-            || !set
-                .slots
-                .iter()
-                .map(|slot| slot.expected)
-                .eq(copies.into_iter().map(Some))
+            || set.slots.len() != copies.len()
+            || !set.slots.iter().zip(&copies).all(|(slot, copy)| {
+                slot.expected
+                    .is_some_and(|expected| expected.same_writer(copy))
+            })
         {
             return Ok(Visited {
                 work,

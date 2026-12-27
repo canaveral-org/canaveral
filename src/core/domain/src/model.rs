@@ -200,10 +200,31 @@ pub enum Mutation {
     CreateVolume {
         object: Object,
         spec: crate::VolumeSpec,
+        #[serde(default, skip_serializing_if = "crate::PermanentManager::is_direct")]
+        manager: crate::PermanentManager,
     },
+    /// Before schema 60, the only change to a volume. Kept so that a log
+    /// from then gives the same results: it never grows a volume in use.
     GrowVolume {
         object: Object,
         size_bytes: u64,
+    },
+    EditVolume {
+        object: Object,
+        name: Option<String>,
+        size_bytes: Option<u64>,
+        manager: crate::PermanentManager,
+    },
+    ManageVolume {
+        object: Object,
+        manager: crate::PermanentManager,
+    },
+    /// How full the filesystem of an attached volume is, from its host.
+    ReportVolumeUsage {
+        object: Object,
+        copy_id: Uuid,
+        epoch: Version,
+        usage: crate::VolumeUsage,
     },
     DeleteVolume {
         object: Object,

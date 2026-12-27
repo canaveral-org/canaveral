@@ -129,6 +129,7 @@ mod tests {
             | "confirm_control_set" => Some(Relay::OwnNode),
             "begin_volume_operation"
             | "report_volume"
+            | "report_volume_usage"
             | "grant_volume_attachments"
             | "refresh_permanent_volumes"
             | "ready_ephemeral"
@@ -164,6 +165,8 @@ mod tests {
             | "bind_database"
             | "create_volume"
             | "grow_volume"
+            | "edit_volume"
+            | "manage_volume"
             | "delete_volume"
             | "clear_volume_hold"
             | "set_hostname_limits"

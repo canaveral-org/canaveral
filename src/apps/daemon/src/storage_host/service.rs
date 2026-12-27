@@ -39,6 +39,15 @@ pub trait ServiceVolumeDriver: VolumeDriver {
 
     fn verify_mount(&self, holder: &Self::Holder) -> Result<(), VolumeFault>;
 
+    /// Grow the volume and its filesystem in place. Returns the new size.
+    fn grow_writer(
+        &self,
+        node: NodeActor,
+        holder: &mut Self::Holder,
+        copy: &VolumeCopy,
+        floor: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault>;
+
     fn release_writer(
         &self,
         node: NodeActor,
@@ -53,8 +62,8 @@ pub trait ServiceVolumeDriver: VolumeDriver {
 pub struct ServiceVolumeSlot<H> {
     work: PermanentWork,
     object: Object,
-    // Discovery pins the store generation, distinct from the engine's
-    // generation held by a live writer.
+    // Discovery pins the copy and its epoch. The store generation can rise
+    // under a live writer, when its volume grows.
     expected: Option<ServiceVolumeCopy>,
     writer: Option<Writer<H>>,
 }
@@ -94,6 +103,8 @@ impl<H> ServiceVolumeSlot<H> {
 /// release call still waits for the domain's committed stop evidence.
 pub enum ServiceVolumeAction<'a, M> {
     Prepare(&'a M),
+    /// Grow the volume under the writer that is using it.
+    Grow,
     Release,
 }
 
@@ -207,8 +218,9 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
         if slot.expected.is_some_and(|expected| {
             expected.object != object
                 || expected.copy_id != copy.id
-                || expected.generation != volume.generation
                 || expected.epoch != copy.epoch
+                // The volume can have grown since, but never went back.
+                || expected.generation > volume.generation
         }) {
             return Ok(Held(VolumeHold::Stale));
         }
@@ -264,6 +276,16 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 }
                 attach
             }
+            ServiceVolumeAction::Grow => {
+                let mounted = slot
+                    .writer
+                    .as_ref()
+                    .is_some_and(|writer| writer.state == WriterState::Mounted);
+                if attachment.held || !attachment.attached || !mounted {
+                    return Ok(Held(VolumeHold::Attachment));
+                }
+                VolumeOperation::Grow
+            }
             ServiceVolumeAction::Release => {
                 if let Some(dispatch) = copy
                     .dispatch
@@ -290,10 +312,12 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
                 VolumeOperation::Detach
             }
         };
-        if copy
-            .dispatch
-            .is_some_and(|dispatch| dispatch.operation != operation)
-        {
+        // Releasing replaces a grow that never reported: the next mount
+        // finishes it.
+        if copy.dispatch.is_some_and(|dispatch| {
+            dispatch.operation != operation
+                && !(releasing && dispatch.operation == VolumeOperation::Grow)
+        }) {
             return Ok(Held(VolumeHold::Attachment));
         }
         if !self.open && (attachment.first_dispatch.is_some() || !releasing) {
@@ -530,6 +554,17 @@ impl<H> ServiceVolumeSlot<H> {
                     WriterState::Released => return Err(VolumeHold::Attachment),
                 }
                 Ok(VolumeEvent::Attached)
+            }
+            ServiceVolumeAction::Grow => {
+                let writer = self
+                    .writer
+                    .as_mut()
+                    .filter(|writer| writer.state == WriterState::Mounted)
+                    .ok_or(VolumeHold::Attachment)?;
+                driver
+                    .grow_writer(node, &mut writer.holder, &copy, floor)
+                    .map(|size_bytes| VolumeEvent::Grown { size_bytes })
+                    .map_err(VolumeHold::Fault)
             }
             ServiceVolumeAction::Release => {
                 let (Some(writer), Some(proof_id)) = (self.writer.as_mut(), dispatch.proof_id)

@@ -11852,13 +11852,15 @@ coverage:
       - api:listVolumes
       - api:getVolume
       - api:createVolume
-      - api:growVolume
+      - api:editVolume
+      - api:manageVolume
       - api:deleteVolume
     checks:
       - job: core/foundation
         tests:
           - http::tenant_matrix
           - http::volume_http_replay_watch_and_missing_foreign_match
+          - http::volume_http_names_and_managers
       - job: core/foundation-store
         tests:
           - contract_lint::contract_lint
@@ -11868,6 +11870,9 @@ coverage:
       - cli:volume show
       - cli:volume create
       - cli:volume grow
+      - cli:volume rename
+      - cli:volume adopt
+      - cli:volume release
       - cli:volume delete
       - cli:volume watch
     checks:
@@ -11877,7 +11882,6 @@ coverage:
           - http::service_cli_keeps_the_local_volume_reference_across_edits
   - capabilities:
       - command:CreateVolume
-      - command:GrowVolume
       - command:DeleteVolume
       - state:VolumeState.desired
       - state:VolumeState.deleting
@@ -12056,6 +12060,49 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::final_attachment_refusals_require_proof_before_releasing_the_writer
           - canaveral_domain::apply::cluster_tests::storage_tests::undelivered_attach_recovers_with_stop_and_owned_detached_evidence
   - capabilities:
+      - command:EditVolume
+      - command:ManageVolume
+      - error:volume_name_taken
+      - state:VolumeCondition.ManagementDrift
+      - feature:volume-names
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_http_names_and_managers
+          - http::volume_cli_uses_project_versions_and_watch
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_name_is_unique_until_its_volume_is_gone
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_managed_volume_records_drift_and_is_not_deleted
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - command:GrowVolume
+      - feature:volume-upgrade-from-before-names
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_from_before_names_gets_one_from_its_id
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::the_grow_entry_of_an_earlier_version_still_refuses_a_volume_in_use
+          - canaveral_store::tests::old_readers::volumes_from_before_names_replay_the_same_and_get_a_name
+  - capabilities:
+      - command:ReportVolumeUsage
+      - state:VolumeCondition.NearlyFull
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::only_the_current_writer_reports_how_full_a_volume_is
+          - command_roundtrip::command_roundtrip
+  - capabilities:
+      - feature:volume-grow-in-use
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_volume_grows_under_the_service_that_uses_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::growth::a_stopped_service_lets_go_before_its_volume_grows
+  - capabilities:
       - feature:volume-grow-and-copy-limits
     checks:
       - job: core/foundation-store
@@ -12177,6 +12224,14 @@ coverage:
     checks:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
+  - capabilities:
+      - volume-operation:grow_attached
+      - feature:local-volume-grow-in-use
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_grow_in_use_survives_a_crash_and_keeps_the_writers_lock
+          - canaveral_volume::local::tests::only_the_writer_grows_a_volume_in_use
   - capabilities:
       - volume-state:Deleted
       - volume-refusal:Interrupted

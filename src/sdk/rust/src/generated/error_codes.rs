@@ -296,6 +296,8 @@ pub enum ErrorCode {
     VolumeContribution,
     /// `volume_detach_held`
     VolumeDetachHeld,
+    /// `volume_name_taken`
+    VolumeNameTaken,
     /// `volume_not_ready`
     VolumeNotReady,
     /// `volume_quota`
@@ -466,6 +468,7 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VolumeContribution,
         Self::VolumeDetachHeld,
+        Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
         Self::VolumeReferenced,
@@ -624,6 +627,7 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::VolumeContribution => "volume_contribution",
             Self::VolumeDetachHeld => "volume_detach_held",
+            Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
             Self::VolumeReferenced => "volume_referenced",
@@ -785,6 +789,7 @@ impl From<&str> for ErrorCode {
             "version_conflict" => Self::VersionConflict,
             "volume_contribution" => Self::VolumeContribution,
             "volume_detach_held" => Self::VolumeDetachHeld,
+            "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,
             "volume_referenced" => Self::VolumeReferenced,

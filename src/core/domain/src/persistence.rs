@@ -180,6 +180,11 @@ pub fn check_snapshot_row(
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {
             return Err("invalid database name row in snapshot");
         }
+        (RecordKey::VolumeName(_, name), Record::VolumeName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::VolumeName(..), _) | (_, Record::VolumeName(_)) => {
+            return Err("invalid volume name row in snapshot");
+        }
         (
             RecordKey::DatabaseService(Object {
                 collection:

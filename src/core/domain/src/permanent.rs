@@ -10,32 +10,12 @@ pub use crate::cluster::{
     PermanentRunUpdate, ReportPermit,
 };
 use canaveral_domain_foundation::label;
-pub use canaveral_domain_foundation::{ImageRef, PermanentState, SecretRef, VolumeRef};
+pub use canaveral_domain_foundation::{
+    ImageRef, PermanentManager, PermanentState, SecretRef, VolumeRef,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use uuid::Uuid;
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum PermanentManager {
-    #[default]
-    Direct,
-    Stack {
-        id: Uuid,
-    },
-    Gitops {
-        id: Uuid,
-    },
-    Terraform {
-        id: Uuid,
-    },
-}
-
-impl PermanentManager {
-    pub(crate) fn enabled(self) -> bool {
-        matches!(self, Self::Direct) || matches!(self, Self::Stack { id } if !id.is_nil())
-    }
-}
 
 pub use crate::network::route::{RouteAudience, RouteBackend, RouteListener, RouteSpec};
 

@@ -66,6 +66,18 @@ impl ServiceVolumeDriver for FakeVolumes {
         }
     }
 
+    fn grow_writer(
+        &self,
+        _: NodeActor,
+        (work, ..): &mut Self::Holder,
+        copy: &VolumeCopy,
+        _: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        let dispatch = copy.dispatch.unwrap();
+        assert_eq!(dispatch.consumer, Some(*work));
+        Ok(dispatch.size_bytes.unwrap())
+    }
+
     fn release_writer(
         &self,
         _: NodeActor,
@@ -448,8 +460,10 @@ async fn provision_pair(member: &str) -> (Fixture, super::StorageHost<FakeVolume
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 2 * BLOCK,
                 placement: VolumePlacement::Scheduled,
             },

@@ -434,6 +434,7 @@ fn crash_at_each_publication_boundary() {
         (Action::Detach(Some(proof(2))), Some(Exposure::Path)),
         (Action::Resolve(proof(2)), Some(Exposure::Path)),
         (Action::Grow(16 * BLOCK), None),
+        (Action::Grow(16 * BLOCK), Some(Exposure::Path)),
         (Action::Delete, None),
     ] {
         let mut expected = journal.to_vec();
@@ -525,7 +526,11 @@ fn crash_at_each_publication_boundary() {
                 }
                 Action::Grow(_) => {
                     let observed = known(&restored).unwrap();
-                    assert_eq!(observed.state, VolumeState::Ready);
+                    let expected = match held {
+                        Some(_) => VolumeState::AttachedUncertain,
+                        None => VolumeState::Ready,
+                    };
+                    assert_eq!(observed.state, expected);
                     assert_eq!(
                         observed.usage.unwrap().logical,
                         if position == 0 { 8 * BLOCK } else { 16 * BLOCK }
@@ -543,6 +548,69 @@ fn crash_at_each_publication_boundary() {
             }
         }
     }
+}
+
+/// A loop device keeps the writer's lock when its executor dies. The next one
+/// must finish the grow from the journal while that writer still runs.
+#[test]
+fn a_grow_in_use_survives_a_crash_and_keeps_the_writers_lock() {
+    // Before the intent is durable nothing happened. After it, all of it does.
+    for (position, size) in [(0, 8 * BLOCK), (4, 16 * BLOCK), (5, 16 * BLOCK)] {
+        let (_dir, engine) = fixture();
+        provision(&engine);
+        let mut handle = attach_as(&engine, req(2, 2), Exposure::Path);
+        let writer = File::from(handle.disk().unwrap().try_clone_to_owned().unwrap());
+        writer.write_all_at(b"payload", BLOCK).unwrap();
+        engine.trace.borrow_mut().clear();
+        engine.cut.set(Some(position));
+        assert!(engine
+            .grow_attached(req(3, 2), 16 * BLOCK, &mut handle, NO)
+            .is_err());
+        // Only the descriptor of the loop device is left of the old executor.
+        drop(handle);
+        let restored = reopen(&engine).unwrap();
+        let observed = known(&restored).unwrap();
+        assert_eq!(observed.state, VolumeState::AttachedLive, "{position}");
+        assert_eq!(observed.usage.unwrap().logical, size, "{position}");
+        assert_eq!(
+            restored.delete(req(4, 2), NO).unwrap(),
+            Outcome::Refused(Refusal::NotDetached)
+        );
+        let mut data = [0; 7];
+        writer.read_exact_at(&mut data, BLOCK).unwrap();
+        assert_eq!(&data, b"payload");
+    }
+}
+
+#[test]
+fn only_the_writer_grows_a_volume_in_use() {
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let mut handle = attach_as(&engine, req(2, 2), Exposure::Path);
+    let grown =
+        |outcome| matches!(outcome, Outcome::Grown(usage, _) if usage.logical == 16 * BLOCK);
+    assert_eq!(
+        engine.grow(req(3, 2), 16 * BLOCK, NO).unwrap(),
+        Outcome::Refused(Refusal::NotDetached)
+    );
+    let grow = |request, bytes, handle: &mut Attachment| {
+        engine.grow_attached(request, bytes, handle, NO).unwrap()
+    };
+    assert!(grown(grow(req(4, 2), 16 * BLOCK, &mut handle)));
+    // A repeated operation reports the same result.
+    assert!(grown(grow(req(4, 2), 16 * BLOCK, &mut handle)));
+    // It never shrinks.
+    assert_eq!(
+        grow(req(5, 2), 8 * BLOCK, &mut handle),
+        Outcome::Refused(Refusal::Shrink)
+    );
+    let stopped = engine.detach(req(6, 2), Some(&mut handle), Some(proof(2)), NO);
+    assert_eq!(stopped.unwrap(), detached(2));
+    assert_eq!(
+        grow(req(7, 2), 32 * BLOCK, &mut handle),
+        Outcome::Refused(Refusal::AttachmentRequired)
+    );
+    assert_eq!(known(&engine).unwrap().usage.unwrap().logical, 16 * BLOCK);
 }
 
 impl Action {

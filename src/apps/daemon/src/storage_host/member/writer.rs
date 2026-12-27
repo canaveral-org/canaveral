@@ -43,7 +43,7 @@ impl WriterReceipt {
             || copy.attachment.is_none_or(|a| a.work != work)
             || !matches!(
                 (dispatch.operation, dispatch.proof_id),
-                (ATTACH, None) | (VolumeOperation::Detach, Some(_))
+                (ATTACH | VolumeOperation::Grow, None) | (VolumeOperation::Detach, Some(_))
             )
         {
             return Err(DENIED);
@@ -166,11 +166,15 @@ impl Member<'_> {
         notify: impl Fn(),
     ) -> Result<Option<Box<WriterJob>>, ErrorCode> {
         let owner = VolumeAuthority { node: self.host };
-        let (work, copies, releasing) = match step {
-            RemoteVolumeWork::Grant { work } => (work, None, false),
-            RemoteVolumeWork::Prepare { work, copies } => (work, Some(copies), false),
-            RemoteVolumeWork::Release { work, copies } => (work, Some(copies), true),
+        let (work, copies, operation) = match step {
+            RemoteVolumeWork::Grant { work } => (work, None, ATTACH),
+            RemoteVolumeWork::Prepare { work, copies } => (work, Some(copies), ATTACH),
+            RemoteVolumeWork::Grow { work, copies } => (work, Some(copies), VolumeOperation::Grow),
+            RemoteVolumeWork::Release { work, copies } => {
+                (work, Some(copies), VolumeOperation::Detach)
+            }
         };
+        let releasing = operation == VolumeOperation::Detach;
         if work.node() != self.host
             || work.object.collection.project().map(|p| p.organisation_id)
                 != Some(self.organisation_id)
@@ -211,22 +215,22 @@ impl Member<'_> {
             {
                 return Err(HELD);
             }
-            if !releasing {
-                if attachment.held
-                    || volume.state != VolumeState::Desired
-                    || copy.observed_bytes != Some(volume.spec.size_bytes)
-                {
+            let current = copy.observed_bytes == Some(volume.spec.size_bytes);
+            if operation == VolumeOperation::Grow {
+                if attachment.held || !attachment.attached {
+                    return Err(HELD);
+                }
+                if current {
+                    continue;
+                }
+            } else if !releasing {
+                if attachment.held || volume.state != VolumeState::Desired || !current {
                     return Err(HELD);
                 }
                 if attachment.attached && copy.dispatch.is_none() {
                     continue;
                 }
             }
-            let operation = if releasing {
-                VolumeOperation::Detach
-            } else {
-                ATTACH
-            };
             self.admitted(store, now()?, None).await?;
             if let Some(dispatch) = copy.dispatch {
                 if dispatch.consumer != Some(work) {
@@ -238,12 +242,14 @@ impl Member<'_> {
                     {
                         return Err(DENIED);
                     }
-                    Some(if releasing {
-                        VolumeEvent::Detached {
+                    Some(match operation {
+                        VolumeOperation::Detach => VolumeEvent::Detached {
                             proof_id: dispatch.proof_id,
-                        }
-                    } else {
-                        VolumeEvent::Attached
+                        },
+                        VolumeOperation::Grow => VolumeEvent::Grown {
+                            size_bytes: dispatch.size_bytes.ok_or(DENIED)?,
+                        },
+                        _ => VolumeEvent::Attached,
                     })
                 } else if releasing && dispatch.operation == ATTACH {
                     // A stopped permit can still have an unanswered attach.

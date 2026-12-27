@@ -1,6 +1,7 @@
 use super::{
     acquire_writer, attach_request, committed_dispatch, detach_request,
     filesystem::{invalid, prepare_ext4, private_mount, volume_mounts, MOUNT_PREFIX},
+    grow_request,
 };
 use crate::storage_host::{
     local::{diverged, fault, floors, nonzero, LocalVolumeDriver},
@@ -134,6 +135,36 @@ impl ServiceVolumeDriver for LocalVolumeDriver {
 
     fn verify_mount(&self, holder: &Self::Holder) -> Result<(), VolumeFault> {
         holder.mounted_path().map(|_| ()).map_err(io_fault)
+    }
+
+    /// The data file first, then the filesystem in it. A crash in between
+    /// leaves a smaller filesystem, which the same operation or the next
+    /// mount extends.
+    fn grow_writer(
+        &self,
+        node: NodeActor,
+        holder: &mut Self::Holder,
+        copy: &VolumeCopy,
+        floor: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        let dispatch = committed_dispatch(node, holder.work, holder.object, copy, floor)?;
+        let (request, size) = grow_request(
+            node,
+            holder.work,
+            dispatch,
+            floor,
+            holder.attachment.identity(),
+        )?;
+        let engine = self.engine.as_ref().ok_or(VolumeFault::Closed)?;
+        match engine
+            .grow_attached(request, size, &mut holder.attachment, &floors(&[floor])?)
+            .map_err(fault)?
+        {
+            Outcome::Grown(usage, _) if usage.logical == size => {}
+            other => return Err(diverged(other)),
+        }
+        holder.fill().map_err(io_fault)?;
+        Ok(size)
     }
 
     fn release_writer(
@@ -317,7 +348,26 @@ impl ServiceVolume {
         let mount = self.mount.as_mut().expect("installed mount");
         let directory = mount.open_exact()?;
         mount.mount_id = Some(mount_id(&directory)?);
+        // A volume that grew while no service used it. Its data is all there
+        // at the old size, so a failure here must not stop the service.
+        if let Err(error) = self.fill() {
+            tracing::warn!(kind = ?error.kind(), "could not grow the filesystem of a service volume");
+        }
         Ok(())
+    }
+
+    /// Make the filesystem as large as the data file.
+    fn fill(&self) -> io::Result<()> {
+        let mount = self
+            .mount
+            .as_ref()
+            .ok_or_else(|| invalid("volume is not mounted"))?;
+        let disk = self
+            .attachment
+            .disk()
+            .ok_or_else(|| invalid("writer released"))?;
+        let bytes = u64::try_from(fs::fstat(disk)?.st_size).map_err(io::Error::other)?;
+        linux::grow_ext4(mount.device.as_fd(), mount.open_exact()?.as_fd(), bytes)
     }
 
     fn mounted_path(&self) -> io::Result<&Path> {

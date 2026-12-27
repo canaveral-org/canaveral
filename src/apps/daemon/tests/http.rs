@@ -1736,7 +1736,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
-        "growVolume" => Some(json!({"sizeBytes":8192})),
+        "editVolume" => Some(json!({"sizeBytes":8192})),
+        "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
         "clearVolumeHold" | "discardVolumeCopy" => {
             let resource = if actor == "operator_member" { 996 } else { 995 };
             ids.insert("resourceId", id(resource));
@@ -2419,8 +2420,10 @@ async fn tenant_matrix() {
                         &f.s,
                         owner,
                         Mutation::CreateVolume {
+                            manager: Default::default(),
                             object: volume_object(f.project, id(number)),
                             spec: VolumeSpec {
+                                name: String::new(),
                                 size_bytes: 4096,
                                 placement: VolumePlacement::Scheduled,
                             },
@@ -6707,6 +6710,86 @@ async fn volume_http_replay_watch_and_missing_foreign_match() {
 }
 
 #[tokio::test]
+async fn volume_http_names_and_managers() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_owner");
+    let path = |number| format!("{}/volumes/{}", f.project_path(), id(number));
+    let send = |method, path: String, body: Option<Value>, version| {
+        let server = &server;
+        async move { server.send(method, &path, owner, body, version).await }
+    };
+    let spec = |extra: Value| {
+        let mut spec = json!({"sizeBytes":4096,"placement":{"kind":"scheduled"}});
+        spec.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Some(spec)
+    };
+    // A client that does not know names still gets a readable one.
+    let unnamed = send(Method::PUT, path(6040), spec(json!({})), None).await;
+    unnamed.assert_status(201);
+    let unnamed = unnamed.json();
+    let short = &id(6040).simple().to_string()[20..];
+    assert_eq!(unnamed["spec"]["name"], format!("volume-{short}"));
+    assert_eq!(unnamed["managedBy"], json!({"kind":"direct"}));
+    assert_eq!(unnamed["drift"], Value::Null);
+    assert_eq!(unnamed["usage"], Value::Null);
+
+    let stack = json!({"kind":"stack","id":id(6050)});
+    let managed = json!({"name":"orders","manager":stack});
+    let created = send(Method::PUT, path(6041), spec(managed), None).await;
+    created.assert_status(201);
+    assert_eq!(created.json()["managedBy"], stack);
+    for name in ["", "Orders"] {
+        send(Method::PUT, path(6042), spec(json!({"name":name})), None)
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    send(
+        Method::PUT,
+        path(6042),
+        spec(json!({"name":"orders"})),
+        None,
+    )
+    .await
+    .code(ErrorCode::VolumeNameTaken);
+    send(
+        Method::PATCH,
+        path(6040),
+        Some(json!({"name":"orders"})),
+        Some(1),
+    )
+    .await
+    .code(ErrorCode::VolumeNameTaken);
+    send(Method::PATCH, path(6040), Some(json!({})), Some(1))
+        .await
+        .code(ErrorCode::InvalidRequest);
+
+    // Changing a managed volume by hand is allowed, and shows.
+    let edit = json!({"name":"archive","sizeBytes":8192});
+    let edited = send(Method::PATCH, path(6041), Some(edit), Some(1)).await;
+    edited.assert_status(200);
+    let edited = edited.json();
+    assert_eq!(edited["spec"]["name"], "archive");
+    assert_eq!(edited["spec"]["sizeBytes"], 8192);
+    assert_eq!(edited["managedBy"], stack);
+    assert_eq!(edited["drift"], json!({"kind":"direct"}));
+    send(Method::DELETE, path(6041), None, Some(2))
+        .await
+        .code(ErrorCode::PermanentManagementConflict);
+    let management = format!("{}/management", path(6041));
+    let direct = Some(json!({"manager":{"kind":"direct"}}));
+    let released = send(Method::PUT, management, direct, Some(2)).await;
+    released.assert_status(200);
+    assert_eq!(released.json()["drift"], Value::Null);
+    send(Method::DELETE, path(6041), None, Some(3))
+        .await
+        .assert_status(204);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn volume_cli_uses_project_versions_and_watch() {
     let f = Fixture::build().await;
     let server = f.serve().await;
@@ -6757,9 +6840,12 @@ async fn volume_cli_uses_project_versions_and_watch() {
         &object,
         "--spec",
         filename.to_str().unwrap(),
+        "--name",
+        "invoices",
     ]))
     .await;
     assert_eq!(created["id"], object);
+    assert_eq!(created["spec"]["name"], "invoices");
     assert_eq!(invoke(call(&["show", &object])).await, created);
     let list = invoke(call(&["list"])).await;
     assert_eq!(list["items"][0], created);
@@ -6780,7 +6866,31 @@ async fn volume_cli_uses_project_versions_and_watch() {
     ]))
     .await;
     assert_eq!(event["resource"], grown);
-    let _ = invoke(call(&["delete", &object, "--version", "2"])).await;
+    let renamed = invoke(call(&[
+        "rename",
+        &object,
+        "--version",
+        "2",
+        "--name",
+        "orders",
+    ]))
+    .await;
+    assert_eq!(renamed["spec"]["name"], "orders");
+    assert_eq!(renamed["spec"]["sizeBytes"], 8192);
+    let stack = id(6021).to_string();
+    let adopted = invoke(call(&[
+        "adopt",
+        &object,
+        "--version",
+        "3",
+        "--stack",
+        &stack,
+    ]))
+    .await;
+    assert_eq!(adopted["managedBy"], json!({"kind":"stack","id":stack}));
+    let released = invoke(call(&["release", &object, "--version", "4"])).await;
+    assert_eq!(released["managedBy"], json!({"kind":"direct"}));
+    let _ = invoke(call(&["delete", &object, "--version", "5"])).await;
     assert_eq!(invoke(call(&["list"])).await["items"], json!([]));
     server.stop().await;
 }
@@ -6820,7 +6930,7 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     let file = filename.to_str().unwrap();
     // Pin to a node that has not joined yet. The fixture's transient ID is nil.
     let placement = json!({"kind":"local","nodeId":id(6023)});
-    let spec = json!({"sizeBytes":4096,"placement":placement});
+    let spec = json!({"name":"pages","sizeBytes":4096,"placement":placement});
     std::fs::write(file, spec.to_string()).unwrap();
     let created = run("volume", &["create", &volume, "--spec", file]).await;
     assert_eq!(created["spec"], spec);
@@ -7299,8 +7409,10 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         &f.s,
         session_actor(f.auth("project_owner")),
         Mutation::CreateVolume {
+            manager: Default::default(),
             object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 4096,
                 placement: VolumePlacement::Scheduled,
             },

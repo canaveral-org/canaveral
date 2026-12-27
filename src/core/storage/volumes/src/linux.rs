@@ -60,3 +60,23 @@ pub fn loop_backing(device: BorrowedFd<'_>) -> io::Result<(u64, u64)> {
     }
     Ok((info.lo_device, info.lo_inode))
 }
+
+/// Let a mounted ext4 filesystem fill the first `bytes` of the file behind
+/// its loop device. The file must already be that large. The kernel does this
+/// under a running writer and journals it, and it never makes the filesystem
+/// smaller. Repeating it is harmless.
+pub fn grow_ext4(device: BorrowedFd<'_>, mount: BorrowedFd<'_>, bytes: u64) -> io::Result<()> {
+    // _IOW('f', 16, __u64), from the kernel's fs/ext4/ext4.h.
+    const EXT4_IOC_RESIZE_FS: u32 = 0x4008_6610;
+    // SAFETY: LOOP_SET_CAPACITY takes no argument.
+    if unsafe { libc::ioctl(device.as_raw_fd(), loopdev::LOOP_SET_CAPACITY as _, 0) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let stat = fs::fstatfs(mount)?;
+    let blocks: u64 = bytes / u64::try_from(stat.f_bsize).map_err(io::Error::other)?;
+    // SAFETY: EXT4_IOC_RESIZE_FS reads one u64 for this FD.
+    if unsafe { libc::ioctl(mount.as_raw_fd(), EXT4_IOC_RESIZE_FS as _, &blocks) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}

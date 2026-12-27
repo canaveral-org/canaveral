@@ -227,14 +227,18 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         CreateVolume { object, .. } => {
             return storage::access(object, route(OperationId::CreateVolume), true)
         }
-        GrowVolume { object, .. } => {
-            return storage::access(object, route(OperationId::GrowVolume), false)
+        GrowVolume { object, .. } | EditVolume { object, .. } => {
+            return storage::access(object, route(OperationId::EditVolume), false)
+        }
+        ManageVolume { object, .. } => {
+            return storage::access(object, route(OperationId::ManageVolume), false)
         }
         DeleteVolume { object } => {
             return storage::access(object, route(OperationId::DeleteVolume), false)
         }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
+        ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
         BeginVolumeOperation { object, .. } => return storage::internal_access(object, "dispatch"),
         ClearVolumeHold { object, .. } => {
             return storage::access(object, route(OperationId::ClearVolumeHold), false)
@@ -647,6 +651,9 @@ pub(super) fn prepare_under(
         }
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::BeginVolumeOperation { .. }

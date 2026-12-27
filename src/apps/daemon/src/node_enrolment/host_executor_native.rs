@@ -466,11 +466,31 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_sees_its_managed_volume_grow() {
+    run(Case::VolumeGrowth).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    /// Grows once under the running service, and once while its executor is
+    /// dead.
+    VolumeGrowth,
+}
+
+impl Case {
+    /// The file in the volume after which the running executor is killed.
+    fn kill_after(self) -> Option<&'static str> {
+        match self {
+            Self::Renewal | Self::VolumeAfterExit => None,
+            Self::VolumeAfterRestart => Some("marker"),
+            Self::VolumeGrowth => Some("grown"),
+        }
+    }
 }
 
 /// The one volume the fixture's executor has mounted.
@@ -650,6 +670,10 @@ async fn run(case: Case) {
     let image_id = Uuid::new_v4();
     let client_image = Uuid::new_v4();
     const VOLUME_BYTES: u64 = 16 << 20;
+    let final_bytes = match case {
+        Case::VolumeGrowth => VOLUME_BYTES * 3,
+        _ => VOLUME_BYTES,
+    };
     let volume = managed.then(|| volume_object(project, Uuid::new_v4()));
     for (mutation, if_match) in [
         (
@@ -674,7 +698,7 @@ async fn run(case: Case) {
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: if managed { VOLUME_BYTES } else { 0 },
+                    volume_bytes: if managed { final_bytes } else { 0 },
                     permanent: Resources {
                         cpu_millicores: resources.cpu_millicores * 4,
                         memory_bytes: resources.memory_bytes * 4,
@@ -737,10 +761,10 @@ async fn run(case: Case) {
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
-                                vec![if case == Case::VolumeAfterRestart {
-                                    "persist-hold"
-                                } else {
-                                    "persist"
+                                vec![match case {
+                                    Case::VolumeAfterRestart => "persist-hold",
+                                    Case::VolumeGrowth => "persist-grow",
+                                    _ => "persist",
                                 }
                                 .into()]
                             }),
@@ -757,8 +781,10 @@ async fn run(case: Case) {
                 None,
                 fixture.operator,
                 Mutation::CreateVolume {
+                    manager: Default::default(),
                     object: pin,
                     spec: VolumeSpec {
+                        name: String::new(),
                         size_bytes: VOLUME_BYTES,
                         placement: VolumePlacement::Local {
                             node_id: subject.node_id,
@@ -857,23 +883,39 @@ async fn run(case: Case) {
                 executor::Worker::run_fixture(daemon, queue_path, config, ca, control)
             })
         };
-        // The restart case first runs the executor as a process it can kill.
+        // To kill the executor, it first runs as a process of its own.
         let mut start = Some(start);
-        let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
+        let kill_after = case.kill_after();
+        let (mut worker, mut crashing) = if kill_after.is_some() {
             (None, Some(executor_process(local.path())))
         } else {
             (start.take().map(|start| start()), None)
         };
         // The restart kills the first run, so no exit of its own is reported.
-        let exits: &[u32] = if case == Case::VolumeAfterRestart {
-            &[0]
-        } else {
-            &[42, 0]
-        };
+        let exits: &[u32] = if kill_after.is_some() { &[0] } else { &[42, 0] };
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
         let mut last = None;
+        let mut confirmed_bytes = None;
+        let mut asked_bytes = VOLUME_BYTES;
+        let grow = async |bytes: u64| {
+            let kind = QueryKind::VolumeCopy { object: pin };
+            let actor = Actor::Node(controller);
+            let query = Query { actor, at: 0, kind };
+            let view = fixture.store.read(query).await.unwrap().unwrap().value;
+            let View::VolumeCopy { volume, .. } = view else {
+                panic!("missing volume")
+            };
+            let edit = Mutation::EditVolume {
+                object: pin,
+                name: None,
+                size_bytes: Some(bytes),
+                manager: PermanentManager::Direct,
+            };
+            let store = fixture.store.as_ref();
+            propose(store, Some(volume.version), fixture.operator, edit, None).await
+        };
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
             let (state, key, observed) = (&state, &key, &observed);
@@ -891,8 +933,21 @@ async fn run(case: Case) {
                     worker.as_ref().is_none_or(|worker| !worker.is_finished()),
                     "managed volume worker stopped"
                 );
+                let holds = |name: &str| {
+                    mounted_volume(&root).is_some_and(|mount| mount.join(name).exists())
+                };
+                // Refused only until the attachment is confirmed.
+                if case == Case::VolumeGrowth
+                    && asked_bytes == VOLUME_BYTES
+                    && holds("marker")
+                    && matches!(grow(VOLUME_BYTES * 2).await, Ok(Applied::Resource(_)))
+                {
+                    asked_bytes = VOLUME_BYTES * 2;
+                    println!("asked for more space under the running service");
+                }
                 if crashing.is_some()
-                    && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                    && confirmed_bytes == Some(asked_bytes)
+                    && kill_after.is_some_and(holds)
                 {
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
@@ -903,6 +958,10 @@ async fn run(case: Case) {
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
                     println!("killed the executor of a running service with a mounted volume");
+                    if case == Case::VolumeGrowth {
+                        let reply = grow(final_bytes).await.unwrap();
+                        assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+                    }
                     worker = start.take().map(|start| start());
                 }
                 let passed = host_member
@@ -931,6 +990,7 @@ async fn run(case: Case) {
                 {
                     assert_eq!(*copy_id.get_or_insert(copy.id), copy.id);
                     assert_eq!(copy.node, subject.actor());
+                    confirmed_bytes = copy.observed_bytes;
                     let phase = (
                         copy.provisioned,
                         copy.epoch,
@@ -973,7 +1033,7 @@ async fn run(case: Case) {
                         && copy.attachment.is_none()
                         && copy.dispatch.is_none()
                     {
-                        assert_eq!(copy.observed_bytes, Some(VOLUME_BYTES));
+                        assert_eq!(copy.observed_bytes, Some(final_bytes));
                         break;
                     }
                 }

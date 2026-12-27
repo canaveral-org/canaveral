@@ -1138,9 +1138,9 @@ pub(crate) const CREATE_VOLUME: Route = Route {
     body: true,
 };
 
-/// `growVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-pub(crate) const GROW_VOLUME: Route = Route {
-    operation_id: "growVolume",
+/// `editVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
+pub(crate) const EDIT_VOLUME: Route = Route {
+    operation_id: "editVolume",
     method: "PATCH",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}",
     query: &[],
@@ -1175,6 +1175,16 @@ pub(crate) const DISCARD_VOLUME_COPY: Route = Route {
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/discard-copy",
     query: &[],
     versioned: false,
+    body: true,
+};
+
+/// `manageVolume`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management`
+pub(crate) const MANAGE_VOLUME: Route = Route {
+    operation_id: "manageVolume",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management",
+    query: &[],
+    versioned: true,
     body: true,
 };
 
@@ -1363,10 +1373,11 @@ pub(crate) const ROUTES: &[Route] = &[
     LIST_VOLUMES,
     GET_VOLUME,
     CREATE_VOLUME,
-    GROW_VOLUME,
+    EDIT_VOLUME,
     DELETE_VOLUME,
     CLEAR_VOLUME_HOLD,
     DISCARD_VOLUME_COPY,
+    MANAGE_VOLUME,
     GET_VOLUME_RECOVERY,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,

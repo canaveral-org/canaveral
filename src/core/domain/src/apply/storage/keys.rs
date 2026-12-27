@@ -219,6 +219,21 @@ owned!(
     encode |resource| Record::Resource(resource),
 );
 
+/// The volume that has a name in its project. Volumes from before names were
+/// stored have no row until they are renamed.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct NameKey {
+    pub(in crate::apply::storage) project: ProjectScope,
+    pub(in crate::apply::storage) name: String,
+}
+
+owned!(
+    NameKey, Option<Uuid>,
+    key |key| RecordKey::VolumeName(key.project, key.name.clone()),
+    decode Record::VolumeName(id) => Some(id);
+    encode |id| id.map_or(Record::Pruned, Record::VolumeName),
+);
+
 /// A volume's row in its project's live set, which lists volumes that are
 /// not yet deleted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

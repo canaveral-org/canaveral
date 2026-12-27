@@ -72,3 +72,31 @@ pub enum PermanentState {
     Desired,
     Deleting,
 }
+
+/// Who a declared resource is changed by. A change by anybody else is drift.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum PermanentManager {
+    #[default]
+    Direct,
+    Stack {
+        id: Uuid,
+    },
+    Gitops {
+        id: Uuid,
+    },
+    Terraform {
+        id: Uuid,
+    },
+}
+
+impl PermanentManager {
+    pub fn is_direct(&self) -> bool {
+        *self == Self::Direct
+    }
+
+    /// Whether this manager can be chosen today.
+    pub fn enabled(self) -> bool {
+        matches!(self, Self::Direct) || matches!(self, Self::Stack { id } if !id.is_nil())
+    }
+}
