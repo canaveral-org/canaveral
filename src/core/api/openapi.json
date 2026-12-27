@@ -16387,7 +16387,7 @@
           {
             "action": "write_permanent",
             "actors": [
-              "project_owner",
+              "project_admin",
               "permanent_key"
             ],
             "scope": "project"
