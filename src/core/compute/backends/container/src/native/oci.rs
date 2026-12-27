@@ -59,7 +59,7 @@ const POSTGRESQL_CALLS: &[&str] = &[
     "truncate",
 ];
 
-fn postgresql_rules() -> [Value; 2] {
+fn postgresql_rules() -> [serde_json::Value; 2] {
     [
         json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"}),
         // PR_SET_PDEATHSIG: every server process asks to be told when the main
