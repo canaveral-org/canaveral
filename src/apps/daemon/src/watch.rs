@@ -167,7 +167,7 @@ fn request_scope(query: Option<&str>) -> ApiResult<(WatchScope, Option<String>)>
     Ok((scope, input.cursor))
 }
 
-fn check_host(parts: &Parts, origin: &str, secure: bool) -> ApiResult<()> {
+pub(crate) fn check_host(parts: &Parts, origin: &str, secure: bool) -> ApiResult<()> {
     let bad = ErrorCode::OriginRejected;
     let host = auth::single_header(&parts.headers, header::HOST.as_str(), bad)?
         .and_then(|host| host.parse::<Authority>().ok())
@@ -304,7 +304,7 @@ fn refusal(code: ErrorCode, established: bool) -> WatchRefusal {
     }
 }
 
-async fn stopped(stop: Option<watch::Receiver<()>>) {
+pub(crate) async fn stopped(stop: Option<watch::Receiver<()>>) {
     if let Some(mut stop) = stop {
         let _ = stop.changed().await;
     } else {

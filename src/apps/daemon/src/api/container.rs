@@ -1,12 +1,16 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations and the service output read. They run on the
+//! The six service operations, the service output read and `connect`, the
+//! WebSocket to a service port. The first six run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
+mod connect;
 mod output;
+
+pub(super) use connect::upgrade as connect;
 
 use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
@@ -39,11 +43,12 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageService,
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
+    (OperationId::ConnectService, Endpoint::ServiceConnection),
 ];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceConnection];
 
 /// Container's reads. `None` for an endpoint Container does not read.
 pub(super) async fn query<S: Store>(

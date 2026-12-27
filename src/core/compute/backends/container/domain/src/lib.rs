@@ -42,6 +42,16 @@ pub enum RestartPolicy {
 pub struct ServicePort {
     pub name: String,
     pub port: u16,
+    /// Whether people and project keys may reach the port from their own
+    /// device. A port that does not say so is closed to them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clients: Option<bool>,
+}
+
+impl ServicePort {
+    pub fn open_to_clients(&self) -> bool {
+        self.clients == Some(true)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -90,6 +100,23 @@ pub struct ServiceEndpoint {
     pub assignment_id: Uuid,
     pub execution: PermanentWork,
     pub valid_until: Timestamp,
+}
+
+/// Who opened a connection from outside the cluster.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ClientPrincipal {
+    Account(Uuid),
+    ProjectKey(Uuid),
+}
+
+/// What a client may reach at one committed state: a port that is open to
+/// clients, and the ready copies behind it. No copies is an answer, not a
+/// refusal.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClientTarget {
+    pub principal: ClientPrincipal,
+    pub port: u16,
+    pub copies: Vec<PermanentWork>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
@@ -326,12 +353,24 @@ impl RegistryImageDescriptor {
     }
 }
 
+impl ServiceSpec {
+    /// Leaves out which ports are open to clients, which changes nothing
+    /// that runs.
+    pub fn clear_client_ports(&mut self) {
+        for port in self.containers.iter_mut().flat_map(|one| &mut one.ports) {
+            port.clients = None;
+        }
+    }
+}
+
 pub type ServiceImages = BTreeMap<Uuid, RegistryImageDescriptor>;
 
 /// Digest of everything a container host launches from at one generation:
 /// the committed spec, including each container's command and arguments,
 /// and the pinned images. A count-only replica change keeps the generation,
-/// so the replica count is excluded.
+/// so the replica count is excluded. Which ports are open to clients changes
+/// nothing on the host, and a host that predates the field must reach the
+/// same digest, so that is excluded too.
 pub fn service_launch_digest(
     schema_version: u16,
     name: &str,
@@ -354,6 +393,7 @@ pub fn service_launch_digest(
 
     let mut service = service.clone();
     service.replicas = 0;
+    service.clear_client_ports();
     let spec = Spec {
         schema_version,
         name,

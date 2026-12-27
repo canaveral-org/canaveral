@@ -31,6 +31,7 @@ pub(crate) use lab_proof10::{
     controller as planned_trial_controller, daemon_user_guard, lab_guest, C1_HOST, C1_VALUE,
     CLEARED_FILE, RELAY_PORT, STOPPED_FILE, STOP_TAIL, TRIGGER_WAIT,
 };
+mod client_stream;
 mod member;
 pub(crate) mod mesh;
 mod output;
@@ -272,6 +273,9 @@ enum Request {
     OutputPollV1 {
         retained: Vec<canaverald::container_output::Slot>,
     },
+    /// Asks for the next client connection to a copy on this host. After an
+    /// offer and a `Ready` answer this connection carries its bytes.
+    ClientPollV1,
 }
 
 impl Request {
@@ -286,7 +290,8 @@ impl Request {
             | Self::MeshV2 { .. }
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
-            | Self::OutputPollV1 { .. } => Err(crypto_error()),
+            | Self::OutputPollV1 { .. }
+            | Self::ClientPollV1 => Err(crypto_error()),
         }
     }
 
@@ -356,6 +361,9 @@ enum Reply {
     OutputOfferV1 {
         reads: Vec<canaverald::container_output::Read>,
         expired: Vec<canaverald::container_output::Slot>,
+    },
+    ClientOfferV1 {
+        offer: Option<canaverald::client_stream::Offer>,
     },
 }
 

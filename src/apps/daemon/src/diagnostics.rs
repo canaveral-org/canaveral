@@ -42,6 +42,7 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    pub clients: Option<Arc<crate::client_stream::Relay>>,
 }
 
 impl Diagnostics<SqliteStore> {
@@ -64,6 +65,7 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            clients: None,
         }
     }
 

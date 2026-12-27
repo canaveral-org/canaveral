@@ -135,6 +135,12 @@ impl FakeApi {
         FakeNetworkStream(self.accept("streamCapabilities"))
     }
 
+    /// Answer the next connection to a service port, over
+    /// `canaveral.connect.v1`.
+    pub fn accept_service_connection(&self) -> FakeNetworkStream {
+        FakeNetworkStream(self.accept("connectService"))
+    }
+
     /// Answer the next request of an operation when the test says so.
     pub fn reply_later(&self, operation: &str) -> FakeReply {
         let (sender, receiver) = oneshot::channel();

@@ -43,10 +43,12 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
         ServicePort {
             name: "primary".into(),
             port: 8080,
+            clients: None,
         },
         ServicePort {
             name: "sibling".into(),
             port: 8081,
+            clients: None,
         },
     ];
     spec.containers[0].health_check = Some(HealthCheck {

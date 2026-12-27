@@ -756,6 +756,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         #[cfg(not(target_os = "linux"))]
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
+        let client_relay = Arc::clone(&enrolment.clients);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -794,6 +795,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.clients = Some(client_relay);
                 diagnostics.acme_directory = acme_directory;
                 if replication.is_some() {
                     let directory = state.clone();

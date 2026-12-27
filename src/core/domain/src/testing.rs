@@ -2954,6 +2954,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: Some(HealthCheck {
                     port: "http".into(),

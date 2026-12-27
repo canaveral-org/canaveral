@@ -1,0 +1,491 @@
+//! connectService: one WebSocket carries one TCP connection from a person's
+//! own device to one healthy copy of a service. `client_stream` has the way
+//! to the copy.
+//!
+//! Access, the choice of a copy and the connection to it all come before the
+//! upgrade, so a refusal is a plain HTTP problem. Afterwards the same read
+//! runs again on every committed change and every second, and the first
+//! refusal ends the connection.
+
+use crate::{
+    api::*,
+    client_stream::{Admitted, Offer, OpenFailure, Relay, Tunnel},
+    transport::ConnectionPermit,
+    watch::{check_host, stopped},
+};
+use axum::{
+    body::Bytes,
+    extract::{
+        ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
+        FromRequestParts,
+    },
+    http::request::Parts,
+};
+use futures_util::{
+    stream::{SplitSink, SplitStream},
+    SinkExt, StreamExt,
+};
+use std::{
+    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+    time::Duration,
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
+    sync::{mpsc, watch},
+    time::{timeout, timeout_at, Instant},
+};
+
+const SUBPROTOCOL: &str = "canaveral.connect.v1";
+/// The most bytes in one binary frame, as for a lease's network streams.
+const CHUNK: usize = canaveral_capability::CHUNK_BYTES;
+/// How much the caller may send before the copy has taken it.
+const WINDOW: usize = 8 * CHUNK;
+/// How long finding a copy that accepts the connection may take.
+const OPEN_LIMIT: Duration = Duration::from_secs(9);
+/// How many copies are tried. Nothing was sent yet, so another one is safe.
+const ATTEMPTS: usize = 3;
+/// How often access and the copy's health are read again without a change.
+const RECHECK: Duration = Duration::from_secs(1);
+/// The shortest time between two such reads.
+const RECHECK_PAUSE: Duration = Duration::from_millis(100);
+/// How long the connection may go on while the store cannot answer.
+const BLIND_LIMIT: Duration = Duration::from_secs(5);
+/// How long the caller may send nothing at all, not even a pong. A program
+/// that pauses its download also stops answering pings for a while.
+const SILENCE_LIMIT: Duration = Duration::from_secs(300);
+/// How long the last frames may take.
+const CLOSE_LIMIT: Duration = Duration::from_secs(5);
+
+/// The port the caller asked for and how to ask for it again.
+#[derive(Clone)]
+struct Wanted {
+    actor: Actor,
+    service: Object,
+    port: String,
+}
+
+impl Wanted {
+    async fn target<S: Store>(&self, state: &State<S>) -> Result<ClientTarget, ErrorCode> {
+        let kind = QueryKind::ClientTarget {
+            object: self.service,
+            port: self.port.clone(),
+        };
+        match state.read(self.actor, kind).await {
+            Ok(Versioned {
+                value: View::ClientTarget(target),
+                ..
+            }) => Ok(target),
+            Ok(_) => Err(ErrorCode::Internal),
+            Err(error) => Err(error.0),
+        }
+    }
+}
+
+pub(in crate::api) async fn upgrade<S: Store + 'static>(
+    state: Arc<State<S>>,
+    mut parts: Parts,
+) -> ApiResult<Response> {
+    auth::origin(
+        &parts.headers,
+        &state.config.origin,
+        auth::browser_cookie(&parts.headers),
+    )?;
+    check_host(&parts, &state.config.origin, state.config.secure)?;
+    let credentials = auth::authenticate(&parts.headers)?;
+    let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
+        .await
+        .map_err(|_| ErrorCode::InvalidRequest)?;
+    let wanted = Wanted {
+        actor: credentials.actor,
+        service: Endpoint::ServiceConnection.object(&ids)?,
+        port: ids.port_name.ok_or(ErrorCode::InvalidRequest)?,
+    };
+    let ws = WebSocketUpgrade::from_request_parts(&mut parts, &state)
+        .await
+        .map_err(|_| ErrorCode::UpgradeRequired)?;
+    if !ws.requested_protocols().any(|value| value == SUBPROTOCOL) {
+        return Err(ErrorCode::UpgradeRequired.into());
+    }
+    let changes = state.config.change_signal.subscribe();
+    let target = wanted.target(&state).await?;
+    let admitted = state
+        .client_connections
+        .admit(target.principal, wanted.service)
+        .ok_or(ErrorCode::ClientConnectionLimit)?;
+    let relay = state.diagnostics.as_ref().and_then(|d| d.clients.clone());
+    let (work, tunnel) = open(relay.as_deref(), state.client_connections.turn(), &target).await?;
+    let connection = parts.extensions.remove::<Arc<ConnectionPermit>>();
+    let record = Record {
+        principal: target.principal,
+        service: wanted.service,
+        port: target.port,
+        work,
+        started: Instant::now(),
+        counts: Arc::default(),
+    };
+    record.opened();
+    Ok(ws
+        .protocols([SUBPROTOCOL])
+        .max_message_size(CHUNK)
+        .max_frame_size(CHUNK)
+        .write_buffer_size(0)
+        .max_write_buffer_size(4 * CHUNK)
+        .on_upgrade(move |socket| async move {
+            let _connection = connection;
+            let counts = Arc::clone(&record.counts);
+            let end = carry(
+                &state, socket, tunnel, &wanted, work, changes, admitted, &counts,
+            )
+            .await;
+            record.closed(end);
+        }))
+}
+
+/// Connects to one of the copies. Each call starts with the next one, so
+/// connections spread over the copies.
+async fn open(
+    relay: Option<&Relay>,
+    turn: usize,
+    target: &ClientTarget,
+) -> Result<(PermanentWork, Tunnel), ErrorCode> {
+    let copies = &target.copies;
+    if copies.is_empty() {
+        return Err(ErrorCode::ClientNoHealthyCopy);
+    }
+    let relay = relay.ok_or(ErrorCode::ClientHostUnreachable)?;
+    let deadline = Instant::now() + OPEN_LIMIT;
+    let first = turn % copies.len();
+    let mut silent = Vec::new();
+    let mut attempts = 0;
+    let mut worst = None;
+    for work in copies[first..].iter().chain(&copies[..first]).copied() {
+        // A host that did not answer does not answer for its next copy.
+        if attempts == ATTEMPTS || silent.contains(&work.node()) {
+            continue;
+        }
+        attempts += 1;
+        let offer = Offer {
+            work,
+            port: target.port,
+        };
+        let failure = match timeout_at(deadline, relay.open(offer)).await {
+            Ok(Ok(tunnel)) => return Ok((work, tunnel)),
+            Ok(Err(failure)) => failure,
+            Err(_) => OpenFailure::Unreachable,
+        };
+        if failure == OpenFailure::Unreachable {
+            silent.push(work.node());
+        }
+        // Report what says most about the service itself.
+        worst = worst.max(Some(match failure {
+            OpenFailure::Gone => (0, ErrorCode::ClientNoHealthyCopy),
+            OpenFailure::Unreachable => (1, ErrorCode::ClientHostUnreachable),
+            OpenFailure::Busy => (2, ErrorCode::ClientConnectionLimit),
+            OpenFailure::Refused => (3, ErrorCode::ClientConnectionRefused),
+        }));
+    }
+    Err(worst.map_or(ErrorCode::ClientNoHealthyCopy, |(_, code)| code))
+}
+
+#[derive(Default)]
+struct Counts {
+    from_client: AtomicU64,
+    to_client: AtomicU64,
+}
+
+/// The connection's lines in this node's log.
+struct Record {
+    principal: ClientPrincipal,
+    service: Object,
+    port: u16,
+    work: PermanentWork,
+    started: Instant,
+    counts: Arc<Counts>,
+}
+
+impl Record {
+    fn opened(&self) {
+        let (kind, principal) = self.principal();
+        tracing::info!(
+            condition = "client_connection_opened",
+            principal_kind = kind,
+            %principal,
+            service = %self.service.id,
+            port = self.port,
+            replica = self.work.replica,
+            permit = self.work.permit.id,
+            node = %self.work.node().node_id,
+            "client connected to a service"
+        );
+    }
+
+    fn principal(&self) -> (&'static str, Uuid) {
+        match self.principal {
+            ClientPrincipal::Account(id) => ("account", id),
+            ClientPrincipal::ProjectKey(id) => ("project_key", id),
+        }
+    }
+
+    fn closed(self, end: Result<(), ErrorCode>) {
+        let (kind, principal) = self.principal();
+        tracing::info!(
+            condition = "client_connection_closed",
+            principal_kind = kind,
+            %principal,
+            service = %self.service.id,
+            port = self.port,
+            replica = self.work.replica,
+            permit = self.work.permit.id,
+            milliseconds = u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            from_client = self.counts.from_client.load(Ordering::Relaxed),
+            to_client = self.counts.to_client.load(Ordering::Relaxed),
+            cause = end.err().map(ErrorCode::code),
+            "client connection to a service ended"
+        );
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Event {
+    Open,
+    Credit { bytes: usize },
+    HalfClose,
+    Close,
+    Problem { problem: Problem },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+enum Control {
+    HalfClose,
+    Close,
+}
+
+fn close_code(error: ErrorCode) -> u16 {
+    match error {
+        ErrorCode::InvalidRequest | ErrorCode::CapabilityLimitExceeded => 4400,
+        ErrorCode::Unauthenticated | ErrorCode::InvalidCredentials => 4401,
+        ErrorCode::Forbidden | ErrorCode::ClientPortClosed => 4403,
+        ErrorCode::NotFound => 4404,
+        _ => 1013,
+    }
+}
+
+/// Carries the connection until one side ends it or the caller may no longer
+/// have it.
+#[allow(clippy::too_many_arguments)]
+async fn carry<S: Store>(
+    state: &State<S>,
+    socket: WebSocket,
+    tunnel: Tunnel,
+    wanted: &Wanted,
+    work: PermanentWork,
+    changes: watch::Receiver<()>,
+    admitted: Admitted,
+    counts: &Counts,
+) -> Result<(), ErrorCode> {
+    let (mut sink, mut source) = socket.split();
+    let ping = state.config.limits.watch_ping_interval;
+    let end = async {
+        // The upgrade took a moment, so look once more before any byte.
+        check(state, wanted, work).await?;
+        tokio::select! {
+            biased;
+            error = monitor(state, wanted, work, changes) => Err(error),
+            () = stopped(state.shutdown.clone()) => Err(ErrorCode::Unavailable),
+            end = transfer(&mut source, &mut sink, tunnel, &admitted, counts, ping) => end,
+        }
+    }
+    .await;
+    // Free the caller's place before the goodbye, which can take a while.
+    drop(admitted);
+    let goodbye = async {
+        let (event, code, reason) = match end {
+            Ok(()) => (Event::Close, 1000, ""),
+            Err(error) => {
+                let problem = error.into();
+                (Event::Problem { problem }, close_code(error), error.code())
+            }
+        };
+        sink.send(text(&event)).await?;
+        let close = CloseFrame {
+            code,
+            reason: reason.into(),
+        };
+        sink.send(Message::Close(Some(close))).await?;
+        // A caller that is still sending would otherwise see a reset instead
+        // of the reason.
+        while let Some(Ok(_)) = source.next().await {}
+        Ok::<_, axum::Error>(())
+    };
+    let _ = timeout(CLOSE_LIMIT, goodbye).await;
+    end
+}
+
+fn text(event: &Event) -> Message {
+    let text = serde_json::to_string(event).expect("a client connection event is JSON");
+    Message::Text(text.into())
+}
+
+/// Whether the caller may still have this connection to this copy.
+async fn check<S: Store>(
+    state: &State<S>,
+    wanted: &Wanted,
+    work: PermanentWork,
+) -> Result<(), ErrorCode> {
+    let target = timeout(BLIND_LIMIT / 2, wanted.target(state))
+        .await
+        .map_err(|_| ErrorCode::Unavailable)??;
+    if target.copies.contains(&work) {
+        Ok(())
+    } else {
+        Err(ErrorCode::ClientCopyLost)
+    }
+}
+
+/// Resolves with the reason once the connection has to end.
+async fn monitor<S: Store>(
+    state: &State<S>,
+    wanted: &Wanted,
+    work: PermanentWork,
+    mut changes: watch::Receiver<()>,
+) -> ErrorCode {
+    let mut confirmed = Instant::now();
+    loop {
+        tokio::time::sleep(RECHECK_PAUSE).await;
+        // Without a change the clock alone can end a session or readiness.
+        if let Ok(Err(_)) = timeout(RECHECK, changes.changed()).await {
+            return ErrorCode::Unavailable;
+        }
+        let asked = Instant::now();
+        match check(state, wanted, work).await {
+            Ok(()) => confirmed = asked,
+            Err(
+                error @ (ErrorCode::Unavailable
+                | ErrorCode::ServiceClockUnavailable
+                | ErrorCode::Internal),
+            ) => {
+                if confirmed.elapsed() >= BLIND_LIMIT {
+                    return error;
+                }
+            }
+            Err(error) => return error,
+        }
+    }
+}
+
+/// What goes to the caller, in order.
+enum Outgoing {
+    Data(Vec<u8>),
+    Credit(usize),
+    HalfClose,
+}
+
+async fn transfer(
+    source: &mut SplitStream<WebSocket>,
+    sink: &mut SplitSink<WebSocket, Message>,
+    tunnel: Tunnel,
+    admitted: &Admitted,
+    counts: &Counts,
+    ping: Duration,
+) -> Result<(), ErrorCode> {
+    let (mut read, mut write) = tokio::io::split(tunnel);
+    let (outgoing, mut queued) = mpsc::channel(1);
+    let (chunks, mut waiting) = mpsc::unbounded_channel::<Bytes>();
+    // What the caller may still send, so `chunks` never holds more.
+    let credit = AtomicUsize::new(WINDOW);
+    let lost = |_| ErrorCode::ClientCopyLost;
+
+    // Everything the caller sends. Its end is the end of the connection.
+    let receive = async {
+        let mut chunks = Some(chunks);
+        loop {
+            let Ok(frame) = timeout(SILENCE_LIMIT, source.next()).await else {
+                return Ok(());
+            };
+            match frame {
+                Some(Ok(Message::Binary(data))) => {
+                    let chunks = chunks.as_ref().ok_or(ErrorCode::InvalidRequest)?;
+                    let bytes = data.len();
+                    if bytes == 0 || bytes > credit.load(Ordering::Relaxed) {
+                        return Err(ErrorCode::CapabilityLimitExceeded);
+                    }
+                    credit.fetch_sub(bytes, Ordering::Relaxed);
+                    let _ = chunks.send(data);
+                }
+                Some(Ok(Message::Text(text))) => match serde_json::from_str(&text) {
+                    Ok(Control::HalfClose) => chunks = None,
+                    Ok(Control::Close) => return Ok(()),
+                    Err(_) => return Err(ErrorCode::InvalidRequest),
+                },
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                _ => return Ok(()),
+            }
+        }
+    };
+    let credits = outgoing.clone();
+    let to_copy = async {
+        // Moved in, so that it closes when this direction is done.
+        let credits = credits;
+        while let Some(chunk) = waiting.recv().await {
+            let bytes = chunk.len();
+            admitted.pace(bytes).await;
+            write.write_all(&chunk).await.map_err(lost)?;
+            write.flush().await.map_err(lost)?;
+            counts
+                .from_client
+                .fetch_add(bytes as u64, Ordering::Relaxed);
+            credit.fetch_add(bytes, Ordering::Relaxed);
+            let _ = credits.send(Outgoing::Credit(bytes)).await;
+        }
+        write.shutdown().await.map_err(lost)
+    };
+    let from_copy = async {
+        let outgoing = outgoing;
+        loop {
+            let mut data = vec![0; CHUNK];
+            let bytes = read.read(&mut data).await.map_err(lost)?;
+            if bytes == 0 {
+                let _ = outgoing.send(Outgoing::HalfClose).await;
+                return Ok(());
+            }
+            data.truncate(bytes);
+            admitted.pace(bytes).await;
+            let _ = outgoing.send(Outgoing::Data(data)).await;
+        }
+    };
+    // Ends once both directions have.
+    let emit = async {
+        let gone = |_| ErrorCode::ClientCopyLost;
+        sink.send(text(&Event::Open)).await.map_err(gone)?;
+        for _ in 0..WINDOW / CHUNK {
+            let event = Event::Credit { bytes: CHUNK };
+            sink.send(text(&event)).await.map_err(gone)?;
+        }
+        let mut ping = tokio::time::interval_at(Instant::now() + ping, ping);
+        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let message = tokio::select! {
+                next = queued.recv() => match next {
+                    Some(Outgoing::Data(data)) => {
+                        counts.to_client.fetch_add(data.len() as u64, Ordering::Relaxed);
+                        Message::Binary(data.into())
+                    }
+                    Some(Outgoing::Credit(bytes)) => text(&Event::Credit { bytes }),
+                    Some(Outgoing::HalfClose) => text(&Event::HalfClose),
+                    None => return Ok(()),
+                },
+                _ = ping.tick() => Message::Ping(Bytes::new()),
+            };
+            sink.send(message).await.map_err(gone)?;
+        }
+    };
+    tokio::select! {
+        end = receive => end,
+        end = async { tokio::try_join!(to_copy, from_copy, emit) } => end.map(drop),
+    }
+}
+
+#[cfg(test)]
+mod tests;

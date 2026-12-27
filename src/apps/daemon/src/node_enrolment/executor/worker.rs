@@ -15,6 +15,7 @@ use std::{
     sync::Mutex,
 };
 
+mod clients;
 mod driver;
 mod ingress;
 mod routed;
@@ -272,6 +273,8 @@ struct Publication {
     network: network::Network,
     work: PermanentWork,
     handle: network::AttachmentHandle,
+    /// How a client connection gets to this copy.
+    entrance: clients::Entrance,
     local_until: Option<Instant>,
     consumer_refused: bool,
     /// Whether the resolver has answered for this replica yet, and why it
@@ -719,9 +722,10 @@ struct Reaper {
     namespace: NamespaceRetirement,
 }
 
-struct OutputPoll(tokio::task::JoinHandle<()>);
+/// A request loop to control, stopped when it is dropped.
+struct Polling(tokio::task::JoinHandle<()>);
 
-impl Drop for OutputPoll {
+impl Drop for Polling {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -742,7 +746,13 @@ impl Host {
         let output = Arc::clone(&self.output);
         let state_dir = self.state_dir.clone();
         let subject = self.queue.subject;
-        let _poll = OutputPoll(self.io.spawn(async move {
+        let _clients = Polling(self.io.spawn(clients::serve(
+            self.state_dir.clone(),
+            self.queue.subject,
+            Arc::clone(&self.publications),
+            self.queue.clone(),
+        )));
+        let _poll = Polling(self.io.spawn(async move {
             let mut sweep = super::output::Sweep::default();
             loop {
                 let retained =
@@ -1687,6 +1697,8 @@ impl Host {
         {
             return Err(local("host_executor_assignment_fenced"));
         }
+        let probe_namespace = Arc::new(probe_namespace);
+        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
         let mut probes =
             super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(
@@ -1713,6 +1725,7 @@ impl Host {
                 network: network_id,
                 work,
                 handle,
+                entrance,
                 local_until: None,
                 consumer_refused: false,
                 local_name: None,

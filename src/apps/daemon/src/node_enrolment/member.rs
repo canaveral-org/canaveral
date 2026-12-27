@@ -1719,7 +1719,7 @@ fn handshake_error(error: &std::io::Error) -> Option<Failure> {
     })
 }
 
-type Connection = tokio_rustls::client::TlsStream<TcpStream>;
+pub(super) type Connection = tokio_rustls::client::TlsStream<TcpStream>;
 
 pub(super) async fn connect(
     endpoints: &[SocketAddr],
@@ -2047,6 +2047,42 @@ pub(super) async fn poll_output(
         .await?;
     }
     Ok(())
+}
+
+/// Asks control for one client connection to a copy on this host. The
+/// returned connection waits for the host's answer to the offer.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) async fn poll_client(
+    state: &MemberState,
+    subject: SubjectId,
+    key: &KeyPair,
+) -> Result<Option<(canaverald::client_stream::Offer, Connection)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    placement_server(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    write_frame(&mut stream, &Request::ClientPollV1, REQUEST_LIMIT).await?;
+    let Reply::ClientOfferV1 { offer } = read_frame(&mut stream, REPLY_LIMIT).await? else {
+        return Err(crypto_error());
+    };
+    match offer {
+        None => Ok(None),
+        Some(offer) if offer.work.node() == subject.actor() && offer.port != 0 => {
+            Ok(Some((offer, stream)))
+        }
+        Some(_) => Err(crypto_error()),
+    }
 }
 
 // Only a regular placement poll can establish a direct mesh proof. A volume

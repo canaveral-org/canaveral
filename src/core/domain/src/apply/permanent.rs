@@ -2610,14 +2610,22 @@ pub(super) fn prepare_under(
             let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
             crate::permanent::merge_patch(&mut merged, patch);
             let spec = PermanentSpec::decode_write(merged)?;
-            // Before schema 59, a destination was an unknown write field.
-            // Replay that rejection even if its original receipt was lost.
-            if rules != CommandRules::ServiceEdit
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.containers.iter().flat_map(|member| &member.volumes)
-                        .any(|volume| volume.destination.is_some()))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
+            // Before schema 59 a destination, and before schema 60 opening a
+            // port to clients, was an unknown write field. Replay that
+            // rejection even if its original receipt was lost.
+            if let PermanentConfig::Service(service) = &spec.workload {
+                let members = || service.containers.iter();
+                if !rules.service_volume_destinations()
+                    && members()
+                        .flat_map(|member| &member.volumes)
+                        .any(|volume| volume.destination.is_some())
+                    || !rules.service_client_ports()
+                        && members()
+                            .flat_map(|member| &member.ports)
+                            .any(|port| port.clients.is_some())
+                {
+                    return Err(ErrorCode::InvalidRequest.into());
+                }
             }
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
@@ -2634,13 +2642,25 @@ pub(super) fn prepare_under(
             if value.spec != spec {
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
-                let count_only = previous_count != next_count
-                    && value.spec.with_replica_count(next_count) == spec;
+                // Which ports are open to clients changes nothing that runs, so
+                // that alone keeps the generation and every running copy.
+                let same_launch = value
+                    .spec
+                    .with_replica_count(next_count)
+                    .without_client_ports()
+                    == spec.without_client_ports();
+                let count_only = previous_count != next_count && same_launch;
+                let clients_only = previous_count == next_count && same_launch;
                 let span = replica_span(reader, object, &value)?;
-                if span > previous_count && (!count_only || next_count > previous_count) {
+                if span > previous_count
+                    && !clients_only
+                    && (!count_only || next_count > previous_count)
+                {
                     return Err(ErrorCode::PermanentBusy.into());
                 }
-                if count_only {
+                if clients_only {
+                    // Only the spec changes.
+                } else if count_only {
                     if next_count < previous_count {
                         put_replica_span(&mut plan, object, Some(span));
                         if !value

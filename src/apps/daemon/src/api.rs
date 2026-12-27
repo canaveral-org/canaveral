@@ -73,6 +73,7 @@ pub(crate) struct State<S> {
     pub sign_in_slots: Arc<Semaphore>,
     pub setup_slots: Arc<Semaphore>,
     pub watch_limits: watch::Admission,
+    pub client_connections: Arc<crate::client_stream::Connections>,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     pub rate: Arc<Mutex<RateLimit>>,
@@ -171,6 +172,7 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceConnection,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -512,6 +514,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
         watch_limits: watch::Admission::new(limits),
+        client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
@@ -556,6 +559,7 @@ struct Ids {
     session_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
+    port_name: Option<String>,
 }
 
 fn required(id: Option<Uuid>) -> ApiResult<Uuid> {
@@ -594,6 +598,10 @@ impl Endpoint {
             | Self::PermanentManagement(resource_kind) => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind,
+            },
+            Self::ServiceConnection => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
             },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
@@ -640,7 +648,8 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::EphemeralRequest => ids.request_id,
             Self::Organisation => ids.organisation_id,
@@ -670,6 +679,9 @@ async fn dispatch<S: Store + 'static>(
     let (mut parts, body) = req.into_parts();
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
+    }
+    if matches!(endpoint, Endpoint::ServiceConnection) {
+        return container::connect(state, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;

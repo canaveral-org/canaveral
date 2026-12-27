@@ -371,6 +371,14 @@ impl PermanentSpec {
         spec
     }
 
+    pub(crate) fn without_client_ports(&self) -> Self {
+        let mut spec = self.clone();
+        if let PermanentConfig::Service(service) = &mut spec.workload {
+            service.clear_client_ports();
+        }
+        spec
+    }
+
     pub(crate) fn replica_resources(&self) -> Resources {
         match &self.workload {
             PermanentConfig::Vm(vm) => vm.resources,

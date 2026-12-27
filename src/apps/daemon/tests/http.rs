@@ -367,6 +367,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            clients: None,
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
                     Ok(
@@ -1607,6 +1608,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,

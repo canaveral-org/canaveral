@@ -1,0 +1,455 @@
+//! The real HTTP server with a store whose answer each test controls, and a
+//! test that plays the host at the other end of the relay.
+
+use super::*;
+use crate::client_stream::PER_PRINCIPAL;
+use std::sync::Mutex as StdMutex;
+use tokio::io::DuplexStream;
+use tokio_tungstenite::{
+    connect_async,
+    tungstenite::{self, client::IntoClientRequest},
+    MaybeTlsStream, WebSocketStream,
+};
+
+type Client = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+const PORT: u16 = 8080;
+
+fn id(number: u128) -> Uuid {
+    Uuid::from_u128(number)
+}
+
+fn service() -> Object {
+    Object {
+        collection: Collection::Permanent {
+            project: ProjectScope {
+                organisation_id: id(1),
+                project_id: id(2),
+            },
+            resource_kind: PermanentKind::Service,
+        },
+        id: id(3),
+    }
+}
+
+fn copy(replica: u16) -> PermanentWork {
+    PermanentWork {
+        object: service(),
+        replica,
+        permit: ReportPermit {
+            id: 10 + u64::from(replica),
+            reservation_revision: Some(1),
+            protection: PermanentProtection::Local,
+            node: NodeActor {
+                node_id: id(20 + u128::from(replica)),
+                incarnation: 1,
+            },
+            generation: 1,
+        },
+    }
+}
+
+fn target(copies: Vec<PermanentWork>) -> ClientTarget {
+    ClientTarget {
+        principal: ClientPrincipal::Account(id(7)),
+        port: PORT,
+        copies,
+    }
+}
+
+/// Answers the one read that a client connection makes.
+struct Access(StdMutex<Result<ClientTarget, ErrorCode>>);
+
+impl Access {
+    fn set(&self, answer: Result<ClientTarget, ErrorCode>) {
+        *self.0.lock().unwrap() = answer;
+    }
+}
+
+impl Store for Access {
+    async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
+        let QueryKind::ClientTarget { object, port } = query.kind else {
+            return Err(StoreError::Unavailable);
+        };
+        assert!(matches!(query.actor, Actor::Session(_)));
+        assert_eq!((object, port.as_str()), (service(), "http"));
+        Ok(self.0.lock().unwrap().clone().map(|target| Versioned {
+            cursor: Cursor(0),
+            value: View::ClientTarget(target),
+        }))
+    }
+
+    async fn propose(&self, _: Command) -> StorageResult<Outcome> {
+        panic!("a client connection changes no state")
+    }
+
+    async fn changes(&self, _: Scope, _: Cursor) -> ReadResult<Batch> {
+        Err(StoreError::Unavailable)
+    }
+}
+
+struct Fixture {
+    store: Arc<Access>,
+    relay: Arc<Relay>,
+    signal: ChangeSignal,
+    address: std::net::SocketAddr,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
+    Diagnostics {
+        incarnation: 1,
+        hostname_resolver: Arc::new(crate::api::hostname::SystemResolver),
+        acme_directory: crate::acme::Directory::default(),
+        enrolment_address: None,
+        node_id: id(9),
+        started: std::time::Instant::now(),
+        host_enabled: false,
+        health: |_| Box::pin(async { Err(StoreError::Unavailable) }),
+        join_material: None,
+        control_set: None,
+        membership: None,
+        output: None,
+        clients: Some(Arc::clone(relay)),
+    }
+}
+
+impl Fixture {
+    async fn start(answer: Result<ClientTarget, ErrorCode>) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let store = Arc::new(Access(StdMutex::new(answer)));
+        let relay = Arc::<Relay>::default();
+        let signal = ChangeSignal::default();
+        let router = build(
+            ApiPorts {
+                store: Arc::clone(&store),
+                diagnostics: Some(diagnostics(&relay)),
+                capabilities: CapabilityPorts::Refusing,
+            },
+            ApiConfig {
+                origin: format!("http://{address}"),
+                secure: false,
+                limits: Limits::default(),
+                change_signal: signal.clone(),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        Self {
+            store,
+            relay,
+            signal,
+            address,
+            server,
+        }
+    }
+
+    fn request(&self) -> tungstenite::handshake::client::Request {
+        let mut request = format!(
+            "ws://{}/api/v1/organisations/{}/projects/{}/services/{}/ports/http/connect",
+            self.address,
+            id(1),
+            id(2),
+            id(3)
+        )
+        .into_client_request()
+        .unwrap();
+        let token = CredentialKind::Session.generate().unwrap();
+        let headers = request.headers_mut();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        headers.insert("sec-websocket-protocol", SUBPROTOCOL.parse().unwrap());
+        request
+    }
+
+    /// The status and code of a refused upgrade.
+    async fn refused(
+        &self,
+        request: tungstenite::handshake::client::Request,
+    ) -> (u16, String, Option<String>) {
+        let Err(tungstenite::Error::Http(response)) = connect_async(request).await else {
+            panic!("the upgrade was not refused");
+        };
+        let retry = response.headers().get("retry-after");
+        let retry = retry.map(|value| value.to_str().unwrap().to_owned());
+        let status = response.status().as_u16();
+        let body: serde_json::Value =
+            serde_json::from_slice(response.body().as_ref().unwrap()).unwrap();
+        (status, body["code"].as_str().unwrap().to_owned(), retry)
+    }
+
+    /// A connection to `work`, from the caller's end and the service's end.
+    async fn connected(&self, work: PermanentWork) -> (Client, DuplexStream) {
+        let (client, service) = tokio::join!(connect_async(self.request()), async {
+            let job = self.relay.take(work.node()).await.expect("an offer");
+            assert_eq!(job.offer, Offer { work, port: PORT });
+            let (ours, service) = tokio::io::duplex(1024);
+            assert!(job.ready(ours));
+            service
+        });
+        let mut client = client.unwrap().0;
+        assert_eq!(event(&mut client).await, json!({"type": "open"}));
+        for _ in 0..WINDOW / CHUNK {
+            assert_eq!(
+                event(&mut client).await,
+                json!({"type": "credit", "bytes": CHUNK})
+            );
+        }
+        (client, service)
+    }
+}
+
+async fn message(client: &mut Client) -> tungstenite::Message {
+    let next = timeout(Duration::from_secs(10), client.next());
+    next.await.expect("a frame").unwrap().unwrap()
+}
+
+async fn event(client: &mut Client) -> serde_json::Value {
+    let message = message(client).await;
+    serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+async fn say(client: &mut Client, control: serde_json::Value) {
+    let text = tungstenite::Message::Text(control.to_string().into());
+    client.send(text).await.unwrap();
+}
+
+/// The problem and close code that end a connection.
+async fn ending(client: &mut Client) -> (String, u16) {
+    let problem = event(client).await;
+    assert_eq!(problem["type"], "problem");
+    let tungstenite::Message::Close(Some(close)) = message(client).await else {
+        panic!("no close frame");
+    };
+    let code = problem["problem"]["code"].as_str().unwrap().to_owned();
+    assert_eq!(close.reason.as_str(), code);
+    (code, close.code.into())
+}
+
+#[tokio::test]
+async fn bytes_pass_both_ways_and_each_side_ends_its_own_direction() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let (mut client, mut service) = fixture.connected(copy(0)).await;
+    client
+        .send(tungstenite::Message::Binary(b"GET /".to_vec().into()))
+        .await
+        .unwrap();
+    let mut request = [0; 5];
+    service.read_exact(&mut request).await.unwrap();
+    assert_eq!(&request, b"GET /");
+    assert_eq!(
+        event(&mut client).await,
+        json!({"type": "credit", "bytes": 5})
+    );
+    // The caller is done sending and still gets the whole answer.
+    say(&mut client, json!({"type": "half_close"})).await;
+    assert_eq!(service.read(&mut request).await.unwrap(), 0);
+    let answer = vec![7; 3 * CHUNK + 1];
+    let sent = answer.clone();
+    let service = tokio::spawn(async move {
+        service.write_all(&sent).await.unwrap();
+        service.shutdown().await.unwrap();
+        service
+    });
+    let mut received = Vec::new();
+    while received.len() < answer.len() {
+        let data = message(&mut client).await.into_data();
+        assert!((1..=CHUNK).contains(&data.len()));
+        received.extend_from_slice(&data);
+    }
+    assert_eq!(received, answer);
+    assert_eq!(event(&mut client).await, json!({"type": "half_close"}));
+    assert_eq!(event(&mut client).await, json!({"type": "close"}));
+    let tungstenite::Message::Close(Some(close)) = message(&mut client).await else {
+        panic!("no close frame");
+    };
+    assert_eq!(u16::from(close.code), 1000);
+    drop(service.await.unwrap());
+}
+
+#[tokio::test]
+async fn a_refusal_is_a_plain_problem_before_the_upgrade() {
+    let fixture = Fixture::start(Err(ErrorCode::ClientPortClosed)).await;
+    let refused = async || {
+        let (status, code, _) = fixture.refused(fixture.request()).await;
+        (status, code)
+    };
+    assert_eq!(refused().await, (403, "client_port_closed".into()));
+    fixture.store.set(Err(ErrorCode::NotFound));
+    assert_eq!(refused().await, (404, "not_found".into()));
+    fixture.store.set(Ok(target(vec![])));
+    assert_eq!(refused().await, (503, "client_no_healthy_copy".into()));
+
+    // The host is there and the service does not listen.
+    fixture.store.set(Ok(target(vec![copy(0)])));
+    let (answer, ()) = tokio::join!(refused(), async {
+        let job = fixture.relay.take(copy(0).node()).await.unwrap();
+        job.failed(OpenFailure::Refused);
+    });
+    assert_eq!(answer, (502, "client_connection_refused".into()));
+
+    let mut other = fixture.request();
+    other.headers_mut().insert(
+        "sec-websocket-protocol",
+        "canaveral.network.v1".parse().unwrap(),
+    );
+    let (status, code, _) = fixture.refused(other).await;
+    assert_eq!((status, code.as_str()), (426, "upgrade_required"));
+
+    // A page from elsewhere cannot use the browser's reach to this API.
+    let mut foreign = fixture.request();
+    foreign
+        .headers_mut()
+        .insert("origin", "https://elsewhere.example".parse().unwrap());
+    let (status, code, _) = fixture.refused(foreign).await;
+    assert_eq!((status, code.as_str()), (403, "origin_rejected"));
+}
+
+#[tokio::test]
+async fn the_connection_ends_when_access_the_port_the_service_or_the_copy_goes() {
+    for (answer, notify, code, close) in [
+        (Err(ErrorCode::Forbidden), true, "forbidden", 4403),
+        (
+            Err(ErrorCode::Unauthenticated),
+            false,
+            "unauthenticated",
+            4401,
+        ),
+        (
+            Err(ErrorCode::ClientPortClosed),
+            true,
+            "client_port_closed",
+            4403,
+        ),
+        (Err(ErrorCode::NotFound), true, "not_found", 4404),
+        (Ok(target(vec![copy(1)])), true, "client_copy_lost", 1013),
+    ] {
+        let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+        let (mut client, mut service) = fixture.connected(copy(0)).await;
+        let changed = Instant::now();
+        fixture.store.set(answer);
+        if notify {
+            fixture.signal.notify();
+        }
+        assert_eq!(ending(&mut client).await, (code.into(), close));
+        // A session that runs out notifies nobody, so the clock finds it.
+        let limit = if notify { 800 } else { 3000 };
+        assert!(changed.elapsed() < Duration::from_millis(limit), "{code}");
+        // The service's end is closed as well.
+        let mut rest = Vec::new();
+        assert_eq!(service.read_to_end(&mut rest).await.unwrap(), 0);
+    }
+}
+
+#[tokio::test]
+async fn sending_more_than_the_credit_ends_the_connection() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    // The service reads nothing, so nothing is given back.
+    let (mut client, _service) = fixture.connected(copy(0)).await;
+    for _ in 0..WINDOW / CHUNK + 1 {
+        let frame = tungstenite::Message::Binary(vec![1; CHUNK].into());
+        client.send(frame).await.unwrap();
+    }
+    assert_eq!(ending(&mut client).await, ("limit_exceeded".into(), 4400));
+}
+
+#[tokio::test]
+async fn one_caller_has_a_limited_number_of_connections() {
+    let fixture = Fixture::start(Ok(target(vec![copy(0)]))).await;
+    let mut open = Vec::new();
+    for _ in 0..PER_PRINCIPAL {
+        open.push(fixture.connected(copy(0)).await);
+    }
+    assert_eq!(
+        fixture.refused(fixture.request()).await,
+        (429, "client_connection_limit".into(), Some("1".into()))
+    );
+    let (mut client, _service) = open.pop().unwrap();
+    say(&mut client, json!({"type": "close"})).await;
+    assert_eq!(event(&mut client).await, json!({"type": "close"}));
+    open.push(fixture.connected(copy(0)).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_copy_is_tried_when_one_does_not_take_the_connection() {
+    let relay = Relay::default();
+    let wanted = target(vec![copy(0), copy(1)]);
+    let (opened, ()) = tokio::join!(open(Some(&relay), 0, &wanted), async {
+        let job = relay.take(copy(0).node()).await.unwrap();
+        job.failed(OpenFailure::Refused);
+        let job = relay.take(copy(1).node()).await.unwrap();
+        assert!(job.ready(tokio::io::duplex(8).0));
+    });
+    assert_eq!(opened.ok().unwrap().0, copy(1));
+
+    // The next connection starts with the other copy.
+    let (opened, ()) = tokio::join!(open(Some(&relay), 1, &wanted), async {
+        let job = relay.take(copy(1).node()).await.unwrap();
+        assert!(job.ready(tokio::io::duplex(8).0));
+    });
+    assert_eq!(opened.ok().unwrap().0, copy(1));
+
+    // A silent host is asked once, however many copies it runs.
+    let mut second = copy(1);
+    second.permit.node = copy(0).node();
+    let started = Instant::now();
+    let silent = open(Some(&relay), 0, &target(vec![copy(0), second])).await;
+    assert_eq!(silent.err(), Some(ErrorCode::ClientHostUnreachable));
+    assert!(started.elapsed() < Duration::from_secs(5));
+    assert_eq!(
+        open(None, 0, &wanted).await.err(),
+        Some(ErrorCode::ClientHostUnreachable)
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
+    let store = Arc::new(Access(StdMutex::new(Ok(target(vec![copy(0)])))));
+    let config = ApiConfig {
+        origin: "http://127.0.0.1".into(),
+        secure: false,
+        limits: Limits::default(),
+        change_signal: ChangeSignal::default(),
+    };
+    let state = build_state(Arc::clone(&store), config, None, None)
+        .await
+        .unwrap();
+    let wanted = Wanted {
+        actor: Actor::Session(
+            CredentialKind::Session
+                .verifier(&CredentialKind::Session.generate().unwrap())
+                .unwrap(),
+        ),
+        service: service(),
+        port: "http".into(),
+    };
+    let changes = state.config.change_signal.subscribe();
+    let watching = monitor(&state, &wanted, copy(0), changes);
+    tokio::pin!(watching);
+    let still_open = async |watching: &mut std::pin::Pin<&mut _>, seconds| {
+        timeout(Duration::from_secs(seconds), watching)
+            .await
+            .is_err()
+    };
+    assert!(still_open(&mut watching, 60).await);
+    store.set(Err(ErrorCode::ServiceClockUnavailable));
+    assert!(still_open(&mut watching, 3).await);
+    store.set(Ok(target(vec![copy(0)])));
+    assert!(still_open(&mut watching, 60).await);
+    store.set(Err(ErrorCode::Unavailable));
+    let since = Instant::now();
+    assert_eq!(watching.await, ErrorCode::Unavailable);
+    let took = since.elapsed();
+    assert!(
+        (BLIND_LIMIT - RECHECK * 2..BLIND_LIMIT + RECHECK * 2).contains(&took),
+        "{took:?}"
+    );
+}

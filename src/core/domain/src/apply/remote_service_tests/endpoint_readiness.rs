@@ -99,6 +99,7 @@ fn published() -> Published {
     spec.containers[0].ports = vec![ServicePort {
         name: "http".into(),
         port: SERVICE_PORT,
+        clients: None,
     }];
     spec.containers[0].health_check = Some(HealthCheck {
         port: "http".into(),
@@ -761,3 +762,6 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
         works
     );
 }
+
+#[path = "endpoint_readiness/client_targets.rs"]
+mod client_targets;

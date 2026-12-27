@@ -28,6 +28,8 @@ pub enum KeyAction {
     EphemeralUse,
     #[serde(rename = "permanent:write")]
     PermanentWrite,
+    #[serde(rename = "client:connect")]
+    ClientConnect,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

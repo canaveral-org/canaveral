@@ -890,8 +890,10 @@ impl Store for SqliteStore {
     }
 
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
-        if matches!(query.kind, QueryKind::ServiceEndpoints { .. })
-            && !self.ephemeral_clock_available().await?
+        if matches!(
+            query.kind,
+            QueryKind::ServiceEndpoints { .. } | QueryKind::ClientTarget { .. }
+        ) && !self.ephemeral_clock_available().await?
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }

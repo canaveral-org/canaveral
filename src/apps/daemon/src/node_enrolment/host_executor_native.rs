@@ -687,6 +687,7 @@ async fn run(managed: bool) {
                             ports: vec![ServicePort {
                                 name: "http".into(),
                                 port: 8080,
+                                clients: None,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
                                 port: "http".into(),

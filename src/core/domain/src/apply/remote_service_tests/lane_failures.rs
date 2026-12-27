@@ -81,6 +81,7 @@ fn serve(tx: &mut MemoryTransaction, service: Object, probed: bool) {
     spec.containers[0].ports = vec![ServicePort {
         name: "http".into(),
         port: 8080,
+        clients: None,
     }];
     spec.containers[0].health_check = probed.then(|| HealthCheck {
         port: "http".into(),

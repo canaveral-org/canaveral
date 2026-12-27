@@ -245,7 +245,7 @@ components:
                   code:
                     enum: [upgrade_required]
     Problem502:
-      description: Target capability I/O failed
+      description: Target capability I/O failed, or the service did not accept the connection
       content:
         application/problem+json:
           schema:
@@ -253,7 +253,7 @@ components:
               - {$ref: '#/components/schemas/Problem'}
               - properties:
                   status: {const: 502}
-                  code: {enum: [io, ssh_host_key_changed]}
+                  code: {enum: [io, ssh_host_key_changed, client_connection_refused]}
     Problem504:
       description: Capability deadline exceeded
       content:

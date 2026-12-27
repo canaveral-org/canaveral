@@ -806,6 +806,8 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// An owner edit that also recognizes ports open to clients.
+    ServiceClients,
 }
 
 impl CommandRules {
@@ -825,16 +827,32 @@ impl CommandRules {
                     }
                 ) =>
             {
-                Self::ServiceEdit
+                Self::ServiceClients
             }
             _ => Self::OwnersBuild,
+        }
+    }
+
+    fn service_volume_destinations(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild => false,
+            Self::ServiceEdit | Self::ServiceClients => true,
+        }
+    }
+
+    fn service_client_ports(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit => false,
+            Self::ServiceClients => true,
         }
     }
 
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::ServiceClients => {
+                ProjectRules::OwnersBuild
+            }
         }
     }
 }
@@ -1566,6 +1584,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
