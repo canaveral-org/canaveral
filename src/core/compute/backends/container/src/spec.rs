@@ -265,6 +265,9 @@ pub struct ContainerSpec {
     pub name: MemberName,
     pub image: ImageDigest,
     pub command: Vec<String>,
+    /// Where the process starts. Absent is the image's root directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
     /// Nonsecret literals. Secrets appear only as references.
     pub environment: BTreeMap<String, String>,
     pub limits: Limits,
@@ -278,12 +281,25 @@ pub struct ReplicaSpec {
     pub containers: Vec<ContainerSpec>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 use canaveral_domain::absolute_guest_path;
 
-/// The control API checks declared commands with this same rule.
 pub(crate) fn command_valid(command: &[String]) -> bool {
-    canaveral_domain::process_arguments_valid(command)
+    canaveral_domain::start_arguments_valid(command)
+}
+
+/// Where a program without a path is looked for when the image does not say.
+pub(crate) const DEFAULT_PATH: &str =
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// A directory of the image to start in. The kernel's own directories hold
+/// links that lead elsewhere.
+pub(crate) fn working_directory_valid(directory: &str) -> bool {
+    absolute_guest_path(directory)
+        && !["/proc", "/sys", "/dev"].iter().any(|system| {
+            directory
+                .strip_prefix(system)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// An image's variables and a service's own, each within the service bound.
@@ -304,6 +320,10 @@ impl ReplicaSpec {
                 let limits = spec.limits;
                 names.insert(&spec.name)
                     && command_valid(&spec.command)
+                    && spec
+                        .working_directory
+                        .as_deref()
+                        .is_none_or(working_directory_valid)
                     && environment_valid(&spec.environment)
                     && limits.valid()
                     && spec.ports.len() <= 64

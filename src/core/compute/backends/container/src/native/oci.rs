@@ -284,7 +284,8 @@ fn render(
         "ociVersion": "1.1.0",
         "process": {
             "terminal": false, "user": {"uid": 65534, "gid": 65534},
-            "args": member.command, "env": environment, "cwd": "/",
+            "args": member.command, "env": environment,
+            "cwd": member.working_directory.as_deref().unwrap_or("/"),
             "noNewPrivileges": true, "oomScoreAdj": 1000,
             "rlimits": [
                 {"type":"RLIMIT_CORE","hard":0,"soft":0},
@@ -372,6 +373,8 @@ mod tests {
             image: format!("registry.example/test@sha256:{}", "a".repeat(64))
                 .try_into()
                 .unwrap(),
+            working_directory: None,
+            working_directory: None,
             command: vec!["/bin/process".into(), "fixture".into()],
             environment: [("LANG".into(), "C".into())].into(),
             limits: Limits {
@@ -530,6 +533,19 @@ mod tests {
             ];
             assert!(spec(&invalid, cgroup, owner, None, &bindings).is_err());
         }
+    }
+
+    #[test]
+    fn a_container_starts_in_the_directory_of_its_image() {
+        let mut member = member();
+        assert_eq!(actual(&member)["process"]["cwd"], "/");
+        let before = serde_json::to_value(&member).unwrap();
+        assert!(before.get("working_directory").is_none());
+        // A journal from before this field still reads as the same container.
+        let read: ContainerSpec = serde_json::from_value(before).unwrap();
+        assert_eq!(read, member);
+        member.working_directory = Some("/srv/app".into());
+        assert_eq!(actual(&member)["process"]["cwd"], "/srv/app");
     }
 
     #[test]

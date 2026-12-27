@@ -400,6 +400,7 @@ mod linux {
                 containers: vec![ContainerSpec {
                     name: "hello".to_owned().try_into().unwrap(),
                     image: image.clone(),
+                    working_directory: None,
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
                     limits: Limits {
@@ -462,10 +463,12 @@ mod linux {
             ContainerSpec {
             name: name.to_owned().try_into().unwrap(),
             image: image.clone(),
-            command: ["/bin/sh", "-ec",
-                "mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
+            // As an image says it: a folder of its own, and a bare name.
+            working_directory: Some("/bin".into()),
+            command: ["sh", "-ec",
+                "[ \"$(pwd)\" = /bin ]; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
-            environment: BTreeMap::new(),
+            environment: [("PATH".into(), "/bin".into())].into(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
         }

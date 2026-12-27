@@ -15216,6 +15216,20 @@ coverage:
         tests:
           - canaveral_container::attached_network::linux::resolver_lookup_keeps_absolute_symlinks_under_task_root
   - capabilities:
+      - feature:image-start-command-found-along-path
+      - feature:image-working-directory
+      - feature:image-health-check-is-a-note
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_program_without_a_path_starts_in_the_image_directory
+          - canaveral_container::oci::tests::a_container_starts_in_the_directory_of_its_image
+          - canaveral_container::registry::tests::inspection_describes_each_platform_without_a_layer
+          - canaveral_container::registry::tests::process_projection_refuses_ambiguous_or_unsupported_defaults
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - registry-operation:PulledImage.process
       - registry-operation:PulledImage.checked_process
       - feature:registry-verified-process-defaults
