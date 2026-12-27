@@ -382,6 +382,16 @@ impl Networks {
             })
     }
 
+    fn attachment_absent(
+        &mut self,
+        network: network::Network,
+        assignment: network::AssignmentId,
+    ) -> Result<bool, Failure> {
+        self.controller
+            .attachment_absent(network, assignment, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     /// Hand the controller a changed floor, so the view DNS answers from is
     /// republished with it.
     fn set_floors(&mut self, floors: network::AuthorityFloors) {
@@ -1532,7 +1542,16 @@ impl Host {
                 subnet
             } else {
                 // Only new work reaches this path, after routed_binding
-                // confirmed the assignment and slice for this permit.
+                // confirmed the assignment and slice for this permit. Images
+                // may have taken long since, so the lease must still hold.
+                let lease = binding
+                    .report()
+                    .authority
+                    .ok_or_else(|| local("host_executor_lease_unavailable"))?;
+                let until = attachment_deadline(binding.report().origin.boot, lease.due)?;
+                if !until.valid_at(controller.clock().map_err(engine_unavailable)?) {
+                    return Err(local("host_executor_lease_unavailable"));
+                }
                 let command = network::Command::EnsureAssigned {
                     network: network_id,
                     routed: network_binding.map(|binding| binding.subnet),
@@ -2246,6 +2265,11 @@ impl Host {
         assignment: network::AssignmentId,
     ) -> Result<Option<network::AttachmentHandle>, Failure> {
         let unknown = || local("host_executor_attachment_inventory_unconfirmed");
+        // A reboot can take the network before the handle is saved. Cleanup
+        // fenced the assignment first, so no port can follow.
+        if self.networks()?.attachment_absent(network_id, assignment)? {
+            return Ok(None);
+        }
         let network::Outcome::Observed(inventory) =
             self.networks()?
                 .execute(operation, network::Command::Recover, None)?
@@ -2316,12 +2340,23 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 
     fn fence_network(&mut self) -> Result<(), Failure> {
-        let fence = self.host.networks()?.execute(
-            self.op(8),
-            network::Command::Fence(self.network_id, self.assignment),
-            None,
-        )?;
-        if fence != network::Outcome::Fenced {
+        let mut networks = self.host.networks()?;
+        let mut fence = |operation| {
+            networks.execute(
+                operation,
+                network::Command::Fence(self.network_id, self.assignment),
+                None,
+            )
+        };
+        // An earlier attempt may have been refused while a reboot had taken
+        // the network. This execution still owns the assignment, so a new
+        // operation decides against the network that is there now.
+        let stale = network::Outcome::Refused(network::Refusal::Stale);
+        let mut fenced = fence(self.op(8))?;
+        if fenced == stale {
+            fenced = fence(self.op(11))?;
+        }
+        if fenced != network::Outcome::Fenced {
             return Err(local("host_executor_network_fence_unconfirmed"));
         }
         Ok(())
