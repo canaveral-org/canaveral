@@ -557,7 +557,8 @@ mod native {
             left.release_left(disk).unwrap();
             assert!(!path.exists());
             drop(engine);
-            mount::unmount(&disks, UnmountFlags::empty()).unwrap();
+            // The kernel lets go of the volume's loop device a moment later.
+            mount::unmount(&disks, UnmountFlags::DETACH).unwrap();
         }
     }
 }
