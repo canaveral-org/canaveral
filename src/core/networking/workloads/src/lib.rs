@@ -34,7 +34,7 @@ mod range;
 mod resolver;
 
 pub use resolver::{
-    resolve, DnsAction, DnsQuestion, ProjectAnswer, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
+    resolve, DnsAction, DnsQuestion, ProjectAnswer, ProjectName, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
 };
 
 use serde::{Deserialize, Serialize};
@@ -2456,18 +2456,35 @@ impl DnsView {
             .map_or_else(Vec::new, |project| ready_addresses(project, name, now))
     }
 
+    /// Resolve from this host's own attachments, which carry no project label.
+    pub(crate) fn local_answer(
+        &self,
+        network: Network,
+        name: &ProjectName,
+        now: Deadline,
+    ) -> resolver::Lookup {
+        if name.project.is_some() {
+            return resolver::Lookup::Absent;
+        }
+        resolver::Lookup::Groups(resolver::AddressGroups {
+            local: self.ready(network, &name.label, now),
+            remote: Vec::new(),
+        })
+    }
+
     /// Resolve committed evidence against the listener's current project.
     pub(crate) fn committed_answer(
         &self,
         network: Network,
-        name: &EndpointName,
+        name: &ProjectName,
         now: Deadline,
         answer: ProjectAnswer,
     ) -> resolver::Lookup {
         use resolver::{AddressGroups, Lookup};
 
-        let (handles, mut remote) = match answer {
-            ProjectAnswer::Records(handles, remote) => (handles, remote),
+        let (attached, handles, mut remote) = match answer {
+            ProjectAnswer::Records(handles, remote) => (name.label.clone(), handles, remote),
+            ProjectAnswer::Alias(service, handles, remote) => (service, handles, remote),
             ProjectAnswer::Unavailable => return Lookup::Unavailable,
             ProjectAnswer::Absent => return Lookup::Absent,
         };
@@ -2484,7 +2501,7 @@ impl DnsView {
             })
             .filter(|endpoint| {
                 endpoint.state != EndpointState::Fenced
-                    && (&endpoint.spec.service == name || &endpoint.spec.replica == name)
+                    && (endpoint.spec.service == attached || endpoint.spec.replica == attached)
                     && endpoint
                         .spec
                         .deadline
@@ -2516,7 +2533,7 @@ impl DnsView {
         query: &[u8],
         now: Deadline,
         upstream: bool,
-        mut lookup: impl FnMut(&Self, Network, &EndpointName, Deadline) -> Option<Vec<Ipv4Addr>>,
+        mut lookup: impl FnMut(&Self, Network, &ProjectName, Deadline) -> Option<Vec<Ipv4Addr>>,
     ) -> DnsServe {
         let Some(endpoint) = self.endpoint(network, source, now) else {
             return DnsServe::Drop;
