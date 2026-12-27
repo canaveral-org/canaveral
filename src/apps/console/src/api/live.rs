@@ -1076,7 +1076,8 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
     )
 }
 
-/// Reads the services of a project again.
+/// Reads the services of a project again, for every screen that lists them.
 pub fn reload_services(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<ServiceResource>(organisation, project, cx);
     reload_project_list::<ServiceName>(organisation, project, cx);
 }
