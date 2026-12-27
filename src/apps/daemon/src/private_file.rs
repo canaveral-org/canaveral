@@ -131,6 +131,16 @@ pub fn write_durable(path: &Path, contents: &[u8], replace: bool) -> io::Result<
     File::open(parent(path))?.sync_all()
 }
 
+/// Replaces a file that only describes the current boot. Readers never see a
+/// partial file, but nothing is flushed: a power cut may lose it.
+#[cfg(any(target_os = "linux", test))]
+pub fn write_volatile(path: &Path, contents: &[u8]) -> io::Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(parent(path))?;
+    file.write_all(contents)?;
+    file.persist(path)?;
+    Ok(())
+}
+
 pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     let parent = parent(path);
     private_dir(parent)?;

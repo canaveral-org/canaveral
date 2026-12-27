@@ -2212,7 +2212,7 @@ impl Host {
             return Ok(());
         };
         match liveness::started_until(observed_at, now, lease_due, cutoff, blocking) {
-            Some(until) => self.write_receipt(intent, boot, until, RemoteResult::Started),
+            Some(until) => self.queue.save_started(intent, boot, until),
             None => Ok(()),
         }
     }

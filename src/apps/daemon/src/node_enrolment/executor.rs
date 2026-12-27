@@ -15,6 +15,9 @@ use std::{future::Future, pin::Pin};
 #[derive(Clone)]
 pub(crate) struct Queue {
     root: PathBuf,
+    /// Holds [`Running`] rows. It is in memory, and both processes derive it
+    /// from the queue directory, so neither has to be told where it is.
+    live: PathBuf,
     subject: SubjectId,
     clock: Option<Arc<BootClock>>,
 }
@@ -40,6 +43,23 @@ struct Receipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     condition: Option<String>,
 }
+
+/// How long the supervisor's last look at a running task counts. It extends a
+/// durable `Started` receipt of the same execution and proves nothing alone.
+/// The supervisor renews it several times a second and it only counts in the
+/// boot that wrote it, so it is never flushed to the disk.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Running {
+    work: PermanentWork,
+    generation: Uuid,
+    boot: Uuid,
+    valid_through: Instant,
+}
+
+#[cfg(any(target_os = "linux", test))]
+const LIVE_ROOT: &str = "/run/canaveral-executor";
 
 #[cfg(any(target_os = "linux", test))]
 #[derive(Serialize, Deserialize)]
@@ -78,8 +98,14 @@ impl Queue {
     ) -> Result<Self, Failure> {
         private_file::private_state_dir(&root)
             .map_err(|_| local("host_executor_private_queue_unavailable"))?;
+        use std::os::unix::fs::MetadataExt;
+        let queue = root
+            .metadata()
+            .map_err(|_| local("host_executor_private_queue_unavailable"))?;
+        let live = Path::new(LIVE_ROOT).join(format!("{}-{}", queue.dev(), queue.ino()));
         Ok(Self {
             root,
+            live,
             subject,
             clock,
         })
@@ -122,6 +148,10 @@ impl Queue {
 
     fn path(&self, work: PermanentWork, suffix: &str) -> PathBuf {
         self.root.join(format!("{}-{suffix}.json", work.permit.id))
+    }
+
+    fn live_path(&self, work: PermanentWork) -> PathBuf {
+        self.live.join(format!("{}.json", work.permit.id))
     }
 
     pub(super) fn intent(&self, dispatch: &RemoteDispatch) -> Result<Option<Intent>, Failure> {
@@ -332,6 +362,7 @@ impl Queue {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => return Err(local("host_executor_prune_failed")),
         }
+        let _ = private_file::remove(&self.live_path(intent.dispatch.work));
         self.remove_execution_rows(
             intent,
             &["receipt", "probes", "probe-acks", "renewal-status"],
@@ -411,17 +442,24 @@ impl Queue {
             return RemoteResult::Unknown;
         }
         match receipt.result {
-            RemoteResult::Started
-                if clock.is_some_and(|(boot, now)| {
-                    boot == receipt.boot && now < receipt.valid_through
-                }) =>
-            {
-                RemoteResult::Started
-            }
             RemoteResult::Started => {
+                let running = load::<Running>(&self.live_path(dispatch.work))
+                    .ok()
+                    .flatten()
+                    .filter(|running| {
+                        running.work == receipt.work
+                            && running.generation == receipt.generation
+                            && running.boot == receipt.boot
+                    });
+                let valid_through = running.map_or(receipt.valid_through, |running| {
+                    running.valid_through.max(receipt.valid_through)
+                });
+                if clock.is_some_and(|(boot, now)| boot == receipt.boot && now < valid_through) {
+                    return RemoteResult::Started;
+                }
                 tracing::debug!(
                     permit = dispatch.work.permit.id,
-                    receipt_due_ns = receipt.valid_through.0,
+                    receipt_due_ns = valid_through.0,
                     observed_ns = clock.map(|(_, now)| now.0),
                     same_boot = clock.is_some_and(|(boot, _)| boot == receipt.boot),
                     "running execution receipt is no longer usable"
@@ -466,6 +504,44 @@ impl Queue {
 
 #[cfg(any(target_os = "linux", test))]
 impl Queue {
+    /// Keeps a running execution's `Started` receipt valid. Only the first
+    /// one of an execution is durable; the rest renew it in memory. Any other
+    /// receipt replaces the durable one and so ends both.
+    fn save_started(
+        &self,
+        intent: &Intent,
+        boot: Uuid,
+        valid_through: Instant,
+    ) -> Result<(), Failure> {
+        let work = intent.dispatch.work;
+        let recorded = load::<Receipt>(&self.path(work, "receipt")).is_ok_and(|receipt| {
+            receipt.is_some_and(|receipt| {
+                receipt.work == work
+                    && receipt.generation == intent.generation
+                    && receipt.boot == boot
+                    && receipt.result == RemoteResult::Started
+            })
+        });
+        if recorded
+            && self
+                .save_running(&Running {
+                    work,
+                    generation: intent.generation,
+                    boot,
+                    valid_through,
+                })
+                .is_ok()
+        {
+            return Ok(());
+        }
+        self.save_receipt(intent, boot, valid_through, RemoteResult::Started)
+    }
+
+    fn save_running(&self, running: &Running) -> std::io::Result<()> {
+        private_file::private_state_dir(&self.live)?;
+        private_file::write_volatile(&self.live_path(running.work), &serde_json::to_vec(running)?)
+    }
+
     /// Writes this execution's receipt. An `Unknown` receipt keeps a
     /// condition already recorded for the same execution, so a named loss of
     /// authority survives the cleanup that follows it.
@@ -1273,6 +1349,63 @@ pub(super) mod tests {
         let status: RenewalStatus = load(&path).unwrap().unwrap();
         assert_eq!(status.condition, None);
         assert_eq!(status.recording_failures, 2);
+    }
+
+    /// The supervisor looks at every running task several times a second. An
+    /// SD card cannot take a flushed file for each look.
+    #[test]
+    fn a_task_that_keeps_running_leaves_the_disk_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (subject, dispatch) = fixture();
+        let directory = private_scratch();
+        let mut queue =
+            Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        queue.live = directory.path().join("live");
+        queue.enqueue(&dispatch).unwrap();
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        // Every durable write replaces its file, so it changes the inode.
+        let files = || {
+            std::fs::read_dir(&queue.root)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .map(|entry| (entry.file_name(), entry.metadata().unwrap().ino()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let boot = Uuid::from_u128(33);
+        let at = |now| Some((boot, Instant(now)));
+        queue.save_started(&intent, boot, Instant(3)).unwrap();
+        let recorded = files();
+        for now in 1..100 {
+            queue.save_started(&intent, boot, Instant(now + 3)).unwrap();
+            assert_eq!(queue.result(&dispatch, at(now + 2)), RemoteResult::Started);
+        }
+        assert_eq!(files(), recorded);
+        // Nobody looked again, another boot asks, or the row is another
+        // execution's: the durable receipt alone has long lapsed.
+        assert_eq!(queue.result(&dispatch, at(102)), RemoteResult::Unknown);
+        let other_boot = Some((Uuid::from_u128(34), Instant(50)));
+        assert_eq!(queue.result(&dispatch, other_boot), RemoteResult::Unknown);
+        let running = |generation| Running {
+            work: dispatch.work,
+            generation,
+            boot,
+            valid_through: Instant(1_000),
+        };
+        queue.save_running(&running(Uuid::from_u128(98))).unwrap();
+        assert_eq!(queue.result(&dispatch, at(50)), RemoteResult::Unknown);
+        // A loss ends it at once, however long the last look still counts.
+        queue.save_running(&running(intent.generation)).unwrap();
+        assert_eq!(queue.result(&dispatch, at(50)), RemoteResult::Started);
+        queue
+            .record_authority_loss(&intent, liveness::AuthorityLoss::LeaseExpired, &"fixture")
+            .unwrap();
+        assert_eq!(queue.result(&dispatch, at(50)), RemoteResult::Unknown);
+        // Without a usable memory-backed directory the receipt stays durable.
+        queue.live = queue.path(dispatch.work, "intent").join("live");
+        for now in [200, 201] {
+            queue.save_started(&intent, boot, Instant(now + 3)).unwrap();
+            assert_eq!(queue.result(&dispatch, at(now + 2)), RemoteResult::Started);
+        }
     }
 
     #[test]
