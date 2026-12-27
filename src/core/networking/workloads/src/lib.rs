@@ -206,7 +206,8 @@ pub struct Deadline {
 }
 
 impl Deadline {
-    fn valid_at(self, now: Self) -> bool {
+    /// Whether this cutoff is still ahead on the same boot.
+    pub fn valid_at(self, now: Self) -> bool {
         !self.clock.is_nil() && self.clock == now.clock && self.millis > now.millis
     }
 }

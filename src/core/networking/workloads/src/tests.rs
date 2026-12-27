@@ -1753,6 +1753,26 @@ fn ingress_restores_its_slice_after_a_reboot() {
                 .unwrap(),
             Outcome::Ensured(subnet)
         );
+        let attach = Command::AttachRouted(
+            AttachmentSpec {
+                deadline: Some(Deadline {
+                    clock: Uuid::from_u128(193),
+                    ..now(10_000)
+                }),
+                ..next.clone()
+            },
+            source,
+        );
+        let Outcome::Attached(handle, address) = driver
+            .ingress_operation(net, &attach, Some(&2), &floors)
+            .unwrap()
+        else {
+            panic!("not attached")
+        };
+        assert_eq!(
+            (handle.assignment, handle.attachment, address),
+            (next.assignment, next.attachment, source)
+        );
     }
 }
 

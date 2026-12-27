@@ -609,6 +609,16 @@ impl LinuxPlatform {
                 ) {
                     tracing::debug!(kind = ?error.kind(), "ingress packet gate update deferred");
                 }
+            } else if may_update
+                && !closing
+                && connections != 0
+                && !state.live.contains_key(&row_key)
+            {
+                // Remote backends stay unknown after a reboot until this
+                // slice is back and activated. Its gate starts closed.
+                if let Err(error) = self.prepare_attachment(&mut state, row, attachment_deadline) {
+                    tracing::debug!(kind = ?error.kind(), "ingress source slice preparation deferred");
+                }
             }
             // A skipped or failed update leaves older tuples. Check the
             // evidence again and close whatever it no longer covers.
@@ -825,6 +835,7 @@ impl LinuxPlatform {
                         row.subnet,
                         row.assignment,
                         attachment_id,
+                        deadline,
                         floors,
                     )
                     .map_err(network_error)?;

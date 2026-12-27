@@ -439,14 +439,15 @@ fn render(
 impl ProjectNetworks<Linux> {
     /// Reserve no extra address. The caller supplies the committed source,
     /// its assignment and the exact routed generation of this publication,
-    /// which control still grants. That also restores a slice lost to a
-    /// reboot.
+    /// which control grants until `deadline`. That also restores a slice
+    /// lost to a reboot.
     pub fn ensure_ingress(
         &mut self,
         network: Network,
         subnet: Subnet,
         assignment: AssignmentId,
         attachment: AttachmentId,
+        deadline: Deadline,
         floors: &AuthorityFloors,
     ) -> Result<(), Error> {
         if let Some(existing) = self.active_subnet(network, floors)? {
@@ -457,6 +458,10 @@ impl ProjectNetworks<Linux> {
             };
         }
         self.routed_boundary(subnet)?;
+        // The caller may have waited for this controller since it checked.
+        if !deadline.valid_at(self.engine.now()?) {
+            return Err(Error::AuthorityFloor);
+        }
         match self.ingress_operation(
             network,
             &Command::EnsureAssigned {

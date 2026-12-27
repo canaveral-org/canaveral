@@ -268,6 +268,10 @@ fn ensure(controller: &mut Controller, network: network::Network, subnet: networ
             subnet,
             Uuid::from_u128(901).try_into().unwrap(),
             Uuid::from_u128(902).try_into().unwrap(),
+            network::Deadline {
+                millis: NonZeroU64::MAX,
+                ..controller.clock().unwrap()
+            },
             &network_floors(),
         )
         .unwrap();

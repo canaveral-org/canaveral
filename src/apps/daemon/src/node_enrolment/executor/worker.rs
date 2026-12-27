@@ -1542,7 +1542,16 @@ impl Host {
                 subnet
             } else {
                 // Only new work reaches this path, after routed_binding
-                // confirmed the assignment and slice for this permit.
+                // confirmed the assignment and slice for this permit. Images
+                // may have taken long since, so the lease must still hold.
+                let lease = binding
+                    .report()
+                    .authority
+                    .ok_or_else(|| local("host_executor_lease_unavailable"))?;
+                let until = attachment_deadline(binding.report().origin.boot, lease.due)?;
+                if !until.valid_at(controller.clock().map_err(engine_unavailable)?) {
+                    return Err(local("host_executor_lease_unavailable"));
+                }
                 let command = network::Command::EnsureAssigned {
                     network: network_id,
                     routed: network_binding.map(|binding| binding.subnet),

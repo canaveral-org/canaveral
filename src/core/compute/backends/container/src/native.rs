@@ -979,7 +979,7 @@ impl Native {
                                         container.labels.get(PHASE).map(String::as_str),
                                         target
                                             .network
-                                            .is_some_and(AttachedNetwork::from_earlier_boot),
+                                            .is_some_and(AttachedNetwork::predates_this_boot),
                                     ),
                                     _ => Unknown,
                                 };

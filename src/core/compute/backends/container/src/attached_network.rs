@@ -150,7 +150,7 @@ mod linux {
 
         /// Positive evidence that the host rebooted since this network was
         /// made. An unreadable boot ID is no evidence.
-        pub(crate) fn from_earlier_boot(&self) -> bool {
+        pub(crate) fn predates_this_boot(&self) -> bool {
             boot().is_ok_and(|boot| boot != self.boot)
         }
 
