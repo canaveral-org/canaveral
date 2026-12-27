@@ -519,8 +519,8 @@ jobs:
             !src/apps/console/target/debug/build/canaveral-console
           key: ${{ steps.console-cache.outputs.cache-primary-key }}
 
-  # The daemon the Console integration tests start. Beside the Console job, not
-  # inside it: together they were the longest job of every queue candidate.
+  # The daemon the Console integration tests start. It builds beside the Console
+  # job, so a queue candidate does not wait for the two in turn.
   console-daemon:
     if: inputs.jobs == '' || fromJSON(inputs.jobs)['console-daemon'] == true
     name: Canaveral Console daemon (${{ matrix.os }})
