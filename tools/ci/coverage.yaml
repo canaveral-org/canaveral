@@ -13332,6 +13332,19 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::single_node_project_packets]
   - capabilities:
+      - feature:project-network-receipts-of-finished-executions
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::forgetting_finished_operations_frees_the_journal
+          - canaveral_network::tests::a_detach_refused_by_a_full_journal_works_once_there_is_room
+          - canaveral_network::tests::a_held_detach_is_acknowledged_once_a_reboot_took_the_port
+          - canaveral_network::tests::an_unfinished_operation_keeps_its_receipt
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::queue_scan_skips_corrupt_and_misnamed_intents
+          - canaverald-bin::node_enrolment::executor::tests::retired_queue_row_cleanup_resumes_and_preserves_a_namespace_pin
+  - capabilities:
       - feature:project-network-bounded-live-capacity-and-retirement
     checks:
       - job: core/project-network
