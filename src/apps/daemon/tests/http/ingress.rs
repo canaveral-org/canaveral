@@ -149,6 +149,7 @@ async fn seed_routes(f: &Fixture, withdraw: bool, https: bool) {
             identity_revision: host.cluster.identity.revision,
             observations: IngressObservations::default(),
             challenge_ack: None,
+            serves_https: false,
         },
         None,
         time(),
@@ -202,6 +203,7 @@ async fn seed_routes(f: &Fixture, withdraw: bool, https: bool) {
             listener: if https {
                 RouteListener::Https {
                     hostname: format!("app-{number}.example.com"),
+                    redirect_http: None,
                 }
             } else {
                 RouteListener::Tcp { port }

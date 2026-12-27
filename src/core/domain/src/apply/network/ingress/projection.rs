@@ -8,20 +8,32 @@ use crate::network::ProjectNetwork;
 use crate::{
     issuer_deadline, ErrorCode, IngressBackend, IngressClaim, IngressObservation,
     IngressObservations, IngressPreparation, IngressProjection, IngressPublication, IngressReason,
-    IngressRetirement, IngressRuntimeState, NodeActor, PermanentConfig, PermanentState,
+    IngressRetirement, IngressRuntimeState, NodeActor, Object, PermanentConfig, PermanentState,
     ProjectScope, RouteAudience, RouteBackend, RouteListener, StorageResult, StoreError, Timestamp,
     Version, INGRESS_GRANT_SECONDS, INGRESS_OBSERVATION_SECONDS, INGRESS_PROJECTION_VERSION,
     MAX_INGRESS_LISTENERS_PER_NODE,
 };
 use std::collections::BTreeMap;
 
+/// One node's request for a new projection.
+pub(super) struct Refresh<'a> {
+    pub(super) node: NodeActor,
+    pub(super) identity_revision: Version,
+    pub(super) observations: &'a IngressObservations,
+    pub(super) challenge_ack: Option<Version>,
+    pub(super) serves_https: bool,
+}
+
 pub(super) fn issue(
     reader: &impl Reader,
     identity: Identity,
-    node: NodeActor,
-    identity_revision: Version,
-    observations: &IngressObservations,
-    challenge_ack: Option<Version>,
+    Refresh {
+        node,
+        identity_revision,
+        observations,
+        challenge_ack,
+        serves_https,
+    }: Refresh<'_>,
     grants: &impl EndpointGrants,
 ) -> Decision<Plan> {
     if !matches!(identity, Identity::Node(caller) if caller == node) {
@@ -136,27 +148,18 @@ pub(super) fn issue(
             continue;
         }
         let backends = backends(grants, project, &spec.backend, &network, clock)?;
-        let key = RecordKey::IngressObservation(route, node);
-        if backends.is_empty() {
-            plan.put(
-                key,
-                Record::IngressObservation {
-                    observation: IngressObservation {
-                        listener: IngressRetirement {
-                            route,
-                            generation: claim.generation,
-                        },
-                        state: IngressRuntimeState::NoReadyReplica,
-                    },
-                    until: clock.saturating_add(INGRESS_OBSERVATION_SECONDS),
-                },
-            );
-        } else if matches!(reader.get(&key)?, Some(Record::IngressObservation { observation, .. })
-            if observation.state == IngressRuntimeState::NoReadyReplica)
-            && !plan.writes.iter().any(|(written, _)| *written == key)
-        {
-            plan.put(key, Record::Pruned);
-        }
+        let listener = IngressRetirement {
+            route,
+            generation: claim.generation,
+        };
+        observe_replicas(
+            reader,
+            &mut plan,
+            listener,
+            node,
+            clock,
+            backends.is_empty(),
+        )?;
         let publication = IngressPublication {
             route,
             generation: claim.generation,
@@ -194,8 +197,36 @@ pub(super) fn issue(
         &host,
         clock,
         grant_deadline,
+        serves_https,
         &mut withdrawals,
     )?;
+    if serves_https {
+        hostname::upstream::reserve(
+            reader,
+            &mut plan,
+            &host,
+            clock,
+            grant_deadline,
+            routes(
+                reader,
+                &RecordKey::IngressNode(node),
+                MAX_INGRESS_LISTENERS_PER_NODE,
+            )?
+            .len(),
+        )?;
+        preparations.extend(hostname::upstream::preparations(
+            reader,
+            &mut plan,
+            &host,
+            clock,
+            grant_deadline,
+        )?);
+    } else {
+        // A node that went back to an earlier version stopped serving.
+        for (claim, _) in hostname::upstream::attached(reader, node)? {
+            hostname::upstream::report(reader, &mut plan, claim.route, node, clock, false)?;
+        }
+    }
     let https = hostname::https::project(reader, &mut plan, &host, clock)?;
     let shares = budget::shares(
         reader,
@@ -210,6 +241,7 @@ pub(super) fn issue(
         &mut plan,
     )?;
     let mut hostname_https = Vec::new();
+    let mut hostname_upstreams = Vec::new();
     for (project, mut grant) in https {
         let Some(&share) = shares.get(&project).filter(|share| **share > 0) else {
             continue;
@@ -223,6 +255,27 @@ pub(super) fn issue(
             grant_deadline,
         )?;
         grant.project_connections = share;
+        if serves_https {
+            if let Some(upstream) =
+                hostname::upstream::publication(reader, grants, &grant, node, clock)?
+            {
+                let empty = upstream.backends.is_empty();
+                observe_replicas(reader, &mut plan, grant.listener, node, clock, empty)?;
+                hostname_upstreams.push(upstream);
+            }
+            if let Some(state) = reported.remove(&grant.listener.generation) {
+                accepted.insert(grant.listener.generation, state);
+                let ready = !matches!(
+                    state,
+                    IngressRuntimeState::CertificatePending
+                        | IngressRuntimeState::ListenerPending
+                        | IngressRuntimeState::ListenerAddressInUse
+                        | IngressRuntimeState::DescriptorLimitInsufficient
+                );
+                let route = grant.listener.route;
+                hostname::upstream::report(reader, &mut plan, route, node, clock, ready)?;
+            }
+        }
         hostname_https.push(grant);
     }
     for (project, mut claim, mut publication) in candidates {
@@ -270,6 +323,7 @@ pub(super) fn issue(
         hostname_challenges,
         hostname_http,
         hostname_https,
+        hostname_upstreams,
     }));
     Ok(plan)
 }
@@ -282,11 +336,41 @@ pub(super) fn revision(reader: &impl Reader, key: &RecordKey) -> StorageResult<V
     }
 }
 
+/// Record that a route has no ready replica, or forget that it had none.
+fn observe_replicas(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    listener: IngressRetirement,
+    node: NodeActor,
+    clock: Timestamp,
+    empty: bool,
+) -> StorageResult<()> {
+    let key = RecordKey::IngressObservation(listener.route, node);
+    if empty {
+        plan.put(
+            key,
+            Record::IngressObservation {
+                observation: IngressObservation {
+                    listener,
+                    state: IngressRuntimeState::NoReadyReplica,
+                },
+                until: clock.saturating_add(INGRESS_OBSERVATION_SECONDS),
+            },
+        );
+    } else if matches!(reader.get(&key)?, Some(Record::IngressObservation { observation, .. })
+        if observation.state == IngressRuntimeState::NoReadyReplica)
+        && !plan.writes.iter().any(|(written, _)| *written == key)
+    {
+        plan.put(key, Record::Pruned);
+    }
+    Ok(())
+}
+
 /// The exact ready backends of a route: every ready replica of the route's
 /// service, as composition supplies it, that holds an address in `network`
 /// and runs on a host with a routed slice. A service that does not declare
 /// the route's port has none.
-fn backends(
+pub(in crate::apply::network) fn backends(
     grants: &impl EndpointGrants,
     project: ProjectScope,
     backend: &RouteBackend,
@@ -362,6 +446,37 @@ fn save_complete_report(
     Ok(())
 }
 
+/// The current state of one claim on `node`: its missing replicas, or what
+/// the node last reported while that report is fresh.
+pub(in crate::apply::network) fn reported_state(
+    reader: &impl Reader,
+    route: Object,
+    generation: Version,
+    node: NodeActor,
+    now: Timestamp,
+) -> Decision<Option<IngressRuntimeState>> {
+    match reader.get(&RecordKey::IngressObservation(route, node))? {
+        Some(Record::IngressObservation { observation, until })
+            if until > now
+                && observation.listener.generation == generation
+                && observation.state == IngressRuntimeState::NoReadyReplica =>
+        {
+            return Ok(Some(observation.state));
+        }
+        _ => {}
+    }
+    if revision(reader, &RecordKey::IngressReportUntil(node))? <= now {
+        return Ok(None);
+    }
+    match reader.get(&RecordKey::IngressReportedStates(node))? {
+        Some(Record::IngressReportedStates(states)) => Ok(states
+            .binary_search_by_key(&generation, |&(generation, _)| generation)
+            .ok()
+            .map(|index| states[index].1)),
+        _ => Err(StoreError::Corrupt.into()),
+    }
+}
+
 pub(super) fn observed_reason(
     reader: &impl Reader,
     claim: &IngressClaim,
@@ -379,36 +494,16 @@ pub(super) fn observed_reason(
         {
             continue;
         }
-        let no_ready_replica =
-            match reader.get(&RecordKey::IngressObservation(claim.route, attachment.node))? {
-                Some(Record::IngressObservation { observation, until })
-                    if until > now
-                        && observation.listener.generation == claim.generation
-                        && observation.state == IngressRuntimeState::NoReadyReplica =>
-                {
-                    Some(observation.state)
-                }
-                _ => None,
-            };
-        let state = if no_ready_replica.is_some() {
-            no_ready_replica
-        } else if revision(reader, &RecordKey::IngressReportUntil(attachment.node))? > now {
-            match reader.get(&RecordKey::IngressReportedStates(attachment.node))? {
-                Some(Record::IngressReportedStates(states)) => states
-                    .binary_search_by_key(&claim.generation, |&(generation, _)| generation)
-                    .ok()
-                    .map(|index| states[index].1),
-                _ => return Err(StoreError::Corrupt.into()),
-            }
-        } else {
-            None
-        };
-        let Some(state) = state else {
+        let Some(state) =
+            reported_state(reader, claim.route, claim.generation, attachment.node, now)?
+        else {
             continue;
         };
         match state {
             IngressRuntimeState::Listening => available = true,
             IngressRuntimeState::NoReadyReplica => no_ready = true,
+            // Only a hostname reports these.
+            IngressRuntimeState::CertificatePending | IngressRuntimeState::ListenerPending => {}
             IngressRuntimeState::ListenerAddressInUse => {
                 return Ok(Some(IngressReason::ListenerAddressInUse))
             }

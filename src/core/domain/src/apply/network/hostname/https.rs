@@ -1,6 +1,6 @@
 use super::*;
 
-fn current_certificate(
+pub(super) fn current_certificate(
     reader: &impl Reader,
     claim: &HostnameClaim,
     clock: Timestamp,

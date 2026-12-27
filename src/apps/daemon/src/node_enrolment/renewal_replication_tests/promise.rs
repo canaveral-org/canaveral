@@ -125,6 +125,7 @@ async fn assert_applied_trust_serves_only_promises(
                     nonce,
                     observations: Default::default(),
                     challenge_ack: None,
+                    serves_https: false,
                 },
             },
         ),

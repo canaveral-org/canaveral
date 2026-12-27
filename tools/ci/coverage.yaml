@@ -16016,6 +16016,22 @@ coverage:
         tests:
           - canaveral_domain::apply::network::hostname::order::tests::https_projection_requires_current_certificate_and_splits_the_project_share
   - capabilities:
+      - feature:ingress-hostname-backend-access
+      - feature:ingress-hostname-node-reasons
+      - feature:ingress-route-http-redirect-choice
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_verified_hostname_reaches_ready_replicas_and_becomes_active
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_node_that_returns_to_an_earlier_version_no_longer_counts_as_serving
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_route_can_refuse_the_redirect
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_withdrawn_hostname_returns_its_address_after_the_exact_acknowledgement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_fenced_node_gives_the_address_back_only_after_its_last_grant
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::an_unrouted_source_slice_is_prepared_and_may_be_activated
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_used_up_daily_limit_is_shown_with_the_next_attempt
+          - canaveral_store::tests::old_readers::route_redirect_edits_replay_the_rule_of_the_original_entry
+          - canaveral_store::replication::tests::an_entry_carries_the_project_rule_it_was_proposed_under
+  - capabilities:
       - feature:ingress-shared-http-listeners
     checks:
       - job: core/foundation

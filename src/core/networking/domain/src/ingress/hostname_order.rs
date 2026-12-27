@@ -31,6 +31,16 @@ pub enum HostnameOrderFailure {
     FinalisationRejected,
     CertificateRejected,
     HostnameWrappingKeyUnavailable,
+    /// The authority found no usable address record for the name.
+    AddressNotFound,
+    /// The authority could not connect to port 80 at the name's address.
+    PortUnreachable,
+    /// Something else answered the authority's request on port 80.
+    WrongAnswer,
+    /// The authority refused the order because of its own limits.
+    AuthorityLimited,
+    /// This installation's daily order limit is used up. Only reported.
+    OrderLimitReached,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -130,6 +140,9 @@ pub struct HostnameCertificateStatus {
     pub expires_at: Option<Timestamp>,
     pub last_attempt_at: Option<Timestamp>,
     pub failure_reason: Option<HostnameOrderFailure>,
+    /// The earliest next attempt, while an order waits for a fixed time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapping_key_issue: Option<crate::HostnameWrappingKeyIssue>,
 }

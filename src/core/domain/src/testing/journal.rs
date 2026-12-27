@@ -187,6 +187,7 @@ fn route_spec() -> PermanentSpec {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "app.example.com".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: SERVICE,

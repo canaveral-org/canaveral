@@ -893,6 +893,7 @@ components:
               properties:
                 kind: { const: https }
                 hostname: { type: string, minLength: 3, maxLength: 1024, description: An exact DNS name. Input is limited to 1024 UTF-8 bytes and the canonical IDNA name to 242 bytes. }
+                redirectHttp: { type: boolean, description: "Whether port 80 sends visitors to HTTPS once the hostname has a certificate. Absent means yes. When false, port 80 answers only the certificate authority." }
             - type: object
               required: [ kind, port ]
               properties:
@@ -971,7 +972,20 @@ components:
         txtValue: {type: string, pattern: '^canaveral-v1=[A-Za-z0-9_-]{43}$'}
         nodes: {type: array, maxItems: 64, uniqueItems: true, items: {$ref: '#/components/schemas/Id'}}
         readyNodes: {type: array, maxItems: 64, uniqueItems: true, items: {$ref: '#/components/schemas/Id'}}
+        nodeStatus:
+          type: array
+          maxItems: 64
+          description: What each chosen node does for the hostname or waits for. Present on a read, not in the answer to a change.
+          items: {$ref: '#/components/schemas/HostnameNodeStatus'}
         certificate: {$ref: '#/components/schemas/HostnameCertificateStatus'}
+    HostnameNodeStatus:
+      type: object
+      additionalProperties: false
+      required: [nodeId, reason]
+      properties:
+        nodeId: {$ref: '#/components/schemas/Id'}
+        reason:
+          enum: [verification_required, node_unavailable, listener_required, node_upgrade_required, network_address_unavailable, network_pending, certificate_required, certificate_pending, listener_pending, listener_address_in_use, descriptor_limit_insufficient, no_ready_replica, serving, withdrawal_pending]
     HostnameCertificateStatus:
       type: object
       additionalProperties: false
@@ -987,7 +1001,11 @@ components:
           minimum: 0
           description: Committed start time of the last certificate attempt in Unix seconds.
         failureReason:
-          enum: [null, cancelled, proof_recheck_failed, creation_uncertain, order_rejected, challenge_timed_out, validation_rejected, finalisation_rejected, certificate_rejected, hostname_wrapping_key_unavailable]
+          enum: [null, cancelled, proof_recheck_failed, creation_uncertain, order_rejected, challenge_timed_out, validation_rejected, finalisation_rejected, certificate_rejected, hostname_wrapping_key_unavailable, address_not_found, port_unreachable, wrong_answer, authority_limited, order_limit_reached]
+        nextAttemptAt:
+          type: integer
+          minimum: 0
+          description: Earliest next certificate attempt in Unix seconds, while one waits for a fixed time.
         wrappingKeyIssue:
           enum: [missing, mismatch]
           description: The control leader's wrapping-key issue while certificate work is paused.

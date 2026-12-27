@@ -152,6 +152,11 @@ pub enum Mutation {
         observations: crate::IngressObservations,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         challenge_ack: Option<Version>,
+        /// The node serves HTTPS, so its hostnames get backend access. The
+        /// entry decides: without it, apply gives the result it gave before
+        /// schema 60.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        serves_https: bool,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,

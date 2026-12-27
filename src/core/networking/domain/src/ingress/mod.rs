@@ -222,6 +222,18 @@ pub struct IngressProjection {
     pub hostname_http: Vec<HostnameHttpGrant>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hostname_https: Vec<HostnameHttpsGrant>,
+    /// Backend access for `hostname_https` rows. They carry no public
+    /// address: the shared listener owns port 443. Sent only to a node that
+    /// announced HTTPS.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hostname_upstreams: Vec<IngressPublication>,
+}
+
+impl IngressProjection {
+    /// Every route with backend access: TCP publications, then hostnames.
+    pub fn backend_routes(&self) -> impl Iterator<Item = &IngressPublication> {
+        self.publications.iter().chain(&self.hostname_upstreams)
+    }
 }
 
 /// Serving authority for one exact hostname. The certificate reference carries
@@ -244,6 +256,15 @@ pub struct HostnameHttpGrant {
     pub listener: IngressRetirement,
     pub hostname: String,
     pub addresses: Vec<IpAddr>,
+    /// Whether other requests are sent to HTTPS. When false, the port answers
+    /// only the certificate authority. Sent only to a node that announced
+    /// HTTPS; an earlier node always redirects.
+    #[serde(default = "redirects", skip_serializing_if = "Clone::clone")]
+    pub redirect: bool,
+}
+
+const fn redirects() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -255,6 +276,10 @@ pub enum IngressRuntimeState {
     Listening,
     ProjectConnectionShareExhausted,
     NodeConnectionLimitExhausted,
+    /// Hostnames only: the certificate is not installed yet.
+    CertificatePending,
+    /// Hostnames only: port 443 is not open yet.
+    ListenerPending,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

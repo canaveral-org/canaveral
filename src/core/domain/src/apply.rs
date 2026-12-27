@@ -806,6 +806,8 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// An owner edit that recognizes a route's HTTP redirect choice.
+    RouteEdit,
 }
 
 impl CommandRules {
@@ -827,6 +829,17 @@ impl CommandRules {
             {
                 Self::ServiceEdit
             }
+            Mutation::EditPermanent { object, .. }
+                if matches!(
+                    object.collection,
+                    Collection::Permanent {
+                        resource_kind: PermanentKind::Route,
+                        ..
+                    }
+                ) =>
+            {
+                Self::RouteEdit
+            }
             _ => Self::OwnersBuild,
         }
     }
@@ -834,7 +847,7 @@ impl CommandRules {
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::RouteEdit => ProjectRules::OwnersBuild,
         }
     }
 }

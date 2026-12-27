@@ -74,8 +74,10 @@ impl Fixture {
                 listener,
                 hostname: NAME.into(),
                 addresses: addresses.to_vec(),
+                redirect: true,
             }],
             hostname_https: Vec::new(),
+            hostname_upstreams: Vec::new(),
             hostname_challenges: vec![HostnameChallengeGrant {
                 listener,
                 attempt_id: Uuid::from_u128(6),
@@ -229,6 +231,7 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
         listener: legacy,
         hostname: "legacy.cvl".into(),
         addresses: fixture.addresses.to_vec(),
+        redirect: true,
     });
     fixture
         .projection
@@ -278,6 +281,7 @@ async fn shared_http_keeps_a_name_reserved_after_commit_inert_and_serves_the_res
             listener: legacy,
             hostname: malformed.into(),
             addresses: bad.addresses.to_vec(),
+            redirect: true,
         });
         assert!(
             Table::new(

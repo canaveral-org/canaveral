@@ -5079,6 +5079,8 @@ pub struct HostnameCertificateStatus {
     pub failure_reason: Option<HostnameCertificateStatusFailureReason>,
     #[serde(deserialize_with = "validate::present")]
     pub last_attempt_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<u64>,
     pub state: HostnameCertificateStatusState,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapping_key_issue: Option<HostnameCertificateStatusWrappingKeyIssue>,
@@ -5091,6 +5093,8 @@ impl Validate for HostnameCertificateStatus {
         self.failure_reason.validate().map_err(|e| e.within("failureReason"))?;
         validate::field(&self.last_attempt_at, "lastAttemptAt", &[Check::Minimum(Num::Int(0))])?;
         self.last_attempt_at.validate().map_err(|e| e.within("lastAttemptAt"))?;
+        validate::field(&self.next_attempt_at, "nextAttemptAt", &[Check::Minimum(Num::Int(0))])?;
+        self.next_attempt_at.validate().map_err(|e| e.within("nextAttemptAt"))?;
         self.state.validate().map_err(|e| e.within("state"))?;
         self.wrapping_key_issue.validate().map_err(|e| e.within("wrappingKeyIssue"))?;
         Ok(())
@@ -5117,10 +5121,20 @@ pub enum HostnameCertificateStatusFailureReason {
     CertificateRejected,
     #[serde(rename = "hostname_wrapping_key_unavailable")]
     HostnameWrappingKeyUnavailable,
+    #[serde(rename = "address_not_found")]
+    AddressNotFound,
+    #[serde(rename = "port_unreachable")]
+    PortUnreachable,
+    #[serde(rename = "wrong_answer")]
+    WrongAnswer,
+    #[serde(rename = "authority_limited")]
+    AuthorityLimited,
+    #[serde(rename = "order_limit_reached")]
+    OrderLimitReached,
 }
 
 impl HostnameCertificateStatusFailureReason {
-    pub const ALL: &'static [Self] = &[Self::Cancelled, Self::ProofRecheckFailed, Self::CreationUncertain, Self::OrderRejected, Self::ChallengeTimedOut, Self::ValidationRejected, Self::FinalisationRejected, Self::CertificateRejected, Self::HostnameWrappingKeyUnavailable];
+    pub const ALL: &'static [Self] = &[Self::Cancelled, Self::ProofRecheckFailed, Self::CreationUncertain, Self::OrderRejected, Self::ChallengeTimedOut, Self::ValidationRejected, Self::FinalisationRejected, Self::CertificateRejected, Self::HostnameWrappingKeyUnavailable, Self::AddressNotFound, Self::PortUnreachable, Self::WrongAnswer, Self::AuthorityLimited, Self::OrderLimitReached];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -5134,6 +5148,11 @@ impl HostnameCertificateStatusFailureReason {
             Self::FinalisationRejected => "finalisation_rejected",
             Self::CertificateRejected => "certificate_rejected",
             Self::HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+            Self::AddressNotFound => "address_not_found",
+            Self::PortUnreachable => "port_unreachable",
+            Self::WrongAnswer => "wrong_answer",
+            Self::AuthorityLimited => "authority_limited",
+            Self::OrderLimitReached => "order_limit_reached",
         }
     }
 }
@@ -5234,6 +5253,83 @@ impl Validate for HostnameLimits {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostnameNodeStatus {
+    pub node_id: Id,
+    pub reason: HostnameNodeStatusReason,
+}
+
+impl Validate for HostnameNodeStatus {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum HostnameNodeStatusReason {
+    #[serde(rename = "verification_required")]
+    VerificationRequired,
+    #[serde(rename = "node_unavailable")]
+    NodeUnavailable,
+    #[serde(rename = "listener_required")]
+    ListenerRequired,
+    #[serde(rename = "node_upgrade_required")]
+    NodeUpgradeRequired,
+    #[serde(rename = "network_address_unavailable")]
+    NetworkAddressUnavailable,
+    #[serde(rename = "network_pending")]
+    NetworkPending,
+    #[serde(rename = "certificate_required")]
+    CertificateRequired,
+    #[serde(rename = "certificate_pending")]
+    CertificatePending,
+    #[serde(rename = "listener_pending")]
+    ListenerPending,
+    #[serde(rename = "listener_address_in_use")]
+    ListenerAddressInUse,
+    #[serde(rename = "descriptor_limit_insufficient")]
+    DescriptorLimitInsufficient,
+    #[serde(rename = "no_ready_replica")]
+    NoReadyReplica,
+    #[serde(rename = "serving")]
+    Serving,
+    #[serde(rename = "withdrawal_pending")]
+    WithdrawalPending,
+}
+
+impl HostnameNodeStatusReason {
+    pub const ALL: &'static [Self] = &[Self::VerificationRequired, Self::NodeUnavailable, Self::ListenerRequired, Self::NodeUpgradeRequired, Self::NetworkAddressUnavailable, Self::NetworkPending, Self::CertificateRequired, Self::CertificatePending, Self::ListenerPending, Self::ListenerAddressInUse, Self::DescriptorLimitInsufficient, Self::NoReadyReplica, Self::Serving, Self::WithdrawalPending];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::VerificationRequired => "verification_required",
+            Self::NodeUnavailable => "node_unavailable",
+            Self::ListenerRequired => "listener_required",
+            Self::NodeUpgradeRequired => "node_upgrade_required",
+            Self::NetworkAddressUnavailable => "network_address_unavailable",
+            Self::NetworkPending => "network_pending",
+            Self::CertificateRequired => "certificate_required",
+            Self::CertificatePending => "certificate_pending",
+            Self::ListenerPending => "listener_pending",
+            Self::ListenerAddressInUse => "listener_address_in_use",
+            Self::DescriptorLimitInsufficient => "descriptor_limit_insufficient",
+            Self::NoReadyReplica => "no_ready_replica",
+            Self::Serving => "serving",
+            Self::WithdrawalPending => "withdrawal_pending",
+        }
+    }
+}
+
+impl Validate for HostnameNodeStatusReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum HostnameState {
     #[serde(rename = "pending")]
@@ -5275,6 +5371,8 @@ pub struct HostnameStatus {
     pub certificate: HostnameCertificateStatus,
     pub generation: Version,
     pub hostname: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_status: Option<Vec<HostnameNodeStatus>>,
     pub nodes: Vec<Id>,
     pub ready_nodes: Vec<Id>,
     pub route_id: Id,
@@ -5291,6 +5389,8 @@ impl Validate for HostnameStatus {
         self.generation.validate().map_err(|e| e.within("generation"))?;
         validate::field(&self.hostname, "hostname", &[Check::MaxLength(242)])?;
         self.hostname.validate().map_err(|e| e.within("hostname"))?;
+        validate::field(&self.node_status, "nodeStatus", &[Check::MaxItems(64)])?;
+        self.node_status.validate().map_err(|e| e.within("nodeStatus"))?;
         validate::field(&self.nodes, "nodes", &[Check::MaxItems(64), Check::UniqueItems])?;
         self.nodes.validate().map_err(|e| e.within("nodes"))?;
         validate::field(&self.ready_nodes, "readyNodes", &[Check::MaxItems(64), Check::UniqueItems])?;
@@ -7938,6 +8038,8 @@ impl Validate for PermanentRouteConfigListener {
 pub struct PermanentRouteConfigListenerHttps {
     pub hostname: String,
     pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redirect_http: Option<bool>,
 }
 
 impl Validate for PermanentRouteConfigListenerHttps {
@@ -7946,6 +8048,7 @@ impl Validate for PermanentRouteConfigListenerHttps {
         self.hostname.validate().map_err(|e| e.within("hostname"))?;
         validate::field(&self.kind, "kind", &[Check::Const("\"https\"")])?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.redirect_http.validate().map_err(|e| e.within("redirectHttp"))?;
         Ok(())
     }
 }

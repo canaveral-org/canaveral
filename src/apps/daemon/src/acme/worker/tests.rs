@@ -601,6 +601,7 @@ impl Fixture {
                 identity_revision: 0,
                 observations: canaveral_domain::IngressObservations::default(),
                 challenge_ack,
+                serves_https: false,
             },
         )
         .await

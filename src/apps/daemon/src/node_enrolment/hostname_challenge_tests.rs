@@ -277,6 +277,7 @@ async fn hostname_challenge_is_acknowledged_by_both_advertised_nodes_over_mtls()
                     nonce,
                     observations: IngressObservations::default(),
                     challenge_ack,
+                    serves_https: false,
                 },
             )
             .await

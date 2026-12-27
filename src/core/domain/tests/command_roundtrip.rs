@@ -314,6 +314,20 @@ fn samples() -> Golden {
                 node: remote_node,
                 identity_revision: 3,
                 challenge_ack: Some(1),
+                serves_https: false,
+                observations: IngressObservations(BTreeMap::from([(
+                    IngressRuntimeState::ProjectConnectionShareExhausted,
+                    vec![1],
+                )])),
+            },
+        ),
+        (
+            Actor::Node(remote_node),
+            Mutation::IssueIngressProjection {
+                node: remote_node,
+                identity_revision: 3,
+                challenge_ack: Some(1),
+                serves_https: true,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -1164,6 +1178,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "fixture.example".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id,
@@ -1753,6 +1768,7 @@ fn samples() -> Golden {
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {

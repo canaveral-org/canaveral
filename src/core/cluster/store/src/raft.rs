@@ -1577,6 +1577,10 @@ enum EncodedCommand {
     ServiceEdit {
         service_edit: OwnersBuildCommand,
     },
+    // Schema 60 recognizes a redirect choice in raw route patches.
+    RouteEdit {
+        route_edit: OwnersBuildCommand,
+    },
     OwnersBuild {
         owners_build: OwnersBuildCommand,
     },
@@ -1627,6 +1631,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_edit.command),
                 forwarded_by: service_edit.forwarded_by,
                 rules: CommandRules::ServiceEdit,
+            },
+            EncodedCommand::RouteEdit { route_edit } => Self::Command {
+                command: Box::new(route_edit.command),
+                forwarded_by: route_edit.forwarded_by,
+                rules: CommandRules::RouteEdit,
             },
             EncodedCommand::OwnersBuild {
                 owners_build:
@@ -1692,6 +1701,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceEdit,
             } => Self::ServiceEdit {
                 service_edit: OwnersBuildCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteEdit,
+            } => Self::RouteEdit {
+                route_edit: OwnersBuildCommand {
                     forwarded_by,
                     command: *command,
                 },

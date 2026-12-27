@@ -5341,6 +5341,7 @@ Messages: to the API none, from the API none.
 | `HostRoleV1` | `canaveral_sdk::types::HostRoleV1` |
 | `HostnameCertificateStatus` | `canaveral_sdk::types::HostnameCertificateStatus` |
 | `HostnameLimits` | `canaveral_sdk::types::HostnameLimits` |
+| `HostnameNodeStatus` | `canaveral_sdk::types::HostnameNodeStatus` |
 | `HostnameState` | `canaveral_sdk::types::HostnameState` |
 | `HostnameStatus` | `canaveral_sdk::types::HostnameStatus` |
 | `HostnameVerification` | `canaveral_sdk::types::HostnameVerification` |

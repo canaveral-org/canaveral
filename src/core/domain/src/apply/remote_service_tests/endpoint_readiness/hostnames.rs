@@ -1,0 +1,463 @@
+//! How a verified hostname gets a path to the same replicas, who tells that
+//! it is served, and how its source address goes back.
+
+use super::*;
+use IngressRuntimeState::*;
+
+const ADDRESS: &str = "192.0.2.11";
+
+/// An HTTPS route on the published service, claimed and verified on HOST.
+struct Named {
+    published: Published,
+    route: Object,
+    generation: Version,
+}
+
+fn propose(
+    published: &mut Published,
+    actor: Actor,
+    version: Option<Version>,
+    m: Mutation,
+) -> Applied {
+    let seq = published.next();
+    at_committed_clock(&mut published.tx, command(actor, seq, version, m))
+}
+
+fn named(redirect_http: Option<bool>) -> Named {
+    let mut published = published();
+    let owner = published.owner;
+    let service_id = published.service.id;
+    let route = Object {
+        id: Uuid::from_u128(10_800),
+        ..published.route
+    };
+    resource_reply(propose(
+        &mut published,
+        owner,
+        None,
+        create(
+            route,
+            PermanentSpec {
+                schema_version: 1,
+                name: "named".into(),
+                workload: PermanentConfig::Route(RouteSpec {
+                    listener: RouteListener::Https {
+                        hostname: "app.example.com".into(),
+                        redirect_http,
+                    },
+                    backend: RouteBackend::Service {
+                        service_id,
+                        port: "http".into(),
+                    },
+                    audience: RouteAudience::Public,
+                }),
+            },
+            PermanentManager::Direct,
+        ),
+    ));
+    published
+        .tx
+        .put(
+            RecordKey::SharedWebListeners(HOST.node_id),
+            Record::SharedWebListeners(
+                HOST,
+                SharedWebListeners {
+                    addresses: vec![ADDRESS.parse().unwrap()],
+                    ports: vec![80, 443],
+                },
+            ),
+        )
+        .unwrap();
+    let claim = Mutation::ClaimHostname {
+        route,
+        route_generation: 1,
+        nodes: vec![HOST.node_id],
+    };
+    let Applied::HostnameStatus(claimed) = propose(&mut published, owner, None, claim) else {
+        panic!("hostname not claimed")
+    };
+    let generation = claimed.generation;
+    let verify = Mutation::VerifyHostname {
+        route,
+        ownership_epoch: 0,
+        verification: Some(HostnameVerification {
+            generation,
+            result: HostnameProofResult::Matched,
+            observed_at: published.now(),
+            verifier: CONTROL,
+        }),
+    };
+    let applied = propose(&mut published, owner, Some(generation), verify);
+    let Applied::HostnameStatus(verified) = applied else {
+        panic!("hostname not verified: {applied:?}")
+    };
+    assert_eq!(verified.state, HostnameState::Verified);
+    // The committed answer to a change keeps its earlier shape.
+    assert!(verified.node_status.is_empty());
+    Named {
+        published,
+        route,
+        generation,
+    }
+}
+
+impl Named {
+    fn certify(&mut self) {
+        let now = self.published.now();
+        self.published
+            .tx
+            .put(
+                RecordKey::HostnameCertificate(self.route, self.generation),
+                Record::HostnameCertificate(HostnameCertificate {
+                    attempt_id: Uuid::from_u128(1),
+                    lifetime: HostnameCertificateLifetime {
+                        not_before: now,
+                        expires_at: now + 10_000,
+                    },
+                }),
+            )
+            .unwrap();
+    }
+
+    /// One refresh of a node that serves HTTPS and reports `state`.
+    fn refresh(&mut self, state: Option<IngressRuntimeState>) -> IngressProjection {
+        self.published.projection_of(
+            true,
+            IngressObservations(
+                state
+                    .map(|state| (state, vec![self.generation]))
+                    .into_iter()
+                    .collect(),
+            ),
+        )
+    }
+
+    fn status(&self) -> HostnameStatus {
+        let View::HostnameStatus(status) = read_as(
+            &self.published.tx,
+            self.published.owner,
+            QueryKind::Hostname(HostnameQuery::Status { route: self.route }),
+        )
+        .unwrap() else {
+            panic!("expected hostname status")
+        };
+        *status
+    }
+
+    fn reason(&self) -> HostnameNodeReason {
+        let status = self.status();
+        let [node] = status.node_status.as_slice() else {
+            panic!("one chosen node")
+        };
+        assert_eq!(node.node_id, HOST.node_id);
+        node.reason
+    }
+
+    fn attachment(&self) -> Option<HostnameAttachment> {
+        let Some(Record::HostnameClaim(claim)) = self
+            .published
+            .tx
+            .get(&RecordKey::HostnameClaim(self.route))
+            .unwrap()
+        else {
+            panic!("hostname claim")
+        };
+        claim.nodes[0].attachment
+    }
+
+    fn members(&self) -> Vec<Uuid> {
+        let project = self.route.collection.project().unwrap();
+        committed_project_network(&self.published.tx, project)
+            .unwrap()
+            .unwrap()
+            .assignments()
+            .filter(|(node, _)| *node == HOST)
+            .map(|(_, assignment)| assignment)
+            .collect()
+    }
+
+    fn withdraw(&mut self) {
+        let owner = self.published.owner;
+        let withdraw = Mutation::WithdrawHostname { route: self.route };
+        let generation = Some(self.generation);
+        assert_eq!(
+            propose(&mut self.published, owner, generation, withdraw),
+            Applied::Empty
+        );
+    }
+}
+
+#[test]
+fn a_verified_hostname_reaches_ready_replicas_and_becomes_active() {
+    let mut named = named(None);
+    let permits = named.published.permits();
+    assert_eq!(named.reason(), HostnameNodeReason::NetworkPending);
+
+    // A node from before HTTPS gets what it always got.
+    let earlier = named.published.projection();
+    assert!(earlier.hostname_http[0].redirect);
+    let wire = serde_json::to_string(&earlier).unwrap();
+    assert!(
+        !wire.contains("pstreams") && !wire.contains("redirect"),
+        "{wire}"
+    );
+    assert_eq!(named.attachment(), None);
+    assert_eq!(named.reason(), HostnameNodeReason::NodeUpgradeRequired);
+
+    let dns = named.published.seen().dns;
+    let first = named.refresh(None);
+    assert!(first.hostname_upstreams.is_empty());
+    // Port 80 does not send anyone to a port that cannot answer yet.
+    assert!(!first.hostname_http[0].redirect);
+    let attachment = named.attachment().expect("a reserved source address");
+    assert!(named.members().contains(&attachment.assignment_id));
+    assert_eq!(named.reason(), HostnameNodeReason::CertificateRequired);
+    // The source address is not a replica that DNS could answer with.
+    assert_eq!(named.published.seen().dns, dns);
+
+    named.certify();
+    let served = named.refresh(None);
+    assert!(served.hostname_http[0].redirect);
+    let [grant] = served.hostname_https.as_slice() else {
+        panic!("one HTTPS grant")
+    };
+    let [upstream] = served.hostname_upstreams.as_slice() else {
+        panic!("one hostname with backend access")
+    };
+    assert_eq!(
+        (upstream.route, upstream.generation, upstream.source),
+        (named.route, named.generation, attachment.address)
+    );
+    assert!(upstream.addresses.is_empty());
+    assert_eq!(upstream.project_connections, grant.project_connections);
+    assert_eq!(
+        upstream
+            .backends
+            .iter()
+            .map(|backend| (backend.permit, backend.port))
+            .collect::<Vec<_>>(),
+        permits.map(|permit| (permit, SERVICE_PORT))
+    );
+    assert_eq!(named.attachment(), Some(attachment));
+
+    for (state, reason) in [
+        (CertificatePending, HostnameNodeReason::CertificatePending),
+        (ListenerPending, HostnameNodeReason::ListenerPending),
+        (
+            ListenerAddressInUse,
+            HostnameNodeReason::ListenerAddressInUse,
+        ),
+        (
+            DescriptorLimitInsufficient,
+            HostnameNodeReason::DescriptorLimitInsufficient,
+        ),
+    ] {
+        named.refresh(Some(state));
+        let status = named.status();
+        assert_eq!(status.state, HostnameState::Verified);
+        assert!(status.ready_nodes.is_empty());
+        assert_eq!(named.reason(), reason);
+    }
+    named.refresh(Some(Listening));
+    let status = named.status();
+    assert_eq!(status.state, HostnameState::Active);
+    assert_eq!(status.ready_nodes, [HOST.node_id]);
+    assert_eq!(named.reason(), HostnameNodeReason::Serving);
+    // Silence keeps the last answer. A stated problem replaces it.
+    named.refresh(None);
+    assert_eq!(named.status().state, HostnameState::Active);
+    named.refresh(Some(CertificatePending));
+    assert_eq!(named.status().state, HostnameState::Verified);
+
+    // The service's own health is a reason, not a change of the claim.
+    named.refresh(Some(Listening));
+    for work in named.published.works {
+        report(&mut named.published.tx, work, 4, probe(false, 2));
+    }
+    let empty = named.refresh(Some(Listening));
+    assert!(empty.hostname_upstreams[0].backends.is_empty());
+    assert_eq!(named.reason(), HostnameNodeReason::NoReadyReplica);
+    assert_eq!(named.status().state, HostnameState::Active);
+}
+
+#[test]
+fn a_node_that_returns_to_an_earlier_version_no_longer_counts_as_serving() {
+    let mut named = named(None);
+    named.certify();
+    named.refresh(None);
+    named.refresh(Some(Listening));
+    let attachment = named.attachment();
+    assert_eq!(named.status().state, HostnameState::Active);
+    let earlier = named.published.projection();
+    assert!(earlier.hostname_upstreams.is_empty());
+    let status = named.status();
+    assert_eq!(status.state, HostnameState::Verified);
+    assert!(status.ready_nodes.is_empty());
+    // It keeps the address, which the next upgrade uses again.
+    assert_eq!(named.attachment(), attachment);
+}
+
+#[test]
+fn a_route_can_refuse_the_redirect() {
+    let mut named = named(Some(false));
+    named.certify();
+    assert!(!named.refresh(None).hostname_http[0].redirect);
+    // An earlier node cannot be told, so it is not.
+    assert!(named.published.projection().hostname_http[0].redirect);
+}
+
+#[test]
+fn a_withdrawn_hostname_returns_its_address_after_the_exact_acknowledgement() {
+    let mut named = named(None);
+    named.certify();
+    named.refresh(None);
+    named.refresh(Some(Listening));
+    let attachment = named.attachment().unwrap();
+    let listener = IngressRetirement {
+        route: named.route,
+        generation: named.generation,
+    };
+
+    named.withdraw();
+    let withdrawn = named.refresh(Some(Listening));
+    assert!(withdrawn.withdrawals.contains(&listener));
+    assert!(withdrawn.hostname_https.is_empty() && withdrawn.hostname_upstreams.is_empty());
+    // Until the node says that it closed, the name and address stay held.
+    named.published.tick(60);
+    assert_eq!(named.status().state, HostnameState::Withdrawing);
+    assert_eq!(named.reason(), HostnameNodeReason::WithdrawalPending);
+    assert!(named.members().contains(&attachment.assignment_id));
+
+    let identity_revision = fixture_node(&named.published.tx, HOST)
+        .cluster
+        .identity
+        .revision;
+    let confirm = |generation| Mutation::ConfirmIngressWithdrawal {
+        route: listener.route,
+        node: HOST,
+        generation,
+        identity_revision: Some(identity_revision),
+    };
+    let stale = confirm(named.generation - 1);
+    assert_eq!(
+        propose(&mut named.published, Actor::Node(HOST), None, stale),
+        Applied::Rejected(ErrorCode::IngressClaimStale)
+    );
+    let exact = confirm(named.generation);
+    for _ in 0..2 {
+        // A repeated acknowledgement changes nothing.
+        assert_eq!(
+            propose(&mut named.published, Actor::Node(HOST), None, exact.clone()),
+            Applied::Empty
+        );
+        assert_eq!(named.status().state, HostnameState::Released);
+        assert!(!named.members().contains(&attachment.assignment_id));
+    }
+    // The address itself waits for the network worker's cleanup.
+    let project = named.route.collection.project().unwrap();
+    let network = committed_project_network(&named.published.tx, project)
+        .unwrap()
+        .unwrap();
+    assert!(network
+        .retired_addresses(HOST)
+        .any(|retired| retired.address == attachment.address));
+}
+
+#[test]
+fn a_fenced_node_gives_the_address_back_only_after_its_last_grant() {
+    for withdraw_first in [false, true] {
+        let mut named = named(None);
+        named.certify();
+        named.refresh(None);
+        let granted = named.refresh(Some(Listening)).grant_deadline;
+        let attachment = named.attachment().unwrap();
+        if withdraw_first {
+            named.withdraw();
+        }
+        named.published.fence(HOST);
+        assert!(named.members().contains(&attachment.assignment_id));
+        let remaining = granted - named.published.now();
+        named.published.tick(remaining - 1);
+        assert_eq!(named.attachment(), Some(attachment));
+        named.published.tick(1);
+        assert_eq!(named.attachment(), None);
+        if !withdraw_first {
+            // The project keeps its name. Withdrawing it needs no answer
+            // from the lost node.
+            assert_eq!(named.status().state, HostnameState::Verified);
+            assert_eq!(named.reason(), HostnameNodeReason::NodeUnavailable);
+            named.withdraw();
+        }
+        assert_eq!(named.status().state, HostnameState::Released);
+    }
+}
+
+#[test]
+fn an_unrouted_source_slice_is_prepared_and_may_be_activated() {
+    let mut named = named(None);
+    named.refresh(None);
+    let attachment = named.attachment().unwrap();
+    let project = named.route.collection.project().unwrap();
+    let mut network = committed_project_network(&named.published.tx, project)
+        .unwrap()
+        .unwrap();
+    for slice in network
+        .slices
+        .values_mut()
+        .filter(|slice| slice.node == HOST)
+    {
+        slice.routed = false;
+    }
+    let tx = &mut named.published.tx;
+    tx.put(
+        RecordKey::ProjectNetwork(project),
+        Record::ProjectNetwork(network),
+    )
+    .unwrap();
+    // Without the TCP publication, only the hostname needs the slice.
+    tx.put(RecordKey::IngressNode(HOST), Record::Pruned)
+        .unwrap();
+    let host = fixture_node(tx, HOST);
+    let may = |tx: &MemoryTransaction, generation| {
+        network::may_activate_slice(tx, &host, project, generation).unwrap()
+    };
+    assert!(may(tx, attachment.slice_generation));
+    assert!(!may(tx, attachment.slice_generation + 1));
+
+    let projection = named.refresh(None);
+    assert_eq!(
+        projection.preparations,
+        [IngressPreparation {
+            listener: IngressRetirement {
+                route: named.route,
+                generation: named.generation,
+            },
+            assignment_id: attachment.assignment_id,
+            source: attachment.address,
+            source_slice_generation: attachment.slice_generation,
+        }]
+    );
+    assert_eq!(named.reason(), HostnameNodeReason::NetworkPending);
+}
+
+#[test]
+fn a_used_up_daily_limit_is_shown_with_the_next_attempt() {
+    let mut named = named(None);
+    let project = named.route.collection.project().unwrap();
+    assert_eq!(named.status().certificate.failure_reason, None);
+    let now = named.published.now();
+    named
+        .published
+        .tx
+        .put(
+            RecordKey::HostnameOrders(Some(project)),
+            Record::HostnameOrderTimes(vec![now, now, now, now]),
+        )
+        .unwrap();
+    let certificate = named.status().certificate;
+    assert_eq!(
+        certificate.failure_reason,
+        Some(HostnameOrderFailure::OrderLimitReached)
+    );
+    assert_eq!(certificate.next_attempt_at, Some(now + 86_400));
+}

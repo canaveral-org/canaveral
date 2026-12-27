@@ -341,6 +341,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
                 identity_revision: 0,
                 observations: IngressObservations::default(),
                 challenge_ack: None,
+                serves_https: false,
             }
         )
         .await,

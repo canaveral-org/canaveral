@@ -88,8 +88,50 @@ pub(super) fn status(
         expires_at,
         last_attempt_at: order.map(|order| order.started_at),
         failure_reason,
+        next_attempt_at: None,
         wrapping_key_issue,
     })
+}
+
+/// Name the wait that a read can compute: the next allowed attempt, or the
+/// installation's own daily limit.
+pub(super) fn explain(
+    reader: &impl Reader,
+    claim: &HostnameClaim,
+    at: Timestamp,
+    status: &mut HostnameCertificateStatus,
+) -> Decision<()> {
+    if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
+        || claim.order_attempt.is_some()
+    {
+        return Ok(());
+    }
+    let retry_at = order(reader, claim)?.and_then(|order| order.retry_at);
+    if let Some(retry) = retry_at.filter(|retry| at < *retry) {
+        status.next_attempt_at = Some(retry);
+        return Ok(());
+    }
+    if !is_due(reader, claim, at)? || status.failure_reason.is_some() {
+        return Ok(());
+    }
+    let limits = limits(reader)?;
+    let project = ingress::route_project(claim.route)?;
+    let mut next = None;
+    for (scope, limit) in [
+        (Some(project), limits.project_orders_per_day),
+        (None, limits.installation_orders_per_day),
+    ] {
+        let mut times = order_times(reader, scope, at)?;
+        times.sort_unstable();
+        if let Some(over) = times.len().checked_sub(usize::from(limit)) {
+            next = next.max(Some(times[over].saturating_add(ORDER_WINDOW)));
+        }
+    }
+    if let Some(next) = next {
+        status.failure_reason = Some(HostnameOrderFailure::OrderLimitReached);
+        status.next_attempt_at = Some(next);
+    }
+    Ok(())
 }
 
 pub(super) fn is_due(
@@ -349,9 +391,12 @@ fn can_fail(
     use HostnameOrderFailure::*;
     use HostnameOrderState::*;
     match (order.state, reason) {
-        (Creating, OrderRejected)
-        | (ChallengePublished | ChallengeAnswered, ValidationRejected)
-        | (Finalising, FinalisationRejected)
+        (Creating, OrderRejected | AuthorityLimited)
+        | (
+            ChallengePublished | ChallengeAnswered,
+            ValidationRejected | AddressNotFound | PortUnreachable | WrongAnswer,
+        )
+        | (Finalising, FinalisationRejected | AuthorityLimited)
         | (Finalised, CertificateRejected) => true,
         (ChallengePublished, ChallengeTimedOut) => challenge_expired(order, at),
         (ProofFresh | ChallengeAnswered | Finalising, ProofRecheckFailed) => claim
@@ -700,6 +745,8 @@ mod tests {
                 ready: false,
                 withdrawn: false,
                 grant_deadline: None,
+                attachment: None,
+                attachment_issue: None,
             })
             .into();
         let locator = "https://example.com/orders/1".to_owned();
@@ -905,6 +952,7 @@ mod tests {
                         identity_revision: node.cluster.identity.revision,
                         observations: IngressObservations::default(),
                         challenge_ack: None,
+                        serves_https: false,
                     },
                 },
                 &crate::apply::endpoint_projection::ComposedEndpoints { reader: &*tx },

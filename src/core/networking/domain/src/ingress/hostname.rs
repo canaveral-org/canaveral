@@ -1,6 +1,6 @@
 use crate::{ErrorCode, Fingerprint, NodeActor, Object, ProjectScope, Timestamp, Version};
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use uuid::Uuid;
 
 pub const HOSTNAME_PROOF_MAX_AGE: u64 = 30;
@@ -195,6 +195,54 @@ pub struct HostnameNode {
     pub ready: bool,
     pub withdrawn: bool,
     pub grant_deadline: Option<Timestamp>,
+    /// The node's source address towards the service's replicas. It is
+    /// reserved together with a serving grant, so it is released only by the
+    /// node's exact acknowledgement or its fence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment: Option<HostnameAttachment>,
+    /// Why the last attempt to reserve `attachment` failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachment_issue: Option<ErrorCode>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostnameAttachment {
+    pub assignment_id: Uuid,
+    pub address: Ipv4Addr,
+    pub slice_generation: Version,
+}
+
+/// What one chosen node is doing for a hostname, or what it waits for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostnameNodeReason {
+    VerificationRequired,
+    /// The node is offline, held, or no longer an ingress node.
+    NodeUnavailable,
+    /// The node does not have ports 80 and 443 reserved on allowed addresses.
+    ListenerRequired,
+    /// The node refreshes its routes but its version cannot serve HTTPS.
+    NodeUpgradeRequired,
+    /// The project network has no address left for this node.
+    NetworkAddressUnavailable,
+    NetworkPending,
+    CertificateRequired,
+    /// The node has not reported the current certificate as installed.
+    CertificatePending,
+    ListenerPending,
+    ListenerAddressInUse,
+    DescriptorLimitInsufficient,
+    NoReadyReplica,
+    Serving,
+    WithdrawalPending,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct HostnameNodeStatus {
+    pub node_id: Uuid,
+    pub reason: HostnameNodeReason,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -228,6 +276,8 @@ pub struct HostnameStatus {
     pub txt_value: String,
     pub nodes: Vec<Uuid>,
     pub ready_nodes: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub node_status: Vec<HostnameNodeStatus>,
     #[serde(default)]
     pub certificate: crate::HostnameCertificateStatus,
 }

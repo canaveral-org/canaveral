@@ -4362,6 +4362,17 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::OwnersBuild,
         ),
+        // Raw edits name the schema whose fields they may use.
+        (
+            serde_json::json!({"service_edit": {"command": bare}}),
+            None,
+            CommandRules::ServiceEdit,
+        ),
+        (
+            serde_json::json!({"route_edit": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::RouteEdit,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
