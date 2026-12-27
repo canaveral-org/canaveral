@@ -14443,7 +14443,13 @@ coverage:
       - job: core/container
         tests: [canaveral_container::registry::tests::exact_limits_and_oversized_manifest_config_layer_count_layer_and_total]
   - capabilities:
+      - registry-error:NotFound
+      - registry-error:RateLimited
       - registry-error:Status
+    checks:
+      - job: core/container
+        tests: [canaveral_container::registry::tests::a_registry_refusal_keeps_its_reason]
+  - capabilities:
       - registry-error:Platform
       - registry-error:MediaType
       - registry-error:InvalidDocument

@@ -577,6 +577,30 @@ fn inspection_describes_each_platform_without_a_layer() {
     });
 }
 
+/// What a person can do differs: fix the name, make the image public, wait, or
+/// try again later.
+#[test]
+fn a_registry_refusal_keeps_its_reason() {
+    run(async {
+        for (status, expected) in [
+            (404, PullError::NotFound),
+            (403, PullError::Authentication),
+            (429, PullError::RateLimited),
+            (500, PullError::Status),
+        ] {
+            let registry = fixture::Registry::spawn(move |mut stream| {
+                if fixture::request(&mut stream).is_some() {
+                    let _ = fixture::reply(&mut stream, status, &[], &[]);
+                }
+            });
+            let dir = stage();
+            let client = client(1, &dir, PullLimits::default());
+            let reference = reference(&registry);
+            error(client.inspect(&reference).await, expected);
+        }
+    });
+}
+
 #[test]
 fn every_problem_is_listed_and_the_launch_rule_agrees() {
     let member = |change: &dyn Fn(&mut Value)| {
