@@ -428,4 +428,44 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(exit.signal(), Some(libc::SIGKILL));
     }
+
+    #[cfg(feature = "native-host-fixture")]
+    #[tokio::test]
+    #[ignore = "requires root and a running systemd on the system bus"]
+    async fn systemd_moves_the_exact_process_into_its_vm_scope() {
+        let mut process = Command::new("/usr/bin/sleep")
+            .arg("60")
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let pid = process.id().unwrap();
+        let exact = rustix::process::pidfd_open(
+            rustix::process::Pid::from_raw(pid as i32).unwrap(),
+            rustix::process::PidfdFlags::empty(),
+        )
+        .unwrap();
+        let generation = Uuid::new_v4();
+        let bus = zbus::Connection::system().await.unwrap();
+        // The reply only queues the unit's job, so wait for the move.
+        let started = start_scope(&bus, generation, exact).await;
+        let expected = format!("0::{VM_SLICE_CGROUP}/{}", vm_scope(generation));
+        let moved = timeout(REQUEST_BOUND, async {
+            while std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+                .unwrap()
+                .trim()
+                != expected
+            {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
+        let cgroup = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+        process.kill().await.unwrap();
+        started.unwrap();
+        assert!(moved.is_ok(), "expected {expected}, found {cgroup}");
+        // The connection still answers after a refused call.
+        let other = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
+        assert!(start_scope(&bus, Uuid::new_v4(), other).await.is_err());
+        assert!(!bus.is_closed());
+    }
 }

@@ -27,9 +27,10 @@ core/foundation:
           export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER='sudo -n --preserve-env=CANAVERAL_TEST_FREEZER --'
           freeze_test=node_enrolment::supervisor::tests::separate_watchdog_halts_with_supervisor_cgroup_frozen
           halt_test=node_enrolment::supervisor::linux::tests::linux_fence_kills_and_waits_for_a_real_scope
-          cargo test --locked -p canaverald --features native-host-fixture --bin canaverald -- --ignored --exact "$freeze_test" "$halt_test" |
+          scope_test=node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope
+          cargo test --locked -p canaverald --features native-host-fixture --bin canaverald -- --ignored --exact "$freeze_test" "$halt_test" "$scope_test" |
             tee "$RUNNER_TEMP/supervisor-cgroup-tests.log"
-          grep -Fq 'test result: ok. 2 passed; 0 failed' "$RUNNER_TEMP/supervisor-cgroup-tests.log"
+          grep -Fq 'test result: ok. 3 passed; 0 failed' "$RUNNER_TEMP/supervisor-cgroup-tests.log"
         )
     - run: cargo test -p canaveral-api-gen -p canaveral-api -p canaveral-contract-probe --all-features --locked
     - run: cargo test -p canaverald --locked --lib seeded_hostile_frames -- --nocapture
