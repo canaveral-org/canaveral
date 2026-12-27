@@ -13,6 +13,10 @@ const ABSENT_XATTR: Errno = Errno::NOATTR;
 const FORMAT_MARKER: &str = "user.canaveral.service-filesystem";
 const FORMATTING: &[u8] = b"ext4-v1:formatting";
 const FORMATTED: &[u8] = b"ext4-v1:ready";
+/// Every service volume is mounted on its own directory of this name.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const MOUNT_PREFIX: &str = "service-volume-";
+
 pub(super) fn prepare_ext4(
     disk: &File,
     uuid: Uuid,
@@ -74,6 +78,24 @@ pub(super) fn private_mount(info: &str, id: u64) -> bool {
                         || field == "unbindable"
                 })
         })
+}
+
+/// The volume mounts right under mount `parent`: each mount's ID, its
+/// directory name and its device numbers.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn volume_mounts(info: &str, parent: u64) -> Vec<(u64, &str, &str)> {
+    info.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let id = fields.next()?.parse().ok()?;
+            let above: u64 = fields.next()?.parse().ok()?;
+            let device = fields.next()?;
+            let whole = fields.next()? == "/";
+            let (_, name) = fields.next()?.rsplit_once('/')?;
+            (above == parent && whole && name.starts_with(MOUNT_PREFIX))
+                .then_some((id, name, device))
+        })
+        .collect()
 }
 
 pub(super) fn invalid(message: &'static str) -> io::Error {
@@ -140,6 +162,18 @@ mod tests {
         disk.set_len(1 << 20).unwrap();
         write_header(&disk, uuid).unwrap();
         assert!(prepare_ext4(&disk, uuid, || panic!("unmarked disk contains data")).is_err());
+    }
+
+    #[test]
+    fn only_whole_volume_mounts_right_under_the_root_are_found() {
+        let info = "\
+14 1 0:12 / /srv/mounts rw - ext4 /dev/test rw
+20 14 7:3 / /srv/mounts/service-volume-a1 rw - ext4 /dev/loop3 rw
+21 14 7:4 / /srv/mounts/cache rw - ext4 /dev/loop4 rw
+22 14 7:5 /data /srv/mounts/service-volume-b2 rw - ext4 /dev/loop5 rw
+23 20 7:6 / /srv/mounts/service-volume-a1/service-volume-c3 rw - ext4 /dev/loop6 rw
+";
+        assert_eq!(volume_mounts(info, 14), [(20, "service-volume-a1", "7:3")]);
     }
 
     #[test]

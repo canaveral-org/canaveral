@@ -74,7 +74,9 @@ impl ServiceWriters {
         let slot = if releasing {
             let Some(slot) = slots.get_mut(&key) else {
                 driver
-                    .recover_service_writer(self.host, job, before_release)
+                    .recover_service_writer(self.host, job, before_release, |file| {
+                        self.mount.release_left(file)
+                    })
                     .map_err(|_| HELD)?;
                 return Ok(receipt);
             };

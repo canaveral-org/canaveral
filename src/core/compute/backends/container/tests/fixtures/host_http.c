@@ -260,14 +260,16 @@ static int fail_with_output(void) {
 }
 
 /* Start once, then require a fresh execution to reopen the same copy. */
-static int persist(void) {
+/* With `hold`, the first run keeps the volume busy until it is killed. */
+static int persist(int hold) {
     const char value[] = "fixture-volume-marker\n";
     int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
-        if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) ||
-            close(fd) || fsync(directory) || close(directory)) return 81;
+        if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
+        while (hold) (void)pause();
+        if (close(fd) || close(directory)) return 81;
         return 42;
     }
     if (errno != EEXIST) return 82;
@@ -279,7 +281,8 @@ static int persist(void) {
 }
 
 int main(int argc, char **argv) {
-    if (argc == 2 && !strcmp(argv[1], "persist")) return persist();
+    if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
+    if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);
     unsigned long seconds;
     if (argc == 2 && !strcmp(argv[1], "fail-with-output")) return fail_with_output();
     if (argc == 2 && !strcmp(argv[1], "serve")) return serve();

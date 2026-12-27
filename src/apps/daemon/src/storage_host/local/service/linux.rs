@@ -1,6 +1,6 @@
 use super::{
     acquire_writer, attach_request, committed_dispatch, detach_request,
-    filesystem::{invalid, prepare_ext4, private_mount},
+    filesystem::{invalid, prepare_ext4, private_mount, volume_mounts, MOUNT_PREFIX},
 };
 use crate::storage_host::{
     local::{diverged, fault, floors, nonzero, LocalVolumeDriver},
@@ -242,6 +242,36 @@ impl ServiceMount {
         }
         Ok(parent_mount)
     }
+
+    /// Unmount what an earlier executor left mounted for this data file. A
+    /// process that still has it open here keeps the mount. One in another
+    /// mount namespace keeps the disk lock, which the caller checks again.
+    pub(crate) fn release_left(&self, file: (u64, u64)) -> Result<(), VolumeFault> {
+        self.unmount_left(file).map_err(io_fault)
+    }
+
+    fn unmount_left(&self, file: (u64, u64)) -> io::Result<()> {
+        let parent_mount = Self::checked_root(&self.root)?;
+        let info = std::fs::read_to_string("/proc/self/mountinfo")?;
+        for (id, name, device) in volume_mounts(&info, parent_mount) {
+            let Some(device) = open_loop(device)? else {
+                continue;
+            };
+            if linux::loop_backing(device.as_fd())? != file {
+                continue;
+            }
+            let mount = Mount {
+                path: self.root.join(name),
+                device,
+                parent_mount,
+                mount_id: Some(id),
+            };
+            fs::syncfs(mount.open_exact()?)?;
+            mount.unmount()?;
+            tracing::info!("unmounted a service volume that an earlier executor left mounted");
+        }
+        Ok(())
+    }
 }
 
 impl ServiceVolume {
@@ -268,7 +298,7 @@ impl ServiceVolume {
         prepare_ext4(&disk, uuid, || format_ext4(&disk, uuid, mkfs))?;
         let device = linux::loop_device(disk.as_fd())?;
         let target = tempfile::Builder::new()
-            .prefix("service-volume-")
+            .prefix(MOUNT_PREFIX)
             .tempdir_in(root)?;
         mount::mount(
             format!("/proc/self/fd/{}", device.as_raw_fd()),
@@ -344,17 +374,23 @@ impl ServiceVolume {
             return Err(error.into());
         }
         drop(directory);
-        mount::unmount(&mount.path, UnmountFlags::empty())?;
-        let mount = self.mount.take().expect("unmounted");
-        drop(mount.device);
-        if let Err(error) = std::fs::remove_dir(&mount.path) {
-            tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
-        }
+        mount.unmount()?;
+        self.mount = None;
         Ok(())
     }
 }
 
 impl Mount {
+    /// A regular unmount of a flushed volume. The loop device goes with this
+    /// value's own handle on it.
+    fn unmount(&self) -> io::Result<()> {
+        mount::unmount(&self.path, UnmountFlags::empty())?;
+        if let Err(error) = std::fs::remove_dir(&self.path) {
+            tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
+        }
+        Ok(())
+    }
+
     fn open_exact(&self) -> io::Result<File> {
         let directory = open_directory(&self.path)?;
         let id = mount_id(&directory)?;
@@ -369,6 +405,21 @@ impl Mount {
         }
         Ok(directory)
     }
+}
+
+/// Open the loop device with these numbers. `None` for another kind of device.
+fn open_loop(numbers: &str) -> io::Result<Option<File>> {
+    let link = std::fs::read_link(Path::new("/sys/dev/block").join(numbers))?;
+    let Some(name) = link
+        .file_name()
+        .filter(|name| name.as_encoded_bytes().starts_with(b"loop"))
+    else {
+        return Ok(None);
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(Some(
+        fs::open(Path::new("/dev").join(name), flags, Mode::empty())?.into(),
+    ))
 }
 
 fn open_directory(path: &Path) -> io::Result<File> {
