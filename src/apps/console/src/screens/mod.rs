@@ -220,7 +220,9 @@ impl Screens {
                 // Another service replaces the one kept.
                 let key = (organisation, project, id);
                 if self.service.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let screen = cx.new(|cx| ServiceScreen::new(organisation, project, id, cx));
+                    let screen = cx.new(|cx| {
+                        ServiceScreen::new(organisation, project, id, self.navigate.clone(), cx)
+                    });
                     self.service = Some((key, screen));
                 }
                 let (_, screen) = self.service.as_ref().expect("just kept");
