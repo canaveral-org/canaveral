@@ -966,6 +966,10 @@ impl Host {
                 tracing::debug!(condition = "host_executor_prune_deferred", %error, "finished execution pruning deferred");
             }
         }
+        // On every scan, so a busy network or a crash only delays it.
+        if let Err(error) = self.forget_finished() {
+            tracing::debug!(condition = "host_executor_prune_deferred", %error, "finished network receipts kept");
+        }
         let now = std::time::Instant::now();
         if reaper.query.is_none() && !done.is_empty() && reaper.next.is_none_or(|next| now >= next)
         {
@@ -1247,6 +1251,18 @@ impl Host {
             self.queue
                 .remove_execution_rows(intent, &["intent", "terminal-ack", "execution"])?;
         }
+        Ok(())
+    }
+
+    /// Frees the network receipts of executions that left the queue. The
+    /// journal is locked before the queue is read, so an execution that
+    /// arrives meanwhile cannot lose a receipt.
+    fn forget_finished(&self) -> Result<(), Failure> {
+        let mut network = self.network.try_lock().map_err(engine_unavailable)?;
+        let known = self.queue.known_permits()?;
+        network
+            .controller
+            .forget(|operation| known.contains(&(operation.get() / 32)));
         Ok(())
     }
 
