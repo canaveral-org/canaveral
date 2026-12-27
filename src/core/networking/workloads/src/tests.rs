@@ -1472,6 +1472,137 @@ fn cleanup_finishes_after_the_slice_was_swept_and_replaced() {
         .unwrap());
 }
 
+/// The engine proves the loss itself, so cleanup does not wait for a reboot.
+/// The same proof has always settled a fence that was already waiting.
+#[test]
+fn cleanup_settles_a_network_proven_gone_on_the_same_boot() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let old = spec(net, 11);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, old.clone());
+    let fence = Command::Fence(net, old.assignment);
+    // Without the proof the loss stays unexplained.
+    engine.0.lock().unwrap().unavailable = true;
+    assert_eq!(
+        run(&mut driver, 3, fence.clone()),
+        Outcome::Refused(Refusal::Held)
+    );
+    assert!(!driver
+        .attachment_absent(net, old.assignment, &floors)
+        .unwrap());
+    drop(driver);
+    engine.0.lock().unwrap().unavailable = false;
+    engine.0.lock().unwrap().projects.clear();
+    engine.0.lock().unwrap().removed.insert(net);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert_eq!(run(&mut driver, 3, fence.clone()), Outcome::Fenced);
+    assert_eq!(run(&mut driver, 4, fence), Outcome::Fenced);
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+    assert_eq!(
+        run(&mut driver, 6, assigned(&old, None)),
+        Outcome::Refused(Refusal::Retired)
+    );
+}
+
+#[test]
+fn a_restored_network_never_fences_an_assignment_that_is_live_elsewhere() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let (net, other) = (generation(1, 3), generation(2, 3));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    assert!(matches!(
+        run(&mut driver, 2, assigned(&spec(net, 12), None)),
+        Outcome::Ensured(_)
+    ));
+    run(&mut driver, 3, Command::Ensure(other));
+    let live = spec(other, 11);
+    attach(&mut driver, 4, live.clone());
+    assert_eq!(
+        run(&mut driver, 5, Command::Fence(net, live.assignment)),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert!(driver.state.fenced.is_empty());
+}
+
+#[test]
+fn a_lost_handle_is_settled_after_the_network_was_restored() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let (old, next) = (spec(net, 11), spec(net, 12));
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    attach(&mut driver, 2, old.clone());
+    drop(driver);
+    lose_bridges_on_reboot(&engine);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 3, assigned(&next, None));
+    assert_eq!(
+        run(&mut driver, 4, Command::Fence(net, old.assignment)),
+        Outcome::Fenced
+    );
+    assert!(driver
+        .attachment_absent(net, old.assignment, &floors)
+        .unwrap());
+    driver.journal.set_healthy(false);
+    assert!(driver
+        .attachment_absent(net, old.assignment, &floors)
+        .is_err());
+    driver.journal.set_healthy(true);
+    // A held inventory is no answer, so the same request reads it again.
+    attach(&mut driver, 5, next.clone());
+    let read = |driver: &mut ProjectNetworks<Fake>| {
+        let Outcome::Observed(inventory) = run(driver, 6, Command::Recover) else {
+            panic!("no inventory")
+        };
+        inventory[0].held
+    };
+    engine.0.lock().unwrap().unavailable = true;
+    assert!(read(&mut driver));
+    engine.0.lock().unwrap().unavailable = false;
+    assert!(!read(&mut driver));
+    assert!(!driver
+        .attachment_absent(net, next.assignment, &floors)
+        .unwrap());
+}
+
+#[test]
+fn a_full_journal_never_replaces_a_recoverable_detach() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let net = generation(1, 3);
+    let mut driver = opened(&dir, &engine, &floors);
+    run(&mut driver, 1, Command::Ensure(net));
+    let (handle, _) = attach(&mut driver, 2, spec(net, 11));
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    driver.state.receipts.get_mut(&n(4)).unwrap().outcome = Outcome::Refused(Refusal::Retired);
+    let filler = driver.state.receipts[&n(1)].clone();
+    for id in 1000.. {
+        if driver.state.receipts.len() >= MAX_RECEIPTS {
+            break;
+        }
+        driver.state.receipts.insert(n(id), filler.clone());
+    }
+    assert_eq!(detach(&mut driver, 4, handle), Outcome::Detached);
+    // A new request still needs a slot, but its refusal is not final.
+    assert_eq!(
+        detach(&mut driver, 5, handle),
+        Outcome::Refused(Refusal::Capacity)
+    );
+    assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
+}
+
 #[test]
 fn same_boot_loss_and_newer_authority_never_restore_a_generation() {
     let floors = AuthorityFloors::empty();

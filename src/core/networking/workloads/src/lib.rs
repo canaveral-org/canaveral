@@ -703,9 +703,7 @@ impl<E: Engine> ProjectNetworks<E> {
             {
                 return Ok(Outcome::Refused(Refusal::Retired));
             }
-            let settled = matches!(receipt.outcome, Outcome::Refused(refusal)
-                if self.settled(&command, refusal));
-            if !authority_held && !settled {
+            if !authority_held && !self.undecided(&command, &receipt.outcome) {
                 return Ok(receipt.outcome.clone());
             }
         }
@@ -713,7 +711,10 @@ impl<E: Engine> ProjectNetworks<E> {
             return Err(Error::AuthorityFloor);
         }
         self.prune();
-        if self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS
+        // An answer that is decided again replaces its receipt in place.
+        let new = !self.state.receipts.contains_key(&id);
+        if new
+            && self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS
             && !matches!(command, Command::Seal(_))
         {
             return Err(Error::ReceiptCapacity);
@@ -755,7 +756,8 @@ impl<E: Engine> ProjectNetworks<E> {
             }
             return self.record(id, fingerprint, Outcome::Sealed);
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS
+        if new
+            && self.state.receipts.len() >= MAX_RECEIPTS
             && !matches!(command, Command::Fence(..) | Command::Recover)
         {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Capacity));
@@ -810,8 +812,10 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         // Recovery retires an attachment only after proving its port is gone.
         // A cleanup that the reboot interrupted still has to acknowledge it.
-        if self.settled(&command, Refusal::Stale) {
-            return self.record(id, fingerprint, Outcome::Detached);
+        if let Command::Detach(handle, proof) = &command {
+            if self.detached(*handle, *proof) {
+                return self.record(id, fingerprint, Outcome::Detached);
+            }
         }
         let project_id = match &command {
             Command::Attach(spec) | Command::AttachRouted(spec, _) => spec.network.project,
@@ -889,8 +893,9 @@ impl<E: Engine> ProjectNetworks<E> {
         assignment: AssignmentId,
         floors: &AuthorityFloors,
     ) -> Result<bool, Error> {
+        self.journal.healthy()?;
         self.refresh(floors)?;
-        Ok(self.gone(network) && !self.holds(assignment))
+        Ok(self.no_port(network, assignment))
     }
 
     /// Every way to mark a network removed first proves that its bridge and
@@ -913,6 +918,14 @@ impl<E: Engine> ProjectNetworks<E> {
 
     /// Whether any installed or unfinished inventory still names it.
     fn holds(&self, assignment: AssignmentId) -> bool {
+        self.networks_of(assignment).next().is_some()
+    }
+
+    fn holds_elsewhere(&self, network: Network, assignment: AssignmentId) -> bool {
+        self.networks_of(assignment).any(|other| other != network)
+    }
+
+    fn networks_of(&self, assignment: AssignmentId) -> impl Iterator<Item = Network> + '_ {
         self.state
             .projects
             .values()
@@ -923,11 +936,11 @@ impl<E: Engine> ProjectNetworks<E> {
                     .map(|pending| &pending.committed),
             )
             .flat_map(|project| project.endpoints.values())
-            .any(|endpoint| endpoint.spec.assignment == assignment)
+            .filter(move |endpoint| endpoint.spec.assignment == assignment)
+            .map(|endpoint| endpoint.spec.network)
     }
 
-    /// The attach receipt that names exactly this handle, or this assignment
-    /// on this network, and whose port was proven gone.
+    /// Whether the port behind a matching attach receipt was proven gone.
     fn retired_attachment(&self, matches: impl Fn(AttachmentHandle) -> bool) -> bool {
         self.state.receipts.values().any(|receipt| {
             matches!(receipt.outcome, Outcome::Attached(handle, _)
@@ -937,19 +950,33 @@ impl<E: Engine> ProjectNetworks<E> {
         })
     }
 
-    /// A saved refusal of a cleanup command that the evidence now settles.
-    /// Earlier releases saved these after a reboot and replayed them forever.
-    fn settled(&self, command: &Command, refusal: Refusal) -> bool {
-        match (command, refusal) {
-            (Command::Fence(network, assignment), Refusal::Stale) => {
-                !self.holds(*assignment)
-                    && (self.gone(*network)
-                        || self.retired_attachment(|handle| {
-                            handle.network == *network && handle.assignment == *assignment
-                        }))
-            }
-            (Command::Detach(handle, proof), Refusal::Stale | Refusal::Retired) => {
-                proof.retired == *handle && self.retired_attachment(|known| known == *handle)
+    /// Proof that `assignment` has no port on `network`, although that
+    /// network may be back for others.
+    fn no_port(&self, network: Network, assignment: AssignmentId) -> bool {
+        !self.holds(assignment)
+            && (self.gone(network)
+                || self.retired_attachment(|handle| {
+                    handle.network == network && handle.assignment == assignment
+                }))
+    }
+
+    /// Proof that exactly this handle's port is gone.
+    fn detached(&self, handle: AttachmentHandle, proof: DetachProof) -> bool {
+        proof.retired == handle && self.retired_attachment(|known| known == handle)
+    }
+
+    /// A saved answer that says nothing final. A cleanup refusal stops being
+    /// final once evidence settles it, and earlier releases saved some after a
+    /// reboot. A held inventory only says that the engine could not read it.
+    fn undecided(&self, command: &Command, saved: &Outcome) -> bool {
+        match (command, saved) {
+            (
+                Command::Fence(network, assignment),
+                Outcome::Refused(Refusal::Stale | Refusal::Capacity),
+            ) => self.no_port(*network, *assignment),
+            (Command::Detach(handle, proof), Outcome::Refused(_)) => self.detached(*handle, *proof),
+            (Command::Recover, Outcome::Observed(inventories)) => {
+                inventories.iter().any(|inventory| inventory.held)
             }
             _ => false,
         }
@@ -1510,9 +1537,11 @@ impl<E: Engine> ProjectNetworks<E> {
                     .map(|pending| &pending.committed)
             });
         // The network and all its ports are gone. Only the assignment still
-        // has to stay out, unless it is in use on another network.
-        let gone = project.is_none() && self.gone(network) && !self.holds(assignment);
-        if project.is_none() && !gone {
+        // has to stay out.
+        let gone = project.is_none() && self.gone(network);
+        // Fencing is global, so it must not claim an assignment whose port on
+        // another network it would leave open.
+        if (project.is_none() && !gone) || self.holds_elsewhere(network, assignment) {
             return self.record(id, fingerprint, Outcome::Refused(Refusal::Stale));
         }
         let requested: BTreeSet<_> = self
