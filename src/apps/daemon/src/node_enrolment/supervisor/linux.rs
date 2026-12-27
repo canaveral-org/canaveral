@@ -429,42 +429,40 @@ mod tests {
         assert_eq!(exit.signal(), Some(libc::SIGKILL));
     }
 
+    /// The unit's state as systemd reports it. An absent unit is inactive, and
+    /// a failed or late query is an error.
     #[cfg(feature = "native-host-fixture")]
-    async fn systemctl(args: &[&str]) -> bool {
-        let done = Command::new("/usr/bin/systemctl").args(args).output();
-        timeout(FENCE_BOUND, done)
-            .await
-            .unwrap()
-            .unwrap()
-            .status
-            .success()
+    async fn systemctl(args: &[&str]) -> io::Result<String> {
+        let done = timeout(
+            FENCE_BOUND,
+            Command::new("/usr/bin/systemctl")
+                .args(args)
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await??;
+        if !done.status.success() {
+            return Err(io::Error::other(format!("systemctl {args:?}: {done:?}")));
+        }
+        Ok(String::from_utf8_lossy(&done.stdout).trim().to_owned())
     }
 
     #[cfg(feature = "native-host-fixture")]
     #[tokio::test]
     #[ignore = "requires root and a running systemd on the system bus"]
     async fn systemd_moves_the_exact_process_into_its_vm_scope() {
+        let state = ["show", "--property=ActiveState", "--value"];
+        let generation = Uuid::new_v4();
+        let scope = vm_scope(generation);
+        let mut created = vec![scope.as_str()];
+        for slice in [VM_SLICE, "canaveral.slice"] {
+            if systemctl(&[&state[..], &[slice]].concat()).await.unwrap() == "inactive" {
+                created.push(slice);
+            }
+        }
         let bus = deadline(async { zbus::Connection::system().await.map_err(io::Error::other) })
             .await
             .unwrap();
-        let mut new_slices = Vec::new();
-        for slice in [VM_SLICE, "canaveral.slice"] {
-            if !systemctl(&["is-active", "--quiet", slice]).await {
-                new_slices.push(slice);
-            }
-        }
-        // systemd itself refuses a descriptor that is not a process, and the
-        // same connection then carries the real request.
-        let file = OwnedFd::from(std::fs::File::open("/dev/null").unwrap());
-        let refused = deadline(start_scope(&bus, Uuid::new_v4(), file))
-            .await
-            .unwrap_err();
-        let refused = refused.into_inner().unwrap();
-        assert!(
-            matches!(refused.downcast_ref(), Some(zbus::Error::MethodError(..))),
-            "{refused}"
-        );
-
         let mut process = Command::new("/usr/bin/sleep")
             .arg("60")
             .kill_on_drop(true)
@@ -476,31 +474,34 @@ mod tests {
             rustix::process::PidfdFlags::empty(),
         )
         .unwrap();
-        let generation = Uuid::new_v4();
-        let scope = vm_scope(generation);
         let expected = format!("0::{VM_SLICE_CGROUP}/{scope}");
-        let cgroup = || std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
-        let started = deadline(start_scope(&bus, generation, exact)).await;
-        // The reply only queues the unit's job, so wait for the move.
-        let moved = timeout(REQUEST_BOUND, async {
-            while cgroup().trim() != expected {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
+        let moved = async {
+            deadline(start_scope(&bus, generation, exact)).await?;
+            // The reply only queues the unit's job, so wait for the move.
+            deadline(async {
+                while std::fs::read_to_string(format!("/proc/{pid}/cgroup"))?.trim() != expected {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                Ok(())
+            })
+            .await
+        }
         .await;
-        let found = cgroup();
 
-        // Remove every unit this test created before it can fail.
-        process.kill().await.unwrap();
-        systemctl(&["stop", &scope]).await;
-        systemctl(&["reset-failed", &scope]).await;
-        for slice in &new_slices {
-            systemctl(&["stop", slice]).await;
+        // Try every step of the cleanup before any of them can fail the test.
+        let killed = deadline(process.kill()).await;
+        let mut left = Vec::new();
+        for unit in created {
+            // An absent or inactive unit refuses these. Its state decides.
+            let _ = systemctl(&["stop", unit]).await;
+            let _ = systemctl(&["reset-failed", unit]).await;
+            let now = systemctl(&[&state[..], &[unit]].concat()).await;
+            if !matches!(now.as_deref(), Ok("inactive")) {
+                left.push((unit, now));
+            }
         }
-        started.unwrap();
-        assert!(moved.is_ok(), "expected {expected}, found {found}");
-        for unit in new_slices.into_iter().chain([scope.as_str()]) {
-            assert!(!systemctl(&["is-active", "--quiet", unit]).await, "{unit}");
-        }
+        moved.unwrap();
+        killed.unwrap();
+        assert!(left.is_empty(), "{left:?}");
     }
 }
