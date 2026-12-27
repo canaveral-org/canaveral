@@ -468,7 +468,7 @@ fn an_exported_app_is_adopted_without_changes() {
     live.routes.clear();
     live.volumes[0].manager = Manager::Direct;
     let exported = export("mine", &live);
-    assert_eq!(exported.left_out, [String::new(); 0]);
+    assert!(exported.left_out.is_empty(), "{:?}", exported.left_out);
     let choices = Choices {
         take_over: ["service/web", "service/worker", "volume/uploads"]
             .map(String::from)

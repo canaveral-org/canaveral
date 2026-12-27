@@ -319,7 +319,7 @@ fn yaml_that_hides_what_a_file_says_is_refused() {
             "stack: shop\nstack: other",
             "2: \"stack\" is written twice",
         ),
-        ("routes:", "---\nroutes:", "29: a file describes one stack"),
+        ("routes:", "---\nroutes:", "30: a file describes one stack"),
     ];
     for (from, to, expected) in cases {
         let found = problems(&shop().replacen(from, to, 1));
