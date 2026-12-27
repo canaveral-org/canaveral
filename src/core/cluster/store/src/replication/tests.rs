@@ -3488,6 +3488,7 @@ fn report(actor: canaveral_domain::Actor, node: canaveral_domain::NodeActor, at:
             node_id: node.node_id,
             incarnation: node.incarnation,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -4585,6 +4586,7 @@ async fn write_inventory(
                 node_id,
                 incarnation: node.incarnation,
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,

@@ -806,6 +806,9 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// An owner edit that also recognizes registry images and environment
+    /// variables.
+    ServiceInputsEdit,
 }
 
 impl CommandRules {
@@ -825,7 +828,7 @@ impl CommandRules {
                     }
                 ) =>
             {
-                Self::ServiceEdit
+                Self::ServiceInputsEdit
             }
             _ => Self::OwnersBuild,
         }
@@ -834,7 +837,9 @@ impl CommandRules {
     fn project_rules(self) -> ProjectRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
-            Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
+            Self::OwnersBuild | Self::ServiceEdit | Self::ServiceInputsEdit => {
+                ProjectRules::OwnersBuild
+            }
         }
     }
 }
@@ -1371,6 +1376,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
+            container::placement::architectures(reader, identity, project)?,
+        ),
         QueryKind::ServicePlacement {
             object,
             replica,

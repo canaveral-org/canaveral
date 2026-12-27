@@ -250,6 +250,7 @@ impl Fixture {
                 installation_name: "Fixture installation".into(),
                 node_name: "Fixture node".into(),
                 inventory: NodeInventory {
+                    features: Default::default(),
                     platform: HostPlatform::Linux,
                     architecture: "aarch64".into(),
                     logical_cpus: 1,

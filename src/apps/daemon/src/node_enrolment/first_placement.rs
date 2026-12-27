@@ -710,7 +710,8 @@ mod tests {
             name: "client".into(),
             image: ImageRef {
                 id: Uuid::from_u128(5),
-            },
+            }
+            .into(),
             resources: Resources::default(),
             ports: Vec::new(),
             health_check: None,
@@ -719,6 +720,7 @@ mod tests {
             secrets: Vec::new(),
             command: Some(vec!["/bin/sh".into()]),
             args: None,
+            environment: None,
         });
         grant.admission.binding = LeaseBinding::Container {
             work,

@@ -42,6 +42,8 @@ pub struct Diagnostics<S> {
     pub control_set: Option<Probe<S, ControlSetReport>>,
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
+    /// Without it, an image lookup is unavailable.
+    pub images: Option<Arc<dyn crate::ImageRegistry>>,
 }
 
 impl Diagnostics<SqliteStore> {
@@ -64,6 +66,7 @@ impl Diagnostics<SqliteStore> {
             control_set: None,
             membership: None,
             output: None,
+            images: None,
         }
     }
 
