@@ -148,6 +148,8 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
                         .map_err(Failure::from);
                     match permission {
                         Ok(reply) => reply.decode::<IngressPermission>()?.allowed,
+                        // The member was removed after the list was read.
+                        Err(Failure::Api(refusal)) if refusal.status == 404 => continue,
                         Err(error) if concealed(&error) => {
                             not_checked.push(scope);
                             continue 'projects;
