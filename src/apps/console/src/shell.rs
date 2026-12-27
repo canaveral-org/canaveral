@@ -192,6 +192,9 @@ impl Shell {
 
     fn screen(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
+        let content = self.content(route, cx);
+        let name = self.screens.name(route, cx);
+        let title = name.map_or_else(|| route.title().into(), SharedString::from);
         div()
             .id("main")
             .test_support()
@@ -227,11 +230,11 @@ impl Shell {
                         &self.forward,
                         cx.listener(|shell, _, window, cx| shell.go_forward(window, cx)),
                     ))
-                    .child(div().pl_2().child(kit::title(route.title()))),
+                    .child(div().pl_2().child(kit::title(title))),
             )
             .child(kit::scrolling(
                 SharedString::from(format!("{route:?}")),
-                self.content(route, cx),
+                content,
             ))
             .child(kit::announcement("screen", route.title()))
     }
@@ -277,6 +280,7 @@ fn icon(route: Route) -> Icon {
         Route::Organisations | Route::Organisation(_) => Icon::Building2,
         Route::Nodes | Route::Node(_) | Route::Placement => Icon::HardDrive,
         Route::Projects | Route::Project(..) => Icon::Folder,
+        Route::Services | Route::Service(..) => Icon::Frame,
         Route::VirtualMachines | Route::Vm(..) => Icon::Cpu,
         Route::Queue | Route::Ephemeral(..) => Icon::Inbox,
         Route::Routes | Route::RouteDetail(..) => Icon::Network,

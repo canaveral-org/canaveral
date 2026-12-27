@@ -13,7 +13,7 @@ use canaveral_console::{
 use common::{
     open, settle, visit,
     walk::{self, Tree},
-    Fixture, BUILDER, LAB, NODE_ONE, PROJECT, WAITING, WEB,
+    Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
     px, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -35,7 +35,9 @@ fn next(route: Route) -> Option<Route> {
         Route::Node(_) => Route::Placement,
         Route::Placement => Route::Projects,
         Route::Projects => Route::Project(lab, project),
-        Route::Project(..) => Route::VirtualMachines,
+        Route::Project(..) => Route::Services,
+        Route::Services => Route::Service(lab, project, id(SERVICE)),
+        Route::Service(..) => Route::VirtualMachines,
         Route::VirtualMachines => Route::Vm(lab, project, id(BUILDER)),
         Route::Vm(..) => Route::Queue,
         Route::Queue => Route::Ephemeral(lab, project, id(WAITING)),

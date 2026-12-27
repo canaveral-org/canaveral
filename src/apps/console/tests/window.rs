@@ -135,7 +135,7 @@ async fn the_navigation_works_from_the_keyboard(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn back_and_forward_retrace_the_screens(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-5", "secondary-7"]);
+        press(window, cx, &["secondary-5", "secondary-8"]);
         assert_eq!(shell.read(cx).route(), Route::VirtualMachines);
 
         window.click("back", cx);
