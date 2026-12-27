@@ -162,6 +162,7 @@ impl HostnameWorker for Worker {
         &mut self,
         grant: &HostnameHttpsGrant,
         AdmittedSocket { mut stream, prefix }: AdmittedSocket,
+        _: Upstream,
     ) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>> {
         self.events
             .lock()
@@ -200,6 +201,7 @@ struct Fixture {
     clock: Arc<TestClock>,
     projection: IngressProjection,
     delivered: Arc<AtomicBool>,
+    taken: Arc<AtomicBool>,
     binds: Arc<Mutex<Vec<SocketAddr>>>,
     events: Arc<Mutex<Vec<WorkerEvent>>>,
 }
@@ -218,6 +220,8 @@ impl Fixture {
         let bound = Arc::clone(&binds);
         let events = Arc::new(Mutex::new(Vec::new()));
         let delivered = Arc::new(AtomicBool::new(delivered));
+        let taken = Arc::new(AtomicBool::new(false));
+        let refuse = Arc::clone(&taken);
         let worker = Worker {
             delivered: Arc::clone(&delivered),
             events: Arc::clone(&events),
@@ -229,6 +233,9 @@ impl Fixture {
             Box::new(|_| panic!("no port 80 grant")),
             Some((
                 Box::new(move |_| {
+                    if refuse.load(Ordering::Relaxed) {
+                        return Err(io::ErrorKind::AddrInUse.into());
+                    }
                     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
                     bound.lock().unwrap().push(listener.local_addr()?);
                     Ok(listener)
@@ -293,6 +300,7 @@ impl Fixture {
             clock,
             projection,
             delivered,
+            taken,
             binds,
             events,
         }
@@ -307,10 +315,18 @@ impl Fixture {
     }
 
     async fn apply(&self) {
+        self.report().await;
+    }
+
+    async fn report(&self) -> Vec<IngressRuntimeState> {
         self.engine
             .reconcile(self.horizon(), self.projection.clone(), Vec::new())
             .await
-            .unwrap();
+            .unwrap()
+            .hostnames
+            .into_iter()
+            .map(|(_, state)| state)
+            .collect()
     }
 
     fn refresh(&mut self) {
@@ -513,7 +529,13 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
     fixture.delivered.store(false, Ordering::Relaxed);
     fixture.refresh();
     fixture.apply().await;
-    assert!(!fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    // Until the renewal is delivered, the previous certificate serves on.
+    assert!(fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    assert!(!fixture
+        .events
+        .lock()
+        .unwrap()
+        .contains(&WorkerEvent::Reload(listener, renewal)));
     echo(&mut app).await;
     echo(&mut api).await;
 
@@ -560,6 +582,41 @@ async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them
         .hostnames
         .is_empty());
     assert!(TcpStream::connect(fixture.address()).await.is_err());
+}
+
+#[tokio::test]
+async fn shared_https_reports_what_each_name_waits_for() {
+    let mut fixture = Fixture::new(false, &[(APP, 5)], 8);
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::CertificatePending]
+    );
+
+    fixture.delivered.store(true, Ordering::Relaxed);
+    fixture.taken.store(true, Ordering::Relaxed);
+    fixture.refresh();
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::ListenerAddressInUse]
+    );
+
+    fixture.taken.store(false, Ordering::Relaxed);
+    fixture
+        .clock
+        .now
+        .store(nanos(BIND_RETRY), Ordering::Relaxed);
+    fixture.refresh();
+    assert_eq!(fixture.report().await, [IngressRuntimeState::Listening]);
+
+    let _held = fixture.admitted(APP).await;
+    closed_stream(&mut fixture.request(&hello(APP, true)).await).await;
+    fixture.refresh();
+    assert_eq!(
+        fixture.report().await,
+        [IngressRuntimeState::ProjectConnectionShareExhausted]
+    );
+    fixture.refresh();
+    assert_eq!(fixture.report().await, [IngressRuntimeState::Listening]);
 }
 
 #[tokio::test]

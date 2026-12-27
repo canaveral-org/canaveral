@@ -1,16 +1,18 @@
 use super::*;
 use canaveral_domain::{projected_hostname, HostnameCertificate, HostnameHttpsGrant};
-use std::net::{IpAddr, Shutdown};
+use std::{net::IpAddr, sync::atomic::AtomicUsize};
 use tokio::task::JoinSet;
 
 mod hello;
 use hello::read_hello;
+mod worker;
+pub use worker::{Certificates, HttpWorker};
 
 #[cfg(test)]
 mod tests;
 
 pub(super) const ACCEPT_QUEUE: usize = 16;
-const PORT: u16 = 443;
+pub(super) const PORT: u16 = 443;
 const MAX_PENDING: usize = 64;
 const BIND_RETRY: Duration = Duration::from_secs(1);
 
@@ -29,11 +31,10 @@ pub struct AdmittedSocket {
 /// an error with the previous worker and certificate intact if it cannot apply.
 ///
 /// Workers enforce HTTP authority equal to the admitted SNI on every request
-/// and dial only the authenticated project attachment permits. They own no
-/// public listening sockets and must enforce their memory and descriptor
-/// bounds. The hand-off future represents the entire socket lifetime, including
-/// across a process hand-off. Cancellation, socket shutdown, and name-specific
-/// closure must release the corresponding resources.
+/// and dial only through the `Upstream` they receive with a socket. They own
+/// no public listening sockets and must enforce their memory and descriptor
+/// bounds. The hand-off future owns the socket and everything opened for it:
+/// dropping the future closes both sides.
 pub trait HostnameWorker: Send + 'static {
     fn start(&mut self, grant: &HostnameHttpsGrant) -> io::Result<()>;
     fn reload(&mut self, grant: &HostnameHttpsGrant) -> io::Result<()>;
@@ -41,6 +42,7 @@ pub trait HostnameWorker: Send + 'static {
         &mut self,
         grant: &HostnameHttpsGrant,
         socket: AdmittedSocket,
+        upstream: Upstream,
     ) -> Pin<Box<dyn Future<Output = io::Result<()>> + Send>>;
     fn close_connections(&mut self, listener: IngressRetirement);
     fn stop(&mut self, listener: IngressRetirement);
@@ -205,6 +207,10 @@ struct Host {
     grant: Grant,
     installed: Option<Installed>,
     refusals: BTreeMap<HttpsRefusal, u64>,
+    /// A connection limit that turned someone away since the last report.
+    limited: Option<IngressRuntimeState>,
+    /// The replica the next connection starts with.
+    next: Arc<AtomicUsize>,
 }
 
 struct Installed {
@@ -213,11 +219,24 @@ struct Installed {
 }
 
 impl Host {
+    fn new(grant: Grant) -> Self {
+        Self {
+            grant,
+            installed: None,
+            refusals: BTreeMap::new(),
+            limited: None,
+            next: Arc::default(),
+        }
+    }
+
+    /// The previous certificate keeps serving until its own cutoff, so a
+    /// renewal that is not delivered yet interrupts nobody.
     fn accepts(&self, now: u64) -> bool {
         now < self.grant.flow_until
-            && self.installed.as_ref().is_some_and(|installed| {
-                now < installed.until && installed.certificate == self.grant.projected.certificate
-            })
+            && self
+                .installed
+                .as_ref()
+                .is_some_and(|installed| now < installed.until)
     }
 }
 
@@ -227,7 +246,6 @@ struct Flow {
     name: String,
     project: ProjectScope,
     certificate_until: u64,
-    socket: std::net::TcpStream,
     task: JoinHandle<io::Result<()>>,
 }
 
@@ -246,20 +264,27 @@ impl Flow {
     }
 
     async fn close(self) {
-        let _ = self.socket.shutdown(Shutdown::Both);
         self.task.abort();
         let _ = self.task.await;
     }
 }
 
+/// How the front lets a worker reach replicas.
+pub(super) struct Dial {
+    pub(super) connector: Arc<dyn super::Connector>,
+    pub(super) policy: watch::Receiver<Option<Arc<Policy>>>,
+}
+
 pub(super) struct Front {
     clock: Arc<dyn Clock>,
+    dial: Dial,
     bind: http::Binder,
     worker: Option<Box<dyn HostnameWorker>>,
     table: Option<Table>,
     hosts: BTreeMap<String, Host>,
     listeners: BTreeMap<IpAddr, (u64, JoinHandle<()>)>,
-    retry: BTreeMap<IpAddr, u64>,
+    /// When to bind again, and whether the address was taken.
+    retry: BTreeMap<IpAddr, (u64, bool)>,
     next_listener: u64,
     accepted: mpsc::Sender<Accepted>,
     receiver: mpsc::Receiver<Accepted>,
@@ -274,7 +299,7 @@ pub(super) enum Event {
 }
 
 impl Front {
-    pub(super) fn new(clock: Arc<dyn Clock>, config: Option<Configuration>) -> Self {
+    pub(super) fn new(clock: Arc<dyn Clock>, config: Option<Configuration>, dial: Dial) -> Self {
         let (bind, worker) = match config {
             Some((bind, worker)) => (bind, Some(worker)),
             None => (Box::new(bind) as http::Binder, None),
@@ -282,6 +307,7 @@ impl Front {
         let (accepted, receiver) = mpsc::channel(ACCEPT_QUEUE);
         Self {
             clock,
+            dial,
             bind,
             worker,
             table: None,
@@ -395,42 +421,42 @@ impl Front {
             None
         };
         if let Some(reason) = refusal {
-            count(
-                &mut self.hosts.get_mut(&name).expect("known host").refusals,
-                reason,
-            );
+            let host = self.hosts.get_mut(&name).expect("known host");
+            count(&mut host.refusals, reason);
+            host.limited = match reason {
+                HttpsRefusal::ProjectConnectionShareExhausted
+                | HttpsRefusal::HostnameConnectionLimitExhausted => {
+                    Some(IngressRuntimeState::ProjectConnectionShareExhausted)
+                }
+                HttpsRefusal::NodeConnectionLimitExhausted => {
+                    Some(IngressRuntimeState::NodeConnectionLimitExhausted)
+                }
+                _ => host.limited,
+            };
             return;
         }
 
-        let socket = (|| {
-            let original = stream.into_std()?;
-            let shutdown = original.try_clone()?;
-            Ok::<_, io::Error>((TcpStream::from_std(original)?, shutdown))
-        })();
-        let Ok((stream, socket)) = socket else {
-            count(
-                &mut self.hosts.get_mut(&name).expect("known host").refusals,
-                HttpsRefusal::HandoffFailed,
-            );
-            return;
+        let upstream = Upstream {
+            listener: grant.projected.listener,
+            clock: Arc::clone(&self.clock),
+            connector: Arc::clone(&self.dial.connector),
+            policy: self.dial.policy.clone(),
+            next: Arc::clone(&host.next),
         };
         let worker = self.worker.as_mut().expect("ready host has a worker");
-        let task =
-            tokio::spawn(worker.handoff(&grant.projected, AdmittedSocket { stream, prefix }));
+        let socket = AdmittedSocket { stream, prefix };
+        let task = tokio::spawn(worker.handoff(&grant.projected, socket, upstream));
         self.flows.push(Flow {
             address,
             listener: grant.projected.listener,
             name,
             project: grant.project,
             certificate_until: grant.certificate_until,
-            socket,
             task,
         });
     }
 
     pub(super) fn connections(&self) -> usize {
-        // Count completed hand-offs until their retained shutdown descriptors
-        // are reaped. Burst traffic cannot grow the descriptor count past the cap.
         self.pending.len() + self.flows.len()
     }
 
@@ -469,21 +495,43 @@ impl Front {
         }
     }
 
+    /// What a person should know about each hostname, for the next report.
+    pub(super) fn states(&mut self) -> Vec<(IngressRetirement, IngressRuntimeState)> {
+        let now = self.current();
+        let bound = |address: &IpAddr| {
+            self.listeners
+                .get(address)
+                .is_some_and(|(_, task)| !task.is_finished())
+        };
+        let taken = |address: &IpAddr| self.retry.get(address).is_some_and(|(_, taken)| *taken);
+        self.hosts
+            .values_mut()
+            .map(|host| {
+                let addresses = &host.grant.projected.addresses;
+                let limited = host.limited.take();
+                let state = if !now.is_some_and(|(now, _)| host.accepts(now)) {
+                    IngressRuntimeState::CertificatePending
+                } else if addresses.iter().all(bound) {
+                    limited.unwrap_or(IngressRuntimeState::Listening)
+                } else if addresses.iter().any(taken) {
+                    IngressRuntimeState::ListenerAddressInUse
+                } else {
+                    IngressRuntimeState::ListenerPending
+                };
+                (host.grant.projected.listener, state)
+            })
+            .collect()
+    }
+
     pub(super) async fn install(&mut self, mut table: Table) {
         let mut old = std::mem::take(&mut self.hosts);
         for (name, grant) in std::mem::take(&mut table.grants) {
-            let mut host = old.remove(&name).unwrap_or_else(|| Host {
-                grant: grant.clone(),
-                installed: None,
-                refusals: BTreeMap::new(),
-            });
+            let mut host = old
+                .remove(&name)
+                .unwrap_or_else(|| Host::new(grant.clone()));
             if host.grant.projected.listener != grant.projected.listener {
                 self.retire(host);
-                host = Host {
-                    grant: grant.clone(),
-                    installed: None,
-                    refusals: BTreeMap::new(),
-                };
+                host = Host::new(grant.clone());
             }
             let now = table.now(self.clock.as_ref());
             if let Some(worker) = self.worker.as_mut() {
@@ -597,7 +645,10 @@ impl Front {
         };
         for address in self.addresses() {
             if self.listeners.contains_key(&address)
-                || self.retry.get(&address).is_some_and(|next| now < *next)
+                || self
+                    .retry
+                    .get(&address)
+                    .is_some_and(|(next, _)| now < *next)
             {
                 continue;
             }
@@ -605,9 +656,19 @@ impl Front {
                 listener.set_nonblocking(true)?;
                 TcpListener::from_std(listener)
             });
+            let listener = match listener {
+                Ok(listener) => {
+                    self.retry.remove(&address);
+                    Ok(listener)
+                }
+                Err(error) => {
+                    let in_use = error.kind() == io::ErrorKind::AddrInUse;
+                    self.retry
+                        .insert(address, (now.saturating_add(nanos(BIND_RETRY)), in_use));
+                    Err(error)
+                }
+            };
             let Ok(listener) = listener else {
-                self.retry
-                    .insert(address, now.saturating_add(nanos(BIND_RETRY)));
                 for host in self.hosts.values_mut().filter(|host| {
                     host.accepts(now) && host.grant.projected.addresses.contains(&address)
                 }) {
@@ -684,7 +745,6 @@ impl Front {
         });
         for flow in flows.collect::<Vec<_>>() {
             if flow.task.is_finished() {
-                let _ = flow.socket.shutdown(Shutdown::Both);
                 if !matches!(flow.task.await, Ok(Ok(()))) {
                     if let Some(host) = self.hosts.get_mut(&flow.name) {
                         count(&mut host.refusals, HttpsRefusal::HandoffFailed);
@@ -710,7 +770,6 @@ impl Front {
         for flow in std::mem::take(&mut self.flows) {
             let host = self.hosts.get_mut(&flow.name);
             if flow.task.is_finished() {
-                let _ = flow.socket.shutdown(Shutdown::Both);
                 if !matches!(flow.task.await, Ok(Ok(()))) {
                     if let Some(host) = host {
                         count(&mut host.refusals, HttpsRefusal::HandoffFailed);

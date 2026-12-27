@@ -3,9 +3,9 @@
 
 use canaveral_domain::{
     Collection, IngressBackend, IngressProjection, IngressPublication, IngressRetirement,
-    NodeActor, Object, PermanentKind, ProjectScope, INGRESS_ACTIVATION_MARGIN_SECONDS,
-    INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION, MAX_INGRESS_BINDS,
-    MAX_INGRESS_LISTENERS_PER_NODE,
+    IngressRuntimeState, NodeActor, Object, PermanentKind, ProjectScope,
+    INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
+    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 use canaveral_supervisor::BootClock;
 use std::{
@@ -32,8 +32,13 @@ mod challenge;
 mod http;
 mod https;
 mod reactor;
+mod upstream;
 pub use challenge::ChallengeResponder;
-pub use https::{AdmittedSocket, HostnameWorker, HttpsHostnameStatus, HttpsRefusal, HttpsStatus};
+pub use https::{
+    AdmittedSocket, Certificates, HostnameWorker, HttpWorker, HttpsHostnameStatus, HttpsRefusal,
+    HttpsStatus,
+};
+pub use upstream::{Activity, DialError, Lease, Tracked, Upstream};
 #[cfg(test)]
 mod tests;
 
@@ -170,6 +175,8 @@ pub struct Report {
     pub listening: Vec<IngressRetirement>,
     pub bound: Vec<BoundAddress>,
     pub refused: Vec<(IngressRetirement, Refusal)>,
+    /// What this node says about every hostname it may serve.
+    pub hostnames: Vec<(IngressRetirement, IngressRuntimeState)>,
 }
 
 pub struct Engine {
@@ -461,19 +468,22 @@ impl Policy {
             || headroom > INGRESS_GRANT_SECONDS + 10
             || projection.withdrawals.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
             || projection.preparations.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
-            || projection.publications.len() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection.backend_routes().count() > usize::from(MAX_INGRESS_LISTENERS_PER_NODE)
+            || projection
+                .hostname_upstreams
+                .iter()
+                .any(|upstream| !hostname_upstream(projection, upstream))
         {
             return Err(invalid());
         }
         let mut publications = BTreeMap::new();
         let mut scopes = BTreeMap::new();
         let mut binds = BTreeSet::new();
-        for publication in &projection.publications {
+        for publication in projection.backend_routes() {
             let project = project(publication.route).ok_or_else(invalid)?;
             if publication.generation == 0
                 || publication.source_slice_generation == 0
                 || publication.port == 0
-                || publication.addresses.is_empty()
                 || publication.addresses.len() > MAX_INGRESS_BINDS
                 || publication.backends.len() > 32
                 || publication.project_connections > projection.limits.project_connections
@@ -497,7 +507,11 @@ impl Policy {
                 return Err(invalid());
             }
         }
-        if scopes.len() > 8
+        if projection
+            .publications
+            .iter()
+            .any(|publication| publication.addresses.is_empty())
+            || scopes.len() > 8
             || binds.len() > usize::from(projection.limits.node_listeners)
             || projection.withdrawals.iter().any(|row| {
                 row.generation == 0
@@ -581,6 +595,18 @@ impl Policy {
                 && self.node_limit != 0
         })
     }
+}
+
+/// A hostname's backends come with its serving grant and own no address: the
+/// shared listener on port 443 does.
+fn hostname_upstream(projection: &IngressProjection, upstream: &IngressPublication) -> bool {
+    upstream.port == https::PORT
+        && upstream.addresses.is_empty()
+        && projection.hostname_https.iter().any(|grant| {
+            grant.listener.route == upstream.route
+                && grant.listener.generation == upstream.generation
+                && grant.project_connections == upstream.project_connections
+        })
 }
 
 fn project(route: Object) -> Option<ProjectScope> {
