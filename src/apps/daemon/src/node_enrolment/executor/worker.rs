@@ -1,8 +1,6 @@
 use super::{liveness, project_endpoints, recovery, *};
 use canaveral_container::{self as containers, registry, ContainerRuntime};
-use canaveral_domain::network::{
-    disjoint_workload_range, HostProjectNetwork, ProjectEndpointSnapshot,
-};
+use canaveral_domain::network::{disjoint_workload_range, HostProjectNetwork};
 use canaveral_network as network;
 use canaveral_supervisor::{self as ss, renewal as wire};
 use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
@@ -254,6 +252,7 @@ struct Host {
     dns: network::DnsServer,
     publications: Arc<Mutex<BTreeMap<Uuid, Publication>>>,
     project_reads: Arc<Mutex<project_endpoints::Projects>>,
+    project_exchange: Arc<project_endpoints::Exchange>,
     mesh_prefixes: routed::Installed,
     settings: Arc<Settings>,
     io: Arc<tokio::runtime::Runtime>,
@@ -402,18 +401,18 @@ impl Networks {
     }
 }
 
-/// The records for the service, or one replica of it, that a project name
-/// denotes (see [`project_endpoints::dns_target`]). Local results also
-/// require a live observation of their own task. `None` is SERVFAIL.
+/// What the querier's own project publishes under a name (see
+/// [`project_endpoints::published`]). Local results also require a live
+/// observation of their own task. `None` is SERVFAIL.
 fn published_dns(
     publications: &BTreeMap<Uuid, Publication>,
     projects: &project_endpoints::Projects,
     installed: &BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)>,
     node: NodeActor,
     network: network::Network,
-    (service, replica): (Uuid, Option<u16>),
+    name: &network::ProjectName,
     clock: network::Deadline,
-) -> Option<(Vec<network::AttachmentHandle>, Vec<Ipv4Addr>)> {
+) -> Option<network::ProjectAnswer> {
     let now = Instant(clock.millis.get().saturating_mul(1_000_000));
     let project = publications
         .values()
@@ -423,18 +422,17 @@ fn published_dns(
         .collection
         .project()?;
     let evidence = projects.by_project.get(&project)?;
-    project_endpoints::resolve(
+    project_endpoints::published(
         evidence,
         now,
         node,
-        service,
-        replica,
+        name,
         |row| {
             publications
                 .values()
                 .find(|entry| {
                     entry.network == network
-                        && entry.work.object.id == service
+                        && entry.work.object.id == row.service_id
                         && entry.work.replica == row.replica
                         && entry.work.permit.id == row.permit
                         && entry.local_until.is_some_and(|until| now < until)
@@ -465,7 +463,7 @@ fn start_dns(
     threads::Polling::start(&threads::DNS, move || {
         use std::sync::atomic::Ordering;
         let served = dns.poll_project_answers(|network, name, clock| {
-            project_endpoints::dns_answer(name.as_str(), |service, replica| {
+            project_endpoints::dns_answer(name, || {
                 let publications = publications.lock().ok()?;
                 let project_reads = project_reads.lock().ok()?;
                 let none = routed::Prefixes::new();
@@ -476,7 +474,7 @@ fn start_dns(
                         installed.unwrap_or(&none),
                         node,
                         network,
-                        (service, replica),
+                        name,
                         clock,
                     )
                 })
@@ -693,6 +691,7 @@ impl Worker {
             dns: network.dns_server(),
             publications: Arc::default(),
             project_reads: Arc::default(),
+            project_exchange: Arc::default(),
             mesh_prefixes: Arc::new(threads::Fresh::new(threads::MESH_PREFIX_FRESHNESS)),
             network: Arc::new(Mutex::new(Networks {
                 controller: network,
@@ -1108,7 +1107,7 @@ impl Host {
                 });
                 let evidence = projects.by_project.entry(project).or_default();
                 match result {
-                    Ok(snapshot) => evidence.set(snapshot, sent, received),
+                    Ok(page) => evidence.set(page, sent, received),
                     Err(error) => evidence.failed(sent, &error),
                 }
                 true
@@ -1120,8 +1119,9 @@ impl Host {
     async fn endpoint_request(
         &self,
         work: PermanentWork,
-    ) -> Result<ProjectEndpointSnapshot, Failure> {
-        project_endpoints::request(&self.member()?, self.queue.subject, work).await
+    ) -> Result<project_endpoints::Page, Failure> {
+        let (member, host) = (self.member()?, self.queue.subject);
+        project_endpoints::request(&member, host, work, &self.project_exchange).await
     }
 
     fn member(&self) -> Result<member::MemberState, Failure> {

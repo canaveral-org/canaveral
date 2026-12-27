@@ -1,5 +1,8 @@
 use super::*;
-use canaveral_domain::network::{ProjectEndpoint, ProjectEndpointSnapshot, ProjectNetworkSlice};
+use canaveral_domain::network::{
+    ProjectEndpoint, ProjectEndpointAliases, ProjectEndpointSnapshot, ProjectNetworkSlice,
+};
+use canaveral_network::{AttachmentHandle, EndpointName, ProjectAnswer, ProjectName};
 use std::collections::{BTreeMap, VecDeque};
 
 pub(super) const READ_BOUND: Duration = Duration::from_secs(2);
@@ -12,6 +15,10 @@ const WINDOW_NS: u64 = 5_000_000_000;
 /// a read period for the worker to apply the timeout.
 const AWAIT_NS: u64 = READ_BOUND.as_nanos() as u64 + READ_NS;
 const REQUESTS: usize = 64;
+/// How long a control that does not answer for readable names is read
+/// without them before it is asked again. This is how long readable names
+/// take to appear once such a control is upgraded.
+const NAMES_RETRY: Duration = Duration::from_secs(10);
 
 /// Every execution can initiate a read, but all executions share one
 /// schedule per project and one rolling send budget per host.
@@ -57,6 +64,53 @@ pub(super) fn consumer_refused(error: &Failure) -> bool {
     )
 }
 
+/// One answered read: the committed endpoints and the readable names that
+/// control derived from the same snapshot.
+#[derive(Debug)]
+pub(super) struct Page {
+    snapshot: ProjectEndpointSnapshot,
+    /// `None` from a control that answers without readable names.
+    names: Option<Names>,
+}
+
+impl From<ProjectEndpointSnapshot> for Page {
+    fn from(snapshot: ProjectEndpointSnapshot) -> Self {
+        Self {
+            snapshot,
+            names: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Names {
+    project: Option<EndpointName>,
+    services: ProjectEndpointAliases,
+}
+
+impl Page {
+    /// A name that is not one, or whose service the snapshot does not list,
+    /// is dropped by itself: the technical names do not depend on it.
+    fn named(
+        snapshot: ProjectEndpointSnapshot,
+        mut services: ProjectEndpointAliases,
+        project: Option<String>,
+    ) -> Self {
+        services.retain(|name, service| {
+            EndpointName::try_from(name.clone()).is_ok()
+                && readable(name)
+                && rows(&snapshot, *service, None).next().is_some()
+        });
+        Self {
+            snapshot,
+            names: Some(Names {
+                project: project.and_then(|label| label.try_into().ok()),
+                services,
+            }),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Evidence {
     // A reply from an older in-flight request never invalidates fresh evidence.
@@ -65,7 +119,7 @@ pub(super) struct Evidence {
     sampled: Option<Instant>,
     clock_seen: Option<Instant>,
     until: Option<Instant>,
-    page: Option<ProjectEndpointSnapshot>,
+    page: Option<Page>,
     /// Every read since `page` failed in transit, so control has not
     /// answered since it committed that page.
     cut_off: bool,
@@ -132,7 +186,9 @@ impl Evidence {
         }
     }
 
-    pub(super) fn set(&mut self, page: ProjectEndpointSnapshot, sent: Instant, received: Instant) {
+    pub(super) fn set(&mut self, page: impl Into<Page>, sent: Instant, received: Instant) {
+        let answered = page.into();
+        let page = &answered.snapshot;
         self.pending.retain(|pending| *pending > sent);
         if self.sent.is_some_and(|previous| sent <= previous) {
             return;
@@ -185,7 +241,7 @@ impl Evidence {
             self.sampled = Some(sent);
             Some(until)
         };
-        self.page = Some(page);
+        self.page = Some(answered);
         self.lapse = Lapse::ReadFailed;
     }
 
@@ -216,7 +272,15 @@ impl Evidence {
     }
 
     pub(super) fn snapshot(&self, now: Instant) -> Option<&ProjectEndpointSnapshot> {
-        (now < self.until?).then_some(self.page.as_ref()?)
+        (now < self.until?).then_some(&self.page.as_ref()?.snapshot)
+    }
+
+    /// The readable names of the page that answers at `now`: the current
+    /// one, or the cut-off one for this host's own replicas. They last
+    /// exactly as long as that page.
+    fn names(&self, now: Instant) -> Option<&Names> {
+        self.snapshot(now).or_else(|| self.cut_off(now))?;
+        self.page.as_ref()?.names.as_ref()
     }
 
     pub(super) fn live(
@@ -252,7 +316,10 @@ impl Evidence {
                     && now.0 < sent.0.saturating_add(AWAIT_NS)
             })
         });
-        self.page.as_ref().filter(|_| self.cut_off || awaiting)
+        self.page
+            .as_ref()
+            .filter(|_| self.cut_off || awaiting)
+            .map(|page| &page.snapshot)
     }
 }
 
@@ -312,14 +379,13 @@ pub(super) fn resolve<H>(
     Some((local, remote))
 }
 
-/// The service, and for a replica name its replica, that a project DNS name
+/// The service, and for a replica name its replica, that a technical name
 /// denotes. Control issues exactly two shapes: `svc-<service ID>` for a
 /// service and `svc-<service ID>-<replica>` for one of its replicas, with the
 /// ID as a lowercase hyphenated UUID and the replica in decimal without
 /// leading zeros, below [`MAX_SERVICE_REPLICAS`]. The resolver has already
-/// lowercased the label and stripped either zone. `None` means no
-/// installation can ever publish a record under this name. Any other ID,
-/// another project's or one never issued, is a possible name.
+/// lowercased the label and stripped either zone. Any other ID, another
+/// project's or one never issued, is a possible name.
 pub(super) fn dns_target(name: &str) -> Option<(Uuid, Option<u16>)> {
     let (id, suffix) = name.strip_prefix("svc-")?.split_at_checked(36)?;
     let service = Uuid::try_parse(id).ok()?;
@@ -335,29 +401,63 @@ pub(super) fn dns_target(name: &str) -> Option<(Uuid, Option<u16>)> {
         .then_some((service, Some(replica)))
 }
 
-/// The resolver's answer for one project name. A name control can never
-/// issue is NXDOMAIN without consulting `records`, so it stays NXDOMAIN
+/// Whether control may publish `name`, already a DNS label, as the readable
+/// name of a service. It keeps the ingress name and everything that starts
+/// like a technical name to itself.
+fn readable(name: &str) -> bool {
+    name != "canaveral-ingress"
+        && !name
+            .strip_prefix("svc-")
+            .and_then(|rest| rest.get(..36))
+            .is_some_and(|id| Uuid::try_parse(id).is_ok())
+}
+
+/// The resolver's answer for one project name. A label control can never
+/// publish is NXDOMAIN without consulting `published`, so it stays NXDOMAIN
 /// while control is unreachable or the evidence has lapsed. For any other
-/// name `records` answers as [`resolve`] does, and `None` stays SERVFAIL.
+/// name `published` answers, and `None` is SERVFAIL.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn dns_answer(
-    name: &str,
-    records: impl FnOnce(
-        Uuid,
-        Option<u16>,
-    ) -> Option<(
-        Vec<canaveral_network::AttachmentHandle>,
-        Vec<std::net::Ipv4Addr>,
-    )>,
-) -> canaveral_network::ProjectAnswer {
-    use canaveral_network::ProjectAnswer;
-    let Some((service, replica)) = dns_target(name) else {
+    name: &ProjectName,
+    published: impl FnOnce() -> Option<ProjectAnswer>,
+) -> ProjectAnswer {
+    let label = name.label.as_str();
+    if dns_target(label).is_none() && !readable(label) {
         return ProjectAnswer::Absent;
-    };
-    match records(service, replica) {
-        Some((handles, remote)) => ProjectAnswer::Records(handles, remote),
-        None => ProjectAnswer::Unavailable,
     }
+    published().unwrap_or(ProjectAnswer::Unavailable)
+}
+
+/// What the evidence of the querier's own project says about `name`.
+///
+/// A project label other than the querier's own is NXDOMAIN, whether or not
+/// such a project exists. While the querier's own label is withheld, every
+/// project label is SERVFAIL, because its own may be the one asked for. A
+/// readable name without a published service is
+/// SERVFAIL, like an unlisted technical one: its service may be starting, or
+/// share its name with another. `None` is SERVFAIL too.
+pub(super) fn published(
+    evidence: &Evidence,
+    now: Instant,
+    node: NodeActor,
+    name: &ProjectName,
+    own: impl Fn(&ProjectEndpoint) -> Option<AttachmentHandle>,
+    reachable: impl Fn(&ProjectNetworkSlice) -> bool,
+) -> Option<ProjectAnswer> {
+    if let Some(project) = &name.project {
+        if evidence.names(now)?.project.as_ref()? != project {
+            return Some(ProjectAnswer::Absent);
+        }
+    }
+    let label = name.label.as_str();
+    if let Some((service, replica)) = dns_target(label) {
+        let (handles, remote) = resolve(evidence, now, node, service, replica, own, reachable)?;
+        return Some(ProjectAnswer::Records(handles, remote));
+    }
+    let service = *evidence.names(now)?.services.get(label)?;
+    let (handles, remote) = resolve(evidence, now, node, service, None, own, reachable)?;
+    let attached = format!("svc-{service}").try_into().ok()?;
+    Some(ProjectAnswer::Alias(attached, handles, remote))
 }
 
 /// The lapse to log once the attachment's kernel deadline has passed. The
@@ -436,38 +536,142 @@ pub(super) fn valid(snapshot: &ProjectEndpointSnapshot) -> bool {
         })
 }
 
+/// Which project endpoint read control answers. Nothing announces it, so the
+/// host asks with readable names and learns from the reply. All executions
+/// of a host share one.
+#[derive(Default)]
+pub(super) struct Exchange(std::sync::Mutex<Option<std::time::Instant>>);
+
+impl Exchange {
+    fn asks_for_names(&self, now: std::time::Instant) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|without| without.is_none_or(|until| now >= until))
+    }
+
+    /// Record a control that answered with readable names, or one that
+    /// answered only without them. Neither is concluded from a failed read.
+    fn answered(&self, names: bool, now: std::time::Instant) {
+        let Ok(mut without) = self.0.lock() else {
+            return;
+        };
+        if !names && without.is_none() {
+            tracing::info!("control does not publish readable service names yet");
+        }
+        *without = (!names).then(|| now + NAMES_RETRY);
+    }
+}
+
 /// Network's client for the project endpoint read: asks placement for the
 /// snapshot of the consumer `work` as the enrolled host `expected`, and
 /// accepts only a project endpoint reply that passes [`valid`].
+///
+/// A control that predates readable names closes the connection on a request
+/// for them. The same read then asks again without them, so technical names
+/// never wait for the outcome.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) async fn request(
     member: &member::MemberState,
     expected: SubjectId,
     work: PermanentWork,
-) -> Result<ProjectEndpointSnapshot, Failure> {
+    exchange: &Exchange,
+) -> Result<Page, Failure> {
     let (subject, key) = member.local_identity()?;
     if subject != expected {
         return Err(local("host_executor_enrolment_changed"));
     }
-    let request = placement::Request::ProjectEndpoints {
-        nonce: Uuid::new_v4(),
-        consumer: work,
+    let contact = async |request| {
+        let (probe, _unused) = mesh::probe_channel();
+        member::contact_placement(member, &key, request, probe).await
     };
-    let (probe, _unused) = mesh::probe_channel();
-    let reply = member::contact_placement(member, &key, request, probe).await?;
-    let placement::Reply::ProjectEndpoints { snapshot, .. } = reply else {
-        return Err(crypto_error());
-    };
-    if !valid(&snapshot) {
-        return Err(crypto_error());
+    let (nonce, consumer) = (Uuid::new_v4(), work);
+    let names = exchange.asks_for_names(std::time::Instant::now());
+    if names {
+        match contact(placement::Request::ProjectEndpointsV2 { nonce, consumer }).await {
+            Err(Failure::Local(placement::NAMES_UNANSWERED)) => {}
+            Err(error) => return Err(error),
+            Ok(placement::Reply::ProjectEndpointsV2 {
+                snapshot,
+                aliases,
+                project_label,
+                ..
+            }) if valid(&snapshot) => {
+                exchange.answered(true, std::time::Instant::now());
+                return Ok(Page::named(snapshot, aliases, project_label));
+            }
+            Ok(_) => return Err(crypto_error()),
+        }
     }
-    Ok(snapshot)
+    let nonce = Uuid::new_v4();
+    match contact(placement::Request::ProjectEndpoints { nonce, consumer }).await? {
+        placement::Reply::ProjectEndpoints { snapshot, .. } if valid(&snapshot) => {
+            if names {
+                exchange.answered(false, std::time::Instant::now());
+            }
+            Ok(snapshot.into())
+        }
+        _ => Err(crypto_error()),
+    }
 }
 
 pub(super) fn owns(slice: &ProjectNetworkSlice, address: std::net::Ipv4Addr) -> bool {
     u32::from(address)
         .checked_sub(u32::from(slice.base))
         .is_some_and(|offset| (2..63).contains(&offset))
+}
+
+/// One host's project reads as control's own tests drive them: the reads go
+/// over the real connection, and names are answered as on a host that runs
+/// none of the listed replicas and reaches every one.
+#[cfg(test)]
+#[derive(Default)]
+pub(in crate::node_enrolment) struct ReadingHost {
+    exchange: Exchange,
+    evidence: Evidence,
+    reads: u64,
+}
+
+#[cfg(test)]
+impl ReadingHost {
+    const PERIOD: u64 = READ_NS;
+
+    pub(in crate::node_enrolment) async fn read(
+        &mut self,
+        member: &member::MemberState,
+        expected: SubjectId,
+        work: PermanentWork,
+    ) -> Result<(), Failure> {
+        let sent = Instant(self.reads * Self::PERIOD);
+        self.reads += 1;
+        let page = request(member, expected, work, &self.exchange).await?;
+        self.evidence.set(page, sent, sent);
+        Ok(())
+    }
+
+    /// Ask for readable names again now, as after [`NAMES_RETRY`].
+    pub(in crate::node_enrolment) fn retry_names(&self) {
+        let mut without = self.exchange.0.lock().unwrap();
+        assert!(without.is_some(), "the host already asks for names");
+        *without = Some(std::time::Instant::now());
+    }
+
+    pub(in crate::node_enrolment) fn answer(&self, name: &str) -> ProjectAnswer {
+        let mut labels = name
+            .split('.')
+            .map(|label| label.to_owned().try_into().unwrap());
+        let name = ProjectName {
+            label: labels.next().unwrap(),
+            project: labels.next(),
+        };
+        let elsewhere = NodeActor {
+            node_id: Uuid::nil(),
+            incarnation: 1,
+        };
+        let now = Instant(self.reads.saturating_sub(1) * Self::PERIOD);
+        dns_answer(&name, || {
+            published(&self.evidence, now, elsewhere, &name, |_| None, |_| true)
+        })
+    }
 }
 
 #[cfg(test)]
@@ -714,9 +918,9 @@ mod tests {
         }
     }
 
-    /// Exactly the names control issues are possible: both shapes, for
-    /// every ID and every replica below the bound. Nothing else is, even
-    /// where the label would parse loosely.
+    /// Exactly the technical names control issues are recognised: both
+    /// shapes, for every ID and every replica below the bound. Nothing else
+    /// is, even where the label would parse loosely.
     #[test]
     fn a_dns_name_is_possible_only_in_the_shapes_control_issues() {
         let id = Uuid::from_u128(0x0123_4567_0123_4567_89ab_0123_4567_89ab);
@@ -778,6 +982,224 @@ mod tests {
         }
     }
 
+    /// `<label>` or `<label>.<project>`, as the resolver hands it over.
+    fn named(name: &str) -> ProjectName {
+        let mut labels = name
+            .split('.')
+            .map(|label| label.to_owned().try_into().unwrap());
+        ProjectName {
+            label: labels.next().unwrap(),
+            project: labels.next(),
+        }
+    }
+
+    /// What this host answers for a name with every other host reachable,
+    /// and the permits of its own replicas it would answer with.
+    fn ask(evidence: &Evidence, now: Instant, name: &str) -> (ProjectAnswer, Vec<u64>) {
+        let own = std::cell::RefCell::new(Vec::new());
+        let name = named(name);
+        let answer = dns_answer(&name, || {
+            published(
+                evidence,
+                now,
+                OWN,
+                &name,
+                |row| {
+                    own.borrow_mut().push(row.permit);
+                    None
+                },
+                |_| true,
+            )
+        });
+        (answer, own.into_inner())
+    }
+
+    /// Current evidence whose pages carry `names` and the label `shop`.
+    fn with_names(
+        snapshot: impl Fn(u64) -> ProjectEndpointSnapshot,
+        names: &[(&str, u128)],
+    ) -> Evidence {
+        let mut evidence = Evidence::default();
+        for (index, sent) in [0, 700].into_iter().enumerate() {
+            let page = page_with(snapshot(index as u64 + 1), names);
+            evidence.set(page, time(sent), time(sent + 1));
+        }
+        evidence
+    }
+
+    fn page_with(snapshot: ProjectEndpointSnapshot, names: &[(&str, u128)]) -> Page {
+        let names = names
+            .iter()
+            .map(|(name, service)| ((*name).to_owned(), Uuid::from_u128(*service)))
+            .collect();
+        Page::named(snapshot, names, Some("shop".into()))
+    }
+
+    fn alias(remote: &[Ipv4Addr]) -> ProjectAnswer {
+        let attached = format!("svc-{}", Uuid::from_u128(3));
+        ProjectAnswer::Alias(attached.try_into().unwrap(), Vec::new(), remote.to_vec())
+    }
+
+    const REMOTE: Ipv4Addr = Ipv4Addr::new(10, 128, 0, 66);
+
+    /// One of two replicas is replaced: first both answer, then only the one
+    /// on the other host, then the replacement under its new permit too. The
+    /// readable name answers throughout, exactly as the technical one.
+    #[test]
+    fn a_readable_name_keeps_answering_while_one_of_its_replicas_is_replaced() {
+        let mut evidence = with_names(|step| shared(10 + step, step, true), &[("web", 3)]);
+        let technical = format!("svc-{}", Uuid::from_u128(3));
+        let check = |evidence: &Evidence, now, own: &[u64]| {
+            for name in ["web", "web.shop"] {
+                assert_eq!(
+                    ask(evidence, now, name),
+                    (alias(&[REMOTE]), own.to_vec()),
+                    "{name}"
+                );
+            }
+            for name in [technical.clone(), format!("{technical}.shop")] {
+                assert_eq!(
+                    ask(evidence, now, &name),
+                    (
+                        ProjectAnswer::Records(Vec::new(), vec![REMOTE]),
+                        own.to_vec()
+                    ),
+                    "{name}"
+                );
+            }
+        };
+        check(&evidence, time(800), &[3]);
+        let without = page_with(shared(13, 3, false), &[("web", 3)]);
+        evidence.set(without, time(1_400), time(1_401));
+        check(&evidence, time(1_500), &[]);
+        let mut replaced = shared(14, 4, true);
+        replaced.endpoints[0].permit = 9;
+        evidence.set(page_with(replaced, &[("web", 3)]), time(2_100), time(2_101));
+        check(&evidence, time(2_200), &[9]);
+        // Control stops answering: the name follows the page like any other,
+        // and still names this host's own replica.
+        evidence.failed(time(2_800), &Failure::Network);
+        assert_eq!(ask(&evidence, time(9_000), "web"), (alias(&[]), vec![9]));
+        evidence.failed(time(9_100), &Failure::Api(ErrorCode::NotFound));
+        let refused = Failure::Api(ErrorCode::ServiceClockUnavailable);
+        evidence.failed(time(9_200), &refused);
+        assert_eq!(
+            ask(&evidence, time(9_300), "web").0,
+            ProjectAnswer::Unavailable
+        );
+    }
+
+    /// A new name takes over with the page that carries it, and the old one
+    /// stops with it. Neither is NXDOMAIN, and the technical name is
+    /// untouched by either.
+    #[test]
+    fn a_renamed_service_answers_only_under_its_current_name() {
+        let mut evidence = with_names(|step| shared(10 + step, step, true), &[("web", 3)]);
+        assert_eq!(
+            ask(&evidence, time(800), "site").0,
+            ProjectAnswer::Unavailable
+        );
+        let renamed = page_with(shared(13, 3, true), &[("site", 3)]);
+        evidence.set(renamed, time(1_400), time(1_401));
+        let now = time(1_500);
+        assert_eq!(ask(&evidence, now, "site").0, alias(&[REMOTE]));
+        assert_eq!(ask(&evidence, now, "web").0, ProjectAnswer::Unavailable);
+        assert_eq!(
+            ask(&evidence, now, &format!("svc-{}", Uuid::from_u128(3))).0,
+            ProjectAnswer::Records(Vec::new(), vec![REMOTE])
+        );
+    }
+
+    /// A renamed project answers to its old label until the page that
+    /// carries the new one, and to nothing of the project that takes it over.
+    /// Without a label only the form that needs it is withheld.
+    #[test]
+    fn a_renamed_project_moves_its_names_and_a_withheld_label_keeps_the_others() {
+        let label = |evidence: &mut Evidence, step: u64, label: Option<&str>| {
+            let services = ProjectEndpointAliases::from([("web".into(), Uuid::from_u128(3))]);
+            let page = Page::named(
+                shared(10 + step, step, true),
+                services,
+                label.map(str::to_owned),
+            );
+            evidence.set(page, time(step * 700), time(step * 700 + 1));
+            time(step * 700 + 100)
+        };
+        let mut evidence = with_names(|step| shared(10 + step, step, true), &[("web", 3)]);
+        assert_eq!(ask(&evidence, time(800), "web.shop").0, alias(&[REMOTE]));
+
+        let now = label(&mut evidence, 3, Some("store"));
+        assert_eq!(ask(&evidence, now, "web.store").0, alias(&[REMOTE]));
+        assert_eq!(ask(&evidence, now, "web.shop").0, ProjectAnswer::Absent);
+
+        for (step, withheld) in [(4, None), (5, Some("not.a-label"))] {
+            let now = label(&mut evidence, step, withheld);
+            for name in ["web.store", "web.shop"] {
+                assert_eq!(ask(&evidence, now, name).0, ProjectAnswer::Unavailable);
+            }
+            assert_eq!(ask(&evidence, now, "web").0, alias(&[REMOTE]));
+        }
+    }
+
+    /// A project label that is not the querier's own is NXDOMAIN whatever
+    /// stands before it, so an existing project looks like a missing one.
+    /// Names control withheld, or that this host refuses to take from it,
+    /// are SERVFAIL while the technical names still answer.
+    #[test]
+    fn readable_names_stay_in_their_project_and_withheld_ones_leave_technical_names() {
+        let technical = format!("svc-{}", Uuid::from_u128(3));
+        let evidence = with_names(
+            |step| shared(10 + step, step, true),
+            &[
+                ("canaveral-ingress", 3),
+                (&format!("{technical}-0"), 3),
+                ("Web", 3),
+                ("1web", 3),
+                ("web.shop", 3),
+                ("unlisted", 9),
+            ],
+        );
+        let now = time(800);
+        assert!(evidence.names(now).unwrap().services.is_empty());
+        for name in ["web", "unlisted", "web.shop"] {
+            assert_eq!(
+                ask(&evidence, now, name),
+                (ProjectAnswer::Unavailable, vec![]),
+                "{name}"
+            );
+        }
+        for name in ["web.other", "missing.other", &format!("{technical}.other")] {
+            assert_eq!(
+                ask(&evidence, now, name),
+                (ProjectAnswer::Absent, vec![]),
+                "{name}"
+            );
+        }
+        assert_eq!(
+            ask(&evidence, now, &technical),
+            (ProjectAnswer::Records(Vec::new(), vec![REMOTE]), vec![3])
+        );
+    }
+
+    /// A control without readable names proves nothing about them: they are
+    /// SERVFAIL, because it may be upgraded, and technical names answer.
+    #[test]
+    fn a_page_without_names_answers_only_technical_ones() {
+        let mut evidence = Evidence::default();
+        evidence.set(shared(10, 1, true), time(0), time(1));
+        evidence.set(shared(11, 2, true), time(700), time(701));
+        for name in ["web", "web.shop"] {
+            assert_eq!(
+                ask(&evidence, time(800), name).0,
+                ProjectAnswer::Unavailable
+            );
+        }
+        assert_eq!(
+            ask(&evidence, time(800), &format!("svc-{}", Uuid::from_u128(3))),
+            (ProjectAnswer::Records(Vec::new(), vec![REMOTE]), vec![3])
+        );
+    }
+
     /// A name control can never issue is NXDOMAIN without consulting the
     /// evidence, so control being unreachable, a lapsed or refused read and
     /// a cut-off page all leave it NXDOMAIN. A possible name, including a
@@ -786,46 +1208,31 @@ mod tests {
     /// SERVFAIL) or `Unavailable`.
     #[test]
     fn only_an_impossible_name_is_absent_whatever_the_evidence() {
-        use canaveral_network::{AttachmentHandle, ProjectAnswer};
         let service = Uuid::from_u128(3);
         let foreign = Uuid::from_u128(9);
-        let remote = Ipv4Addr::new(10, 128, 0, 66);
         let impossible = [
-            "web".to_owned(),
             "canaveral-ingress".to_owned(),
             format!("svc-{service}-{MAX_SERVICE_REPLICAS}"),
             format!("svc-{service}-01"),
         ];
-        let answer = |evidence: Option<&Evidence>, now: Instant, name: &str| {
-            dns_answer(name, |service, replica| {
-                resolve(
-                    evidence?,
-                    now,
-                    OWN,
-                    service,
-                    replica,
-                    |_| None::<AttachmentHandle>,
-                    |_| true,
-                )
-            })
+        let answer = |evidence: Option<&Evidence>, now: Instant, name: &str| match evidence {
+            Some(evidence) => ask(evidence, now, name).0,
+            None => dns_answer(&named(name), || None),
         };
         let records = |remote: &[Ipv4Addr]| ProjectAnswer::Records(Vec::new(), remote.to_vec());
         for name in &impossible {
             assert_eq!(
-                dns_answer(name, |_, _| unreachable!("{name} needs no evidence")),
+                dns_answer(&named(name), || unreachable!("{name} needs no evidence")),
                 ProjectAnswer::Absent
             );
         }
-        assert_eq!(
-            dns_answer(&format!("svc-{service}-1"), |found, replica| {
-                assert_eq!((found, replica), (service, Some(1)));
-                None
-            }),
-            ProjectAnswer::Unavailable
-        );
 
         // Control never reached: no evidence at all.
-        for name in [format!("svc-{service}"), format!("svc-{foreign}")] {
+        for name in [
+            "web".into(),
+            format!("svc-{service}"),
+            format!("svc-{foreign}"),
+        ] {
             assert_eq!(answer(None, time(0), &name), ProjectAnswer::Unavailable);
         }
         // Current evidence answers the remote replica; anything it does not
@@ -835,7 +1242,7 @@ mod tests {
         current.set(shared(11, 2, false), time(700), time(701));
         let now = time(800);
         for name in [format!("svc-{service}"), format!("svc-{service}-1")] {
-            assert_eq!(answer(Some(&current), now, &name), records(&[remote]));
+            assert_eq!(answer(Some(&current), now, &name), records(&[REMOTE]));
         }
         for name in [
             format!("svc-{service}-0"),

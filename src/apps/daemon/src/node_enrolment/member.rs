@@ -2278,8 +2278,10 @@ async fn exchange_placement(
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
         };
+        let project_names = matches!(&request, placement::Request::ProjectEndpointsV2 { .. });
         let project_endpoints = match &request {
-            placement::Request::ProjectEndpoints { nonce, consumer } => Some((
+            placement::Request::ProjectEndpoints { nonce, consumer }
+            | placement::Request::ProjectEndpointsV2 { nonce, consumer } => Some((
                 *nonce,
                 consumer
                     .object
@@ -2353,7 +2355,18 @@ async fn exchange_placement(
         } else {
             placement::REPLY_BYTES
         };
-        match read_frame(&mut stream, reply_limit).await? {
+        let frame = if project_names {
+            read_frame_detailed(&mut stream, reply_limit)
+                .await
+                .map_err(|error| match error {
+                    FrameReadError::Length => Failure::Local(placement::NAMES_UNANSWERED),
+                    FrameReadError::Payload => Failure::Network,
+                    FrameReadError::Size | FrameReadError::Decode => crypto_error(),
+                })?
+        } else {
+            read_frame(&mut stream, reply_limit).await?
+        };
+        match frame {
             Reply::PlacementV1 {
                 reply:
                     reply @ placement::Reply::Volume {
@@ -2552,18 +2565,43 @@ async fn exchange_placement(
                         recipient,
                         snapshot,
                     },
-            } if project_endpoints == Some((nonce, snapshot.project))
+            } if !project_names
+                && project_endpoints == Some((nonce, snapshot.project))
                 && controller == serving
                 && recipient == certificate.subject
-                && snapshot.version == 1
-                && snapshot.slices.len() <= 64
-                && snapshot.endpoints.len() <= 3_904 =>
+                && project_page_fits(&snapshot) =>
             {
                 Ok(placement::Reply::ProjectEndpoints {
                     nonce,
                     controller,
                     recipient,
                     snapshot,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::ProjectEndpointsV2 {
+                        nonce,
+                        controller,
+                        recipient,
+                        snapshot,
+                        aliases,
+                        project_label,
+                    },
+            } if project_names
+                && project_endpoints == Some((nonce, snapshot.project))
+                && controller == serving
+                && recipient == certificate.subject
+                && project_page_fits(&snapshot)
+                && aliases.len() <= snapshot.endpoints.len() =>
+            {
+                Ok(placement::Reply::ProjectEndpointsV2 {
+                    nonce,
+                    controller,
+                    recipient,
+                    snapshot,
+                    aliases,
+                    project_label,
                 })
             }
             Reply::PlacementV1 {
@@ -2575,6 +2613,10 @@ async fn exchange_placement(
     })
     .await;
     result.map_err(|_| Failure::Network)?
+}
+
+fn project_page_fits(snapshot: &canaveral_domain::network::ProjectEndpointSnapshot) -> bool {
+    snapshot.version == 1 && snapshot.slices.len() <= 64 && snapshot.endpoints.len() <= 3_904
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ pub(crate) mod route;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 
-use crate::{NodeActor, PermanentWork, Reader, StorageResult};
+use crate::{NodeActor, PermanentWork, ProjectScope, Reader, StorageResult};
 use std::net::Ipv4Addr;
 
 pub use canaveral_domain_network::project::{
@@ -36,6 +36,13 @@ pub fn project_endpoint_aliases(
     snapshot: &ProjectEndpointSnapshot,
 ) -> StorageResult<ProjectEndpointAliases> {
     crate::apply::project_endpoint_aliases(reader, snapshot)
+}
+
+/// The project's own DNS label, or `None` when its name is not one or another
+/// project of the organisation shares it. Read it like the aliases: only for
+/// an authorized snapshot's project, from the same store transaction.
+pub fn project_label(reader: &impl Reader, project: ProjectScope) -> StorageResult<Option<String>> {
+    crate::apply::project_label(reader, project)
 }
 
 /// Prefixes visible to one host: routed, nonempty slices of the projects in
