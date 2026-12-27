@@ -234,7 +234,7 @@ fn a_machine_without_numbers_says_why() {
     fresh.created_at = NOW - 20;
     assert_eq!(reason(&settled(), &fresh), none("starting"));
     let mut lost = node(1);
-    lost.inventory.reported_at = NOW - 500;
+    lost.inventory.reported_at = NOW - 60;
     assert_eq!(reason(&settled(), &lost), none("unreachable"));
     let mut mac = node(1);
     mac.inventory.platform = HostPlatform::Macos;

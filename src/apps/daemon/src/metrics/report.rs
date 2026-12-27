@@ -9,7 +9,8 @@ use uuid::Uuid;
 /// Numbers that are older than this are not shown as the present.
 const CURRENT: u64 = 60;
 /// A machine that reported its inventory this recently is in contact.
-const CONTACT: u64 = 90;
+/// It does so every 15 seconds.
+const CONTACT: u64 = 45;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 pub(crate) struct Options {
