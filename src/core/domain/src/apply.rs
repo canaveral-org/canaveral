@@ -643,6 +643,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
             Self::Projects { .. } => route(OperationId::GetProject),
+            Self::ProjectRoleChanges { .. } => return Action::Internal,
             Self::ProjectMembers { .. } => route(OperationId::GetProjectMember),
             Self::ProjectKeys { .. } => route(OperationId::GetProjectKey),
             Self::SetupCredentials { .. } => route(OperationId::GetSetupAudit),
@@ -675,6 +676,7 @@ impl CollectionAccess for Collection {
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
             Self::Projects { .. } => route(OperationId::ListProjects),
+            Self::ProjectRoleChanges { .. } => route(OperationId::ListProjectRoleChanges),
             Self::ProjectMembers { .. } => route(OperationId::ListProjectMembers),
             Self::ProjectKeys { .. } => route(OperationId::ListProjectKeys),
             Self::SetupCredentials { .. } => route(OperationId::ListSetupAudit),
@@ -1865,6 +1867,7 @@ fn list(
     let watch = match collection {
         Collection::Nodes => Some(WatchScope::Installation),
         Collection::JoinTokens
+        | Collection::ProjectRoleChanges { .. }
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal

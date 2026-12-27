@@ -214,7 +214,7 @@ async fn the_cli_replays_the_first_release_corpus() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
+async fn project_admin_and_member_commands_send_public_wire_roles() {
     use axum::{
         body::Bytes,
         http::{HeaderMap, Method, Uri},
@@ -225,10 +225,10 @@ async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
     let [organisation, project, member] = ids("createProjectMember").try_into().unwrap();
     let path = format!("/organisations/{organisation}/projects/{project}/members/{member}");
     let problem = json!({
-        "type": "urn:canaveral:problem:last_owner",
-        "title": "At least one owner is required",
+        "type": "urn:canaveral:problem:last_admin",
+        "title": "At least one project admin is required",
         "status": 409,
-        "code": "last_owner",
+        "code": "last_admin",
     });
     let api = Replay::start_with(|state| {
         let problem = problem.clone();
@@ -269,7 +269,7 @@ async fn project_admin_and_member_commands_keep_the_existing_wire_roles() {
     let organisation_member = body("createProjectMember")["organisationMemberId"]
         .as_str()
         .unwrap();
-    for (role, wire) in [("admin", "owner"), ("member", "member")] {
+    for (role, wire) in [("admin", "admin"), ("member", "member")] {
         let mut grant = scope.to_vec();
         grant.extend([
             "create",

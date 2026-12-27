@@ -1000,7 +1000,7 @@ fn tenant_cases(
             Case::Command(Mutation::EditProjectMember {
                 project,
                 member_id: FOREIGN_GRANT,
-                role: ProjectRole::Owner,
+                role: ProjectRole::Admin,
             }),
             Some(version_of(tx, foreign_grant)),
         ),
@@ -1818,7 +1818,7 @@ fn project_membership_is_only_a_persons_own_grant() {
     };
     assert_eq!(
         membership(Who::Owner),
-        Ok((project_grant(PROJECT, OWNER_GRANT), ProjectRole::Owner))
+        Ok((project_grant(PROJECT, OWNER_GRANT), ProjectRole::Admin))
     );
     assert_eq!(
         membership(Who::Member),

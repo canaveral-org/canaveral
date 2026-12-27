@@ -227,7 +227,7 @@ fn plan(
                 }),
             );
             let first_owner =
-                new_project_member(*project, *first_owner_id, owner.id, ProjectRole::Owner, at);
+                new_project_member(*project, *first_owner_id, owner.id, ProjectRole::Admin, at);
             put_project_member(&mut plan, first_owner);
             change_org_count(&mut plan, org, 0, 1)?;
             Ok(plan)
@@ -283,7 +283,7 @@ fn plan(
                 new_project_member(*project, *member_id, *organisation_member_id, *role, at);
             let mut plan = Plan::new(Applied::Resource(Resource::ProjectMember(value.clone())));
             put_project_member(&mut plan, value);
-            if org_role != OrganisationRole::Owner || *role == ProjectRole::Owner {
+            if org_role != OrganisationRole::Owner || *role == ProjectRole::Admin {
                 bump_access(
                     reader,
                     &mut plan,
@@ -302,7 +302,7 @@ fn plan(
                 return Err(StoreError::Corrupt.into());
             };
             expect_version(value.version, version)?;
-            if *role != ProjectRole::Owner {
+            if *role != ProjectRole::Admin {
                 other_project_owner(reader, object, &value)?;
             }
             let changed = value.role != *role;
@@ -542,12 +542,12 @@ fn other_project_owner(
     object: Object,
     member: &ProjectMember,
 ) -> Decision<()> {
-    if member.role != ProjectRole::Owner {
+    if member.role != ProjectRole::Admin {
         return Ok(());
     }
     let another = any_object(reader, object.collection, |candidate, resource| {
         Ok(candidate != object
-            && matches!(resource, Resource::ProjectMember(value) if value.role == ProjectRole::Owner))
+            && matches!(resource, Resource::ProjectMember(value) if value.role == ProjectRole::Admin))
     })?;
     if !another {
         return Err(ErrorCode::LastOwner.into());
@@ -629,7 +629,7 @@ fn delete(
                     let Resource::ProjectMember(member) = member else {
                         return Err(StoreError::Corrupt.into());
                     };
-                    if member.role != ProjectRole::Owner {
+                    if member.role != ProjectRole::Admin {
                         return Ok(true);
                     }
                     sole_owner = Some((object, member.organisation_member_id, member.version));

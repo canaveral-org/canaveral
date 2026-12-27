@@ -2212,7 +2212,7 @@ coverage:
         tests:
           - http::cli_edits_and_reads_resources
           - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
-          - exchanges::project_admin_and_member_commands_keep_the_existing_wire_roles
+          - exchanges::project_admin_and_member_commands_send_public_wire_roles
   - capabilities:
       - config-limit:max_connections
       - config-limit:max_connections_per_prefix
@@ -16209,7 +16209,7 @@ coverage:
         tests:
           - http::openapi_conformance
           - http::tenant_matrix
-          - http::members_use_a_project_and_only_its_owners_build
+          - http::members_use_a_project_and_only_its_admins_build
           - http::project_permissions::project_membership_scopes_administration_and_borrowing
           - http::service_output_queries_share_project_scope_and_use_named_missing_state
           - http::ingress_cases::publication_rechecks_permission_before_replay
