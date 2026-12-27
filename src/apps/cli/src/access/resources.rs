@@ -195,6 +195,17 @@ impl Member {
         let client = &api.client;
         let project_change =
             project.is_some() && matches!(self, Self::Update { .. } | Self::Delete { .. });
+        let admin_grant = project.is_some()
+            && matches!(
+                self,
+                Self::Create {
+                    role: Role::Admin | Role::Owner,
+                    ..
+                } | Self::Update {
+                    role: Role::Admin | Role::Owner,
+                    ..
+                }
+            );
         let call = match (self, project) {
             (
                 Self::Create {
@@ -285,6 +296,11 @@ impl Member {
                     && matches!(refusal.code, ErrorCode::LastAdmin | ErrorCode::LastOwner) =>
             {
                 Err(Failure::LastProjectAdmin(refusal))
+            }
+            Err(Failure::Api(refusal))
+                if admin_grant && refusal.code == ErrorCode::InvalidRequest =>
+            {
+                Err(Failure::AdminRoleRefused(refusal))
             }
             result => result,
         }

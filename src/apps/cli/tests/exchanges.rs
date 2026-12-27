@@ -247,6 +247,12 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
                     "headers": {"content-type": "application/problem+json"},
                     "body": problem,
                 })
+            } else if version == Some("\"5\"") {
+                json!({
+                    "status": 400,
+                    "headers": {"content-type": "application/problem+json"},
+                    "body": {"code": "invalid_request", "status": 400, "title": "Request is invalid"},
+                })
             } else {
                 let request: Value = serde_json::from_slice(&bytes).unwrap();
                 let mut answer = body("createProjectMember").clone();
@@ -323,6 +329,19 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
     assert!(problem_text.contains("last_owner"));
     assert!(problem_text.contains("Make someone else an admin first."));
     assert_eq!(api.requests().len(), 3);
+
+    // A daemon from before the upgrade does not know the admin role.
+    let mut early = scope.to_vec();
+    early.extend(["update", &member, "--version", "5", "admin"]);
+    let refused = session.run_with_output("text", &early).await;
+    assert_eq!(refused.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&refused.stderr);
+    assert!(text.contains("with the CLI of its own release"), "{text}");
+    *early.last_mut().unwrap() = "member";
+    let refused = session.run_with_output("text", &early).await;
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(!String::from_utf8_lossy(&refused.stderr).contains("CLI of its own release"));
+    assert_eq!(api.requests().len(), 2);
 
     let mut viewer = scope.to_vec();
     viewer.extend(["update", &member, "--version", "1", "viewer"]);
@@ -483,6 +502,11 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
                 organisation["projectCount"] = json!(2);
                 (200, preview_page(vec![organisation], None))
             }
+            (path, None) if orgs.strip_suffix("/projects") == Some(path) => {
+                let mut organisation = body("createOrganisation").clone();
+                organisation["projectCount"] = json!(2);
+                (200, organisation)
+            }
             (path, None) if path == orgs => {
                 (200, preview_page(vec![project], Some("more-projects")))
             }
@@ -520,7 +544,15 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     let report: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(report["outcome"], "upgrade_preview_incomplete");
     assert_eq!(report["baseline"], "v0.10.0-rc.1");
-    assert_eq!(report["notChecked"][0]["name"], "Second project");
+    assert!(report["note"].as_str().unwrap().contains("v0.10.0-rc.1"));
+    // The operator is not a member of the first organisation.
+    let not_checked = report["notChecked"].as_array().unwrap();
+    assert_eq!(not_checked.len(), 2);
+    assert_eq!(
+        not_checked[0]["name"],
+        body("listOrganisations")["items"][1]["name"]
+    );
+    assert_eq!(not_checked[1]["name"], "Second project");
     let rows = report["projects"][0]["members"].as_array().unwrap();
     assert_eq!(rows.len(), 4);
     assert_eq!(rows[0]["before"], "owner");
@@ -552,7 +584,69 @@ async fn upgrade_preview_pages_and_names_projects_the_caller_cannot_check() {
     let text = String::from_utf8(text.stderr).unwrap();
     assert!(text.contains("Second project"));
     assert!(text.contains("not checked: ask an admin of the project to run this"));
-    assert_eq!(api.requests().len(), 9);
+    assert_eq!(api.requests().len(), 10);
+}
+
+/// Neither an operator without a membership nor a member who sees only part
+/// of an organisation may be told that the preview is complete.
+#[tokio::test(flavor = "multi_thread")]
+async fn upgrade_preview_reports_organisations_and_projects_it_cannot_see() {
+    for member in [false, true] {
+        let mut organisation = body("createOrganisation").clone();
+        organisation["name"] = json!("Example organisation");
+        organisation["projectCount"] = json!(3);
+        let mut listed = organisation.clone();
+        listed["version"] = json!(1);
+        let org = organisation["id"].as_str().unwrap().to_owned();
+        let org_path = format!("/organisations/{org}");
+        let projects = format!("{org_path}/projects");
+        let api = read_server(move |path, _| match path {
+            "/openapi.json" => (200, preview_contract(&["owner", "member", "viewer"])),
+            "/me" => {
+                let mut me = body("getMe").clone();
+                let mut membership = body("createOrganisationMember").clone();
+                membership["organisationId"] = organisation["id"].clone();
+                me["memberships"] = if member {
+                    json!([membership])
+                } else {
+                    json!([])
+                };
+                (200, me)
+            }
+            "/organisations" => (200, preview_page(vec![listed.clone()], None)),
+            path if path == org_path => (200, organisation.clone()),
+            path if path == projects && member => {
+                (200, preview_page(vec![body("createProject").clone()], None))
+            }
+            path if path == projects => (
+                404,
+                json!({"code":"not_found","status":404,"title":"Not found"}),
+            ),
+            path if path.ends_with("/members") => (200, preview_page(vec![], None)),
+            _ => panic!("unexpected {path}"),
+        })
+        .await;
+        let mut expected = json!({"organisationId": org, "name": "Example organisation"});
+        if member {
+            expected["hiddenProjects"] = json!(2);
+        }
+        let session = Session::new(&api);
+        for args in [
+            vec!["upgrade-preview"],
+            vec!["upgrade-preview", "--organisation", &org],
+        ] {
+            let output = session.run(&args).await;
+            assert_eq!(output.status.code(), Some(9), "{args:?}");
+            let report: Value = serde_json::from_slice(&output.stderr).unwrap();
+            assert_eq!(report["outcome"], "upgrade_preview_incomplete");
+            assert_eq!(report["notChecked"], json!([expected]), "{args:?}");
+            assert_eq!(
+                report["projects"].as_array().unwrap().len(),
+                usize::from(member)
+            );
+            assert_eq!(report["messages"].as_array().unwrap().len(), 1);
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -563,6 +657,9 @@ async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
             .unwrap()
             .clone();
         organisations[0]["name"] = json!("Suspended organisation");
+        for organisation in &mut organisations[1..] {
+            organisation["projectCount"] = json!(1);
+        }
         let blocked = organisations[0]["id"].as_str().unwrap().to_owned();
         let blocked_path = format!("/organisations/{blocked}");
         let blocked_projects = format!("{blocked_path}/projects");
@@ -581,7 +678,11 @@ async fn upgrade_preview_names_organisations_whose_projects_cannot_be_listed() {
                 (200, me)
             }
             "/organisations" => (200, preview_page(organisations.clone(), None)),
-            path if path == blocked_path && status == 403 => (200, organisations[0].clone()),
+            path if path == blocked_path && status == 403 => {
+                let mut organisation = organisations[0].clone();
+                organisation.as_object_mut().unwrap().remove("version");
+                (200, organisation)
+            }
             path if path == blocked_path => (
                 503,
                 json!({"code":"unavailable","status":503,"title":"Organisation name unavailable"}),
@@ -643,6 +744,10 @@ async fn upgrade_preview_reports_unknown_roles_and_propagates_other_errors() {
                 (200, preview_contract(&["owner", "member", "viewer"]))
             } else if path.ends_with("/projects") {
                 (200, preview_page(vec![body("createProject").clone()], None))
+            } else if !path.ends_with("/members") {
+                let mut organisation = body("createOrganisation").clone();
+                organisation["projectCount"] = json!(1);
+                (200, organisation)
             } else if refusal {
                 (
                     410,

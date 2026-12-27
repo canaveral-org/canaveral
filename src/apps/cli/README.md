@@ -83,9 +83,14 @@ Run the new CLI against the running v0.10.0-rc.1 daemon before replacing it.
 canaveral upgrade-preview
 ```
 
-This read-only comparison covers visible projects across your organisations.
-Use `--organisation ID` to check just one. Ask an admin of each unchecked
-project to run the preview. An incomplete report goes to standard error.
+This read-only comparison covers the projects you can see. Use
+`--organisation ID` to check just one organisation. The report names what it
+could not check: an organisation you are not a member of, a project you may
+not read, and how many projects are hidden from you. Ask an admin of each to
+run the preview. An incomplete report goes to standard error.
+
+The comparison only holds from v0.10.0-rc.1. On a later build, members and
+viewers may already have lost the rights it lists.
 
 ## Exit codes and retries
 

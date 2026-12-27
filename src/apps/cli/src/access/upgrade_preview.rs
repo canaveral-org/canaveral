@@ -1,7 +1,10 @@
 use super::{Api, Failure};
 use canaveral_sdk::{
     collect_pages,
-    types::{IngressPermission, Me, OrganisationListItem, Project, ProjectMember, ProjectRole},
+    types::{
+        IngressPermission, Me, Organisation, OrganisationListItem, Project, ProjectMember,
+        ProjectRole,
+    },
     ListOptions,
 };
 use serde::de::DeserializeOwned;
@@ -10,7 +13,13 @@ use std::collections::HashSet;
 use uuid::Uuid;
 
 const BASELINE: &str = "v0.10.0-rc.1";
+// Builds between rc.1 and the new roles still report the old role names.
+const NOTE: &str = "Compared with v0.10.0-rc.1. On a later build, members and viewers may \
+    already have lost these rights.";
 pub(super) const INCOMPLETE: &str = "not checked: ask an admin of the project to run this";
+
+const HIDDEN: &str =
+    "could not list every project of an organisation: ask an admin of each hidden project to run this";
 
 pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, Failure> {
     let contract = api.send(api.client.get_open_api()).await?;
@@ -36,10 +45,23 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
 
     let credentials = api.session()?;
     let client = api.client.clone();
-    let organisations = if let Some(id) = organisation {
-        vec![(id, None)]
+    let mut not_checked = Vec::new();
+    let mut organisations = Vec::new();
+    if let Some(id) = organisation {
+        // Without the name or the count the project list below still decides.
+        let known = match client
+            .get_organisation(id)
+            .credentials(credentials.clone())
+            .await
+        {
+            Ok(reply) => {
+                let organisation: Organisation = reply.decode()?;
+                Some((organisation.name, organisation.project_count))
+            }
+            Err(_) => None,
+        };
+        organisations.push((id, known));
     } else {
-        // Operators can see organisations they do not belong to.
         let me: Me = client
             .get_me()
             .credentials(credentials.clone())
@@ -61,17 +83,26 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
                 .credentials(credentials.clone())
         })
         .await?;
-        decode::<OrganisationListItem>(all.items)?
-            .into_iter()
-            .filter(|org| memberships.contains(&org.id))
-            .map(|org| (org.id, Some(org.name)))
-            .collect()
-    };
+        for org in decode::<OrganisationListItem>(all.items)? {
+            if memberships.contains(&org.id) {
+                organisations.push((org.id, Some((org.name, org.project_count))));
+            } else {
+                // An operator sees organisations they do not belong to, but
+                // not the projects inside.
+                not_checked.push(json!({"organisationId": org.id, "name": org.name}));
+            }
+        }
+    }
 
     let mut projects = Vec::new();
-    let mut not_checked = Vec::new();
     let mut unknown_roles = false;
-    for (organisation, name) in organisations {
+    let mut hidden_projects = false;
+    for (organisation, known) in organisations {
+        let name = || {
+            known
+                .as_ref()
+                .map_or_else(|| organisation.to_string(), |(name, _)| name.to_string())
+        };
         let all = {
             let client = client.clone();
             let credentials = credentials.clone();
@@ -92,21 +123,26 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
         let all = match all {
             Ok(all) => all,
             Err(error) if concealed(&error) => {
-                let name = match name {
-                    Some(name) => name,
-                    None => api
-                        .send(client.get_organisation(organisation))
-                        .await
-                        .ok()
-                        .and_then(|value| value["name"].as_str().map(str::to_owned))
-                        .unwrap_or_else(|| organisation.to_string()),
-                };
-                not_checked.push(json!({"organisationId": organisation, "name": name}));
+                not_checked.push(json!({"organisationId": organisation, "name": name()}));
                 continue;
             }
             Err(error) => return Err(error),
         };
-        'projects: for project in decode::<Project>(all.items)? {
+        let listed = decode::<Project>(all.items)?;
+        // The daemon leaves out projects the caller has no role in. Only the
+        // organisation's count tells that there are more.
+        let hidden = known
+            .as_ref()
+            .map(|(_, count)| count.saturating_sub(listed.len() as u64));
+        if hidden != Some(0) {
+            hidden_projects = true;
+            not_checked.push(json!({
+                "organisationId": organisation,
+                "name": name(),
+                "hiddenProjects": hidden,
+            }));
+        }
+        'projects: for project in listed {
             let members = {
                 let client = client.clone();
                 let credentials = credentials.clone();
@@ -180,6 +216,7 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
     let mut report = json!({
         "outcome": if incomplete { "upgrade_preview_incomplete" } else { "complete" },
         "baseline": BASELINE,
+        "note": NOTE,
         "projects": projects,
         "notChecked": not_checked,
     });
@@ -192,9 +229,12 @@ pub(super) async fn run(api: &Api, organisation: Option<Uuid>) -> Result<Value, 
     }
     if not_checked
         .iter()
-        .any(|entry| entry.get("projectId").is_none())
+        .any(|entry| entry.get("projectId").is_none() && entry.get("hiddenProjects").is_none())
     {
         messages.push("could not list projects in one or more organisations");
+    }
+    if hidden_projects {
+        messages.push(HIDDEN);
     }
     if unknown_roles {
         messages.push("An unknown project role has no permission comparison.");
