@@ -192,6 +192,7 @@ errors! {
     ControlMembershipRequired => ("control_membership_required", 409, "Change control authority through membership"),
     ControlCheckpointRequired => ("control_checkpoint_required", 409, "Archive the required control checkpoint before applying"),
     ControlLeafKeyInactive => ("control_leaf_key_inactive", 409, "The replacement control key is inactive"),
+    ServicesNeedOneControlNode => ("services_need_one_control_node", 409, "Container services run with one control node only"),
     AlreadyExists => ("already_exists", 409, "Resource already exists"),
     FirstOwnerSetupComplete => ("first_owner_setup_complete", 409, "First owner setup is complete"),
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),

@@ -232,7 +232,7 @@ paths:
       operationId: manageControlMembership
       x-domain-binding: "NodeLocal::ControlMembership"
       summary: Prepare, apply, archive or withdraw a control membership intent
-      description: Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader.
+      description: Reuse Operation-Id for every phase and retry of a change. Apply resumes against the pending joint revision when present. If a checkpoint is required, submit an archive request for the position shown by getControlSet and retry apply. A follower returns control_leader_required with the committed leader address in Canaveral-Leader. Adding a control node to an installation with a single one returns services_need_one_control_node while any container service exists.
       x-authorization:
         - action: manage_cluster
           actors: [operator]

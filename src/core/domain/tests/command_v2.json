@@ -201,6 +201,7 @@
     {"version":"1","outcome":{"kind":"rejected","value":"control_membership_required"}},
     {"version":"1","outcome":{"kind":"rejected","value":"control_checkpoint_required"}},
     {"version":"1","outcome":{"kind":"rejected","value":"control_leaf_key_inactive"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"services_need_one_control_node"}},
     {"version":"1","outcome":{"kind":"rejected","value":"already_exists"}},
     {"version":"1","outcome":{"kind":"rejected","value":"first_owner_setup_complete"}},
     {"version":"1","outcome":{"kind":"rejected","value":"parent_not_empty"}},
