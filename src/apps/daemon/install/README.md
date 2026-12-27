@@ -80,6 +80,9 @@ remove the scratch directory with `sudo rm -r`. Sign in with
 
 ## Upgrade
 
+Before you upgrade from v0.10.0-rc.1, run the new CLI’s
+`canaveral upgrade-preview` against the running daemon.
+
 Run the newer release's executable.
 
 ```sh

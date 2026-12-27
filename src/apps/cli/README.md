@@ -57,6 +57,7 @@ an SSH port forward.
 | `setup`, `login`, `logout`, `whoami`, `account` | Your account |
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
+| `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `environment`, `queue`, `placement` | Ephemeral environments |
@@ -74,6 +75,18 @@ yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
 while it holds a database, and databases cannot be deleted yet.
 
+## Preview an upgrade
+
+Run the new CLI against the running v0.10.0-rc.1 daemon before replacing it.
+
+```sh
+canaveral upgrade-preview
+```
+
+This read-only comparison covers visible projects across your organisations.
+Use `--organisation ID` to check just one. Ask an admin of each unchecked
+project to run the preview. An incomplete report goes to standard error.
+
 ## Exit codes and retries
 
 | Code | Meaning |
@@ -86,6 +99,7 @@ while it holds a database, and databases cannot be deleted yet.
 | 6 | Rate limited |
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
+| 9 | Upgrade preview incomplete |
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. Setup, login and logout cannot be

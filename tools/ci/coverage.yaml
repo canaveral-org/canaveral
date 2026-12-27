@@ -2214,6 +2214,14 @@ coverage:
           - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
           - exchanges::project_admin_and_member_commands_keep_the_existing_wire_roles
   - capabilities:
+      - cli:upgrade-preview
+    checks:
+      - job: core/foundation
+        tests:
+          - exchanges::upgrade_preview_pages_and_names_projects_the_caller_cannot_check
+          - exchanges::upgrade_preview_recognises_an_upgraded_daemon_without_any_grants
+          - exchanges::upgrade_preview_reports_unknown_roles_and_propagates_other_errors
+  - capabilities:
       - config-limit:max_connections
       - config-limit:max_connections_per_prefix
       - config-limit:max_watch_streams

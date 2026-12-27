@@ -35,6 +35,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "access/upgrade_preview.rs"]
+mod upgrade_preview;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -159,6 +161,11 @@ enum Operation {
         command: ephemeral::Environment,
     },
     Status,
+    /// Preview project role changes from v0.10.0-rc.1 before upgrading.
+    UpgradePreview {
+        #[arg(long)]
+        organisation: Option<Uuid>,
+    },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
     Org {
@@ -312,6 +319,7 @@ impl fmt::Display for Refusal {
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    UpgradePreviewIncomplete(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -332,6 +340,7 @@ impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
             Self::Local(_) => 2,
+            Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
@@ -350,6 +359,7 @@ impl Failure {
     pub fn json(&self) -> Value {
         match self {
             Self::Api(refusal) | Self::LastProjectAdmin(refusal) => refusal.json(),
+            Self::UpgradePreviewIncomplete(report) => report.clone(),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -376,6 +386,10 @@ impl fmt::Display for Failure {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Api(refusal) => refusal.fmt(out),
+            Self::UpgradePreviewIncomplete(report) => {
+                let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
+                out.write_str(&pretty)
+            }
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
@@ -776,6 +790,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::UpgradePreview { organisation } => {
+            upgrade_preview::run(&api, organisation).await?
+        }
         Operation::Openapi => api.send(client.get_open_api()).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
