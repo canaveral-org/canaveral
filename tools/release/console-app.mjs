@@ -96,7 +96,7 @@ export function infoPlist(build) {
     + `<plist version="1.0">\n<dict>\n${lines.join('')}</dict>\n</plist>\n`;
 }
 
-/** What the executable prints for `--version`. src/apps/console/src/update/mod.rs writes it. */
+/** What the executable prints for `--version`, from `Build` in the Console's `update` module. */
 export const versionLine = ({ version, build, commit }) => `${EXECUTABLE} ${version} (build ${build}, commit ${commit})\n`;
 
 /** Every size that iconutil takes, from the one drawing. */
