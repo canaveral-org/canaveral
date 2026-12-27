@@ -54,6 +54,23 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
 }
 
 #[gpui_kit::test]
+async fn a_machine_that_only_runs_the_cluster_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(4);
+    let (window, _) = on_map(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    // It reported ten hours before the others, and it is what answered.
+    let whole = "Birch. Runs the cluster, takes no apps · 8 CPUs · 16 GB. Healthy";
+    assert_spoken(
+        &tree,
+        &[
+            &format!(r#""label": "{whole}""#),
+            "Volume, 5 GB, being removed",
+        ],
+    );
+}
+
+#[gpui_kit::test]
 async fn projects_without_access_are_said_and_not_guessed_at(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();

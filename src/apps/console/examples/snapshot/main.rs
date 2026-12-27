@@ -10,7 +10,7 @@ use render::{render, FakeSession, Snapshot};
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
-  --route <name>         The screen, such as nodes or virtual-machines, or
+  --route <name>         The screen, such as cluster or virtual-machines, or
                          organisation, project, service, vm, request or route
                          for one of the fake API's
                          [connection]
@@ -19,7 +19,7 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          unreachable, from a fake API [signed-out]
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
-  --machines <number>    So many made-up machines on the Nodes screen
+  --machines <number>    So many made-up machines on the Cluster screen
   --keys <key,key>       Keys to press first, such as tab,down";
 
 fn main() -> ExitCode {

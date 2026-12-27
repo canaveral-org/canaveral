@@ -80,13 +80,16 @@ pub enum Condition {
     Draining,
     /// More is reserved than its budgets hold.
     Overcommitted,
+    /// It only runs the cluster, and such a machine sends no reports. So its
+    /// silence says nothing about it.
+    Unheard,
     Working,
 }
 
 impl Condition {
     pub fn tone(self) -> Tone {
         match self {
-            Self::Removed => Tone::Idle,
+            Self::Removed | Self::Unheard => Tone::Idle,
             Self::Joining | Self::Draining => Tone::Busy,
             Self::Overcommitted => Tone::Warning,
             Self::Away(_) | Self::Unwell | Self::Fenced => Tone::Danger,
@@ -122,6 +125,8 @@ pub struct Tile {
     pub copies: usize,
     /// The size of a volume.
     pub bytes: Option<u64>,
+    /// Whether it is being removed.
+    pub removing: bool,
     /// The worst of its copies.
     pub tone: Tone,
 }
@@ -139,6 +144,9 @@ pub struct Machine {
     /// Whether its budget for permanent work holds anything, so that new apps
     /// can come here.
     pub takes_apps: bool,
+    /// Whether it only runs the cluster. There is then nothing to say about
+    /// how full it is.
+    pub only_control: bool,
     /// What is reserved of the machine, once that is read.
     pub processor: Option<Share>,
     pub memory: Option<Share>,
@@ -246,12 +254,22 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
     let memory = reserved(|amounts| amounts.memory_bytes)
         .and_then(|part| Share::new(part, inventory.memory_bytes));
     let beyond = |share: Option<Share>| share.is_some_and(|share| share.part > share.whole);
+    let reserves = |share: Option<Share>| share.is_some_and(|share| share.part > 0);
+    // Its roles do not tell: the first machine has a role for work from the
+    // start. A machine that does work reports its disk and its health.
+    let reports = inventory.disk.is_some() || inventory.health.is_some();
+    let roles = &node.cluster.roles;
+    let only_control = roles.control
+        && (roles.host.is_empty() || (!takes_apps && !reports))
+        && !reserves(processor)
+        && !reserves(memory);
     let condition = match condition(node, now) {
         // Anything at all is more than a budget of nothing. That says that no
         // budget was set, and not that the machine is too full.
         Condition::Overcommitted if !takes_apps && !beyond(processor) && !beyond(memory) => {
             Condition::Working
         }
+        Condition::Away(_) if only_control => Condition::Unheard,
         condition => condition,
     };
     Machine {
@@ -263,6 +281,7 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
         memory_bytes: inventory.memory_bytes,
         condition,
         takes_apps,
+        only_control,
         processor,
         memory,
         disk: inventory.disk.as_ref().and_then(|disk| {
@@ -327,6 +346,16 @@ fn now(nodes: &[Node], clock: u64) -> u64 {
     newest.map_or(clock, |newest| newest.min(clock))
 }
 
+/// The machine that these answers came from, when only one runs the cluster.
+/// It is here, even if it takes no apps and so sends no reports about itself.
+fn answered(nodes: &[Node]) -> Option<Id> {
+    let mut control = nodes
+        .iter()
+        .filter(|node| node.cluster.roles.control && node.cluster.state != NodeState::Removed);
+    let only = control.next()?;
+    control.next().is_none().then_some(only.id)
+}
+
 /// A name to sort by, with its numbers as numbers: "rack 2" before "rack 10".
 fn natural(name: &str) -> Vec<(String, u64)> {
     let mut parts = vec![(String::new(), 0_u64)];
@@ -356,9 +385,17 @@ pub fn map(
     clock: u64,
 ) -> ClusterMap {
     let now = now(nodes, clock);
+    let answered = answered(nodes);
     let mut machines: Vec<_> = nodes
         .iter()
-        .map(|node| machine(node, usage.get(&node.id), now))
+        .map(|node| {
+            let now = if answered == Some(node.id) {
+                node.inventory.reported_at
+            } else {
+                now
+            };
+            machine(node, usage.get(&node.id), now)
+        })
         .collect();
     machines.sort_by_cached_key(|machine| {
         let removed = machine.condition == Condition::Removed;
@@ -425,6 +462,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&service.id],
             copies,
             bytes: None,
+            removing: service.state == PermanentState::Deleting,
             tone,
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
@@ -471,6 +509,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&vm.id],
             copies: 1,
             bytes: None,
+            removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
         };
         let blocked = vm
@@ -496,6 +535,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             colour: colours[&app],
             copies: 1,
             bytes: Some(volume.spec.size_bytes),
+            removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
         };
         let attached = volume
@@ -522,8 +562,9 @@ fn place(map: &mut ClusterMap, work: &Work) {
         machine
             .tiles
             .sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
-        let runs = |tile: &Tile| tile.kind != Kind::Volume;
-        if work.hidden > 0 || machine.tiles.iter().any(runs) {
+        let runs = machine.tiles.iter().any(|tile| tile.kind != Kind::Volume);
+        machine.only_control &= !runs;
+        if work.hidden > 0 || runs {
             // Work that reserves nothing still uses the machine, so nothing
             // reserved does not say that it is empty.
             let says = |share: &Share| share.part > 0;
@@ -699,6 +740,49 @@ mod tests {
         );
         // And neither does one there.
         assert_eq!(conditions(1_005), [Condition::Working; 2]);
+    }
+
+    #[test]
+    fn the_only_machine_that_runs_the_cluster_is_never_away() {
+        let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
+        let conditions = |nodes: &[Node]| {
+            let map = draw(nodes, None, 1_100);
+            [map.machines[0].condition, map.machines[1].condition]
+        };
+        assert_eq!(conditions(&nodes), [Condition::Working; 2]);
+        // With a second one, either of them may have answered.
+        nodes[0].cluster.roles.control = true;
+        assert_eq!(
+            conditions(&nodes),
+            [Condition::Working, Condition::Away(100)]
+        );
+    }
+
+    #[test]
+    fn a_machine_that_only_runs_the_cluster_is_not_measured() {
+        let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
+        assert!(!draw(&nodes, None, 1_100).machines[0].only_control);
+        // As the first machine is: a role for work, and nothing to do it with.
+        let two = &mut nodes[1];
+        two.cluster.budgets.permanent = serde_json::from_value(amounts(0, 0)).unwrap();
+        two.inventory.disk = None;
+        two.inventory.health = None;
+        let machine = draw(&nodes, None, 1_100).machines.remove(0);
+        assert_eq!(machine.name, "Two");
+        assert!(machine.only_control);
+        assert_eq!(machine.condition, Condition::Working);
+        // It sends no reports, so among several nobody knows how it is.
+        nodes[0].cluster.roles.control = true;
+        let map = draw(&nodes, None, 1_100);
+        let two = map.machines.iter().find(|machine| machine.name == "Two");
+        assert_eq!(two.unwrap().condition, Condition::Unheard);
+        // An app that runs there says that it is measured after all.
+        let work = Work {
+            services: vec![api(vec![on(TWO)], Vec::new(), json!([]))],
+            ..Work::default()
+        };
+        let map = draw(&nodes, Some(&work), 1_100);
+        assert!(map.machines.iter().all(|machine| !machine.only_control));
     }
 
     #[test]

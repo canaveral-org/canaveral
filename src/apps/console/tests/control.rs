@@ -327,6 +327,10 @@ async fn an_open_confirmation_keeps_the_operation_it_showed(cx: &mut TestAppCont
     fixture
         .api
         .reply("getMe", FakeResponse::new(200, common::operator()));
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
     fixture.answer_nodes_with(pending.clone());
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(15));

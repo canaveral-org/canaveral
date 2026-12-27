@@ -337,16 +337,21 @@ impl MapView {
             .flex_col()
             .gap(px(14.))
             .child(self.title(machine, false, cx))
-            .child(gauges)
-            .child(self.tiles(&machine.tiles, known, gone, cx))
-            .when(!machine.takes_apps && !gone, |this| {
-                this.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(kit::colors(cx).quiet)
-                        .child(words::NO_ROOM_SET),
-                )
+            .when(!machine.only_control, |this| this.child(gauges))
+            .when(!machine.only_control || !machine.tiles.is_empty(), |this| {
+                this.child(self.tiles(&machine.tiles, known, gone, cx))
             })
+            .when(
+                !machine.takes_apps && !machine.only_control && !gone,
+                |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(kit::colors(cx).quiet)
+                            .child(words::NO_ROOM_SET),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -431,8 +436,20 @@ impl MapView {
                     .flex()
                     .gap(px(14.))
                     .when(gone, |this| this.opacity(0.65))
-                    .child(gauge(machine.processor, hue::processor(cx)))
-                    .child(gauge(machine.memory, hue::memory(cx))),
+                    .map(|this| {
+                        if machine.only_control {
+                            // As high as the rings of the others.
+                            return this.child(
+                                div()
+                                    .h(px(18.))
+                                    .text_size(px(11.))
+                                    .text_color(colors.quiet)
+                                    .child(words::NO_APPS),
+                            );
+                        }
+                        this.child(gauge(machine.processor, hue::processor(cx)))
+                            .child(gauge(machine.memory, hue::memory(cx)))
+                    }),
             )
             .child(
                 div()

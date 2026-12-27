@@ -7955,10 +7955,13 @@ coverage:
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
           - cluster_map::the_map_says_how_full_each_machine_is_and_what_runs_there
+          - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
           - cluster_map::the_empty_place_adds_a_machine
           - canaveral_console::model::map::tests::a_machine_is_away_once_the_others_report_without_it
+          - canaveral_console::model::map::tests::the_only_machine_that_runs_the_cluster_is_never_away
+          - canaveral_console::model::map::tests::a_machine_that_only_runs_the_cluster_is_not_measured
           - canaveral_console::model::map::tests::machines_are_in_the_order_people_count_in
           - canaveral_console::model::map::tests::a_ring_is_what_is_reserved_of_all_there_is
           - canaveral_console::model::map::tests::a_machine_without_a_budget_is_not_too_full

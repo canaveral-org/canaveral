@@ -26,7 +26,7 @@ async fn on_placement(
     visit(cx, window, &shell, Route::Nodes);
     // The settings of the cluster lead here.
     click(cx, window, "cluster-settings");
-    click_far(cx, window, "explain-placement");
+    click(cx, window, "explain-placement");
     assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Placement);
     spoken(cx, window);
     (window, shell)

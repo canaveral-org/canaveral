@@ -18,6 +18,11 @@ pub const MEMORY: &str = "Memory";
 pub const DISK: &str = "Disk";
 /// What the rings count.
 pub const RESERVED: &str = "Rings show what is reserved";
+/// A machine that only runs the cluster.
+pub const ONLY_CONTROL: &str = "Runs the cluster, takes no apps";
+/// The same, below its name.
+pub const NO_APPS: &str = "Takes no apps";
+pub const REMOVING: &str = "Being removed";
 /// A machine whose budget for apps is nothing.
 pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
@@ -77,6 +82,7 @@ pub fn condition(condition: Condition) -> Option<String> {
         Condition::Unwell => "Has a problem",
         Condition::Fenced => "Kept out of the cluster",
         Condition::Draining => "Takes no new work",
+        Condition::Unheard => "State not known",
         Condition::Overcommitted => "More reserved than it may hold",
     };
     Some(text.into())
@@ -87,10 +93,14 @@ pub const CONTROL: &str = "Runs the cluster";
 /// What a machine is, such as "Runs the cluster · 8 CPUs · 16 GB".
 pub fn about(machine: &Machine) -> String {
     let mut parts = Vec::new();
-    if machine.control {
+    if machine.only_control {
+        parts.push(ONLY_CONTROL.to_owned());
+    } else if machine.control {
         parts.push(CONTROL.to_owned());
     }
-    parts.push(format::cpu(machine.cpus.saturating_mul(1000)));
+    if machine.cpus > 0 {
+        parts.push(format::cpu(machine.cpus.saturating_mul(1000)));
+    }
     if machine.memory_bytes > 0 {
         parts.push(memory(machine.memory_bytes));
     }
@@ -100,6 +110,7 @@ pub fn about(machine: &Machine) -> String {
 pub fn tile(tile: &Tile) -> String {
     match (tile.kind, &tile.name) {
         (Kind::Volume, Some(name)) => format!("{name} data"),
+        (Kind::Volume, None) if tile.removing => REMOVING.into(),
         (Kind::Volume, None) => "Unused volume".into(),
         (_, name) => name.clone().unwrap_or_default(),
     }
@@ -117,14 +128,22 @@ fn tone(tone: Tone) -> &'static str {
 
 /// A tile in full, such as "api, 2 copies, healthy".
 pub fn tile_name(item: &Tile) -> String {
-    let mut parts = vec![tile(item)];
+    let mut parts = match (item.kind, &item.name) {
+        // What it is, because its icon does not say so here.
+        (Kind::Volume, None) if item.removing => vec!["Volume".into()],
+        _ => vec![tile(item)],
+    };
     match item.kind {
         Kind::App if item.copies > 1 => parts.push(format!("{} copies", item.copies)),
         Kind::App => {}
         Kind::Vm => parts.push("virtual machine".into()),
         Kind::Volume => parts.extend(item.bytes.map(memory)),
     }
-    parts.push(tone(item.tone).into());
+    parts.push(if item.removing {
+        REMOVING.to_lowercase()
+    } else {
+        tone(item.tone).into()
+    });
     parts.join(", ")
 }
 
@@ -132,21 +151,23 @@ pub fn tile_name(item: &Tile) -> String {
 pub fn machine_name(machine: &Machine, work_known: bool) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
     parts.push(condition(machine.condition).unwrap_or_else(|| "Healthy".into()));
-    for (name, share) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
-        if let Some(share) = share {
-            parts.push(format!("{name} {}% reserved", share.percent()));
+    if !machine.only_control {
+        for (name, share) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
+            if let Some(share) = share {
+                parts.push(format!("{name} {}% reserved", share.percent()));
+            }
         }
-    }
-    if let Some(share) = machine.disk {
-        parts.push(format!("{DISK} {} used", disk(share)));
-    }
-    if !machine.takes_apps {
-        parts.push(NO_ROOM_SET.into());
+        if let Some(share) = machine.disk {
+            parts.push(format!("{DISK} {} used", disk(share)));
+        }
+        if !machine.takes_apps {
+            parts.push(NO_ROOM_SET.into());
+        }
     }
     if !machine.tiles.is_empty() {
         let tiles: Vec<_> = machine.tiles.iter().map(tile_name).collect();
         parts.push(format!("Runs {}", tiles.join("; ")));
-    } else if work_known {
+    } else if work_known && !machine.only_control {
         parts.push(NOTHING_HERE.into());
     }
     parts.join(". ")
@@ -203,6 +224,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
         .iter()
         .flat_map(|machine| &machine.tiles)
         .chain(&map.elsewhere);
+    let unheard = machines(|condition| condition == Condition::Unheard);
     let mut broken: Vec<_> = tiles
         .filter(|tile| tile.tone >= Tone::Warning)
         .map(|tile| tile.app)
@@ -233,6 +255,12 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             "app waits for a machine",
             "apps wait for a machine",
             Tone::Warning,
+        ),
+        (
+            unheard,
+            "machine does not say how it is",
+            "machines do not say how they are",
+            Tone::Idle,
         ),
     ] {
         if number > 0 {

@@ -990,6 +990,14 @@ pub fn machines(count: usize) -> Value {
                           "availableBytes": (cpus * (30 - index as u64 * 7 % 27)) << 30 },
             });
             node["cluster"]["placement"]["draining"] = json!(index == 5);
+            if count == 4 && index == 0 {
+                // It only runs the cluster, so it never reports about itself.
+                let inventory = node["inventory"].as_object_mut().unwrap();
+                inventory.insert("reportedAt".into(), json!(seen - 36_000));
+                inventory.remove("disk");
+                inventory.remove("health");
+                node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
+            }
             if index == 2 {
                 // It runs apps, and nobody gave it a budget for them.
                 node["cluster"]["budgets"]["permanent"] = amounts(0, 0, 0);
@@ -1059,6 +1067,11 @@ impl Fixture {
             let part = |salt: u64| 12 + (index as u64 * 37 + salt) % 76;
             usage["permanent"]["reserved"] =
                 amounts(cpus * 10 * part(9), (memory << 30) / 100 * part(31), 0);
+            if count == 4 && index == 0 {
+                for bucket in ["permanent", "ephemeral"] {
+                    usage[bucket]["reserved"] = amounts(0, 0, 0);
+                }
+            }
             reply("getNodeUsage", usage);
         }
         let mut organisations = organisations();
@@ -1083,6 +1096,7 @@ impl Fixture {
                 let copies = 1 + (count / 4).min(9) / (index % 3 + 1);
                 let nodes: Vec<_> = (0..copies)
                     .map(|copy| (index + copy * (index % 4 + 1)) % count)
+                    .map(|node| if count == 4 { node.max(1) } else { node })
                     .collect();
                 spread(index, name, &nodes)
             })
@@ -1121,6 +1135,12 @@ impl Fixture {
                 page(Vec::new())
             },
         );
-        reply("listVolumes", page(vec![volume(1, 2 % count, 10)]));
+        let mut volumes = vec![volume(1, 2 % count, 10)];
+        if count == 4 {
+            let mut going = volume(2, 1, 5);
+            going["state"] = json!("deleting");
+            volumes.push(going);
+        }
+        reply("listVolumes", page(volumes));
     }
 }
