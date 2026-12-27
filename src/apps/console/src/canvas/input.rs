@@ -352,7 +352,7 @@ impl CanvasView {
         cx.stop_propagation();
     }
 
-    fn only_selected(&self) -> Option<BlockId> {
+    pub(super) fn only_selected(&self) -> Option<BlockId> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
     }
 

@@ -327,6 +327,27 @@ impl CanvasView {
         self.glide_to(from.revealing(area, self.viewport()), cx);
     }
 
+    /// Something beside the canvas may have opened for the selected block and
+    /// left less room. That block stays in sight if it was.
+    fn keep_in_sight(&mut self, before: Place, window: &Window, cx: &mut Context<Self>) {
+        let now = self.viewport();
+        let smaller = now.x < before.x || now.y < before.y;
+        if !smaller || !matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+            return;
+        }
+        let selected = self.only_selected().and_then(|id| self.scene.node(id));
+        let Some(area) = selected.map(|node| node.area) else {
+            return;
+        };
+        let camera = self.glide.map_or(self.camera, |(_, to, _)| to);
+        if area.meets(&camera.shown(before)) {
+            self.reveal(area, cx);
+            if self.glide.is_some() {
+                window.request_animation_frame();
+            }
+        }
+    }
+
     pub(super) fn glide_to(&mut self, camera: Camera, cx: &mut Context<Self>) {
         // Before the first frame there is no place to look from.
         if !self.placed {
@@ -637,9 +658,12 @@ impl CanvasView {
     }
 
     /// Takes in the place of this frame before it is drawn.
-    fn prepare(&mut self, bounds: Bounds<Pixels>) {
+    fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let before = self.viewport();
         self.bounds = bounds;
-        if !self.placed {
+        if self.placed {
+            self.keep_in_sight(before, window, cx);
+        } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
                 self.camera = Camera::fitting(area, self.viewport());
@@ -773,7 +797,9 @@ impl Render for CanvasView {
                 drawing(
                     {
                         let view = view.clone();
-                        move |bounds, _, cx| view.update(cx, |view, _| view.prepare(bounds))
+                        move |bounds, window, cx| {
+                            view.update(cx, |view, cx| view.prepare(bounds, window, cx));
+                        }
                     },
                     move |bounds, (), window, cx| {
                         paint::paint(view.read(cx), bounds, window, cx);
