@@ -64,6 +64,7 @@ use crate::{
     api::Session,
     kit,
     model::{route::Route, text},
+    service_panel::{self, ServicePanel},
 };
 
 use self::{
@@ -96,7 +97,7 @@ pub struct Screens {
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
     services: Option<Entity<ServicesScreen>>,
     /// The last service visited, with its organisation and project.
-    service: Option<((Id, Id, Id), Entity<ServiceScreen>)>,
+    service: Option<((Id, Id, Id), Entity<ServicePanel>, Entity<ServiceScreen>)>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -219,14 +220,13 @@ impl Screens {
             Route::Service(organisation, project, id) => {
                 // Another service replaces the one kept.
                 let key = (organisation, project, id);
-                if self.service.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let screen = cx.new(|cx| {
-                        ServiceScreen::new(organisation, project, id, self.navigate.clone(), cx)
-                    });
-                    self.service = Some((key, screen));
+                if self.service.as_ref().is_none_or(|(kept, ..)| *kept != key) {
+                    let panel = service_panel::screen(key, self.navigate.clone(), cx);
+                    let service = panel.read(cx).service().clone();
+                    self.service = Some((key, panel, service));
                 }
-                let (_, screen) = self.service.as_ref().expect("just kept");
-                screen.clone().into_any_element()
+                let (_, panel, _) = self.service.as_ref().expect("just kept");
+                panel.clone().into_any_element()
             }
             Route::VirtualMachines => {
                 let navigate = self.navigate.clone();
@@ -378,8 +378,8 @@ impl Screens {
     pub fn service(&self, organisation: Id, project: Id, id: Id) -> Option<&Entity<ServiceScreen>> {
         self.service
             .as_ref()
-            .filter(|(kept, _)| *kept == (organisation, project, id))
-            .map(|(_, screen)| screen)
+            .filter(|(kept, ..)| *kept == (organisation, project, id))
+            .map(|(_, _, service)| service)
     }
 
     /// The name of what a screen shows, once it is read, for its title.
@@ -415,7 +415,7 @@ impl Screens {
 
 /// What a screen that reads from the API shows while nobody is signed in,
 /// with Try again when connecting again could help.
-fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
+pub(crate) fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
     let state = session.read(cx).state();
     let session = session.clone();
     kit::signed_out(

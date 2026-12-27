@@ -1,0 +1,468 @@
+//! What the panel of a service shows, told from what the API answered: how
+//! the service does in one word, its copies by the node they are on, where it
+//! is reached and how its volumes do.
+
+use canaveral_sdk::types::{
+    Id, IngressStatusState, PermanentRouteConfigAudience, PermanentRouteConfigBackend,
+    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumeCondition,
+    VolumeResource, VolumeState,
+};
+
+use crate::model::services::{Copy, CopyState};
+
+/// How something does. A tone always comes with a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Active,
+    Busy,
+    Idle,
+    Warning,
+    Danger,
+}
+
+pub fn tone(state: &CopyState) -> Tone {
+    match state {
+        CopyState::Healthy => Tone::Active,
+        CopyState::Starting | CopyState::Waiting | CopyState::Replacing | CopyState::Removing => {
+            Tone::Busy
+        }
+        CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
+        CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
+        CopyState::Broken | CopyState::Stopped => Tone::Danger,
+    }
+}
+
+/// How bad a copy is next to the others.
+fn rank(state: &CopyState) -> u8 {
+    match state {
+        CopyState::Healthy | CopyState::Removing => 0,
+        CopyState::Unreported | CopyState::Other(_) => 1,
+        CopyState::Starting | CopyState::Waiting | CopyState::Replacing => 2,
+        CopyState::Unhealthy => 3,
+        CopyState::Uncertain => 4,
+        CopyState::Blocked(_) => 5,
+        CopyState::Stopped => 6,
+        CopyState::Broken => 7,
+    }
+}
+
+/// How a whole service does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Glance {
+    /// It is being removed.
+    Removing,
+    /// Every copy does as this one does, or none does well and this one is
+    /// the worst.
+    All(CopyState),
+    /// Some copies are healthy, and this is the worst of the others.
+    Partly(CopyState),
+}
+
+impl Glance {
+    pub fn of(service: &ServiceResource, copies: &[Copy]) -> Self {
+        if service.state == PermanentState::Deleting {
+            return Self::Removing;
+        }
+        let wanted = copies
+            .iter()
+            .map(|copy| &copy.state)
+            .filter(|state| **state != CopyState::Removing);
+        let worst = wanted.clone().max_by_key(|state| rank(state));
+        let worst = worst.cloned().unwrap_or(CopyState::Unreported);
+        if worst != CopyState::Healthy && wanted.clone().any(|state| *state == CopyState::Healthy) {
+            Self::Partly(worst)
+        } else {
+            Self::All(worst)
+        }
+    }
+
+    pub fn tone(&self) -> Tone {
+        match self {
+            Self::Removing => Tone::Busy,
+            Self::All(state) => tone(state),
+            // It still answers.
+            Self::Partly(state) => match tone(state) {
+                Tone::Danger => Tone::Warning,
+                tone => tone,
+            },
+        }
+    }
+}
+
+/// Where copies are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Where {
+    Node(Id),
+    /// They have no node.
+    Nowhere,
+    /// The API does not say which node has them.
+    Unsaid,
+}
+
+fn place(copy: &Copy) -> Where {
+    match (copy.node, &copy.state) {
+        (Some(node), _) => Where::Node(node),
+        (None, CopyState::Removing | CopyState::Unreported | CopyState::Other(_)) => Where::Unsaid,
+        (None, _) => Where::Nowhere,
+    }
+}
+
+/// The copies by where they are: the nodes in the order of their first copy,
+/// then the copies without one.
+pub fn by_node(copies: &[Copy]) -> Vec<(Where, Vec<&Copy>)> {
+    let mut places: Vec<(Where, Vec<&Copy>)> = Vec::new();
+    for copy in copies {
+        let at = place(copy);
+        match places.iter_mut().find(|(known, _)| *known == at) {
+            Some((_, copies)) => copies.push(copy),
+            None => places.push((at, vec![copy])),
+        }
+    }
+    places.sort_by_key(|(at, _)| !matches!(at, Where::Node(_)));
+    places
+}
+
+/// Who an address is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// The services of its own project, with the name of the port when there
+    /// are several.
+    Project(Option<String>),
+    Route(PermanentRouteConfigAudience),
+}
+
+/// Somewhere the service is reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Address {
+    pub shown: Shown,
+    pub reach: Reach,
+    /// Whether the port takes traffic, where the API says so.
+    pub open: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Shown {
+    /// Something to use as it is.
+    Whole(String),
+    /// A port, on nodes that the API does not name here.
+    Port(u64),
+}
+
+/// Whether other services of the project find this one by `name`: it has to
+/// be a DNS label that starts with a letter.
+fn answers_to(name: &str) -> bool {
+    name.len() <= 63
+        && name.starts_with(|first: char| first.is_ascii_lowercase())
+        && !name.ends_with('-')
+        && name
+            .chars()
+            .all(|one| one.is_ascii_lowercase() || one.is_ascii_digit() || one == '-')
+        // The technical names of services have this form.
+        && !name.starts_with("svc-")
+}
+
+/// Where a service is reached: from outside by its routes, then from its own
+/// project by its ports.
+pub fn addresses(service: &ServiceResource, routes: &[RouteResource]) -> Vec<Address> {
+    let mut addresses = Vec::new();
+    for route in routes {
+        let config = &route.spec.workload.config;
+        let leads_here = matches!(&config.backend,
+            PermanentRouteConfigBackend::Service(backend) if backend.service_id == service.id);
+        if !leads_here || route.state == PermanentState::Deleting {
+            continue;
+        }
+        let statuses = service.ingress_routes.iter().flatten();
+        let mut statuses = statuses.chain(route.ingress_routes.iter().flatten());
+        let status = statuses.find(|status| status.route_id == route.id);
+        addresses.push(Address {
+            shown: match &config.listener {
+                PermanentRouteConfigListener::Https(https) => {
+                    Shown::Whole(format!("https://{}", https.hostname))
+                }
+                PermanentRouteConfigListener::Tcp(tcp) => Shown::Port(tcp.port),
+            },
+            reach: Reach::Route(config.audience.clone()),
+            open: status.map(|status| status.state == IngressStatusState::Serving),
+        });
+    }
+    let name = &service.spec.name;
+    if answers_to(name) {
+        let containers = &service.spec.workload.config.containers;
+        let ports = containers.iter().flat_map(|container| &container.ports);
+        let several = ports.clone().count() > 1;
+        addresses.extend(ports.map(|port| Address {
+            shown: Shown::Whole(format!("{name}:{}", port.port)),
+            reach: Reach::Project(several.then(|| port.name.clone())),
+            open: None,
+        }));
+    }
+    addresses
+}
+
+/// How a volume does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VolumeHealth {
+    InUse,
+    Unattached,
+    /// Its node has not made it ready, or has not said so.
+    Preparing,
+    Growing,
+    Removing,
+    /// A node may still hold an older copy of it.
+    Held,
+    Unavailable,
+    /// The project has no such volume.
+    Gone,
+}
+
+impl VolumeHealth {
+    pub fn tone(self) -> Tone {
+        match self {
+            Self::InUse => Tone::Active,
+            Self::Unattached => Tone::Idle,
+            Self::Preparing | Self::Growing | Self::Removing => Tone::Busy,
+            Self::Held => Tone::Warning,
+            Self::Unavailable | Self::Gone => Tone::Danger,
+        }
+    }
+
+    fn of(volume: &VolumeResource) -> Self {
+        use VolumeCondition::*;
+        let has = |conditions: &[VolumeCondition]| {
+            volume.conditions.iter().any(|one| conditions.contains(one))
+        };
+        if volume.state == VolumeState::Deleting || has(&[DeletionPending]) {
+            Self::Removing
+        } else if has(&[Unavailable, EngineRefused]) {
+            Self::Unavailable
+        } else if has(&[DetachUnconfirmed, StaleCopy]) {
+            Self::Held
+        } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
+            Self::Preparing
+        } else if has(&[GrowthPending]) {
+            Self::Growing
+        } else {
+            match &volume.observed {
+                Some(seen) if seen.attached => Self::InUse,
+                Some(_) => Self::Unattached,
+                None => Self::Preparing,
+            }
+        }
+    }
+}
+
+/// A volume that a service uses.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Volume {
+    pub id: Id,
+    /// Where its container finds it.
+    pub folder: Option<String>,
+    /// Its size and how it does, once the volumes are read.
+    pub known: Option<(Option<u64>, VolumeHealth)>,
+}
+
+/// The volumes of a service. `read` is every volume of its project.
+pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Vec<Volume> {
+    let containers = &service.spec.workload.config.containers;
+    let used = containers.iter().flat_map(|container| &container.volumes);
+    used.map(|used| Volume {
+        id: used.id,
+        folder: used.destination.clone(),
+        known: read.map(
+            |read| match read.iter().find(|volume| volume.id == used.id) {
+                Some(volume) => (Some(volume.spec.size_bytes), VolumeHealth::of(volume)),
+                None => (None, VolumeHealth::Gone),
+            },
+        ),
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use canaveral_sdk::types::PlacementBlockReason;
+    use serde_json::{json, Value};
+
+    use super::*;
+
+    const ONE: &str = "4d000000-0000-4000-8000-000000000001";
+    const TWO: &str = "4d000000-0000-4000-8000-000000000002";
+
+    fn copy(replica: u64, state: CopyState, node: Option<&str>) -> Copy {
+        Copy {
+            replica,
+            state,
+            node: node.map(|node| node.parse().unwrap()),
+            restarts: 0,
+            exits: 0,
+            stopped: false,
+        }
+    }
+
+    fn service(name: &str, state: &str) -> ServiceResource {
+        serde_json::from_value(json!({
+            "id": ONE, "version": 3, "generation": 2, "state": state,
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
+            "project": { "organisationId": ONE, "projectId": ONE },
+            "spec": { "name": name, "schemaVersion": 1, "workload": { "kind": "service",
+                "config": { "architecture": "x86_64", "replicas": 1, "containers": [ {
+                    "name": "web", "image": { "id": ONE },
+                    "resources": { "cpuMillicores": 500, "memoryBytes": 1, "diskBytes": 0,
+                                   "gpuMemoryBytes": 0 },
+                    "ports": [ { "name": "http", "port": 8080 } ], "healthCheck": null,
+                    "restartPolicy": "always", "secrets": [],
+                    "volumes": [ { "id": ONE, "destination": "/data" }, { "id": TWO } ],
+                } ] },
+            } },
+        }))
+        .unwrap()
+    }
+
+    fn route(listener: Value, service: &str, serving: Option<bool>) -> RouteResource {
+        let status = serving.map(|serving| {
+            let state = if serving { "serving" } else { "pending" };
+            json!([{ "routeId": TWO, "state": state, "reason": state, "port": 1,
+                     "claimGeneration": 1 }])
+        });
+        serde_json::from_value(json!({
+            "id": TWO, "version": 1, "generation": 1, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
+            "ingressRoutes": status, "project": { "organisationId": ONE, "projectId": ONE },
+            "spec": { "name": "web", "schemaVersion": 1, "workload": { "kind": "route",
+                "config": { "listener": listener, "audience": "public",
+                    "backend": { "kind": "service", "serviceId": service, "port": "http" } } } },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_service_does_as_its_worst_copy_unless_another_is_healthy() {
+        let desired = service("web", "desired");
+        let of = |states: &[CopyState]| {
+            let copies = states.iter().cloned().enumerate();
+            let copies: Vec<_> = copies
+                .map(|(replica, state)| copy(replica as u64, state, None))
+                .collect();
+            Glance::of(&desired, &copies)
+        };
+        let healthy = of(&[CopyState::Healthy, CopyState::Removing]);
+        assert_eq!(healthy, Glance::All(CopyState::Healthy));
+        assert_eq!(healthy.tone(), Tone::Active);
+        let broken = of(&[CopyState::Starting, CopyState::Broken]);
+        assert_eq!(broken, Glance::All(CopyState::Broken));
+        assert_eq!(broken.tone(), Tone::Danger);
+        // One copy still answers, so not all is lost.
+        let partly = of(&[CopyState::Broken, CopyState::Healthy]);
+        assert_eq!(partly, Glance::Partly(CopyState::Broken));
+        assert_eq!(partly.tone(), Tone::Warning);
+        let growing = of(&[CopyState::Healthy, CopyState::Starting]);
+        assert_eq!(growing.tone(), Tone::Busy);
+        // Nothing is known, so nothing is claimed.
+        assert_eq!(of(&[]).tone(), Tone::Idle);
+        let leaving = Glance::of(&service("web", "deleting"), &[]);
+        assert_eq!(leaving, Glance::Removing);
+    }
+
+    #[test]
+    fn copies_are_grouped_by_the_node_they_are_on() {
+        let blocked = CopyState::Blocked(PlacementBlockReason::HostDraining);
+        let copies = [
+            copy(0, blocked, None),
+            copy(1, CopyState::Healthy, Some(TWO)),
+            copy(2, CopyState::Healthy, Some(ONE)),
+            copy(3, CopyState::Broken, Some(TWO)),
+            copy(4, CopyState::Unreported, None),
+        ];
+        let grouped: Vec<_> = by_node(&copies)
+            .into_iter()
+            .map(|(at, copies)| {
+                (
+                    at,
+                    copies.iter().map(|copy| copy.replica).collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            grouped,
+            [
+                (Where::Node(TWO.parse().unwrap()), vec![1, 3]),
+                (Where::Node(ONE.parse().unwrap()), vec![2]),
+                (Where::Nowhere, vec![0]),
+                (Where::Unsaid, vec![4]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_service_is_reached_by_its_routes_and_its_name() {
+        let https = json!({ "kind": "https", "hostname": "app.example.com" });
+        let tcp = json!({ "kind": "tcp", "port": 5432 });
+        let routes = [
+            route(https.clone(), ONE, None),
+            route(tcp, ONE, Some(false)),
+            route(https, TWO, Some(true)),
+        ];
+        let found = addresses(&service("web-api", "desired"), &routes);
+        let found: Vec<_> = found
+            .into_iter()
+            .map(|address| (address.shown, address.open))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (Shown::Whole("https://app.example.com".into()), None),
+                (Shown::Port(5432), Some(false)),
+                (Shown::Whole("web-api:8080".into()), None),
+            ]
+        );
+        // The project's DNS does not answer to these.
+        for name in ["Example API", "1web", "web-", "svc-web", ""] {
+            assert_eq!(addresses(&service(name, "desired"), &[]), [], "{name}");
+        }
+    }
+
+    #[test]
+    fn a_volume_does_as_the_worst_that_is_said_of_it() {
+        let volume = |state: &str, conditions: &[&str], attached: Option<bool>| {
+            let observed = attached
+                .map(|attached| json!({ "attached": attached, "copyId": ONE, "sizeBytes": null }));
+            serde_json::from_value::<VolumeResource>(json!({
+                "id": ONE, "version": 1, "generation": 1, "state": state,
+                "conditions": conditions, "observed": observed,
+                "project": { "organisationId": ONE, "projectId": ONE },
+                "spec": { "sizeBytes": 1024, "placement": { "kind": "scheduled" } },
+            }))
+            .unwrap()
+        };
+        let health = |state: &str, conditions: &[&str], attached| {
+            VolumeHealth::of(&volume(state, conditions, attached))
+        };
+        use VolumeHealth::*;
+        assert_eq!(health("desired", &[], Some(true)), InUse);
+        assert_eq!(health("desired", &[], Some(false)), Unattached);
+        assert_eq!(health("desired", &[], None), Preparing);
+        assert_eq!(health("desired", &["growth_pending"], Some(true)), Growing);
+        let both = ["attachment_pending", "detach_unconfirmed"];
+        assert_eq!(health("desired", &both, Some(false)), Held);
+        assert_eq!(health("desired", &["unavailable"], Some(true)), Unavailable);
+        assert_eq!(health("deleting", &["unavailable"], None), Removing);
+
+        let service = service("web", "desired");
+        assert!(volumes(&service, None)
+            .iter()
+            .all(|one| one.known.is_none()));
+        let read = [volume("desired", &[], Some(true))];
+        let known: Vec<_> = volumes(&service, Some(&read))
+            .into_iter()
+            .map(|volume| (volume.folder, volume.known))
+            .collect();
+        assert_eq!(
+            known,
+            [
+                (Some("/data".into()), Some((Some(1024), InUse))),
+                (None, Some((None, Gone))),
+            ]
+        );
+    }
+}

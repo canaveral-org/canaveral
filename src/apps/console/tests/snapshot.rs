@@ -15,7 +15,7 @@ fn main() {
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, FakeSession, Snapshot};
+    use render::{render, FakeService, FakeSession, Snapshot};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -26,6 +26,8 @@ fn main() {
             route: Route::Account,
             appearance,
             session,
+            service: FakeService::Mixed,
+            panel: false,
             size: (800, 600),
             scale,
             keys: Vec::new(),

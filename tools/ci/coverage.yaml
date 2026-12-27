@@ -8098,6 +8098,16 @@ coverage:
           - services::a_copy_that_starts_for_the_first_time_has_no_last_error
           - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
           - services::a_service_says_which_volumes_it_uses
+          - service_panel::the_panel_shows_a_service_without_technical_words
+          - service_panel::an_address_is_copied_with_one_click
+          - service_panel::the_panel_closes_and_leads_to_the_screen_of_the_service
+          - service_panel::escape_closes_a_dialog_before_the_panel
+          - service_panel::removing_the_service_closes_the_panel
+          - service_panel::a_service_without_volumes_does_not_read_them
+          - canaveral_console::service_panel::model::facts::tests::a_service_does_as_its_worst_copy_unless_another_is_healthy
+          - canaveral_console::service_panel::model::facts::tests::copies_are_grouped_by_the_node_they_are_on
+          - canaveral_console::service_panel::model::facts::tests::a_service_is_reached_by_its_routes_and_its_name
+          - canaveral_console::service_panel::model::facts::tests::a_volume_does_as_the_worst_that_is_said_of_it
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error

@@ -912,6 +912,100 @@ pub fn api_service_output() -> Value {
     service
 }
 
+/// A volume of Example Website, and one that its node still prepares.
+pub const UPLOADS: &str = "7a000000-0000-4000-8000-000000000001";
+pub const INDEX: &str = "7a000000-0000-4000-8000-000000000002";
+
+fn volume(id: &str, bytes: u64, conditions: Value, observed: Value) -> Value {
+    json!({
+        "id": id, "version": 2, "generation": 1, "state": "desired", "conditions": conditions,
+        "observed": observed, "project": scope(),
+        "spec": { "sizeBytes": bytes, "placement": { "kind": "scheduled" } },
+    })
+}
+
+/// The volumes of Example Website, as `listVolumes` answers.
+pub fn volumes() -> Value {
+    let attached = json!({ "attached": true, "copyId": NODE_ONE, "sizeBytes": 10_737_418_240_u64 });
+    json!({
+        "items": [
+            volume(UPLOADS, 10_737_418_240, json!([]), attached),
+            volume(INDEX, 2_147_483_648, json!(["provision_pending"]), Value::Null),
+        ],
+        "nextCursor": null, "watchCursor": "v1",
+    })
+}
+
+fn with_volumes(mut service: Value) -> Value {
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([
+        { "id": UPLOADS, "destination": "/var/lib/uploads" },
+        { "id": INDEX, "destination": "/var/lib/index" },
+    ]);
+    service
+}
+
+/// example-api with three healthy copies on two nodes, and two volumes.
+pub fn healthy_service() -> Value {
+    let copies = (0..3).map(|copy| copy_report(copy, "ready", 0, u64::from(copy == 1)));
+    let steps = vec![
+        placed(0, NODE_ONE),
+        placed(1, NODE_TWO),
+        placed(2, NODE_ONE),
+    ];
+    with_volumes(running_service(
+        SERVICE,
+        "example-api",
+        3,
+        copies.collect(),
+        Some(steps),
+    ))
+}
+
+/// example-api just after it was created.
+pub fn starting_service() -> Value {
+    let copies = vec![copy_report(0, "starting", 0, 0)];
+    let steps = vec![placed(0, NODE_ONE), placed(1, NODE_TWO)];
+    with_volumes(running_service(
+        SERVICE,
+        "example-api",
+        2,
+        copies,
+        Some(steps),
+    ))
+}
+
+/// example-api with one copy, that stops as soon as it starts.
+pub fn broken_service() -> Value {
+    let copies = vec![copy_report(0, "not_ready", 0, 7)];
+    running_service(
+        SERVICE,
+        "example-api",
+        1,
+        copies,
+        Some(vec![placed(0, NODE_ONE)]),
+    )
+}
+
+pub fn broken_service_output() -> Value {
+    let mut service = broken_service();
+    let tail = |text: &str| json!({ "text": text, "truncated": false });
+    service["replicaOutput"] = json!([{ "replica": 0, "state": "exited", "members": [ {
+        "member": "web", "stdout": tail("starting"),
+        "stderr": tail("error: cannot reach the database at db:5432\nconnection refused\n"),
+    } ] }]);
+    service
+}
+
+/// example-api with copies that no node can take, for two reasons.
+pub fn stuck_service() -> Value {
+    let steps = vec![
+        blocked(0, "insufficient_budget"),
+        blocked(1, "insufficient_budget"),
+        blocked(2, "host_draining"),
+    ];
+    running_service(SERVICE, "example-api", 3, Vec::new(), Some(steps))
+}
+
 /// The services of Example Website with all that `listServices` says of
 /// them.
 pub fn service_resources() -> Value {

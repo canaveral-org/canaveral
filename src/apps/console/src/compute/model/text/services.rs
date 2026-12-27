@@ -20,11 +20,9 @@ pub const EMPTY_THEN: &str =
     "A service runs containers and keeps them running. Create one from JSON here, or with the command canaveral permanent service create.";
 pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
-pub const DETAILS_SECTION: &str = "Details";
+pub const PANEL: &str = "Service";
 pub const SERVICE_LOADING: &str = "Loading the service…";
-pub const COPIES_SECTION: &str = "Copies";
 pub const COPIES_LIST: &str = "Copies of the service";
-pub const COPIES: &str = "Copies";
 pub const CONTAINER: &str = "Container";
 pub const IMAGE: &str = "Image ID";
 pub const PORTS: &str = "Ports";
@@ -39,8 +37,6 @@ pub const CHANGE_COPIES: &str = "Change copies";
 pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
 pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
 pub const CHANGE_CONTAINER: &str = "Change container";
-pub const CONTAINERS: &str = "Containers";
-pub const CHANGE: &str = "Change";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
 pub const RESOURCES_FIELD: &str =
     "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
@@ -54,17 +50,9 @@ pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
 pub const REMOVE_INTRO: &str = "This cannot be undone.";
-pub const GAPS_SECTION: &str = "Not offered yet";
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub const NO_STOP: &str = "No operation of the API stops or starts a service, so there is no Stop or Start here. A service always runs at least one copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
-
-pub const LOGS_SECTION: &str = "Logs";
-/// Said where the logs of a copy will be.
-pub const LOGS_LATER: &str = "The Console cannot show logs yet. The command canaveral permanent service logs reads the end of what each copy wrote.";
 
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 const BROKEN: fn(&CopyState) -> bool =
@@ -78,6 +66,11 @@ fn copies_word(count: usize) -> &'static str {
     }
 }
 
+/// Copies by their number, such as "2 copies".
+pub fn count(copies: usize) -> String {
+    format!("{copies} {}", copies_word(copies))
+}
+
 /// How a service does, such as "2 of 3 copies healthy, 1 broken".
 pub fn status(service: &ServiceResource) -> String {
     status_of(service, &services::copies(service))
@@ -85,7 +78,7 @@ pub fn status(service: &ServiceResource) -> String {
 
 /// How a service does whose `copies` are known better than from its own
 /// answer.
-fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
+pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
     if service.state == PermanentState::Deleting {
         return match copies.len() {
             0 => "Being removed".into(),
@@ -148,20 +141,33 @@ fn times(count: u64) -> String {
     }
 }
 
+/// The state of a copy in a word or two.
+pub fn copy_state(state: &CopyState) -> String {
+    match state {
+        CopyState::Healthy => "Healthy",
+        CopyState::Starting => "Starting",
+        CopyState::Unhealthy => "Not healthy yet",
+        CopyState::Broken => "Broken",
+        CopyState::Stopped => "Stopped",
+        CopyState::Uncertain => "Unknown",
+        CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "Waiting",
+        CopyState::Removing => "Being removed",
+        CopyState::Unreported => "Not reported yet",
+        CopyState::Other(other) => return other.clone(),
+    }
+    .into()
+}
+
+pub fn copy_name(copy: &Copy) -> String {
+    format!("Copy {}", copy.replica)
+}
+
 pub fn copy_main(copy: &Copy) -> String {
-    let state = match &copy.state {
-        CopyState::Healthy => "healthy",
-        CopyState::Starting => "starting",
-        CopyState::Unhealthy => "not healthy yet",
-        CopyState::Broken => "broken",
-        CopyState::Stopped => "stopped",
-        CopyState::Uncertain => "unknown",
-        CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "waiting",
-        CopyState::Removing => "being removed",
-        CopyState::Unreported => "not reported yet",
-        CopyState::Other(other) => return format!("Copy {}: {other}", copy.replica),
-    };
-    format!("Copy {}: {state}", copy.replica)
+    format!(
+        "{}: {}",
+        copy_name(copy),
+        copy_state(&copy.state).to_lowercase()
+    )
 }
 
 /// The name of a node, or its ID where the account may not list the nodes.
@@ -175,9 +181,15 @@ fn node(id: Id, nodes: &[Node]) -> String {
 /// Where a copy is, and what is wrong with it.
 pub fn copy_detail(copy: &Copy, nodes: &[Node]) -> String {
     let mut parts = Vec::new();
-    if let Some(id) = copy.node {
-        parts.push(format!("On {}.", node(id, nodes)));
-    }
+    parts.extend(copy.node.map(|id| format!("On {}.", node(id, nodes))));
+    parts.push(copy_note(copy));
+    parts.retain(|part| !part.is_empty());
+    parts.join(" ")
+}
+
+/// What is wrong with a copy, if anything is.
+pub fn copy_note(copy: &Copy) -> String {
+    let mut parts = Vec::new();
     match &copy.state {
         CopyState::Healthy if copy.exits > 0 => {
             parts.push(format!("It stopped {} before.", times(copy.exits)));
@@ -408,7 +420,7 @@ fn uncertain(condition: &PermanentCondition) -> String {
 }
 
 /// The conditions that the copies and the state do not say already.
-fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String> {
+pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String> {
     use PermanentConditionType::*;
     // The copy says it, unless none does.
     let said = |condition: &PermanentCondition| {
@@ -448,15 +460,10 @@ fn volumes(container: &PermanentContainer) -> String {
         .join(", ")
 }
 
-/// Every part of a service, under a plain label: first how its `copies` do.
-/// Its name is the title of its screen.
-pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str, String)> {
+/// The settings of a service, under plain labels.
+pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
     let config = &service.spec.workload.config;
-    let mut details = vec![(COPIES, status_of(service, copies))];
-    if let Some(conditions) = other_conditions(service, copies) {
-        details.push((permanent::CONDITIONS, conditions));
-    }
-    details.push((ARCHITECTURE, architecture(&config.architecture)));
+    let mut details = vec![(ARCHITECTURE, architecture(&config.architecture))];
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
         details.push((IMAGE, container.image.id.to_string()));

@@ -5,7 +5,7 @@ mod render;
 use std::{env, error::Error, process::ExitCode};
 
 use canaveral_console::model::{palette::Appearance, route::Route};
-use render::{render, FakeSession, Snapshot};
+use render::{render, FakeService, FakeSession, Snapshot};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
@@ -17,6 +17,9 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --appearance <name>    light or dark [light]
   --session <name>       signed-out, signed-in, connecting, expired or
                          unreachable, from a fake API [signed-out]
+  --service <name>       How the service does: mixed, healthy, starting, broken
+                         or waiting [mixed]
+  --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
   --keys <key,key>       Keys to press first, such as tab,down";
@@ -37,6 +40,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         route: Route::Connection,
         appearance: Appearance::Light,
         session: FakeSession::SignedOut,
+        service: FakeService::Mixed,
+        panel: false,
         size: (1280, 800),
         scale: 1.,
         keys: Vec::new(),
@@ -72,6 +77,20 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,
                     _ => return Err(unknown().into()),
+                }
+            }
+            "--service" | "--panel" => {
+                snapshot.service = match value.as_str() {
+                    "mixed" => FakeService::Mixed,
+                    "healthy" => FakeService::Healthy,
+                    "starting" => FakeService::Starting,
+                    "broken" => FakeService::Broken,
+                    "waiting" => FakeService::Waiting,
+                    _ => return Err(unknown().into()),
+                };
+                if argument == "--panel" {
+                    snapshot.panel = true;
+                    snapshot.session = FakeSession::SignedIn;
                 }
             }
             "--size" => {
