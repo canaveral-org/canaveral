@@ -517,7 +517,9 @@ impl CanvasView {
                 }
                 let dots = &self.scene.nodes[node].dots;
                 let Some(dot) = dots.iter().position(|dot| dot.starts) else {
-                    self.refuse(Refusal::new("No line can start at this block."));
+                    let refusal = self.refusal_to_start(&self.scene.nodes[node]);
+                    let unknown = || Refusal::new("No line can start at this block.");
+                    self.refuse(refusal.unwrap_or_else(unknown));
                     return;
                 };
                 Tip { node, dot }
