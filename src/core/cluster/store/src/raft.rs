@@ -1576,7 +1576,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Before schema 63 a drain of a host with services was refused. Keep
+    // Before schema 64 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
         host_drain: RuleCommand,

@@ -8,6 +8,7 @@
 use super::{moves, ServiceView};
 use crate::apply::*;
 use crate::MAX_SERVICE_VERSIONS;
+use canaveral_domain_container::MAX_SERVICE_REPLICAS;
 use std::collections::BTreeSet;
 
 pub(in crate::apply) fn rollout(
@@ -20,7 +21,10 @@ pub(in crate::apply) fn rollout(
     }
 }
 
-fn history(reader: &dyn Reader, object: Object) -> StorageResult<ServiceHistory> {
+pub(in crate::apply) fn history(
+    reader: &dyn Reader,
+    object: Object,
+) -> StorageResult<ServiceHistory> {
     match ServiceView::of(object) {
         Some(service) => service.history(&OwnerView::reader(reader)),
         None => Ok(ServiceHistory::default()),
@@ -110,7 +114,8 @@ pub(in crate::apply) fn outdated(
 }
 
 /// Whether a change from `earlier` to `value` can replace the copies one by
-/// one. With one copy, with a volume or with other ports they stop first.
+/// one. With one copy, a volume, other ports or no slot number left for an
+/// extra copy, they stop first.
 fn one_by_one(
     reader: &impl Reader,
     object: Object,
@@ -127,6 +132,7 @@ fn one_by_one(
     };
     Ok(earlier.spec.replica_count() > 1
         && value.spec.replica_count() > 1
+        && earlier.spec.replica_count().max(value.spec.replica_count()) < MAX_SERVICE_REPLICAS
         && earlier.spec.volume_ids().is_empty()
         && value.spec.volume_ids().is_empty()
         && ports(&earlier.spec) == ports(&value.spec)
@@ -144,16 +150,16 @@ pub(in crate::apply) fn begin(
 ) -> Decision<ServiceRollout> {
     let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
     let before = rollout(reader, object)?;
-    if value.spec.stopped() {
-        // Every copy ends, and a later start uses only the current settings.
-        plan.stage(service.stage_rollout(ServiceRollout::default()));
-        return Ok(ServiceRollout::default());
-    }
-    if value.generation == earlier.generation {
+    if value.generation == earlier.generation && !value.spec.stopped() {
         return Ok(before);
     }
+    // When a service stops, every copy ends, and a later start uses only the
+    // current settings. So a stopped service keeps no slot.
     let mut next = ServiceRollout::default();
-    if !earlier.spec.stopped() && one_by_one(reader, object, earlier, value)? {
+    if !earlier.spec.stopped()
+        && !value.spec.stopped()
+        && one_by_one(reader, object, earlier, value)?
+    {
         for slot in 0..earlier.spec.replica_count().min(value.spec.replica_count()) {
             let generation = before
                 .kept
@@ -168,6 +174,13 @@ pub(in crate::apply) fn begin(
             }
         }
     }
+    plan.stage(service.stage_rollout(next.clone()));
+    // Starting, stopping and scaling keep the settings.
+    if next.kept.is_empty()
+        && earlier.spec.with_replica_count(1) == value.spec.with_replica_count(1)
+    {
+        return Ok(next);
+    }
     let mut history = history(reader, object)?;
     let version = ServiceVersion {
         generation: earlier.generation,
@@ -178,7 +191,6 @@ pub(in crate::apply) fn begin(
     let in_use = next.kept.values().copied().collect();
     remember(&mut history, version, &in_use);
     plan.stage(service.stage_history(history));
-    plan.stage(service.stage_rollout(next.clone()));
     Ok(next)
 }
 

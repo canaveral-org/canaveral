@@ -3,7 +3,7 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::{eligible, serves};
+use canaveral_domain_container::{eligible, serves, MAX_SERVICE_REPLICAS};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -174,6 +174,35 @@ pub(in crate::apply) fn host_verdict(
     clock: u64,
     gate: Gate,
 ) -> Decision<HostVerdict> {
+    let request = match host_request(
+        reader, holds, node, value, assignment, required, clock, gate,
+    )? {
+        Ok(request) => request,
+        Err(refusal) => return Ok(refusal),
+    };
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
+    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
+        &request,
+        PlacementNode {
+            node,
+            ledger: &ledger,
+        },
+    )))
+}
+
+/// Every check of [`host_verdict`] apart from the host's room: what the
+/// replica asks of a host that passes, or why the host is refused.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::apply) fn host_request(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    node: &Node,
+    value: &PermanentResource,
+    assignment: Uuid,
+    required: Option<NodeActor>,
+    clock: u64,
+    gate: Gate,
+) -> Decision<Result<PlacementRequest, HostVerdict>> {
     use PlacementBlockReason::*;
     let cluster = &node.cluster;
     let container_role = cluster.roles.host.contains(&HostRole::Container);
@@ -184,13 +213,13 @@ pub(in crate::apply) fn host_verdict(
     {
         // Another organisation's host stays invisible. A shared host that
         // offers containers only says that it is not dedicated.
-        return Ok(
+        return Ok(Err(
             if cluster.tenancy == NodeTenancy::Shared && container_role {
                 HostVerdict::Refused(TenancyNotDedicated)
             } else {
                 HostVerdict::Hidden
             },
-        );
+        ));
     }
     let actor = NodeActor {
         node_id: node.id,
@@ -221,26 +250,19 @@ pub(in crate::apply) fn host_verdict(
     };
     debug_assert!(refusal.is_some() || eligible(node, value.project));
     if let Some(reason) = refusal {
-        return Ok(HostVerdict::Refused(reason));
+        return Ok(Err(HostVerdict::Refused(reason)));
     }
     if let Some(reason) = project_network::refusal(reader, value.project, actor, assignment)? {
-        return Ok(HostVerdict::Refused(reason));
+        return Ok(Err(HostVerdict::Refused(reason)));
     }
     let request = value
         .spec
         .placement_for(value.project, node)
         .ok_or(StoreError::Corrupt)?;
     if !holds.allows(reader, node.id, clock, assignment, &request)? {
-        return Ok(HostVerdict::Refused(CapacityHeld));
+        return Ok(Err(HostVerdict::Refused(CapacityHeld)));
     }
-    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.id)?;
-    Ok(HostVerdict::Candidate(crate::cluster::explain_node(
-        &request,
-        PlacementNode {
-            node,
-            ledger: &ledger,
-        },
-    )))
+    Ok(Ok(request))
 }
 
 /// Scheduler refusals left once every host check has passed.
@@ -312,6 +334,21 @@ pub(in crate::apply) fn replica_steps(
         });
     }
     Ok(steps)
+}
+
+/// Whether control may place the service at all: this installation runs it,
+/// its registry is allowed and its images are pinned.
+pub(in crate::apply) fn ready(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    object: Object,
+    value: &PermanentResource,
+) -> Decision<bool> {
+    Ok(
+        permanent::protection(reader, object)? == PermanentProtection::Local
+            && registry_allowed(reader, quota, value.project)?
+            && storage::pinned_images(reader, object, value.generation)?.is_some(),
+    )
 }
 
 fn host_step(
@@ -623,7 +660,8 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 ///
 /// A started copy first gets an extra copy elsewhere, and stops once that one
 /// is ready. A slot where nothing runs just moves. Without room elsewhere a
-/// copy stays where it is and the drain waits. A service with volumes stays with
+/// copy stays where it is and the drain waits. A copy that ended for good covers
+/// nothing, and a slot that did needs no cover. A service with volumes stays with
 /// them: it stops once no service that can move is left on the host, and
 /// comes back when the host does.
 fn due_move(
@@ -670,6 +708,19 @@ fn due_move(
             .find(|report| report.replica == slot && report.generation == generation(slot))
             .map(|report| report.state)
     };
+    // The restart policy starts nothing more in this slot.
+    let ended = |slot| permanent::restart_suppressed(reader, object, slot, generation(slot));
+    // Every other copy is ready, and none of them was told to leave.
+    let others_stay = |replica| -> Decision<bool> {
+        for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
+            if reported(slot) != Some(ReplicaState::Ready)
+                || moves::slot(reader, object, value, slot)?.withdrawn
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
     // A change waits while an extra copy covers for a drain. Otherwise it goes
     // first: the copies it replaces leave a draining host by themselves.
     let draining = moves
@@ -695,6 +746,7 @@ fn due_move(
                 slot,
                 old: rollout::outdated(reader, object, value, &rollout, slot)?,
                 healthy: healthy(slot)?,
+                ended: ended(slot)?,
             });
         }
         let changing = copies.iter().any(|copy| copy.old);
@@ -724,6 +776,18 @@ fn due_move(
         if moves::over(value, &rollout, copy) || copy.reason != MoveReason::Drain {
             continue;
         }
+        // The home slot still has to leave its host.
+        let leaving = || -> Decision<bool> {
+            Ok(
+                match value_reservation(reader, permanent_assignment(object, copy.home))? {
+                    Some(held) => {
+                        moves::draining(reader, held.node)?
+                            && !moves::slot(reader, object, value, copy.home)?.withdrawn
+                    }
+                    None => false,
+                },
+            )
+        };
         // An extra copy whose own host drains now leaves again while the home
         // slot still serves, so another host can take its place.
         let displaced = || -> Decision<bool> {
@@ -738,7 +802,8 @@ fn due_move(
                 },
             )
         };
-        if settled(copy.home)? || displaced()? {
+        if settled(copy.home)? || displaced()? || ended(copy.home)? || (ended(slot)? && !leaving()?)
+        {
             return Ok(Some(ServiceMove::Retire { slot }));
         }
     }
@@ -764,17 +829,27 @@ fn due_move(
             // an extra copy that is up and unhealthy too.
             !over
                 && (settled(slot)?
+                    || (ended(slot)? && fits(replica)?)
                     || (reported(slot).is_some() && reported(replica) != Some(ReplicaState::Ready)))
         } else if permanent::report_permit(reader, object, replica)?.is_none() {
             // Nothing runs, so there is nothing to cover.
             fits(replica)?
         } else {
-            if let Some(slot) = moves::free_slot(reader, object, value)? {
-                if fits(slot)? {
-                    return Ok(Some(ServiceMove::Cover { home: replica }));
+            match moves::free_slot(reader, object, value)? {
+                Some(slot) => {
+                    if fits(slot)? {
+                        return Ok(Some(ServiceMove::Cover { home: replica }));
+                    }
+                    false
+                }
+                // Every slot number is in use, so the other copies do the
+                // covering and one copy moves at a time.
+                None => {
+                    value.spec.replica_count() == MAX_SERVICE_REPLICAS
+                        && others_stay(replica)?
+                        && fits(replica)?
                 }
             }
-            false
         };
         if vacate {
             return Ok(Some(ServiceMove::Vacate { replica }));
@@ -992,7 +1067,9 @@ fn dispatch_host(
 
 /// A new host has no run to walk yet: its local pin must be provisioned
 /// before placement can issue a permit. Keep this discovery on control and
-/// require the same live identity and controller-specific mesh grant.
+/// require the same live identity and controller-specific mesh grant. Every
+/// volume request passes here first, so a host that takes no new volumes has
+/// no candidate: an error would also keep it from deleting those it holds.
 pub(in crate::apply) fn enrolled_volume_candidate(
     reader: &impl Reader,
     identity: Identity,
@@ -1011,8 +1088,6 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     if cluster.roles.control
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
-        || cluster.budgets.volume_bytes == 0
-        || cluster.placement.draining
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
         || node.inventory.platform != HostPlatform::Linux
         || !admitted(
@@ -1039,6 +1114,12 @@ pub(in crate::apply) fn enrolled_volume_candidate(
         Some(c @ Volumes { project, .. }) if project.organisation_id == organisation_id => c,
         _ => return Err(ErrorCode::InvalidRequest.into()),
     };
+    if cluster.budgets.volume_bytes == 0 || cluster.placement.draining {
+        return Ok(View::LocalVolumeCandidate {
+            object: None,
+            next: None,
+        });
+    }
     Ok(match storage::pinned_candidate(reader, host, cursor)? {
         View::LocalVolumeCandidate {
             next: Some(Organisations { .. }),
@@ -1079,6 +1160,7 @@ pub(in crate::apply) fn volume_work(
                 ..
             } => {
                 let view = permanent::execution(reader, identity, work.object, work.replica)?;
+                // A draining host still has to release a stopped writer.
                 if view.permit != Some(work.permit)
                     || !serves(&node, view.resource.project)
                     || !admitted(
@@ -1506,7 +1588,8 @@ pub(in crate::apply) fn prepare(
                 && permanent::restart_suppressed(reader, object, replica, slot.generation)?;
             if !retiring
                 && !moved.withdrawn
-                && (!(deleting || superseded || suppressed) || replica >= slot.visited_slots())
+                && (!(deleting || superseded || suppressed)
+                    || (!moved.standin && replica >= slot.visited_slots()))
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }

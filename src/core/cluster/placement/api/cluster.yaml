@@ -311,6 +311,66 @@ paths:
         "429": {$ref: '#/components/responses/Problem429'}
         "500": {$ref: '#/components/responses/Problem500'}
         "503": {$ref: '#/components/responses/Problem503'}
+  /work-queue:
+    get:
+      operationId: getWorkQueue
+      x-domain-binding: QueryKind::WorkQueue
+      summary: Read what runs and what waits for room
+      description: Lists the running and waiting work of every project at a consistent snapshot, with the reason each piece waits and the running work that would make enough room. This read changes nothing. Work of a project the operator has no role in is listed without its project, ID and name.
+      x-authorization:
+        - action: read_node
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkQueue'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
+  /organisations/{organisationId}/projects/{projectId}/work-queue:
+    get:
+      operationId: getProjectWorkQueue
+      x-domain-binding: QueryKind::ProjectWorkQueue
+      summary: Read what runs and what waits for room in a project
+      description: Lists only this project's work. Places in line count this project's own requests, and work of other projects is neither named nor counted in what would make room. Borrowed environments are listed only when the caller may also read those.
+      x-authorization:
+        - action: read_permanent
+          actors: [project_admin, member, project_key]
+          scope: project
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+        - projectKey: []
+      parameters:
+        - {in: path, name: organisationId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+        - {in: path, name: projectId, required: true, schema: {$ref: '#/components/schemas/Id'}}
+      responses:
+        "200":
+          description: Success
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/WorkQueue'}
+        "400": {$ref: '#/components/responses/Problem400'}
+        "401": {$ref: '#/components/responses/Problem401'}
+        "403": {$ref: '#/components/responses/Problem403'}
+        "404": {$ref: '#/components/responses/Problem404'}
+        "405": {$ref: '#/components/responses/Problem405'}
+        "408": {$ref: '#/components/responses/Problem408'}
+        "429": {$ref: '#/components/responses/Problem429'}
+        "500": {$ref: '#/components/responses/Problem500'}
+        "503": {$ref: '#/components/responses/Problem503'}
   /nodes:
     get:
       operationId: listNodes
@@ -1429,6 +1489,73 @@ components:
             properties:
               node: {$ref: '#/components/schemas/PlacementNode'}
               decision: {$ref: '#/components/schemas/PlacementDecision'}
+    WorkRef:
+      description: One piece of work. projectId, id and name are absent when the caller has no access to its project.
+      type: object
+      additionalProperties: false
+      required: [kind, organisationId, replica, resources]
+      properties:
+        kind: {enum: [app, vm, sandbox, desktop, browser, simulator]}
+        organisationId: {$ref: '#/components/schemas/Id'}
+        projectId: {$ref: '#/components/schemas/Id'}
+        id: {$ref: '#/components/schemas/Id'}
+        name: {type: string}
+        replica: {type: integer, minimum: 0, maximum: 65535, description: The copy of an app. Zero for everything else.}
+        resources: {$ref: '#/components/schemas/ResourceAmounts'}
+    RunningWork:
+      type: object
+      additionalProperties: false
+      required: [work]
+      properties:
+        work: {$ref: '#/components/schemas/WorkRef'}
+        nodeId: {$ref: '#/components/schemas/Id'}
+        until:
+          description: When a borrowed environment ends at the latest, unless it is renewed.
+          allOf: [{$ref: '#/components/schemas/Timestamp'}]
+    WaitingWork:
+      type: object
+      additionalProperties: false
+      required: [work, reason]
+      properties:
+        work: {$ref: '#/components/schemas/WorkRef'}
+        position: {type: integer, minimum: 1, maximum: 4294967295, description: 'The place in line, among the borrowed environments in this list. Absent for apps and virtual machines, which have no fixed order.'}
+        since:
+          description: When it was requested. Absent for apps and virtual machines.
+          allOf: [{$ref: '#/components/schemas/Timestamp'}]
+        reason:
+          description: 'turn: it fits and starts when its turn comes. not_ready: an image, a volume or another need is not ready. limit: the project or organisation uses all it may. room: the machines that could run it are full. too_large: no suitable machine could hold it, even when empty. machine: no machine is available that can run it. A virtual machine that needs a volume, a secret, a GPU, macOS or Windows keeps this reason, because a cluster cannot run it yet.'
+          enum: [turn, not_ready, limit, room, too_large, machine]
+        room:
+          description: 'Present with reason room. Absent for a project whose own work could not make enough room.'
+          allOf: [{$ref: '#/components/schemas/MissingRoom'}]
+    MissingRoom:
+      description: What is missing on the machine that comes closest.
+      type: object
+      additionalProperties: false
+      required: [heldBy]
+      properties:
+        missing:
+          description: Shown to operators only.
+          allOf: [{$ref: '#/components/schemas/ResourceAmounts'}]
+        heldBy:
+          description: Running work that would make enough room if all of it ended, and no more than is needed. A project sees only its own work here.
+          type: array
+          items: {$ref: '#/components/schemas/WorkRef'}
+    WorkQueue:
+      type: object
+      additionalProperties: false
+      required: [running, waiting, truncated]
+      properties:
+        running:
+          type: array
+          maxItems: 1000
+          items: {$ref: '#/components/schemas/RunningWork'}
+        waiting:
+          description: Apps and virtual machines, then borrowed environments in the order their turn comes.
+          type: array
+          maxItems: 400
+          items: {$ref: '#/components/schemas/WaitingWork'}
+        truncated: {type: boolean, description: Whether more work exists than these lists hold.}
     PlacementProblem:
       description: Internal scheduler admission refusal. This schema is not returned by public routes.
       allOf:

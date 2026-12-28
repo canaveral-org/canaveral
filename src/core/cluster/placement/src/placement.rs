@@ -379,6 +379,34 @@ pub fn allocation(
     Ok(charge)
 }
 
+/// How much of each resource `request` is short of on this node, for an
+/// explanation. [`allocation`] decides whether it fits.
+pub fn missing_room(request: &PlacementRequest, candidate: PlacementNode<'_>) -> Resources {
+    let PlacementNode { node, ledger } = candidate;
+    let budgets = node.cluster.budgets;
+    let (permanent, ephemeral, _) = ledger.usage();
+    let free = match request.bucket {
+        Bucket::Permanent => budgets.permanent.saturating_subtract(permanent),
+        Bucket::Ephemeral => ephemeral_admission_limit(
+            request.preemptible,
+            budgets.ephemeral.saturating_subtract(ephemeral),
+            budgets.ephemeral,
+            budgets.failover_reserve.unwrap_or_default(),
+            || ledger.non_preemptible_usage(),
+        ),
+    };
+    let capacity = ledger.compute_capacity(node.inventory.capacity());
+    let physical = permanent
+        .add(ephemeral)
+        .add(request.resources)
+        .add(budgets.headroom)
+        .saturating_subtract(capacity.min_wire_limit());
+    request
+        .resources
+        .saturating_subtract(free)
+        .component_max(physical)
+}
+
 /// Compute's answer whether a workload may bind its permanent slot.
 pub type SlotCheck = Result<(), ErrorCode>;
 

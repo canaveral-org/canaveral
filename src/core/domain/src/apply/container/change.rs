@@ -15,6 +15,8 @@ pub(in crate::apply) struct Copy {
     /// It runs earlier settings and has to be replaced.
     pub old: bool,
     pub healthy: bool,
+    /// It ended, and the restart policy starts nothing more in this slot.
+    pub ended: bool,
 }
 
 /// The extra copy that serves while the others are replaced.
@@ -43,6 +45,10 @@ pub(in crate::apply) enum Due {
 /// The next step of a change. `copies` are the desired copies in slot order.
 pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     let old = || copies.iter().filter(|copy| copy.old);
+    // An old copy that ended for good needs no cover.
+    if let Some(copy) = old().find(|copy| copy.ended && !copy.healthy) {
+        return Due::Replace { slot: copy.slot };
+    }
     // An old copy that serves nobody goes first, so it costs no capacity.
     let next = old().find(|copy| !copy.healthy).or_else(|| old().next());
     if let Some(copy) = copies.iter().find(|copy| !copy.old && !copy.healthy) {
@@ -72,6 +78,7 @@ mod tests {
                 slot,
                 old,
                 healthy: true,
+                ended: false,
             })
             .collect()
     }
@@ -136,6 +143,14 @@ mod tests {
         now[2].healthy = false;
         assert_eq!(due(&now, None), Due::Cover { home: 2 });
         assert_eq!(due(&now, extra(true)), Due::Replace { slot: 2 });
+    }
+
+    #[test]
+    fn an_old_copy_that_ended_for_good_is_replaced_without_an_extra_copy() {
+        let mut now = copies(&[true, true]);
+        (now[1].healthy, now[1].ended) = (false, true);
+        assert_eq!(due(&now, None), Due::Replace { slot: 1 });
+        assert_eq!(due(&now, extra(false)), Due::Replace { slot: 1 });
     }
 
     #[test]

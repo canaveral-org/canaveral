@@ -34,8 +34,8 @@ async fn enabled(store: &impl Store, actor: NodeActor) -> bool {
     eligible(&node, actor)
 }
 
-/// A draining node still attaches and detaches the volumes it holds. The
-/// store refuses it new copies.
+/// Without a volume budget or while draining, this host still finishes the
+/// volumes it holds. Allocation checks both before it places a new one.
 pub(super) fn eligible(node: &canaveral_domain::Node, actor: NodeActor) -> bool {
     let cluster = &node.cluster;
     node.id == actor.node_id
@@ -43,7 +43,6 @@ pub(super) fn eligible(node: &canaveral_domain::Node, actor: NodeActor) -> bool 
         && cluster.state == NodeState::Active
         && cluster.roles.control
         && cluster.roles.host.contains(&HostRole::Volume)
-        && cluster.budgets.volume_bytes > 0
         && !cluster.placement.fenced
 }
 

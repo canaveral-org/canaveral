@@ -284,7 +284,7 @@ async fn host_drains_replay_the_rule_of_the_original_entry() {
     copy_closed(&source, &lost);
     copy_closed(&source, &replay);
 
-    // Schema 62 stored a drain inside the service_stop envelope.
+    // Schema 63 stored a drain inside the service_stop envelope.
     let store = SqliteStore::open(&source, marker).await.unwrap();
     let old = serde_json::json!({"service_stop":{"command":drain(8201)}});
     let entry: crate::raft::Prepared = serde_json::from_value(old.clone()).unwrap();

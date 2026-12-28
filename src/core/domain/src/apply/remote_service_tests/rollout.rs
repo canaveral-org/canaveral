@@ -147,3 +147,94 @@ fn a_stop_ends_a_change_and_the_next_start_uses_only_the_new_settings() {
     assert!(generations(&cluster, 3).iter().all(|copy| *copy >= new));
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }
+
+fn kept(cluster: &Cluster) -> usize {
+    container::rollout::rollout(&cluster.tx, cluster.service())
+        .unwrap()
+        .kept
+        .len()
+}
+
+fn versions(cluster: &Cluster) -> Vec<Version> {
+    container::rollout::history(&cluster.tx, cluster.service())
+        .unwrap()
+        .versions
+        .into_keys()
+        .collect()
+}
+
+/// Edits the only container of the service.
+fn edit_container(cluster: &mut Cluster, field: &str, value: serde_json::Value) {
+    let object = cluster.service();
+    let spec = permanent::row(&cluster.tx, object).ok().unwrap().spec;
+    let mut containers =
+        serde_json::to_value(&spec).unwrap()["workload"]["config"]["containers"].take();
+    containers[0][field] = value;
+    edit(
+        cluster,
+        json!({"workload": {"config": {"containers": containers}}}),
+    );
+}
+
+#[test]
+fn copies_that_ended_for_good_are_replaced_without_an_extra_copy() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    edit_container(&mut cluster, "restartPolicy", json!("never"));
+    cluster.settle(0);
+    assert!(cluster.finish(0) && cluster.finish(1));
+    cluster.settle(0);
+    let new = rename(&mut cluster, "renamed");
+    assert_eq!(
+        cluster.next_move(cluster.service()),
+        Some(ServiceMove::Replace { replica: 0 })
+    );
+    cluster.settle(0);
+    assert_eq!(generations(&cluster, 2), [new; 2]);
+    assert_eq!(cluster.moves(), ServiceMoves::default());
+}
+
+#[test]
+fn other_ports_stop_every_copy_first() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let object = cluster.service();
+    edit_container(
+        &mut cluster,
+        "ports",
+        json!([{"name": "other", "port": 9090}]),
+    );
+    assert_eq!(kept(&cluster), 0, "no copy stays on the old port");
+    cluster.settle(0);
+    assert_eq!(cluster.serving(object).len(), 3);
+}
+
+#[test]
+fn only_a_change_of_settings_makes_a_version() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let first = copies(&cluster, 3)[0].0;
+    let stopped = |value: bool| json!({"workload": {"config": {"stopped": value}}});
+    scale(&mut cluster, 2);
+    cluster.settle(2);
+    edit(&mut cluster, stopped(true));
+    cluster.control();
+    edit(&mut cluster, stopped(false));
+    cluster.settle(0);
+    assert_eq!(versions(&cluster), [], "the settings are the same");
+    edit(&mut cluster, stopped(true));
+    cluster.settle(0);
+    rename(&mut cluster, "renamed");
+    let kept = versions(&cluster);
+    assert_eq!(kept.len(), 1, "an edit of a stopped service counts");
+    assert!(kept[0] >= first);
+}
+
+#[test]
+fn only_the_latest_versions_are_kept() {
+    let mut cluster = Cluster::new(&HOSTS, 1);
+    let mut made = Vec::new();
+    for number in 0..14 {
+        made.push(rename(&mut cluster, &format!("name-{number}")));
+    }
+    // The last one is current, not an earlier version.
+    made.pop();
+    assert_eq!(versions(&cluster), made[made.len() - 10..]);
+}
