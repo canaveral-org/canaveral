@@ -1040,7 +1040,12 @@ fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
                 "forwarded registry credentials"
             );
             assert_eq!(request.path, "/content");
-            let _ = fixture::reply(&mut stream, 200, &[("Content-Type", OCTETS)], &layer);
+            let _ = fixture::reply(
+                &mut stream,
+                200,
+                &[("Content-Type", "binary/octet-stream")],
+                &layer,
+            );
         });
         let destination = format!("http://{}/content", other.address);
         let registry = fixture::Registry::spawn(move |mut stream| {
@@ -1089,28 +1094,37 @@ fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
         drop(ready);
         one.pull(&pin).await.unwrap();
 
-        let token_calls = Arc::new(AtomicUsize::new(0));
-        let calls = token_calls.clone();
-        let other_scope = fixture::Registry::spawn(move |mut stream| {
-            let Some(request) = fixture::request(&mut stream) else {
-                return;
-            };
-            if request.path.starts_with("/token") {
-                calls.fetch_add(1, Ordering::SeqCst);
-                let _ = fixture::reply(&mut stream, 401, &[], &[]);
-            } else {
-                let authority = stream.local_addr().unwrap();
-                let challenge = format!(
-                    "Bearer realm=\"http://{authority}/token\",scope=\"repository:other/app:pull\""
-                );
-                let _ = fixture::reply(&mut stream, 401, &[("WWW-Authenticate", &challenge)], &[]);
-            }
-        });
-        error(
-            one.resolve(&reference(&other_scope)).await,
-            PullError::Authentication,
-        );
-        assert_eq!(token_calls.load(Ordering::SeqCst), 0);
+        for (asked, asks_for_a_token) in [
+            ("repository:other/app:pull", 0),
+            ("aws repository:other/app:pull", 0),
+            ("aws", 1),
+        ] {
+            let token_calls = Arc::new(AtomicUsize::new(0));
+            let calls = token_calls.clone();
+            let other_scope = fixture::Registry::spawn(move |mut stream| {
+                let Some(request) = fixture::request(&mut stream) else {
+                    return;
+                };
+                if request.path.starts_with("/token") {
+                    assert!(request
+                        .path
+                        .contains("scope=repository%3Aacme%2Fapp%3Apull"));
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    let _ = fixture::reply(&mut stream, 401, &[], &[]);
+                } else {
+                    let authority = stream.local_addr().unwrap();
+                    let challenge =
+                        format!("Bearer realm=\"http://{authority}/token\",scope=\"{asked}\"");
+                    let _ =
+                        fixture::reply(&mut stream, 401, &[("WWW-Authenticate", &challenge)], &[]);
+                }
+            });
+            error(
+                one.resolve(&reference(&other_scope)).await,
+                PullError::Authentication,
+            );
+            assert_eq!(token_calls.load(Ordering::SeqCst), asks_for_a_token);
+        }
     });
 }
 

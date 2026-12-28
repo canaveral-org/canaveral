@@ -158,11 +158,15 @@ impl<'a> Session<'a> {
         self.client
             .check_url(&endpoint, PullError::Authentication)?;
         let scope = format!("repository:{}:pull", self.name.repository);
+        // Only our own scope is ever asked for. Amazon's challenge names a scope
+        // that says nothing about a repository. One for another repository is
+        // refused before a login is sent.
+        let foreign = |asked: &str| asked.starts_with("repository:") && asked != scope;
         if endpoint.query().is_some()
             || challenge
                 .scope
-                .as_ref()
-                .is_some_and(|value| *value != scope)
+                .as_deref()
+                .is_some_and(|asked| asked.split(' ').any(foreign))
         {
             return Err(PullError::Authentication);
         }
@@ -417,7 +421,10 @@ fn check_blob_type(headers: &HeaderMap, blob: &Blob) -> Result<(), PullError> {
             .split_once(';')
             .map_or(media, |(media, _)| media)
             .trim();
-        media != "application/octet-stream" && media != blob.media_type
+        // The digest decides what the bytes are. Amazon S3 uses the second name
+        // for a file without a type, and Quay sends some layers from there.
+        !["application/octet-stream", "binary/octet-stream"].contains(&media)
+            && media != blob.media_type
     }) {
         return Err(PullError::MediaType);
     }

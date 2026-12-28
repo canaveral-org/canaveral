@@ -15026,6 +15026,8 @@ coverage:
       - registry-error:Busy
       - feature:registry-project-access-before-cache
       - feature:registry-no-cross-origin-credentials
+      - feature:registry-sign-in-asks-only-for-its-own-repository
+      - feature:registry-layer-type-from-object-storage
     checks:
       - job: core/container
         tests:
