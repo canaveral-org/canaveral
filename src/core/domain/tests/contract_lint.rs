@@ -1013,6 +1013,20 @@ fn placement_block_reasons_and_steps_match_contract() {
     }
 }
 
+/// A new action must also raise the number of actions that a key may have.
+#[test]
+fn a_key_may_have_every_action_of_the_contract() {
+    let root: Value = serde_yaml_ng::from_str(CONTRACT).unwrap();
+    let schemas = &root["components"]["schemas"];
+    let every = &schemas["KeyAction"]["enum"];
+    let one_too_many = [every.as_array().unwrap().clone(), vec![every[0].clone()]].concat();
+    for owner in ["ProjectKey", "ProjectKeyPut"] {
+        let actions = &schemas[owner]["properties"]["actions"];
+        assert!(conforms(&root, actions, every), "{owner}: {every}");
+        assert!(!conforms(&root, actions, &one_too_many.clone().into()));
+    }
+}
+
 #[test]
 fn permanent_condition_types_match_contract() {
     use canaveral_domain::PermanentConditionType::*;
