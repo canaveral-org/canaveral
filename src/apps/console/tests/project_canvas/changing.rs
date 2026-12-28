@@ -141,6 +141,43 @@ async fn a_drawn_line_becomes_real_once_it_is_applied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn an_applied_edit_does_not_touch_the_next_draft(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    click(cx, window, "review");
+    let answer = drawing.fixture.api.reply_later("editService");
+    drawing.send(cx, "apply");
+    let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
+    drawing.shop.attach(0, volumes);
+    // The project is read before the answer to the edit is there.
+    drawing.shop.answer(&drawing.fixture);
+    cx.update(|cx| {
+        let things = drawing.screen.read(cx).things().clone();
+        things.update(cx, |things, cx| things.reload(cx));
+    });
+    for _ in 0..5_000 {
+        thread::sleep(Duration::from_millis(1));
+        cx.run_until_parked();
+        if drawing.lines(cx) == [ConnectionState::Real] {
+            break;
+        }
+    }
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+    drawing.shop.answer(&drawing.fixture);
+    answer.send(FakeResponse::new(200, drawing.shop.services[0].clone()));
+    settle(cx);
+
+    drawing.at_volume(cx);
+    press(cx, window, &["l", "delete"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    assert!(drawing.says(cx).contains(WAITS), "the next draft is gone");
+}
+
+#[gpui_kit::test]
 async fn a_line_without_a_folder_goes_away(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |_, _| {}).await;
     drawing.draw(cx);

@@ -126,15 +126,14 @@ impl ProjectCanvas {
     /// is as it was wanted is no change any more, and the rest is drawn.
     pub(super) fn draw_changes(&mut self, map: &Map, cx: &mut Context<Self>) {
         let mut over: Vec<_> = Vec::new();
-        for service in self.waiting.changes.services() {
+        for (service, landed) in self.waiting.landed.clone() {
             let version = self.service_of(service).map(|service| service.version);
-            let landed = self.waiting.landed.get(&service).copied();
-            if landed.is_some_and(|landed| version.is_none_or(|version| version >= landed)) {
+            if version.is_none_or(|version| version >= landed) {
                 self.waiting.landed.remove(&service);
                 over.extend(self.waiting.changes.applied(service));
             }
         }
-        let changes = &mut self.waiting.changes;
+        let mut changes = std::mem::take(&mut self.waiting.changes);
         let wanted = changes.all();
         let mut impossible = Vec::new();
         for (line, change) in &wanted {
@@ -174,6 +173,7 @@ impl ProjectCanvas {
             }
             refused
         });
+        self.waiting.changes = changes;
         for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
             self.waiting.changes.remove(line);
             let name = self.service_name(line.0);
@@ -238,13 +238,12 @@ impl ProjectCanvas {
 
     /// The edit of a service did not happen, so its lines are drafts again.
     fn failed(&mut self, service: Id, why: &Wording, cx: &mut Context<Self>) {
-        let lines = self.waiting.changes.lines(service);
+        let lines = self.waiting.changes.fail(service, why);
         self.on_blocks(cx, |blocks, canvas| {
             for line in lines {
                 blocks.withdraw(line, canvas);
             }
         });
-        self.waiting.changes.fail(service, why);
         self.draw(cx);
     }
 

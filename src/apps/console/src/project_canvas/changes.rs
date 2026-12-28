@@ -94,26 +94,41 @@ impl Changes {
 
     /// The edit of this service is on its way.
     pub fn send(&mut self, service: Id) {
-        self.set(service, &Stage::Sending);
+        self.set(&self.lines(service), &Stage::Sending);
     }
 
     /// The edit of this service did not happen, so its changes wait again.
-    pub fn fail(&mut self, service: Id, why: &Wording) {
-        self.set(service, &Stage::Failed(why.clone()));
+    /// Answers which those are.
+    pub fn fail(&mut self, service: Id, why: &Wording) -> Vec<Ends> {
+        let mut lines = self.sent(service);
+        if lines.is_empty() {
+            // It was refused before it was sent.
+            lines = self.lines(service);
+        }
+        self.set(&lines, &Stage::Failed(why.clone()));
+        lines
+    }
+
+    /// The lines that are in the edit of this service. One that was drawn since
+    /// is not.
+    fn sent(&self, service: Id) -> Vec<Ends> {
+        let mut lines = self.lines(service);
+        lines.retain(|line| self.0[line].1 == Stage::Sending);
+        lines
     }
 
     /// The edit of this service happened. Answers which lines changed.
     pub fn applied(&mut self, service: Id) -> Vec<Ends> {
-        let done = self.lines(service);
+        let done = self.sent(service);
         for line in &done {
             self.0.remove(line);
         }
         done
     }
 
-    fn set(&mut self, service: Id, to: &Stage) {
-        for ((of, _), (_, stage)) in &mut self.0 {
-            if *of == service {
+    fn set(&mut self, lines: &[Ends], to: &Stage) {
+        for line in lines {
+            if let Some((_, stage)) = self.0.get_mut(line) {
                 stage.clone_from(to);
             }
         }
@@ -256,8 +271,26 @@ mod tests {
         changes.add((api, id(11)), at("/files"));
         changes.add((api, id(12)), Change::Detach);
         assert_eq!(changes.failure(api), None);
+        assert_eq!(changes.applied(api), [], "nothing was sent");
+        changes.send(api);
+        // Drawn while the edit is on its way, so it is not in it.
+        changes.add((api, id(14)), at("/later"));
         assert_eq!(changes.applied(api), [(api, id(11)), (api, id(12))]);
-        assert_eq!(changes.services(), BTreeSet::from([web]));
+        assert_eq!(changes.of(api), [(id(14), &at("/later"))]);
+        assert_eq!(changes.services(), BTreeSet::from([api, web]));
+    }
+
+    #[test]
+    fn a_failed_edit_leaves_what_was_drawn_since_alone() {
+        let mut changes = Changes::default();
+        changes.add((id(1), id(11)), at("/data"));
+        changes.send(id(1));
+        changes.add((id(1), id(12)), at("/files"));
+        let failed = changes.fail(id(1), &errors::NOT_SIGNED_IN);
+        assert_eq!(failed, [(id(1), id(11))]);
+        // A canvas that refuses to send refuses all of it.
+        let refused = changes.fail(id(1), &errors::NOT_SIGNED_IN);
+        assert_eq!(refused, [(id(1), id(11)), (id(1), id(12))]);
     }
 
     #[test]

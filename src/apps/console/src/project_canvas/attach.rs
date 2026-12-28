@@ -55,7 +55,9 @@ pub fn open(
             problem: None,
             done: Some(Box::new(done)),
             _subscriptions: [
-                path.on_submit(window, cx, |form, window, cx| form.submit(window, cx)),
+                path.on_submit(window, cx, |form: &mut FolderForm, window, cx| {
+                    form.submit(window, cx);
+                }),
                 // However it closed, the line does not stay without a folder.
                 cx.on_release(|form: &mut FolderForm, cx| form.finish(None, cx)),
             ],
