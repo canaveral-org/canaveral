@@ -51,10 +51,13 @@ during setup. Move it offline and keep it secret.
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
 | `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
 | `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
+| `host-runtime` | Check, fetch, run, configure or release Canaveral's own container runtime on this host, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
+| `host-keeper` | End containers at their deadline when no executor does, or end them all, as root (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
+| `microvm-host` | Run [microVMs](#microvms) on this enrolled worker (Linux, as root). |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -91,6 +94,8 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
 | `acme_accept_terms` | Enables certificate orders (`false`) |
 | `acme_wrapping_key_file` | 32-byte key you provide (`hostname-wrapping-key` in state) |
+| `model_download_hosts` | Hosts AI model files may come from (`huggingface.co` and `.hf.co`). A leading dot stands for every name under it |
+| `model_download_bytes_per_second` | 50000000 |
 | `service_secrets_key_file` | Key that seals project secrets, created with the first one (`service-secrets-wrapping-key` in state) |
 | `registry_imports` | Registry import catalogue path |
 | `max_connections` | 512 |
@@ -114,6 +119,41 @@ Other variables:
 | `CANAVERAL_HOST_EXECUTOR_SOCKET` | Socket of `host-executor`, when it runs under an account of its own |
 
 Logs are JSON lines on stderr.
+
+## MicroVMs
+
+A worker with `/dev/kvm` runs sandbox requests as microVMs while
+`canaverald microvm-host` runs beside its daemon, as root. The process
+downloads the engine this version pins and checks its digest. `--state-dir` is
+the [state directory](#state-and-backups) of the daemon. It reads
+`/etc/canaveral/microvm.json`, or the file from `--config`. Only root may be
+able to change it:
+
+```json
+{
+  "vcpus": 4,
+  "memoryMib": 8192,
+  "images": [
+    {
+      "project": { "organisationId": "…", "projectId": "…" },
+      "name": "small",
+      "directory": "/var/lib/canaveral-images/small"
+    }
+  ]
+}
+```
+
+`vcpus` and `memoryMib` are the largest microVM the node starts. The node's
+ephemeral budget bounds all of them together. An image directory is the output
+of `tools/build/microvm-image/build.sh`. A request uses the image by its name
+and asks for whole processors and whole mebibytes. Without internet access, set
+`engineArchive` to a local copy of the engine's release archive.
+
+Restart the process after you change the file or an image, and after the node
+joins again. Running microVMs stay when the node is still the same.
+
+A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
+Control hands out requests only while it has one voter.
 
 ## State and backups
 

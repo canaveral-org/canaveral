@@ -9,7 +9,7 @@ use std::{
 };
 
 use super::{
-    layout::arrange,
+    layout::{arrange, covers},
     map::{Line, Map, Thing},
     text,
 };
@@ -63,7 +63,7 @@ const fn color(light: u32, dark: u32) -> BlockColor {
 fn kind(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => ROUTE,
-        Thing::Service(_) => SERVICE,
+        Thing::Service(_) | Thing::New => SERVICE,
         Thing::Volume(_) => VOLUME,
     }
 }
@@ -81,7 +81,7 @@ struct Known {
 pub fn service_kind() -> BlockKind {
     BlockKind {
         name: SERVICE,
-        icon: "icons/frame.svg",
+        icon: "icons/box.svg",
         color: color(0x2b5fb0, 0x7fb0f5),
         ports: SERVICE_PORTS,
     }
@@ -103,11 +103,15 @@ impl Provider for Things {
     fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
         let thing = *self.0.things.borrow().get(&block)?;
         self.0.map.borrow().blocks.get(&thing)?;
+        if thing == Thing::New {
+            // It is changed in its form, and can stand elsewhere.
+            return matches!(action, Action::Look | Action::Move).then_some(Ok(()));
+        }
         Some(match action {
             Action::Look => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
-                Thing::Route(_) | Thing::Service(_) => Ok(()),
+                Thing::Route(_) | Thing::Service(_) | Thing::New => Ok(()),
             },
             // Not possible on the canvas yet, so the menu leaves it out.
             Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
@@ -118,7 +122,7 @@ impl Provider for Things {
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => Err(Refusal::new(match thing {
                 Thing::Route(_) => text::LINE_OF_ADDRESS,
-                Thing::Service(_) | Thing::Volume(_) => text::LINE_OF_SERVICE,
+                Thing::Service(_) | Thing::Volume(_) | Thing::New => text::LINE_OF_SERVICE,
             })),
         })
     }
@@ -138,6 +142,23 @@ impl Provider for Things {
     }
 }
 
+/// The kinds of blocks of a project.
+fn kinds() -> [BlockKind; 3] {
+    let route = BlockKind {
+        name: ROUTE,
+        icon: "icons/globe.svg",
+        color: color(0x57534d, 0xd6d2cb),
+        ports: ROUTE_PORTS,
+    };
+    let volume = BlockKind {
+        name: VOLUME,
+        icon: "icons/hard-drive.svg",
+        color: color(0x7447b8, 0xc29bf2),
+        ports: VOLUME_PORTS,
+    };
+    [route, service_kind(), volume]
+}
+
 /// Keeps a canvas the same as the project.
 pub struct ProjectBlocks {
     known: Rc<Known>,
@@ -151,19 +172,7 @@ impl ProjectBlocks {
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
         let mut registry = Registry::default();
-        let route = BlockKind {
-            name: ROUTE,
-            icon: "icons/globe.svg",
-            color: color(0x57534d, 0xd6d2cb),
-            ports: ROUTE_PORTS,
-        };
-        let volume = BlockKind {
-            name: VOLUME,
-            icon: "icons/hard-drive.svg",
-            color: color(0x7447b8, 0xc29bf2),
-            ports: VOLUME_PORTS,
-        };
-        for kind in [route, service_kind(), volume] {
+        for kind in kinds() {
             registry
                 .register(kind, Things(known.clone()))
                 .expect("each kind has its own name");
@@ -197,7 +206,8 @@ impl ProjectBlocks {
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,
     /// and every block goes to its saved place. One without stays where it is
-    /// on this canvas, and a new one gets the place that [`arrange`] gives it.
+    /// on this canvas, unless a saved place needs the spot. That one and a new
+    /// one get the place that [`arrange`] gives them.
     pub fn show(
         &mut self,
         map: Map,
@@ -229,6 +239,12 @@ impl ProjectBlocks {
             .all()
             .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
             .collect();
+        // A saved place that comes in may lie under a block that has none, which
+        // then looks for a free one again. The one that is being made stays where
+        // the person who makes it sees it.
+        kept.retain(|thing, at| {
+            *thing == Thing::New || saved.contains_key(thing) || !covers(&map, saved, *thing, *at)
+        });
         kept.extend(saved);
         let places = arrange(&map, &kept);
         let lines = map.lines.clone();
@@ -260,5 +276,21 @@ impl ProjectBlocks {
             self.lines.insert(line, id);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::AssetSource as _;
+
+    use super::*;
+    use crate::kit;
+
+    #[test]
+    fn every_kind_of_block_has_an_icon_that_the_application_carries() {
+        for kind in kinds() {
+            let icon = kit::Assets.load(kind.icon).unwrap();
+            assert!(icon.is_some(), "{}: {}", kind.name, kind.icon);
+        }
     }
 }
