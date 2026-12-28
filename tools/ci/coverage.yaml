@@ -15789,6 +15789,12 @@ coverage:
           - canaverald-bin::remote_placement::routes::tests::only_busy_and_pending_withdrawal_refusals_wait_for_a_later_pass
           - canaverald-bin::remote_placement::routes::tests::the_confirmation_is_one_deterministic_operation_per_route
   - capabilities:
+      - feature:removal-of-a-vm-that-never-got-a-place
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::remote_placement::routes::tests::a_deleted_vm_that_never_got_a_place_is_removed_by_the_control_scan
+  - capabilities:
       - feature:host-executor-reserved-renewal-request-budget
     checks:
       - job: core/foundation
