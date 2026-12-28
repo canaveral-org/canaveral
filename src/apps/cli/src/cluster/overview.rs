@@ -19,7 +19,7 @@ const PROJECTS_AT_ONCE: usize = 4;
 /// projects without the machines.
 pub(super) async fn read(api: &Api) -> Result<Value, Failure> {
     let client = api.client.with_credentials(api.session()?);
-    let nodes = collect_pages(|cursor| {
+    let nodes = collect_pages(move |cursor| {
         client.list_nodes(ListOptions {
             cursor,
             limit: None,
@@ -71,7 +71,7 @@ fn allowed<T>(answer: Result<T, Failure>) -> Result<Option<T>, Failure> {
 
 async fn services(api: &Api, organisation: Uuid, project: Uuid) -> Result<Value, Failure> {
     let client = api.client.with_credentials(api.session()?);
-    let all = collect_pages(|cursor| {
+    let all = collect_pages(move |cursor| {
         client.list_services(
             organisation,
             project,
