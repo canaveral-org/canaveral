@@ -5422,7 +5422,7 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
     let node = &report.json()["items"][0];
     assert_eq!(node["nodeId"], f.node.to_string());
     let leaving = node["leaving"].as_array().unwrap();
-    assert_eq!(leaving.len(), 4);
+    assert_eq!(leaving.len(), 5);
     assert!(leaving
         .iter()
         .all(|item| item["how"] == "ends" && item["work"].get("id").is_none()));
