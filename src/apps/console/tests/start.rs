@@ -121,3 +121,29 @@ async fn a_new_account_stays_where_its_id_is_shown(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains(&text::new_account(&account_id)[0]), "{tree}");
 }
+
+/// Someone signs in while a tab has the focus that they are not offered.
+#[gpui_kit::test]
+async fn keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    press(cx, window, &["secondary-2", "shift-tab", "right", "right"]);
+    assert_eq!(common::focused(cx, window), Route::Installation.title());
+
+    fixture.answer_me();
+    fixture.answer_projects();
+    fixture.answer_nodes();
+    cx.update(|cx| {
+        let session = canaveral_console::api::Session::global(cx);
+        session.update(cx, |session, cx| session.retry_connection(cx));
+    });
+    settle(cx);
+    let tree = spoken(cx, window);
+    let tab = format!(r#""label": "{}""#, Route::Installation.title());
+    assert!(!tree.contains(&tab), "{tree}");
+    press(cx, window, &["secondary-1"]);
+    assert_eq!(route(cx, &shell), Route::Projects);
+}
