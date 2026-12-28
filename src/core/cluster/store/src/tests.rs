@@ -700,6 +700,159 @@ async fn corrupt_store_refused() {
     );
 }
 
+/// A store whose last changes are only in its log: the database file before
+/// them, the same file after them, and the log.
+struct Logged {
+    directory: tempfile::TempDir,
+    identity: Identity,
+    page: usize,
+    before: Vec<u8>,
+    after: Vec<u8>,
+    log: Vec<u8>,
+}
+
+impl Logged {
+    /// `fresh` leaves everything since the store was made in the log.
+    async fn new(fresh: bool, change: impl FnOnce(&Connection)) -> Self {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("store.db");
+        let store = create(&path).await;
+        let identity = store.identity();
+        let made = (fs::read(&path).unwrap(), fs::read(wal(&path)).unwrap());
+        store.shutdown().await.unwrap();
+        let (before, log) = if fresh {
+            made
+        } else {
+            let before = fs::read(&path).unwrap();
+            let db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            change(&db);
+            let log = fs::read(wal(&path)).unwrap();
+            drop(db);
+            (before, log)
+        };
+        let db = Connection::open(&path).unwrap();
+        let page: u32 = db
+            .pragma_query_value(None, "page_size", |r| r.get(0))
+            .unwrap();
+        drop(db);
+        let after = fs::read(&path).unwrap();
+        Self {
+            directory,
+            identity,
+            page: page as usize,
+            before,
+            after,
+            log,
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.directory.path().join("store.db")
+    }
+
+    /// Stop the copy of the log into the database after `bytes`.
+    fn interrupt(&self, bytes: usize, log: &[u8]) {
+        let mut database = self.after[..bytes].to_vec();
+        database.extend(self.before.iter().skip(bytes));
+        fs::write(self.path(), database).unwrap();
+        fs::write(wal(&self.path()), log).unwrap();
+        let _ = fs::remove_file(self.directory.path().join("store.db-shm"));
+    }
+
+    fn files(&self) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+        fs::read_dir(self.directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| (entry.file_name(), fs::read(entry.path()).unwrap()))
+            .collect()
+    }
+
+    async fn open(&self) -> Result<Identity, OpenError> {
+        let store = SqliteStore::open(self.path(), OpenOptions::default()).await?;
+        let identity = store.identity();
+        store.shutdown().await.unwrap();
+        Ok(identity)
+    }
+}
+
+fn wal(path: &Path) -> std::path::PathBuf {
+    path.with_extension("db-wal")
+}
+
+fn add_rows(db: &Connection) {
+    db.execute_batch(
+        "CREATE TABLE filler (data BLOB);
+         INSERT INTO filler WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+         SELECT randomblob(3000) FROM n;
+         DROP TABLE filler;",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn store_opens_after_an_interrupted_checkpoint() {
+    for fresh in [true, false] {
+        let store = Logged::new(fresh, add_rows).await;
+        let pages = store.after.len() / store.page;
+        assert!(store.before.len() < store.after.len());
+        // A new transaction that stopped halfway, and a write that did.
+        let frame = store.page + 24;
+        let mut torn = store.log.clone();
+        torn.extend_from_within(32..32 + frame + frame / 2);
+        for cut in [1, 2, pages / 2, pages - 1, pages] {
+            for bytes in [cut * store.page, cut * store.page - store.page / 2] {
+                for log in [&store.log, &torn] {
+                    store.interrupt(bytes, log);
+                    assert_eq!(store.open().await, Ok(store.identity), "{bytes} bytes");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
+    let store = Logged::new(true, |_| ()).await;
+    // Nothing in a log counts after its first damaged frame.
+    let mut damaged = store.log.clone();
+    damaged[40] ^= 1;
+    for log in [&damaged, &b"no log".to_vec(), &Vec::new()] {
+        store.interrupt(store.page, log);
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::CorruptDatabase));
+        assert!(files == store.files());
+    }
+}
+
+#[tokio::test]
+async fn newer_store_is_refused_without_touching_its_log() {
+    let newer = database::SCHEMA_VERSION + 1;
+    let store = Logged::new(false, |db| {
+        add_rows(db);
+        db.pragma_update(None, "user_version", newer).unwrap();
+    })
+    .await;
+    let index = store.directory.path().join("store.db-shm");
+    for bytes in [0, store.page, store.after.len() / 2, store.after.len()] {
+        for with_index in [false, true] {
+            store.interrupt(bytes, &store.log);
+            if with_index {
+                fs::write(&index, vec![7; 32768]).unwrap();
+            }
+            let files = store.files();
+            assert_eq!(
+                store.open().await,
+                Err(OpenError::NewerSchema {
+                    found: newer,
+                    supported: database::SCHEMA_VERSION,
+                })
+            );
+            assert!(files == store.files(), "{bytes} bytes");
+        }
+    }
+}
+
 #[tokio::test]
 async fn open_keeps_undecodable_and_wrong_installation_rows_apart() {
     let key = database::encode(&RecordKey::Subject(Subject::Installation)).unwrap();

@@ -4,7 +4,7 @@ use crate::{
 };
 use canaveral_domain::persistence::{installation_epoch, Reader, Record, RecordKey};
 use canaveral_domain::{Resource, StorageResult, StoreError, Subject, INITIAL_EPOCH};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{config::DbConfig, params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
     ffi::OsString,
@@ -235,9 +235,8 @@ impl Database {
         }
         // SQLite can use flock internally on macOS, so lock a separate file.
         let lock_path = sidecar(&path, "-lock");
-        // Inspect the checkpointed identity before creating a lock sidecar.
-        // Recovery SQLite opens must hold the ownership lock. The immutable
-        // read can reject a checkpointed old format without opening its WAL.
+        // Inspect the format before creating a lock sidecar. Recovery SQLite
+        // opens must hold the ownership lock. This read changes no file.
         let preflight = !lock_path.try_exists().map_err(|_| unavailable())?
             && path.try_exists().map_err(|_| unavailable())?
             && !matches!(
@@ -245,7 +244,7 @@ impl Database {
                 OpenMode::EmptyMember(_) | OpenMode::RecoveryLearner(_)
             );
         if preflight {
-            inspect_checkpointed_format(&path)?;
+            inspect_unopened_format(&path)?;
             if !lock_path.try_exists().map_err(|_| unavailable())? {
                 for suffix in ["-wal", "-journal", "-shm"] {
                     if sidecar(&path, suffix)
@@ -331,7 +330,7 @@ impl Database {
             });
         }
         if fresh.is_none() {
-            inspect_checkpointed_format(&path)?;
+            inspect_unopened_format(&path)?;
         }
         let mut connection =
             Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -935,22 +934,75 @@ pub(crate) fn quick_check(db: &Connection) -> Result<(), OpenError> {
     }
 }
 
-fn inspect_checkpointed_format(path: &Path) -> Result<(), OpenError> {
+/// Refuse a store of another version without changing it, not even through
+/// SQLite's own recovery.
+///
+/// The database file alone can look damaged. A full disk or a crash can stop
+/// SQLite while it copies the log into it, and then its first page counts pages
+/// that only the log has. So read the log too when there is one. With
+/// `readonly_shm` SQLite keeps the index of the log in memory. A private copy
+/// would need room, which a full disk does not have.
+fn inspect_unopened_format(path: &Path) -> Result<(), OpenError> {
     use std::fmt::Write as _;
+    let has_log = match fs::metadata(sidecar(path, "-wal")) {
+        Ok(log) => log.len() > 0,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => return Err(unavailable()),
+    };
     let mut uri = String::from("file:");
     for byte in path.as_os_str().as_encoded_bytes() {
         write!(uri, "%{byte:02X}").expect("writing to a string");
     }
-    uri.push_str("?immutable=1");
+    uri.push_str(if has_log {
+        "?readonly_shm=1"
+    } else {
+        "?immutable=1"
+    });
+    let _index = if has_log {
+        EmptyIndex::create(sidecar(path, "-shm"))?
+    } else {
+        None
+    };
     let inspection = Connection::open_with_flags(
         uri,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(open_sql)?;
+    // Closing must not copy the log into the database either.
+    inspection
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(open_sql)?;
     if pragma(&inspection, "application_id")? == APPLICATION_ID {
         inspect_format(&inspection, pragma(&inspection, "user_version")?)?;
     }
     Ok(())
+}
+
+/// SQLite reads a log only beside an index file, though it does not use what is
+/// in it. A crash can lose that file. This one goes away after the read.
+struct EmptyIndex(PathBuf);
+
+impl EmptyIndex {
+    fn create(path: PathBuf) -> Result<Option<Self>, OpenError> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(_) => Ok(Some(Self(path))),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+}
+
+impl Drop for EmptyIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 fn inspect_format(db: &Connection, version: u32) -> Result<(), OpenError> {
