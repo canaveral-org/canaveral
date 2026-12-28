@@ -1,6 +1,7 @@
 //! A control node restored from a backup starts past the one it replaces.
 
 use super::*;
+use crate::container::{plan_visit, VisitAction, VisitPlacement};
 use crate::persistence::supersede_predecessor;
 
 const MARGIN: u64 = 1 << 40;
@@ -30,6 +31,83 @@ fn counters(tx: &MemoryTransaction) -> Vec<(String, u64)> {
             _ => None,
         })
         .collect()
+}
+
+/// Drive the slot as the controller does until it hands out a new permit.
+fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
+    for _ in 0..8 {
+        let View::PermanentExecution(view) = read_as(
+            tx,
+            Actor::Node(CONTROL),
+            QueryKind::PermanentExecution { object, replica: 0 },
+        )
+        .unwrap() else {
+            panic!("no execution view")
+        };
+        let mut action = plan_visit(&view, None, 0);
+        if action == VisitAction::ReadPlacement {
+            let View::ServicePlacement {
+                decision,
+                images_pinned,
+                registry_allowed,
+            } = placement(tx, object, 0)
+            else {
+                panic!("no placement view")
+            };
+            let placement = VisitPlacement {
+                images_pinned,
+                registry_allowed,
+                decision,
+            };
+            action = plan_visit(&view, Some(&placement), 0);
+        }
+        let generation = view.resource.generation;
+        let action = match action {
+            VisitAction::CleanupOffer { permit, .. } => RemotePlacement::Offer {
+                object,
+                replica: 0,
+                generation: permit.generation,
+                node: permit.node,
+            },
+            VisitAction::Release { .. } => RemotePlacement::Release { object, replica: 0 },
+            VisitAction::ResolveImages { .. } => RemotePlacement::ResolveImages {
+                object,
+                generation,
+                images: Some(images()),
+            },
+            VisitAction::Reserve {
+                node,
+                ledger_revision,
+            } => RemotePlacement::Reserve {
+                object,
+                replica: 0,
+                generation,
+                node,
+                ledger_revision,
+            },
+            VisitAction::StartOffer { node } => RemotePlacement::Offer {
+                object,
+                replica: 0,
+                generation,
+                node,
+            },
+            other => panic!("the controller stops at {other:?}: {view:?}"),
+        };
+        match remote(tx, CONTROL, action.clone()) {
+            Applied::PermanentPermit(permit) => return Some(permit),
+            Applied::Rejected(code) => panic!("{action:?}: {code:?}"),
+            _ => {}
+        }
+        // The host confirms the network that a release emptied.
+        let project = object.collection.project().unwrap();
+        let emptied = committed_project_network(tx, project)
+            .unwrap()
+            .and_then(|network| network.slices().find(|slice| slice.empty));
+        if let Some(slice) = emptied {
+            confirm_network_cleanup(tx, object, slice.node);
+        }
+    }
+    None
 }
 
 /// What the backup knew about the service's execution.
@@ -89,21 +167,19 @@ fn a_restored_service_runs_again_as_a_writer_nobody_has_seen() {
         assert!(released.epoch >= copy.epoch + MARGIN);
         assert_eq!(released.id, copy.id);
 
+        // A host that ran a later edit of the service refuses this one unless
+        // its generation is higher still. It keeps the images it had.
+        let service = permanent::row(&f.tx, f.service).ok().unwrap();
+        assert_eq!(service.generation, 1 + MARGIN, "{known:?}");
+
         // The usual path runs the service again on the host of its volume.
         attest(&mut f.tx, HOST);
         attest(&mut f.tx, SECOND);
         assert!(dispatch(&f.tx, SECOND, None).0.is_none(), "{known:?}");
-        let permit = (0..4)
-            .find_map(|_| match f.cleanup() {
-                Applied::PermanentPermit(permit) => Some(permit),
-                Applied::Rejected(_) => {
-                    reserve_replica(&mut f.tx, f.service, 0);
-                    None
-                }
-                _ => None,
-            })
+        let permit = offer_again(&mut f.tx, f.service)
             .unwrap_or_else(|| panic!("{known:?}: the service is not offered again"));
         assert!(permit.id > MARGIN, "{known:?} {permit:?}");
+        assert_eq!(permit.generation, service.generation, "{known:?}");
         let work = PermanentWork {
             object: f.service,
             replica: 0,
@@ -188,12 +264,13 @@ fn offer_all(tx: &mut MemoryTransaction, services: [Object; 2]) -> Vec<Version> 
     services
         .into_iter()
         .map(|object| {
+            let generation = permanent::row(tx, object).ok().unwrap().generation;
             resource_reply(remote(
                 tx,
                 CONTROL,
                 RemotePlacement::ResolveImages {
                     object,
-                    generation: 1,
+                    generation,
                     images: Some(images()),
                 },
             ));

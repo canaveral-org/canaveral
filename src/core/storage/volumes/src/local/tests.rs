@@ -942,6 +942,73 @@ fn path_exposure_detach_requires_a_stop_proof() {
 }
 
 #[test]
+fn a_writer_control_no_longer_knows_gives_way_once_it_is_gone() {
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let next = req(5, 9);
+    let holder = attach_as(&engine, req(2, 2), Exposure::Path);
+    let mounted = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+    mounted.write_at(b"volume bytes", BLOCK).unwrap();
+    drop(holder);
+    // A mount keeps the disk lock. The same operation can be tried again.
+    for _ in 0..2 {
+        assert!(matches!(
+            engine.attach_after_lapsed_writer(next, NO),
+            Err(Error::Busy)
+        ));
+    }
+    assert_eq!(entry(&engine).last_holder, Some(req(2, 2).identity));
+    drop(mounted);
+    assert_eq!(state(&engine), VolumeState::AttachedUncertain);
+    // Only a later writer may follow, and never by an ordinary attachment.
+    assert_eq!(
+        engine
+            .attach_after_lapsed_writer(req(3, 2), NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert_eq!(
+        engine
+            .attach(req(4, 9), Exposure::Path, NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::NotDetached)
+    );
+    let reply = engine.attach_after_lapsed_writer(next, NO).unwrap();
+    assert_eq!(reply.outcome, attached(9));
+    let mut holder = reply.attachment.unwrap();
+    let mut data = [0; 12];
+    File::from(holder.disk().unwrap().try_clone_to_owned().unwrap())
+        .read_exact_at(&mut data, BLOCK)
+        .unwrap();
+    assert_eq!(&data, b"volume bytes");
+    // A replay mints no second writer, and the old one can no longer act.
+    let replay = engine.attach_after_lapsed_writer(next, NO).unwrap();
+    assert!(replay.outcome == attached(9) && replay.attachment.is_none());
+    assert_eq!(
+        engine.resolve_detach(req(6, 2), proof(2), NO).unwrap(),
+        Outcome::Refused(Refusal::Stale)
+    );
+    assert_eq!(
+        engine
+            .detach(req(7, 9), Some(&mut holder), Some(proof(9)), NO)
+            .unwrap(),
+        detached(9)
+    );
+    // A block writer keeps the ordinary rule.
+    let sealed = attach_as(&engine, req(8, 10), SEALED);
+    drop(sealed);
+    assert_eq!(
+        engine
+            .attach_after_lapsed_writer(req(9, 11), NO)
+            .unwrap()
+            .outcome,
+        Outcome::Refused(Refusal::NotDetached)
+    );
+}
+
+#[test]
 fn attach_must_raise_the_epoch() {
     let (_dir, engine) = fixture();
     provision(&engine);

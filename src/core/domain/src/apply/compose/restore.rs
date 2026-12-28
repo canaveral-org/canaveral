@@ -18,8 +18,9 @@ pub struct Superseded {
 /// rises by `margin`, also one that had no record yet. The executions the
 /// backup knew are recorded as ended: without a control node their leases
 /// lapsed, and the caller waits a lease out before it serves. Their volumes
-/// are released under a raised writer epoch, which makes a worker let go of
-/// whichever writer it still holds.
+/// are released under a raised writer epoch, for which a worker lets go of
+/// whichever writer it still holds. Each service moves to a raised
+/// generation, because a host that ran a later one refuses an earlier one.
 ///
 /// Run it offline in the transaction that rewrites the restored image.
 pub fn supersede_predecessor(
@@ -43,6 +44,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
     let mut projects = Vec::new();
     let mut volumes = Vec::new();
     let mut services = Vec::new();
+    let mut executed = Vec::new();
     for key in keys {
         match key {
             RecordKey::Subject(Subject::Object(object)) => match object.collection {
@@ -51,10 +53,14 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
                     organisation_id,
                     project_id: object.id,
                 }),
+                Collection::Permanent {
+                    resource_kind: PermanentKind::Service,
+                    ..
+                } => services.push(object),
                 _ => {}
             },
             RecordKey::VolumeCopy(key) => volumes.push(key.get()),
-            RecordKey::PermanentRuns(object) => services.push(object),
+            RecordKey::PermanentRuns(object) => executed.push(object),
             RecordKey::IngressProjectionRevision(_) => {
                 counters.insert(key);
             }
@@ -107,13 +113,17 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
             result.volumes += 1;
         }
     }
-    for object in services {
+    for object in executed {
         for run in permanent::runs(tx, object)?.into_values() {
             if let Some(plan) = container::placement::end_lapsed(tx, run)? {
                 replace_vm::write_plan(tx, plan)?;
                 result.executions += 1;
             }
         }
+    }
+    for object in services {
+        let plan = container::placement::raise_generation(tx, object, margin)?;
+        replace_vm::write_plan(tx, plan)?;
     }
     Ok(result)
 }

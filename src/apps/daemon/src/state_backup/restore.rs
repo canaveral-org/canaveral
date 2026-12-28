@@ -17,7 +17,7 @@ use canaveral_store::{
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -70,7 +70,8 @@ impl Restore {
         }
         let replaced = replaceable(&state).await?;
         let request = header.request;
-        eprintln!(
+        let _ = writeln!(
+            io::stderr(),
             "To unlock this backup, run this on the machine that has the recovery key\n\
              {}:\n\n  canaveral backup unlock --key-file FILE {}\n\n\
              Then paste the unlock code here:",
@@ -93,11 +94,17 @@ impl Restore {
             })?;
         let content = sealed::Opener::new(file, bytes, &key);
         let restored = restore(&state, replaced, content, request.installation_id, age).await?;
-        Ok(json!({
+        let mut report = json!({
             "installationId": request.installation_id,
             "backupMadeAt": request.created_at,
             "addresses": restored,
-        }))
+        });
+        // Its place is a setting, which this command does not read.
+        let key = state.join(WRAPPING_KEY);
+        if key.try_exists().map_err(startup)? {
+            report["wrappingKeyFile"] = json!(key);
+        }
+        Ok(report)
     }
 }
 

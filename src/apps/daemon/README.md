@@ -53,6 +53,7 @@ during setup. Move it offline and keep it secret.
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
+| `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -109,7 +110,8 @@ Other variables:
 | Variable | Meaning |
 | --- | --- |
 | `CANAVERAL_CORE_DIAGNOSTIC_LOG` | `service-names` adds DEBUG lines about service names |
-| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor` |
+| `CANAVERAL_HOST_EXECUTOR_QUEUE` | Queue directory of `host-executor`, when it runs under the daemon's account |
+| `CANAVERAL_HOST_EXECUTOR_SOCKET` | Socket of `host-executor`, when it runs under an account of its own |
 
 Logs are JSON lines on stderr.
 
@@ -147,7 +149,7 @@ machine**, or a lost disk takes the backups with it. The Linux service may
 write only to its own directories, so add `ReadWritePaths=FOLDER` with
 `systemctl edit canaveral-core`.
 
-Each place keeps the newest four and the last of each day for a week.
+Each place keeps the newest four backups and the last of each day for a week.
 `status --local` on the control node shows when the last backup was made
 (`lastBackupAt`), when the newest one that another machine also has was made
 (`lastCopyAt`), and any problem.
@@ -172,8 +174,12 @@ and **never start the old machine again**.
 4. Start the service. Services start after about two minutes, when everything
    the lost node allowed to run has stopped.
 
-Other machines reconnect by themselves. **Everything changed after the backup
-is lost.** A machine that joined after it must join again, and one removed
+If the lost node's configuration set `acme_wrapping_key_file`, move the file
+that the restore names as `wrappingKeyFile` there before step 4.
+
+Other machines reconnect by themselves. Upgrade one that runs an older release:
+until then, a service with a volume can stay down there. **Everything changed
+after the backup is lost.** A machine that joined after it must join again, and one removed
 after it is back in the list. Volumes on the lost machine itself are gone.
 
 ## Upgrade
@@ -190,7 +196,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 57 to 58 is one). Old and new voters cannot
+  change (database schema 59 to 60 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)

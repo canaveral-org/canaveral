@@ -8,8 +8,8 @@ use canaveral_domain::{
     VolumeOperation,
 };
 use canaveral_volume::{
-    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Exposure, Floors, Identity,
-    LocalVolumes, Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
+    AttachReply, Attachment, ConsumerId, CopyFloor, CopyId, Floors, Identity, LocalVolumes,
+    Observation, Outcome, Refusal, Request, VolumeId, VolumeState,
 };
 
 #[cfg(target_os = "linux")]
@@ -78,8 +78,11 @@ fn acquire_writer(
     request: Request,
     floors: &Floors,
 ) -> Result<Attachment, VolumeFault> {
+    // Control attaches only a copy it counts as released. A journal that
+    // still names an older writer means that control was restored from a
+    // backup and does not know that writer.
     let reply = engine
-        .attach(request, Exposure::Path, floors)
+        .attach_after_lapsed_writer(request, floors)
         .map_err(fault)?;
     let (issued, attachment) = match reply {
         AttachReply {
@@ -150,11 +153,18 @@ fn committed_dispatch(
 impl LocalVolumeDriver {
     /// After a restart there is no handle to unmount. Only recover a path
     /// that control acknowledged as attached and then ordered stopped.
+    ///
+    /// When only the executor restarted, its loop mount is still there and
+    /// holds the disk lock. `release_mount` gets the data file's device and
+    /// inode and removes that one mount. It runs only after the runtime
+    /// confirmed the old execution gone, and cannot release the lock while
+    /// any process still has the volume: the lock must be free afterwards.
     pub(in crate::storage_host) fn recover_service_writer(
         &self,
         node: NodeActor,
         job: &WriterJob,
         before_release: impl FnOnce() -> Result<(), VolumeFault>,
+        release_mount: impl FnOnce((u64, u64)) -> Result<(), VolumeFault>,
     ) -> Result<(), VolumeFault> {
         let WriterJob {
             object,
@@ -187,17 +197,29 @@ impl LocalVolumeDriver {
         let target = request(node, work, dispatch, floor)?;
         // Observe first: a surviving loop or inherited descriptor must
         // hold the writer without consuming the pending operation ID.
-        let Outcome::Observed(Observation {
-            identity: Some(holder),
-            state: state @ (VolumeState::AttachedUncertain | VolumeState::Ready),
-            ..
-        }) = engine.observe(target, &floors).map_err(fault)?
-        else {
-            return Err(VolumeFault::Busy);
+        let observe = || match engine.observe(target, &floors).map_err(fault)? {
+            Outcome::Observed(Observation {
+                identity: Some(holder),
+                state:
+                    state @ (VolumeState::AttachedLive
+                    | VolumeState::AttachedUncertain
+                    | VolumeState::Ready),
+                ..
+            }) => Ok((holder, state)),
+            _ => Err(VolumeFault::Busy),
         };
+        let (holder, mut state) = observe()?;
         let (request, proof) = detach_request(node, work, dispatch, floor, holder)?;
         let expected = CopyFloor::live(holder.volume, holder.copy, holder.generation, holder.epoch);
         before_release()?;
+        if state == VolumeState::AttachedLive {
+            release_mount(engine.data_file(target, &floors).map_err(fault)?)?;
+            let (after, now) = observe()?;
+            if after != holder || now == VolumeState::AttachedLive {
+                return Err(VolumeFault::Busy);
+            }
+            state = now;
+        }
         // Resolution checks the holder and takes the exclusive disk lock
         // again under the engine's journal lock. Ready alone proves nothing:
         // a lost reply needs the exact receipt, including the stop proof.
@@ -221,7 +243,7 @@ impl LocalVolumeDriver {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::storage_host::local::floors;
     use canaveral_domain::{Object, PermanentProtection, ProjectScope, ReportPermit};
@@ -229,7 +251,7 @@ mod tests {
     use std::{num::NonZeroU64, os::unix::fs::PermissionsExt};
     use uuid::Uuid;
 
-    fn fixture() -> (NodeActor, PermanentWork, VolumeDispatch, VolumeEngineFloor) {
+    pub(super) fn fixture() -> (NodeActor, PermanentWork, VolumeDispatch, VolumeEngineFloor) {
         let node = NodeActor {
             node_id: Uuid::from_u128(1),
             incarnation: 2,
@@ -336,12 +358,23 @@ mod tests {
         #[cfg(target_os = "macos")]
         let directory = tempfile::tempdir().unwrap();
         std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let (engine, writer) = attach_in(&root, attach, floor, 4096);
+        (directory, engine, writer)
+    }
+
+    pub(super) fn attach_in(
+        root: &std::path::Path,
+        attach: Request,
+        floor: VolumeEngineFloor,
+        bytes: u64,
+    ) -> (LocalVolumes, Attachment) {
         let engine = LocalVolumes::open(
-            &directory.path().canonicalize().unwrap(),
+            root,
             Limits {
                 max_volumes: 1,
                 max_receipts: 16,
-                max_logical_bytes: 4096,
+                max_logical_bytes: bytes,
             },
             &Floors::unplaced(),
         )
@@ -355,29 +388,28 @@ mod tests {
         };
         assert!(matches!(
             engine
-                .provision(provision, 4096, &Floors::unplaced())
+                .provision(provision, bytes, &Floors::unplaced())
                 .unwrap(),
             Outcome::Provisioned(..)
         ));
         let floors = floors(&[floor]).unwrap();
         let writer = acquire_writer(&engine, attach, &floors).unwrap();
-        (directory, engine, writer)
+        (engine, writer)
     }
 
-    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
-        use crate::storage_host::VolumeDriver;
-        let (node, work, attach, mut floor) = fixture();
-        let object = canaveral_domain::volume_object(
-            work.object.collection.project().unwrap(),
-            Uuid::from_u128(6),
-        );
-        floor.volume_id = volume_engine_id(object);
-        let (directory, engine, writer) =
-            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
-        drop(engine);
-        let mut copy = VolumeCopy {
+    fn no_mount(_: (u64, u64)) -> Result<(), VolumeFault> {
+        panic!("nothing holds the disk")
+    }
+
+    /// The copy as control has it after it sent `attach`.
+    pub(super) fn attached_copy(
+        work: PermanentWork,
+        attach: VolumeDispatch,
+        floor: VolumeEngineFloor,
+    ) -> VolumeCopy {
+        VolumeCopy {
             id: floor.copy_id,
-            node,
+            node: work.node(),
             reserved_bytes: 4096,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
@@ -398,7 +430,21 @@ mod tests {
                 .unwrap(),
             ),
             dispatch: None,
-        };
+        }
+    }
+
+    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
+        use crate::storage_host::VolumeDriver;
+        let (node, work, attach, mut floor) = fixture();
+        let object = canaveral_domain::volume_object(
+            work.object.collection.project().unwrap(),
+            Uuid::from_u128(6),
+        );
+        floor.volume_id = volume_engine_id(object);
+        let (directory, engine, writer) =
+            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
+        drop(engine);
+        let mut copy = attached_copy(work, attach, floor);
         copy.dispatch = Some(VolumeDispatch {
             operation_id: 3,
             operation: VolumeOperation::Detach,
@@ -435,12 +481,18 @@ mod tests {
         let identity = writer.identity();
         drop(writer);
         // A loop mount retains the same locked file description.
+        // It stays held while the old execution may still run, and while
+        // anything has the disk after the unmount.
         assert!(driver
-            .recover_service_writer(node, &job, || panic!("live disk"))
+            .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
             .is_err());
+        assert_eq!(
+            driver.recover_service_writer(node, &job, || Ok(()), |_| Ok(())),
+            Err(VolumeFault::Busy)
+        );
         drop(inherited);
         assert!(driver
-            .recover_service_writer(node, &job, || Err(VolumeFault::Busy))
+            .recover_service_writer(node, &job, || Err(VolumeFault::Busy), no_mount)
             .is_err());
         let target = Request {
             operation: nonzero(3).unwrap(),
@@ -456,11 +508,11 @@ mod tests {
             })
         ));
         driver
-            .recover_service_writer(node, &job, || Ok(()))
+            .recover_service_writer(node, &job, || Ok(()), no_mount)
             .unwrap();
         // A lost reply repeats the exact resolution, without another handoff.
         driver
-            .recover_service_writer(node, &job, || Ok(()))
+            .recover_service_writer(node, &job, || Ok(()), no_mount)
             .unwrap();
         let next = Request {
             operation: nonzero(4).unwrap(),
@@ -477,8 +529,61 @@ mod tests {
         drop(file);
         drop(new_writer);
         assert!(driver
-            .recover_service_writer(node, &job, || panic!("newer epoch"))
+            .recover_service_writer(node, &job, || panic!("newer epoch"), no_mount)
             .is_err());
+    }
+
+    #[test]
+    fn a_restored_control_node_attaches_over_a_writer_it_does_not_know() {
+        let (_dir, driver, job, writer) = restarted_writer();
+        let engine = driver.engine.as_ref().unwrap();
+        let floors = floors(&[job.floor]).unwrap();
+        let next = Request {
+            operation: nonzero(1 << 33).unwrap(),
+            identity: Identity {
+                epoch: nonzero(1 << 32).unwrap(),
+                consumer: ConsumerId::try_from(Uuid::from_u128(77)).unwrap(),
+                ..writer.identity()
+            },
+        };
+        // The old writer may still run. Asking again later still works.
+        for _ in 0..2 {
+            assert!(matches!(
+                acquire_writer(engine, next, &floors),
+                Err(VolumeFault::Busy)
+            ));
+        }
+        drop(writer);
+        let writer = acquire_writer(engine, next, &floors).unwrap();
+        assert_eq!(writer.identity(), next.identity);
+    }
+
+    #[test]
+    fn a_disk_left_mounted_is_released_once_its_old_execution_is_gone() {
+        use std::{cell::Cell, fs::File, os::unix::fs::MetadataExt};
+        let (_dir, driver, job, writer) = restarted_writer();
+        let node = job.copy.node;
+        // The loop device of the earlier executor's mount.
+        let loop_disk = File::from(writer.disk().unwrap().try_clone_to_owned().unwrap());
+        drop(writer);
+        let stat = loop_disk.metadata().unwrap();
+        let gone = Cell::new(false);
+        driver
+            .recover_service_writer(
+                node,
+                &job,
+                || {
+                    gone.set(true);
+                    Ok(())
+                },
+                |file| {
+                    assert!(gone.get());
+                    assert_eq!(file, (stat.dev(), stat.ino()));
+                    drop(loop_disk);
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 
     #[test]
@@ -488,7 +593,7 @@ mod tests {
         let node = job.copy.node;
         let blocked = |changed: WriterJob| {
             assert!(driver
-                .recover_service_writer(node, &changed, || panic!("invalid dispatch"))
+                .recover_service_writer(node, &changed, || panic!("invalid dispatch"), no_mount)
                 .is_err());
         };
         let mut changed = job;
@@ -511,7 +616,7 @@ mod tests {
         changed.floor.attach_authorized = true;
         blocked(changed);
         driver
-            .recover_service_writer(node, &job, || Ok(()))
+            .recover_service_writer(node, &job, || Ok(()), no_mount)
             .unwrap();
     }
 
@@ -541,12 +646,12 @@ mod tests {
             Outcome::Detached(_)
         ));
         driver
-            .recover_service_writer(node, &job, || Ok(()))
+            .recover_service_writer(node, &job, || Ok(()), no_mount)
             .unwrap();
         let mut other = job;
         other.copy.dispatch.as_mut().unwrap().operation_id += 1;
         assert!(driver
-            .recover_service_writer(node, &other, || Ok(()))
+            .recover_service_writer(node, &other, || Ok(()), no_mount)
             .is_err());
     }
 

@@ -1,6 +1,9 @@
 //! The Organisations screens, against a fake API with made-up data.
 
 mod common;
+#[cfg(feature = "daemon-integration")]
+#[path = "organisations/installed.rs"]
+mod installed;
 
 use canaveral_console::{
     model::{
@@ -24,7 +27,14 @@ async fn on_organisations(
     cx: &mut TestAppContext,
     fixture: &Fixture,
 ) -> (AnyWindowHandle, Entity<Shell>) {
-    let (window, shell) = open(cx, fixture.connection()).await;
+    on_organisations_of(cx, fixture.connection()).await
+}
+
+async fn on_organisations_of(
+    cx: &mut TestAppContext,
+    connection: canaveral_console::api::Connection,
+) -> (AnyWindowHandle, Entity<Shell>) {
+    let (window, shell) = open(cx, connection).await;
     settle(cx);
     visit(cx, window, &shell, Route::Organisations);
     (window, shell)
@@ -34,14 +44,14 @@ fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
     cx.update(|cx| shell.read(cx).route())
 }
 
-/// Whether the navigation marks `route` as the current screen.
+/// Whether the side bar marks the place that `route` is in.
 fn highlighted(cx: &mut TestAppContext, window: AnyWindowHandle, route: Route) -> bool {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window
-            .find_all_by_role(Role::TreeItem)
+            .find_all_by_role(Role::Tab)
             .into_iter()
-            .find(|row| row.label() == Some(route.title()))
+            .find(|place| place.label() == Some(route.area().title))
             .unwrap()
             .selected()
             == Some(true)
@@ -97,11 +107,18 @@ async fn a_refused_list_says_why(cx: &mut TestAppContext) {
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 }
 
-#[gpui_kit::test]
-async fn an_operator_creates_an_organisation(cx: &mut TestAppContext) {
-    let fixture = Fixture::signed_in();
+const STUDIO: &str = "7e000000-0000-4000-8000-000000000003";
+
+/// Opens the dialog, names the organisation and chooses `owner`. The API
+/// makes it, and lists it from then on.
+async fn create_studio(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    owner: &'static str,
+    owner_setup: &str,
+) -> AnyWindowHandle {
     fixture.answer_operator();
-    let (window, shell) = on_organisations(cx, &fixture).await;
+    let (window, shell) = on_organisations(cx, fixture).await;
     click(cx, window, "new-organisation");
     let dialog = cx.update(|cx| {
         let screen = shell.read(cx).screens().organisations().unwrap().read(cx);
@@ -109,46 +126,87 @@ async fn an_operator_creates_an_organisation(cx: &mut TestAppContext) {
     });
     let fields = cx.update(|cx| dialog.read(cx).fields().to_vec());
     retype(cx, window, &fields[0], "Example Studio");
-    retype(cx, window, &fields[1], "ada");
     click(cx, window, "submit");
-    // An account ID that is not one is refused before anything is sent.
+    // Who owns it is asked, and never assumed.
     assert_eq!(
         cx.update(|cx| dialog.read(cx).stage().clone()),
-        Stage::Editing(Some(errors::FIRST_OWNER_INVALID))
+        Stage::Editing(Some(errors::CHOICE_MISSING))
     );
-    assert!(!operations(&fixture).contains(&"createOrganisation".to_owned()));
+    assert!(!operations(fixture).contains(&"createOrganisation".to_owned()));
 
-    retype(cx, window, &fields[1], ADA);
+    click(cx, window, owner);
     let studio = json!({
-        "id": "7e000000-0000-4000-8000-000000000003", "name": "Example Studio",
-        "state": "active", "createdAt": 1, "version": 1, "ownerSetup": "complete",
+        "id": STUDIO, "name": "Example Studio",
+        "state": "active", "createdAt": 1, "version": 1, "ownerSetup": owner_setup,
         "memberCount": 1, "projectCount": 0,
     });
-    fixture
-        .api
-        .reply("createOrganisation", FakeResponse::new(201, studio.clone()));
+    fixture.api.reply(
+        "createOrganisation",
+        FakeResponse::new(201, studio.clone()).header("canaveral-expires-at", "1765843200"),
+    );
     let mut organisations = common::organisations();
     organisations["items"].as_array_mut().unwrap().push(studio);
     fixture
         .api
         .reply("listOrganisations", FakeResponse::new(200, organisations));
-    click(cx, window, "submit");
+    window
+}
 
+fn sent(fixture: &Fixture) -> canaveral_sdk::testing::FakeRequest {
     let requests = fixture.api.requests();
     let create = requests
-        .iter()
+        .into_iter()
         .find(|request| request.operation == "createOrganisation")
         .unwrap();
-    assert_eq!(
-        create.body,
-        json!({ "firstOwnerId": ADA, "name": "Example Studio" })
-    );
     assert!(create.operation_id.is_some());
     // A new organisation ID for each organisation.
     let id: Id = create.path.rsplit('/').next().unwrap().parse().unwrap();
     assert_ne!(id.to_string(), LAB);
+    create
+}
+
+#[gpui_kit::test]
+async fn an_operator_creates_an_organisation_for_someone_else(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = create_studio(cx, &fixture, "owner-invited", "pending").await;
+    click(cx, window, "submit");
+
+    let body = sent(&fixture).body;
+    assert_eq!(body["name"], "Example Studio");
+    let credential = body["setup"]["token"].as_str().unwrap();
+    assert!(credential.starts_with("cnv_setup_"), "{credential}");
+    // The credential is shown once, to give to the owner.
+    assert!(dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(credential), "{tree}");
+    assert!(tree.contains("It expires on 16 December 2025"), "{tree}");
+    click(cx, window, "saved");
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(credential), "{tree}");
+    assert!(tree.contains("Example Studio, Active, 1 member, 0 projects"));
+}
+
+#[gpui_kit::test]
+async fn an_operator_creates_an_organisation_of_their_own(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = create_studio(cx, &fixture, "owner-self", "complete").await;
+    // The account has a new membership, so it is read again.
+    fixture
+        .api
+        .reply("getMe", FakeResponse::new(200, common::operator()));
+    click(cx, window, "submit");
+
+    let body = sent(&fixture).body;
+    assert_eq!(body["name"], "Example Studio");
+    assert!(body.get("setup").is_none_or(|setup| setup.is_null()));
+    // The ID is the one of the new membership, and never an account's.
+    let member: Id = body["firstOwnerId"].as_str().unwrap().parse().unwrap();
+    assert_ne!(member.to_string(), ADA);
     assert!(!dialog_open(cx, window));
     assert!(spoken(cx, window).contains("Example Studio, Active, 1 member, 0 projects"));
+    let reads = operations(&fixture);
+    assert_eq!(reads.iter().filter(|read| *read == "getMe").count(), 2);
 }
 
 #[gpui_kit::test]

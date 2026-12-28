@@ -4,7 +4,7 @@
 //! keeps it next to its state. The files are encrypted for the owner's
 //! recovery key, so the machine that holds one cannot read it.
 
-use super::{list, name, prune, publish, sealed, DIRECTORY};
+use super::{list, name, partial, prune, publish, remove_unfinished, sealed, DIRECTORY, FETCHED};
 use crate::{local_cli::Failure, private_file};
 use canaveral_domain::ErrorCode;
 use canaveral_store::Identity;
@@ -160,7 +160,7 @@ async fn fetch(
         }
         let mut file = match out.take() {
             Some(file) => file,
-            None => tempfile::NamedTempFile::new_in(directory)?,
+            None => partial(directory, FETCHED)?,
         };
         file.write_all(&bytes)?;
         if written < part.size {
@@ -195,6 +195,7 @@ pub(crate) async fn follow(
     contact: impl AsyncFn(Request) -> Result<Option<(Part, Vec<u8>)>, Failure>,
 ) {
     let directory = state.join(DIRECTORY);
+    remove_unfinished(&directory, &[FETCHED]);
     let mut timer = tokio::time::interval(ASK);
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut problem = None;

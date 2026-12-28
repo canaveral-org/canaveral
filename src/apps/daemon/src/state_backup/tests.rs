@@ -77,6 +77,31 @@ fn removes_only_old_backups_of_this_installation() {
 }
 
 #[test]
+fn a_start_removes_what_a_crash_left_of_a_backup() {
+    let directory = tempfile::tempdir().unwrap();
+    let kept = write(directory.path(), INSTALLATION, 60);
+    let image = directory.path().join(format!("{IMAGE}x"));
+    fs::create_dir(&image).unwrap();
+    fs::write(image.join("state.sqlite3"), b"not encrypted").unwrap();
+    partial(directory.path(), PARTIAL).unwrap().keep().unwrap();
+    let (_, fetching) = partial(directory.path(), FETCHED).unwrap().keep().unwrap();
+    let left = || {
+        let mut left: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        left.sort();
+        left
+    };
+    // The host role of the same machine cleans up after its own copies only,
+    // and the other way round.
+    remove_unfinished(directory.path(), &[IMAGE, PARTIAL]);
+    assert_eq!(left(), [fetching, kept.clone()]);
+    remove_unfinished(directory.path(), &[FETCHED]);
+    assert_eq!(left(), [kept]);
+}
+
+#[test]
 fn copies_only_into_a_folder_that_is_there() {
     let directory = tempfile::tempdir().unwrap();
     let file = write(directory.path(), INSTALLATION, 60);

@@ -84,11 +84,11 @@ async fn change_bounds(store: &SqliteStore) -> (Cursor, Cursor) {
 
 #[test]
 fn golden_formats_are_the_first_release_formats() {
-    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 9);
+    assert_eq!(crate::format::SCHEMA_VERSION, SCHEMA + 10);
     assert_eq!(crate::format::RAFT_FORMAT, RAFT);
-    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP47");
+    assert_eq!(crate::format::SNAPSHOT_FORMAT, "CNVSNP48");
     assert_eq!(crate::format::FRAME_MAGIC, b"CNVV");
-    assert_eq!(crate::format::ALPN, b"canaveral-store/35");
+    assert_eq!(crate::format::ALPN, b"canaveral-store/36");
 }
 
 /// The SQLite store reaches the memory store's transcript, keeps its state
@@ -224,7 +224,7 @@ fn crc64(bytes: &[u8]) -> u64 {
 /// Opening reseals a stored snapshot under the current marker, in the same
 /// transaction as the schema: the 0.10.0-rc.1 image at schema 52 and the
 /// same body under `CNVSNP43` at schema 55, `CNVSNP44` at schema 56 and
-/// `CNVSNP45` at schema 57 and `CNVSNP46` at schema 58.
+/// `CNVSNP45` at schema 57 , `CNVSNP46` at schema 58 and `CNVSNP47` at schema 59.
 #[tokio::test]
 async fn schema_upgrade_reseals_the_first_release_snapshot() {
     let legacy = fs::read(golden("first-release.snapshot")).unwrap();
@@ -236,14 +236,19 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
         .read_to_end(&mut sealed_before_gate)
         .unwrap();
     let prior = fs::read(golden("recovery-format.snapshot")).unwrap();
-    let [sealed_schema_55, sealed_schema_56, sealed_schema_58] =
-        [b"CNVSNP43", b"CNVSNP44", b"CNVSNP46"].map(|magic| {
-            let mut body = prior[..prior.len() - 16].to_vec();
-            body[..8].copy_from_slice(magic);
-            let mut image = Vec::new();
-            sealed(&body).read_to_end(&mut image).unwrap();
-            image
-        });
+    let [sealed_schema_55, sealed_schema_56, sealed_schema_58, sealed_schema_59] = [
+        "CNVSNP43",
+        "CNVSNP44",
+        crate::format::before_volume_destinations::SNAPSHOT_FORMAT,
+        crate::format::before_admins_build::SNAPSHOT_FORMAT,
+    ]
+    .map(|magic| {
+        let mut body = prior[..prior.len() - 16].to_vec();
+        body[..8].copy_from_slice(magic.as_bytes());
+        let mut image = Vec::new();
+        sealed(&body).read_to_end(&mut image).unwrap();
+        image
+    });
     for (schema, dropped, image) in [
         (
             52,
@@ -260,6 +265,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             &sealed_before_gate,
         ),
         (58, "", &sealed_schema_58),
+        (59, "", &sealed_schema_59),
     ] {
         let directory = tempdir().unwrap();
         let path = directory.path().join("store.db");

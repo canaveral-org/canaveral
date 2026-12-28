@@ -1,9 +1,12 @@
 use super::{
     acquire_writer, attach_request, committed_dispatch, detach_request,
-    filesystem::{invalid, prepare_ext4, private_mount},
+    filesystem::{
+        flush_or_hold, invalid, not_held, prepare_ext4, private_mount, volume_mounts, MOUNT_PREFIX,
+    },
 };
 use crate::storage_host::{
     local::{diverged, fault, floors, nonzero, LocalVolumeDriver},
+    service::WriterJob,
     HostResult, ServiceVolumeAdmission, ServiceVolumeDriver, ServiceVolumeRuns, ServiceVolumeScan,
     ServiceVolumeSet, ServiceVolumeStep, StorageHost, VolumeFault,
 };
@@ -156,7 +159,6 @@ pub struct ServiceVolume {
     work: PermanentWork,
     attachment: Attachment,
     mount: Option<Mount>,
-    flush_failed: bool,
 }
 
 struct Mount {
@@ -186,8 +188,28 @@ impl LocalVolumeDriver {
             work,
             attachment,
             mount: None,
-            flush_failed: false,
         })
+    }
+
+    /// Make room for the writer in `job` when a mount that an earlier
+    /// executor left still holds the disk lock. Only a control node restored
+    /// from a backup attaches without a detach of that writer first. This
+    /// proves nothing about its execution: while one still has the volume
+    /// open, the lock stays held and so does the attach.
+    pub(in crate::storage_host) fn release_left_writer(
+        &self,
+        work: PermanentWork,
+        job: &WriterJob,
+        mount: &ServiceMount,
+    ) -> Result<(), VolumeFault> {
+        let node = work.node();
+        let dispatch = committed_dispatch(node, work, job.object, &job.copy, job.floor)?;
+        let request = attach_request(node, work, dispatch, job.floor)?;
+        let engine = self.engine.as_ref().ok_or(VolumeFault::Closed)?;
+        let file = engine
+            .data_file(request, &floors(&[job.floor])?)
+            .map_err(fault)?;
+        mount.release_left(file)
     }
 
     /// Release only after a committed stop proof, successful writeback and
@@ -242,6 +264,35 @@ impl ServiceMount {
         }
         Ok(parent_mount)
     }
+
+    /// Unmount what an earlier executor left mounted for this data file. A
+    /// process that still has it open here keeps the mount. One in another
+    /// mount namespace keeps the disk lock, which the caller checks again.
+    pub(crate) fn release_left(&self, file: (u64, u64)) -> Result<(), VolumeFault> {
+        self.unmount_left(file).map_err(io_fault)
+    }
+
+    fn unmount_left(&self, file: (u64, u64)) -> io::Result<()> {
+        let parent_mount = Self::checked_root(&self.root)?;
+        let info = std::fs::read_to_string("/proc/self/mountinfo")?;
+        for (id, name, device) in volume_mounts(&info, parent_mount) {
+            let Some(device) = open_loop(device)? else {
+                continue;
+            };
+            if linux::loop_backing(device.as_fd())? != file {
+                continue;
+            }
+            let mount = Mount {
+                path: self.root.join(name),
+                device,
+                parent_mount,
+                mount_id: Some(id),
+            };
+            mount.unmount()?;
+            tracing::info!("unmounted a service volume that an earlier executor left mounted");
+        }
+        Ok(())
+    }
 }
 
 impl ServiceVolume {
@@ -268,7 +319,7 @@ impl ServiceVolume {
         prepare_ext4(&disk, uuid, || format_ext4(&disk, uuid, mkfs))?;
         let device = linux::loop_device(disk.as_fd())?;
         let target = tempfile::Builder::new()
-            .prefix("service-volume-")
+            .prefix(MOUNT_PREFIX)
             .tempdir_in(root)?;
         mount::mount(
             format!("/proc/self/fd/{}", device.as_raw_fd()),
@@ -295,9 +346,10 @@ impl ServiceVolume {
             .mount
             .as_ref()
             .ok_or_else(|| invalid("volume is not mounted"))?;
-        if self.flush_failed || mount.mount_id.is_none() {
+        if mount.mount_id.is_none() {
             return Err(invalid("volume mount is held"));
         }
+        not_held(&mount.path)?;
         mount.open_exact()?;
         Ok(&mount.path)
     }
@@ -331,30 +383,36 @@ impl ServiceVolume {
             .map_err(diverged)
     }
 
+    /// Flush and unmount a writer that control no longer knows. Dropping it
+    /// afterwards gives up the disk lock.
+    pub(in crate::storage_host) fn let_go(&mut self) -> Result<(), VolumeFault> {
+        self.unmount().map_err(io_fault)
+    }
+
     fn unmount(&mut self) -> io::Result<()> {
-        if self.flush_failed {
-            return Err(invalid("volume writeback failed"));
-        }
         let Some(mount) = self.mount.as_ref() else {
             return Ok(());
         };
-        let directory = mount.open_exact()?;
-        if let Err(error) = fs::syncfs(&directory) {
-            self.flush_failed = true;
-            return Err(error.into());
-        }
-        drop(directory);
-        mount::unmount(&mount.path, UnmountFlags::empty())?;
-        let mount = self.mount.take().expect("unmounted");
-        drop(mount.device);
-        if let Err(error) = std::fs::remove_dir(&mount.path) {
-            tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
-        }
+        mount.unmount()?;
+        self.mount = None;
         Ok(())
     }
 }
 
 impl Mount {
+    /// Flush, then a regular unmount. The loop device goes with this value's
+    /// own handle on it.
+    fn unmount(&self) -> io::Result<()> {
+        let directory = self.open_exact()?;
+        flush_or_hold(&self.path, || Ok(fs::syncfs(&directory)?))?;
+        drop(directory);
+        mount::unmount(&self.path, UnmountFlags::empty())?;
+        if let Err(error) = std::fs::remove_dir(&self.path) {
+            tracing::warn!(kind = ?error.kind(), "could not remove empty service volume mountpoint");
+        }
+        Ok(())
+    }
+
     fn open_exact(&self) -> io::Result<File> {
         let directory = open_directory(&self.path)?;
         let id = mount_id(&directory)?;
@@ -369,6 +427,21 @@ impl Mount {
         }
         Ok(directory)
     }
+}
+
+/// Open the loop device with these numbers. `None` for another kind of device.
+fn open_loop(numbers: &str) -> io::Result<Option<File>> {
+    let link = std::fs::read_link(Path::new("/sys/dev/block").join(numbers))?;
+    let Some(name) = link
+        .file_name()
+        .filter(|name| name.as_encoded_bytes().starts_with(b"loop"))
+    else {
+        return Ok(None);
+    };
+    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    Ok(Some(
+        fs::open(Path::new("/dev").join(name), flags, Mode::empty())?.into(),
+    ))
 }
 
 fn open_directory(path: &Path) -> io::Result<File> {
@@ -415,4 +488,233 @@ fn format_ext4(disk: &File, uuid: Uuid, mkfs: &VerifiedTool) -> io::Result<()> {
 
 fn io_fault(error: io::Error) -> VolumeFault {
     VolumeFault::Engine(error.to_string())
+}
+
+/// Needs root, loop devices, `mke2fs` and a mount namespace of its own.
+#[cfg(all(test, feature = "native-host-fixture"))]
+mod native {
+    use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
+    use crate::storage_host::{
+        local::{
+            service::tests::{attach_in, attached_copy, fixture},
+            LocalVolumeDriver, LIMITS,
+        },
+        service::WriterJob,
+        VolumeDriver, VolumeFault,
+    };
+    use canaveral_container::VerifiedTool;
+    use canaveral_domain::{
+        volume_consumer_id, volume_engine_id, volume_object, PermanentWork, ReportPermit,
+        VolumeCopy, VolumeDispatch,
+    };
+    use rustix::mount::{self, UnmountFlags};
+    use std::{
+        fs::File,
+        os::unix::fs::{MetadataExt, PermissionsExt},
+        path::Path,
+    };
+    use uuid::Uuid;
+
+    const MIB: u64 = 1 << 20;
+
+    fn mkfs() -> VerifiedTool {
+        use ring::digest::{digest, SHA256};
+        let path = Path::new("/usr/sbin/mke2fs").canonicalize().unwrap();
+        let hash = digest(&SHA256, &std::fs::read(&path).unwrap());
+        let hash = hash.as_ref().iter().map(|byte| format!("{byte:02x}"));
+        VerifiedTool::new(path, hash.collect()).unwrap()
+    }
+
+    /// Control was restored from a backup twice, so it attaches each time
+    /// without a detach of the writer before.
+    #[test]
+    #[ignore = "requires root and a private mount namespace"]
+    fn a_restored_control_node_takes_over_a_volume_that_is_still_mounted() {
+        let home = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let [disks, root] = ["disks", "mounts"].map(|name| home.join(name));
+        for directory in [&disks, &root] {
+            std::fs::create_dir(directory).unwrap();
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let mount = ServiceMount { root, mkfs: mkfs() };
+        let (node, work, attach, mut floor) = fixture();
+        let object = volume_object(
+            work.object.collection.project().unwrap(),
+            Uuid::from_u128(6),
+        );
+        floor.volume_id = volume_engine_id(object);
+        let request = attach_request(node, work, attach, floor).unwrap();
+        let (engine, attachment) = attach_in(&disks, request, floor, 64 * MIB);
+        drop(engine);
+        let mut volume = ServiceVolume {
+            object: work.object,
+            work,
+            attachment,
+            mount: None,
+        };
+        volume.mount(&mount.root, &mount.mkfs).unwrap();
+        let left = volume.mounted_path().unwrap().to_owned();
+        std::fs::write(left.join("data"), "written after the backup").unwrap();
+        // A process of the old execution, which the new writer must wait for.
+        let open = File::open(left.join("data")).unwrap();
+        // The executor restarts: its handle is gone and the mount is not.
+        drop(volume);
+
+        let mut driver = LocalVolumeDriver::new(disks, LIMITS);
+        driver.open(&[floor]).unwrap();
+        let mut later = |margin: u64| {
+            let work = PermanentWork {
+                permit: ReportPermit {
+                    id: work.permit.id + margin,
+                    generation: work.permit.generation + margin,
+                    ..work.permit
+                },
+                ..work
+            };
+            floor.epoch += margin;
+            let attach = VolumeDispatch {
+                engine_consumer: volume_consumer_id(work),
+                operation_id: attach.operation_id + margin,
+                epoch: floor.epoch,
+                consumer: Some(work),
+                ..attach
+            };
+            let copy = VolumeCopy {
+                dispatch: Some(attach),
+                ..attached_copy(work, attach, floor)
+            };
+            (
+                work,
+                WriterJob {
+                    object,
+                    copy,
+                    floor,
+                },
+            )
+        };
+        let (work, job) = later(1 << 32);
+        let acquire = |work, job: &WriterJob| {
+            driver.attach_service_volume(node, work, object, &job.copy, job.floor)
+        };
+        assert!(matches!(acquire(work, &job), Err(VolumeFault::Busy)));
+        assert!(driver.release_left_writer(work, &job, &mount).is_err());
+        assert!(matches!(acquire(work, &job), Err(VolumeFault::Busy)));
+        drop(open);
+        driver.release_left_writer(work, &job, &mount).unwrap();
+        assert!(!left.exists());
+
+        // The kernel lets go of the loop device a moment later.
+        let soon = |work, job: &WriterJob| {
+            for _ in 0..100 {
+                match acquire(work, job) {
+                    Err(VolumeFault::Busy) => {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    other => return other.unwrap(),
+                }
+            }
+            panic!("the disk stays locked")
+        };
+        let read = |volume: &ServiceVolume| {
+            std::fs::read_to_string(volume.mounted_path().unwrap().join("data")).unwrap()
+        };
+        let mut volume = soon(work, &job);
+        volume.mount(&mount.root, &mount.mkfs).unwrap();
+        assert_eq!(read(&volume), "written after the backup");
+
+        // This time the executor kept its handle and lets go of it itself.
+        let (work, job) = later(2 << 32);
+        assert!(matches!(acquire(work, &job), Err(VolumeFault::Busy)));
+        volume.let_go().unwrap();
+        drop(volume);
+        let mut volume = soon(work, &job);
+        volume.mount(&mount.root, &mount.mkfs).unwrap();
+        assert_eq!(read(&volume), "written after the backup");
+        volume.let_go().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires root and a private mount namespace"]
+    fn a_volume_that_lost_writes_stays_mounted_for_every_executor() {
+        // Whether the executor that wrote or a new one meets the full disk.
+        for restarted in [false, true] {
+            let home = tempfile::tempdir_in(std::env::var_os("HOME").unwrap()).unwrap();
+            let home = home.path().canonicalize().unwrap();
+            let [disks, root] = ["disks", "mounts"].map(|name| home.join(name));
+            // The volume is larger than the disk under it.
+            let image = home.join("image");
+            File::create_new(&image).unwrap().set_len(40 * MIB).unwrap();
+            format_ext4(
+                &File::options().read(true).write(true).open(&image).unwrap(),
+                Uuid::new_v4(),
+                &mkfs(),
+            )
+            .unwrap();
+            std::fs::create_dir(&disks).unwrap();
+            let mounted = std::process::Command::new("mount")
+                .args(["-o", "loop"])
+                .args([&image, &disks])
+                .status();
+            assert!(mounted.unwrap().success());
+            // The formatter gives the root of a filesystem to the guest.
+            std::os::unix::fs::chown(&disks, Some(0), Some(0)).unwrap();
+            let engine_root = disks.join("volumes");
+            for directory in [&engine_root, &root] {
+                std::fs::create_dir(directory).unwrap();
+                std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700))
+                    .unwrap();
+            }
+            let (node, work, dispatch, floor) = fixture();
+            let attach = attach_request(node, work, dispatch, floor).unwrap();
+            let (engine, attachment) = attach_in(&engine_root, attach, floor, 64 * MIB);
+            let mut volume = ServiceVolume {
+                object: work.object,
+                work,
+                attachment,
+                mount: None,
+            };
+            volume.mount(&root, &mkfs()).unwrap();
+            let path = volume.mounted_path().unwrap().to_owned();
+            let disk = File::from(
+                volume
+                    .attachment
+                    .disk()
+                    .unwrap()
+                    .try_clone_to_owned()
+                    .unwrap(),
+            );
+            let disk = disk
+                .metadata()
+                .map(|file| (file.dev(), file.ino()))
+                .unwrap();
+            std::fs::write(path.join("data"), vec![7; 48 * MIB as usize]).unwrap();
+
+            let left = ServiceMount { root, mkfs: mkfs() };
+            let held = if restarted {
+                drop(volume);
+                left.release_left(disk).unwrap_err()
+            } else {
+                let first = io_fault(volume.unmount().unwrap_err());
+                assert_eq!(io_fault(volume.unmount().unwrap_err()), first);
+                assert_eq!(io_fault(volume.mounted_path().unwrap_err()), first);
+                drop(volume);
+                first
+            };
+            // Each later executor finds the same mount and must not flush it.
+            for _ in 0..2 {
+                assert_eq!(left.release_left(disk), Err(held.clone()));
+                assert!(path.join("data").exists());
+            }
+            let VolumeFault::Engine(message) = held else {
+                panic!("{held:?}")
+            };
+            std::fs::remove_file(message.rsplit_once("delete ").unwrap().1).unwrap();
+            left.release_left(disk).unwrap();
+            assert!(!path.exists());
+            drop(engine);
+            // The kernel lets go of the volume's loop device a moment later.
+            mount::unmount(&disks, UnmountFlags::DETACH).unwrap();
+        }
+    }
 }

@@ -6,7 +6,7 @@ use super::{
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
     member::WriterReceipt,
-    VolumeFault,
+    VolumeFault, VolumeHold,
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
@@ -26,6 +26,7 @@ pub struct ServiceWriters {
     host: NodeActor,
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
+    held: Mutex<BTreeMap<Uuid, VolumeHold>>,
 }
 
 impl ServiceWriters {
@@ -48,7 +49,27 @@ impl ServiceWriters {
             host,
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
+            held: Mutex::default(),
         })
+    }
+
+    /// Control only learns that the volume is held. Say why here, once for
+    /// each new reason, since every sweep tries again.
+    fn hold(&self, volume: Uuid, reason: VolumeHold) -> ErrorCode {
+        let Ok(mut held) = self.held.lock() else {
+            return HELD;
+        };
+        if held.get(&volume) != Some(&reason) {
+            tracing::warn!(%volume, ?reason, "a service volume is held");
+            held.insert(volume, reason);
+        }
+        HELD
+    }
+
+    fn free(&self, volume: Uuid) {
+        if let Ok(mut held) = self.held.lock() {
+            held.remove(&volume);
+        }
     }
 
     pub(crate) fn apply(
@@ -74,8 +95,11 @@ impl ServiceWriters {
         let slot = if releasing {
             let Some(slot) = slots.get_mut(&key) else {
                 driver
-                    .recover_service_writer(self.host, job, before_release)
-                    .map_err(|_| HELD)?;
+                    .recover_service_writer(self.host, job, before_release, |file| {
+                        self.mount.release_left(file)
+                    })
+                    .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                self.free(job.object.id);
                 return Ok(receipt);
             };
             slot
@@ -90,6 +114,20 @@ impl ServiceWriters {
             }) {
                 slots.remove(&key);
             }
+            // A control node restored from a backup attaches a later writer
+            // without knowing this one. The runtime refuses to drop the pins
+            // of an execution that is still there.
+            if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
+                let mut runtime = runtime.lock().map_err(|_| HELD)?;
+                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                if let Some(writer) = &mut lapsed.writer {
+                    writer
+                        .holder
+                        .let_go()
+                        .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                }
+                slots.remove(&key);
+            }
             slots.entry(key).or_insert(fresh)
         };
         if slot.work != work {
@@ -100,8 +138,16 @@ impl ServiceWriters {
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        slot.apply_writer(driver, job, action, before_release)
-            .map_err(|_| HELD)?;
+        if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
+            // The next sweep attaches once the disk lock is free.
+            if !releasing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+                if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
+                    reason = VolumeHold::Fault(fault);
+                }
+            }
+            return Err(self.hold(job.object.id, reason));
+        }
+        self.free(job.object.id);
         Ok(receipt)
     }
 

@@ -47,7 +47,7 @@ const staticAssetCrates = new Set([
 ]);
 const localCommands = new Set([
   'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
-  'MeshWorker', 'HostExecutor', 'HostExecutorClearNamespace', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'MeshWorker', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
   'Restore',
 ]);
 

@@ -430,6 +430,16 @@ pub(super) struct MarkerState {
     attached: Option<Exposure>,
 }
 
+impl MarkerState {
+    pub(super) fn is_attached(&self) -> bool {
+        self.attached.is_some()
+    }
+
+    pub(super) fn had_writer(&self) -> bool {
+        self.last_holder.is_some()
+    }
+}
+
 /// Owns the advisory lock on the disk's open file description.
 #[derive(Debug)]
 pub struct Attachment {
@@ -613,7 +623,7 @@ pub(super) enum Boundary {
 }
 
 pub struct LocalVolumes {
-    root: Root,
+    pub(crate) root: Root,
     limits: Limits,
     floors: Mutex<Floors>,
     #[cfg(test)]
@@ -661,6 +671,20 @@ impl LocalVolumes {
         floors: &Floors,
     ) -> Result<AttachReply, Error> {
         self.run(request, Action::Attach(exposure), None, floors)
+    }
+
+    /// Attach a path, also when the journal still records an older writer of
+    /// it. A controller restored from a backup counts the copy as released,
+    /// but no longer knows the holder it would have to name in a stop
+    /// attestation. The higher epoch shows that control moved on, and the
+    /// free disk lock that no writer is left. A held lock is
+    /// [`Error::Busy`] and leaves the operation ID unused.
+    pub fn attach_after_lapsed_writer(
+        &self,
+        request: Request,
+        floors: &Floors,
+    ) -> Result<AttachReply, Error> {
+        self.run_over(request, Action::Attach(Exposure::Path), None, floors, true)
     }
 
     /// A fresh detach requires the capability. Pass None when replaying the
@@ -798,6 +822,63 @@ impl LocalVolumes {
             return Ok(Outcome::Refused(Refusal::Stale));
         }
         Ok(Outcome::Observed(self.inspect(entry)?))
+    }
+
+    /// Open the data file of an exact live copy for a transfer, if its
+    /// fencing record agrees with the journal and passes `admit`. `lock` then
+    /// decides on the data lock. Both run under the root lock, so no writer
+    /// can attach between the two.
+    pub(super) fn transfer_file(
+        &self,
+        id: Identity,
+        floors: &Floors,
+        admit: impl FnOnce(&MarkerState) -> bool,
+        lock: impl FnOnce(&File) -> Result<bool, Error>,
+    ) -> Result<Result<(File, MarkerState, u64), Refusal>, Error> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, known) = self.current_journal(floors)?;
+        let Some(slot) = journal.slot(id) else {
+            return Ok(Err(Refusal::Missing));
+        };
+        let entry = journal.entries[slot];
+        if entry.deleted {
+            return Ok(Err(Refusal::Missing));
+        }
+        if !known.admits(id) || !entry.accepts(id) {
+            return Ok(Err(Refusal::Stale));
+        }
+        let (file, marker) = match self.root.data(&entry.identity.name(), entry.binding)? {
+            Ok(data) => data,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if marker != entry.marker() {
+            return Ok(Err(Refusal::JournalBehind));
+        }
+        if usage(&file)?.logical != entry.logical {
+            return Ok(Err(Refusal::Ownership));
+        }
+        if !admit(&marker) {
+            return Ok(Err(Refusal::NotDetached));
+        }
+        #[cfg(test)]
+        self.root.hook(crate::disk::Hook::BeforeTransferLock);
+        if !lock(&file)? {
+            return Ok(Err(Refusal::Busy));
+        }
+        Ok(Ok((file, marker, entry.logical)))
+    }
+
+    /// The device and inode of the data file bound to this copy, to find what
+    /// still holds it. The numbers alone grant no access and prove no release.
+    pub fn data_file(&self, request: Request, floors: &Floors) -> Result<(u64, u64), Error> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, _) = self.current_journal(floors)?;
+        journal
+            .slot(request.identity)
+            .map(|slot| journal.entries[slot])
+            .filter(|entry| entry.accepts(request.identity) && !entry.deleted)
+            .map(|entry| entry.binding.file.numbers())
+            .ok_or(Error::Journal)
     }
 
     pub fn resolve_detach(
@@ -992,10 +1073,21 @@ impl LocalVolumes {
         attachment: Option<&mut Attachment>,
         floors: &Floors,
     ) -> Result<AttachReply, Error> {
+        self.run_over(request, action, attachment, floors, false)
+    }
+
+    fn run_over(
+        &self,
+        request: Request,
+        action: Action,
+        attachment: Option<&mut Attachment>,
+        floors: &Floors,
+        lapsed: bool,
+    ) -> Result<AttachReply, Error> {
         let lock = self.root.lock()?;
         let floors = self.raise(floors);
         let journal = self.read_recovered(&lock, &floors)?;
-        let reply = self.run_recovered(request, action, attachment, &floors, journal);
+        let reply = self.run_recovered(request, action, attachment, &floors, journal, lapsed);
         // A durable outcome stays successful even when the filesystem still
         // lacks room for the reserve. New allocation and writer admission
         // require the reserve to be back in place.
@@ -1010,6 +1102,7 @@ impl LocalVolumes {
         attachment: Option<&mut Attachment>,
         floors: &Floors,
         mut journal: Journal,
+        lapsed: bool,
     ) -> Result<AttachReply, Error> {
         let use_reserve = action.uses_reserve();
         let response = |outcome| AttachReply {
@@ -1060,9 +1153,16 @@ impl LocalVolumes {
         }
 
         let slot = journal.slot(request.identity);
-        if let Some(outcome) =
-            self.preflight(&journal, &intent, slot, attachment.as_deref(), floors)?
-        {
+        let lapsed = lapsed
+            && slot.is_some_and(|slot| journal.entries[slot].attached == Some(Exposure::Path));
+        if let Some(outcome) = self.preflight(
+            &journal,
+            &intent,
+            slot,
+            attachment.as_deref(),
+            floors,
+            lapsed,
+        )? {
             self.record_outcome(&mut journal, intent, outcome.clone(), use_reserve)?;
             return Ok(response(outcome));
         }
@@ -1127,6 +1227,7 @@ impl LocalVolumes {
         slot: Option<usize>,
         attachment: Option<&Attachment>,
         floors: &Floors,
+        lapsed: bool,
     ) -> Result<Option<Outcome>, Error> {
         let id = intent.request.identity;
         let old = slot.map(|slot| journal.entries[slot]);
@@ -1170,7 +1271,9 @@ impl LocalVolumes {
             return refused(Refusal::Missing);
         }
         match intent.action {
-            Action::Attach(_) | Action::Grow(_) | Action::Delete if entry.attached.is_some() => {
+            Action::Attach(_) | Action::Grow(_) | Action::Delete
+                if entry.attached.is_some() && !lapsed =>
+            {
                 return refused(Refusal::NotDetached)
             }
             // Every attachment raises the epoch, so a committed attach always
@@ -1215,6 +1318,9 @@ impl LocalVolumes {
         }
         if usage(&file)?.logical != entry.logical {
             return refused(Refusal::Ownership);
+        }
+        if lapsed && exclusive(&file)?.is_none() {
+            return Err(Error::Busy);
         }
         Ok(None)
     }
