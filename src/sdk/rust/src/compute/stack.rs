@@ -337,9 +337,7 @@ impl Run<'_> {
         let item = item(step);
         let mut held = self.held(step)?;
         let services = &self.on.live.services;
-        left.stopped = services
-            .iter()
-            .any(|row| row.id == held.id && row.spec.as_ref().is_ok_and(|service| service.stopped));
+        left.stopped = services.iter().any(|row| row.id == held.id && row.stopped);
         let owner = Manager::Stack(self.plan.stack_id);
         let mut resource = Value::Null;
         if step.take_over {
