@@ -8,21 +8,19 @@ cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
 sudo install -m 0755 -- "$downloads/host-http" "$fixture/host-http"
 
+# Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json-render-diagnostics > "$downloads/messages.json"
 test_bins=$(
-  cargo test -p canaverald --features native-host-fixture --lib --bin canaverald --locked --no-run --message-format=json |
-    node -e '
-      const messages = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      for (const message of messages)
-        if (message.reason === "compiler-message" && message.message.rendered)
-          process.stderr.write(message.message.rendered);
-      for (const kind of ["bin", "lib"]) {
-        const target = messages.find(message => message.reason === "compiler-artifact" &&
-          message.target.name === "canaverald" && message.target.kind.includes(kind) &&
-          message.profile.test && message.executable);
-        if (!target) process.exit(1);
-        console.log(target.executable);
-      }
-    '
+  node -e '
+    const messages = require("node:fs").readFileSync(process.argv[1], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    for (const kind of ["bin", "lib"]) {
+      const target = messages.find(message => message.reason === "compiler-artifact" &&
+        message.target.name === "canaverald" && message.target.kind.includes(kind) &&
+        message.profile.test && message.executable);
+      if (!target) process.exit(1);
+      console.log(target.executable);
+    }
+  ' "$downloads/messages.json"
 )
 { read -r test_bin; read -r lib_test_bin; } <<<"$test_bins"
 # The private bind mount must also be visible to this fixture's containerd.
@@ -33,7 +31,9 @@ sudo mount --make-private "$fixture/service-mounts"
 for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -41,6 +41,10 @@ do
       namespace=org-00000000000000000000000000000002 ;;
     *::enrolled_container_reopens_its_managed_volume_after_an_executor_restart)
       namespace=org-00000000000000000000000000000003 ;;
+    *::enrolled_container_ends_by_itself_when_its_service_is_stopped)
+      namespace=org-00000000000000000000000000000004 ;;
+    *::enrolled_container_ends_at_its_deadline_without_an_executor)
+      namespace=org-00000000000000000000000000000005 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -70,9 +74,14 @@ done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
-# A full disk under a mounted volume. Its mounts end with their namespace.
-sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
-  storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor --ignored
+# Mounted volumes: a full disk under one, one left paused and a restored one.
+# Their mounts end with their namespace.
+sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
+  storage_host::local::service::linux::native::
+
+# The keeper as root, with groups and processes of its own.
+sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
+sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored

@@ -5,6 +5,7 @@ import { run } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { failureUpload, buildTargets, stepConditions } from './ci-gate.mjs';
+import { BUILDERS, TRIAL_RUNNERS } from '../release/candidate.mjs';
 import { activeEvent, commandScopeIssues, concurrencyGroup, condition, config, coreJobsInput, coreResultsOutput, draftFeedback, matrixJobs, gateEnv, gateName, gateTimeout, planEvent, proofUpload, runName } from './ci-plan.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -34,7 +35,7 @@ export const rustRuns = [
   {
     job: foundation,
     command: 'cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked',
-    targets: ['canaverald', 'canaveral_domain_access', 'canaverald-bin', 'install_commands', 'installer', 'canaveral-bin', 'client_binary', 'profiles', 'http', 'durable', 'openapi', 'exchanges', 'generated_handler'],
+    targets: ['canaverald', 'canaveral_domain_access', 'canaverald-bin', 'install_commands', 'installer', 'canaveral-bin', 'client_binary', 'connect', 'profiles', 'http', 'durable', 'openapi', 'exchanges', 'generated_handler'],
     collectCli: true,
     localCheck: true,
   },
@@ -45,7 +46,7 @@ export const validationTests = [
   'tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs',
   'tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs',
   'tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs',
-  'tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs',
+  'tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs tools/ci/round.test.mjs',
 ].join(' ');
 const nodeRuns = [
   {
@@ -69,7 +70,7 @@ const nodeRuns = [
   {
     job: 'validate',
     command: validationTests,
-    files: ['tools/ci/ci-plan.test.mjs', 'tools/ci/ci-gate.test.mjs', 'tools/ci/ci-integration.test.mjs', 'tools/ci/check-stack.test.mjs'],
+    files: ['tools/ci/ci-plan.test.mjs', 'tools/ci/ci-gate.test.mjs', 'tools/ci/ci-integration.test.mjs', 'tools/ci/check-stack.test.mjs', 'tools/ci/round.test.mjs'],
     target: 'ci-scoping',
   },
   {
@@ -344,6 +345,45 @@ export function triggerIssues(workflows) {
   return issues;
 }
 
+// The repository is public, so these machines are free. Larger runners are
+// charged for public repositories too, and an unknown label could be one.
+export const freeRunners = ['ubuntu-24.04', 'ubuntu-24.04-arm', 'macos-15', 'macos-26', 'windows-2025'];
+// The release candidate computes its matrices from these tables.
+const computedRunners = {
+  '${{ fromJSON(needs.plan.outputs.build) }}': Object.values(BUILDERS).map(({ runner }) => runner),
+  '${{ fromJSON(needs.plan.outputs.trial) }}': Object.values(TRIAL_RUNNERS),
+};
+
+// The organisation's check of the squash title, on a standard Linux machine.
+const sharedWorkflow = 'seventwo-studio/.github/.github/workflows/pr-message.yml@main';
+
+export function runnerIssues(workflows, computed = computedRunners) {
+  const issues = [];
+  for (const [file, workflow] of Object.entries(workflows)) {
+    for (const [id, job] of Object.entries(workflow?.jobs ?? {})) {
+      if (job.uses) {
+        // A workflow of this repository is checked itself, but nothing here can
+        // see which machine one from elsewhere asks for.
+        if (!workflowFile(job.uses) && job.uses !== sharedWorkflow) issues.push(`Job ${id} in ${file} must not call a workflow of another repository`);
+        continue;
+      }
+      const key = /^\$\{\{ matrix\.(\w+) \}\}$/.exec(job['runs-on'])?.[1];
+      const matrix = job.strategy?.matrix;
+      const listed = [matrix?.[key] ?? []].flat();
+      // An entry without a label only extends one of the listed ones.
+      // A computed list could add any label, so it is kept and refused below.
+      const included = [matrix?.include ?? []].flat().map(entry => typeof entry === 'string' ? entry : entry?.[key])
+        .filter(label => label !== undefined || !listed.length);
+      const labels = !key ? [job['runs-on']] : typeof matrix === 'string'
+        ? (file === 'release-candidate.yaml' && computed[matrix]) || [] : [...listed, ...included];
+      if (!labels.length || !labels.every(label => freeRunners.includes(label))) {
+        issues.push(`Job ${id} in ${file} must run on a free standard runner: ${freeRunners.join(', ')}`);
+      }
+    }
+  }
+  return issues;
+}
+
 // Jobs that run on every active event and therefore need no row in the area
 // map: change detection, the reusable core caller (each nested job has its own
 // row), and the coverage and workflow checks.
@@ -383,7 +423,7 @@ export function suiteCommands(local) {
 
 export function checkScopes(validate, core, scopes = config, local = localSuites) {
   const workflows = repositoryWorkflows(), files = repositoryFiles();
-  const issues = triggerIssues(workflows);
+  const issues = [...triggerIssues(workflows), ...runnerIssues(workflows)];
   // Jobs that run on every event need no area.
   const always = [...fixedJobs, 'ci-required',
     ...Object.entries(core.jobs).filter(([, job]) => job.if === undefined).map(([id]) => 'core/' + id)];

@@ -4,7 +4,7 @@ use crate::{
 };
 use canaveral_domain::persistence::{installation_epoch, Reader, Record, RecordKey};
 use canaveral_domain::{Resource, StorageResult, StoreError, Subject, INITIAL_EPOCH};
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{config::DbConfig, params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
     ffi::OsString,
@@ -235,9 +235,8 @@ impl Database {
         }
         // SQLite can use flock internally on macOS, so lock a separate file.
         let lock_path = sidecar(&path, "-lock");
-        // Inspect the checkpointed identity before creating a lock sidecar.
-        // Recovery SQLite opens must hold the ownership lock. The immutable
-        // read can reject a checkpointed old format without opening its WAL.
+        // Inspect the format before creating a lock sidecar. Recovery SQLite
+        // opens must hold the ownership lock. This read changes no file.
         let preflight = !lock_path.try_exists().map_err(|_| unavailable())?
             && path.try_exists().map_err(|_| unavailable())?
             && !matches!(
@@ -245,7 +244,7 @@ impl Database {
                 OpenMode::EmptyMember(_) | OpenMode::RecoveryLearner(_)
             );
         if preflight {
-            inspect_checkpointed_format(&path)?;
+            inspect_unopened_format(&path)?;
             if !lock_path.try_exists().map_err(|_| unavailable())? {
                 for suffix in ["-wal", "-journal", "-shm"] {
                     if sidecar(&path, suffix)
@@ -322,7 +321,7 @@ impl Database {
                 }
             })?
             .len()
-            == 0
+            <= EMPTY_DATABASE
         {
             return Err(if matches!(mode, OpenMode::Bootstrap(_)) {
                 OpenError::DatabaseExists
@@ -331,7 +330,7 @@ impl Database {
             });
         }
         if fresh.is_none() {
-            inspect_checkpointed_format(&path)?;
+            inspect_unopened_format(&path)?;
         }
         let mut connection =
             Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
@@ -935,22 +934,109 @@ pub(crate) fn quick_check(db: &Connection) -> Result<(), OpenError> {
     }
 }
 
-fn inspect_checkpointed_format(path: &Path) -> Result<(), OpenError> {
+/// Refuse a store of another version without changing it, not even through
+/// SQLite's own recovery.
+///
+/// The database file alone can look damaged. A full disk or a crash can stop
+/// SQLite while it copies the log into it, and then its first page counts pages
+/// that only the log has. So read the log too when there is one. With
+/// `readonly_shm` SQLite keeps the index of the log in memory. A private copy
+/// would need room, which a full disk does not have.
+fn inspect_unopened_format(path: &Path) -> Result<(), OpenError> {
     use std::fmt::Write as _;
+    // SQLite deletes the log beside an empty database, even when it only reads.
+    let has_log = fs::metadata(path).map_err(|_| unavailable())?.len() > EMPTY_DATABASE
+        && log_counts(&sidecar(path, "-wal"))?;
     let mut uri = String::from("file:");
     for byte in path.as_os_str().as_encoded_bytes() {
         write!(uri, "%{byte:02X}").expect("writing to a string");
     }
-    uri.push_str("?immutable=1");
+    uri.push_str(if has_log {
+        "?readonly_shm=1"
+    } else {
+        "?immutable=1"
+    });
+    let _index = if has_log {
+        EmptyIndex::create(sidecar(path, "-shm"))?
+    } else {
+        None
+    };
     let inspection = Connection::open_with_flags(
         uri,
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )
     .map_err(open_sql)?;
+    // Closing must not copy the log into the database either.
+    inspection
+        .set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+        .map_err(open_sql)?;
     if pragma(&inspection, "application_id")? == APPLICATION_ID {
         inspect_format(&inspection, pragma(&inspection, "user_version")?)?;
     }
     Ok(())
+}
+
+/// SQLite takes a file of one byte for an empty database too.
+const EMPTY_DATABASE: u64 = 1;
+
+/// Whether SQLite would use this log. It ignores one without entries, which a
+/// crash leaves when a new log has just begun, and one with a damaged header.
+/// With `readonly_shm` it would instead try for 20 seconds and give up.
+/// The header is described in <https://www.sqlite.org/fileformat2.html#walformat>.
+fn log_counts(path: &Path) -> Result<bool, OpenError> {
+    use std::io::Read as _;
+    let mut log = match fs::File::open(path) {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(unavailable()),
+    };
+    let mut header = [0; 32];
+    if log.metadata().map_err(|_| unavailable())?.len() <= header.len() as u64 {
+        return Ok(false);
+    }
+    log.read_exact(&mut header).map_err(|_| unavailable())?;
+    let words = header.as_chunks::<4>().0;
+    let magic = u32::from_be_bytes(words[0]);
+    let read = if magic & 1 == 1 {
+        u32::from_be_bytes
+    } else {
+        u32::from_le_bytes
+    };
+    let (mut first, mut second) = (0_u32, 0_u32);
+    for [even, odd] in words[..6].as_chunks::<2>().0 {
+        first = first.wrapping_add(read(*even)).wrapping_add(second);
+        second = second.wrapping_add(read(*odd)).wrapping_add(first);
+    }
+    Ok(magic & !1 == 0x377f_0682
+        && u32::from_be_bytes(words[6]) == first
+        && u32::from_be_bytes(words[7]) == second)
+}
+
+/// SQLite reads a log only beside an index file, though it does not use what is
+/// in it. A crash can lose that file. This one goes away after the read.
+struct EmptyIndex(PathBuf);
+
+impl EmptyIndex {
+    fn create(path: PathBuf) -> Result<Option<Self>, OpenError> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        match options.open(&path) {
+            Ok(_) => Ok(Some(Self(path))),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(_) => Err(unavailable()),
+        }
+    }
+}
+
+impl Drop for EmptyIndex {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
 }
 
 fn inspect_format(db: &Connection, version: u32) -> Result<(), OpenError> {
@@ -1407,8 +1493,11 @@ fn migrate(
             // Format 63 gates operator accounts and the password change.
             // Format 64 gates the records of AI models.
             // Format 65 gates the places of blocks on a project canvas.
+            // Format 66 gates hostname backend access and route redirects.
+            // Format 67 gates service ports open to clients.
+            // Format 68 gates project secrets.
             // None of them changes the SQLite tables.
-            56..=65 => {
+            56..=68 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

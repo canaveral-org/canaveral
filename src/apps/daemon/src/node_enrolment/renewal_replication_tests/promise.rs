@@ -125,6 +125,7 @@ async fn assert_applied_trust_claims_nothing_current(
                     nonce,
                     observations: Default::default(),
                     challenge_ack: None,
+                    serves_https: false,
                 },
             },
         ),
@@ -135,6 +136,16 @@ async fn assert_applied_trust_claims_nothing_current(
             },
         ),
         ("output", Request::OutputPollV1 { retained: vec![] }),
+        (
+            "microvm",
+            Request::MicroVmV1 {
+                poll: super::super::super::microvm::Poll {
+                    capacity: None,
+                    reports: vec![],
+                },
+            },
+        ),
+        ("client", Request::ClientPollV1),
     ];
     // Keep each batch below the per-prefix TLS handshake limit.
     for batch in requests.chunks(3) {

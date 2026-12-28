@@ -12,16 +12,17 @@ use std::{
 use canaveral_sdk::{
     collect_pages,
     types::{
-        Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceResource,
+        Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceMetrics,
+        ServiceResource,
     },
-    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListNodeMetricsOptions,
-    ListOptions,
+    Call, CanaveralClient, Error, ErrorCode, GetServiceMetricsOptions, GetServiceOptions,
+    ListNodeMetricsOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
 
 use super::live::{invalid, Live};
-use crate::model::map::Work;
+use crate::model::{fills::Uses, map::Work};
 
 /// How many reads are out at the same time.
 const AT_ONCE: usize = 6;
@@ -40,7 +41,7 @@ async fn one<T, R: Send + 'static>(
 }
 
 /// Every page of a list.
-async fn all<T, R: 'static>(
+pub(super) async fn all<T, R: 'static>(
     page: impl Fn(ListOptions) -> Call<R> + Send + Sync + 'static,
     read: fn(Value) -> Option<T>,
 ) -> Result<Vec<T>, Error> {
@@ -58,7 +59,7 @@ async fn all<T, R: 'static>(
 }
 
 /// `None` for what the account may not see, or what is gone by now.
-fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
+pub(super) fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
     match answer {
         Ok(value) => Ok(Some(value)),
         Err(error) => match error.code() {
@@ -138,6 +139,34 @@ pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
                     let list: NodeMetricsList =
                         one(call, |value| serde_json::from_value(value).ok()).await?;
                     Ok(list.nodes.into_iter().map(|of| (of.node_id, of)).collect())
+                })
+            }),
+            |_| false,
+            cx,
+        )
+        .while_seen()
+    })
+}
+
+/// What each copy of the `services` uses now: `getServiceMetrics` for each,
+/// by its organisation, its project and itself. The API gives it to an admin of
+/// the project, and what it does not give is left out.
+pub fn service_uses(services: Vec<(Id, Id, Id)>, cx: &mut App) -> Entity<Live<Uses>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(move |client: &CanaveralClient| {
+                let (client, services) = (client.clone(), services.clone());
+                Box::pin(async move {
+                    let read = each(services, |(organisation, project, id)| {
+                        // Without options it is the newest value alone.
+                        let options = GetServiceMetricsOptions::default();
+                        let call = client.get_service_metrics(organisation, project, id, options);
+                        async move {
+                            let uses = one(call, |value| serde_json::from_value(value).ok());
+                            Ok(visible(uses.await)?.map(|uses: ServiceMetrics| (id, uses)))
+                        }
+                    });
+                    Ok(read.await?.into_iter().flatten().collect())
                 })
             }),
             |_| false,

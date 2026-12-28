@@ -10,6 +10,18 @@ pub(super) struct Mount {
 }
 
 impl Mount {
+    /// A mount root that is not usable must not keep the services of an
+    /// earlier executor running, so this only reports it.
+    pub(super) fn resume_left(&self) {
+        if let Err(error) = ServiceWriters::resume_left(&self.root) {
+            tracing::error!(
+                condition = "host_executor_paused_volumes_unchecked",
+                %error,
+                "could not look for volumes that an earlier executor left paused"
+            );
+        }
+    }
+
     pub(super) fn open(
         &self,
         host: canaveral_domain::NodeActor,

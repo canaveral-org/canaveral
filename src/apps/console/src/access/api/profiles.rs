@@ -1,6 +1,7 @@
 //! The profiles on the Connection screen: listing, choosing, adding and
-//! removing them. They are the profiles of the command line tool. The choice of
-//! a profile lasts for this run of the Console; it keeps no preference file.
+//! removing them. They are the profiles of the command line tool. The next
+//! start of the Console opens the one used last; the command line tool keeps
+//! to its own default.
 
 use std::path::Path;
 
@@ -20,23 +21,30 @@ use crate::{
 };
 
 /// The saved profiles, by name, with whether each holds a session for its
-/// address. A profile that cannot be read is left out.
-pub(super) fn rows(profiles: &ProfileStore, current: Option<&ProfileName>) -> Vec<ProfileRow> {
+/// address. A profile that cannot be read is left out. `current` is the profile
+/// in use and the address it is used at, if that is known.
+pub(super) fn rows(
+    profiles: &ProfileStore,
+    current: Option<(&ProfileName, Option<&ApiOrigin>)>,
+) -> Vec<ProfileRow> {
     let mut rows: Vec<_> = profiles
-        .list()
-        .unwrap_or_default()
+        .readable()
         .into_iter()
         .map(|profile| ProfileRow {
             signed_in: profiles
                 .session(&profile.name)
                 .load(&profile.origin)
                 .is_ok(),
-            current: Some(&profile.name) == current,
+            current: current.is_some_and(|(name, origin)| {
+                *name == profile.name && origin.is_none_or(|origin| *origin == profile.origin)
+            }),
             name: profile.name.as_str().to_owned(),
+            cluster_name: profile.cluster_name.clone(),
             address: profile.origin.to_string(),
+            this_computer: profile.origin.is_this_computer(),
         })
         .collect();
-    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    rows.sort_by(|a, b| a.title().cmp(b.title()));
     rows
 }
 
@@ -53,16 +61,22 @@ impl Session {
         self.switch(&profiles, &name, cx);
     }
 
-    fn switch(&mut self, profiles: &ProfileStore, name: &ProfileName, cx: &mut Context<Self>) {
+    pub(super) fn switch(
+        &mut self,
+        profiles: &ProfileStore,
+        name: &ProfileName,
+        cx: &mut Context<Self>,
+    ) {
         self.connection = self.connection.switch_to(profiles, name);
         self.attempt = Attempt::Idle;
         self.new_account = None;
+        self.made_link = None;
         self.connect(cx);
     }
 
     /// Saves a new profile without a session, then switches to it so that the
     /// person can sign in. `ca_certificate` is the path of the certificate
-    /// authority, which an https address needs.
+    /// authority, or empty when a public one signed the cluster's certificate.
     pub fn add_profile(
         &mut self,
         name: String,
@@ -155,12 +169,23 @@ impl Session {
             return;
         };
         let current = self.profile.clone();
-        let rows = bridge::run_blocking(cx, move || rows(&profiles, current.as_ref()));
+        let used = current.clone();
+        let signing = self.signing.as_ref();
+        let origin = signing.map(|signing| signing.client.origin().clone());
+        let rows = bridge::run_blocking(cx, move || {
+            rows(
+                &profiles,
+                current.as_ref().map(|name| (name, origin.as_ref())),
+            )
+        });
         cx.spawn(async move |this, cx| {
             let rows = rows.await;
             let _ = this.update(cx, |this, cx| {
-                this.rows = rows;
-                cx.notify();
+                // Another cluster is in use by now, and has its own list.
+                if this.profile == used {
+                    this.rows = rows;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -181,11 +206,9 @@ fn new_profile(
     let invalid = || errors::config(ConfigError::InvalidOrigin);
     let url: Url = address.trim().parse().map_err(|_| invalid())?;
     let origin = ApiOrigin::new(url).map_err(errors::config)?;
-    let ca_certificate = if origin.is_https() {
-        let path = ca_certificate.trim();
-        if path.is_empty() {
-            return Err(errors::PROFILE_CA_REQUIRED);
-        }
+    let path = ca_certificate.trim();
+    // Without a file the cluster has a certificate of a public authority.
+    let ca_certificate = if origin.is_https() && !path.is_empty() {
         let pem =
             read_ca_certificate(Path::new(path)).map_err(|_| errors::PROFILE_CA_UNREADABLE)?;
         // Building a client checks the certificate; it sends nothing.

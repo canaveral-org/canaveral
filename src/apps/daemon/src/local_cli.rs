@@ -72,6 +72,8 @@ enum Operation {
         about = "Check, set up, close or remove the network a Linux host gives its mesh and project containers"
     )]
     HostNetwork(crate::host_network::HostNetwork),
+    #[command(about = "End this Linux host's containers at their deadline, beside its executor")]
+    HostKeeper(crate::host_keeper::HostKeeper),
     #[command(
         about = "Check, fetch, run, configure or release the container runtime of a Linux host"
     )]
@@ -86,6 +88,8 @@ enum Operation {
         about = "Accept this host's control nodes for an executor that serves its daemon on a socket"
     )]
     HostExecutorTrustControl(crate::node_enrolment::executor::TrustControl),
+    #[command(about = "Run microVMs on this enrolled Linux worker, as root")]
+    MicrovmHost(crate::node_enrolment::microvm::Host),
     #[command(about = "Replace this node's local mesh key while the daemon is stopped")]
     MeshRotateLocal {
         #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -222,11 +226,17 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostNetwork(network) => network.run().map(Some),
+        // It never returns while it holds deadlines.
+        Operation::HostKeeper(keeper) => keeper.run().map(Some),
         Operation::HostRuntime(runtime) => runtime.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
             worker.run().await?;
+            Ok(None)
+        }
+        Operation::MicrovmHost(host) => {
+            host.run().await?;
             Ok(None)
         }
         Operation::MeshRotateLocal { state_dir, system } => {
@@ -299,10 +309,12 @@ mod tests {
             "mesh-worker",
             "mesh-link",
             "host-network",
+            "host-keeper",
             "host-runtime",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",
+            "microvm-host",
             "mesh-rotate-local",
             "vm-placement",
             "status",
