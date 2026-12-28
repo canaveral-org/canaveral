@@ -261,3 +261,17 @@ fn invalid_declarations_are_refused() {
     }
     assert_eq!(f.model(), None);
 }
+
+#[test]
+fn a_use_that_starts_during_a_release_blocks_no_other_change() {
+    let mut f = Fixture::with_model();
+    let only = vec![CONTROL.node_id];
+    assert!(matches!(f.set_nodes(only.clone()), Applied::Resource(_)));
+    f.report(SECOND, held(ModelProgress::Ready, true));
+    assert!(f.copy(SECOND).removing && f.copy(SECOND).in_use);
+
+    assert!(matches!(f.set_nodes(only), Applied::Resource(_)));
+    assert!(f.copy(SECOND).removing, "the node must still delete it");
+    assert_eq!(f.remove(), Applied::Empty);
+    assert!(f.model().unwrap().removing);
+}

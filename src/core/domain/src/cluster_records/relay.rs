@@ -82,8 +82,8 @@ pub fn relay_authority(
 }
 
 /// Whether a control voter may relay `command` for the authenticated host
-/// `actor`: the host's own inventory report, its checkpoint confirmation or
-/// host observation, or its mesh identity rotation from the enrolment
+/// `actor`: the host's own inventory or model report, its checkpoint
+/// confirmation or host observation, or its mesh identity rotation from the enrolment
 /// connection. The store binds the sender to a committed voter before it
 /// consults this rule.
 pub fn control_relay_allows(actor: NodeActor, command: &CommandV2) -> bool {
@@ -96,9 +96,9 @@ pub fn control_relay_allows(actor: NodeActor, command: &CommandV2) -> bool {
             incarnation,
             ..
         } => *node_id == actor.node_id && *incarnation == actor.incarnation,
-        Mutation::ObserveHost { node, .. } | Mutation::ConfirmControlSet { node, .. } => {
-            *node == actor
-        }
+        Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
+        | Mutation::ConfirmControlSet { node, .. } => *node == actor,
         Mutation::RotateNodeIdentity { node, identity } => {
             *node == actor && command.if_match.is_some() && identity.mesh_endpoint().is_some()
         }
@@ -458,6 +458,13 @@ mod tests {
         let allows = |body, mutation| control_relay_allows(actor, &command(body, mutation));
         assert!(allows(Actor::Node(actor), report(actor)));
         assert!(allows(Actor::Node(actor), confirm(actor)));
+        let model = |node| Mutation::ReportModel {
+            node,
+            id: Uuid::from_u128(5),
+            report: crate::ModelReport::Gone,
+        };
+        assert!(allows(Actor::Node(actor), model(actor)));
+        assert!(!allows(Actor::Node(actor), model(node(4, 2))));
         assert!(!allows(Actor::Node(actor), report(node(3, 1))));
         assert!(!allows(Actor::Node(actor), confirm(node(4, 2))));
         assert!(!allows(Actor::Internal, report(actor)));

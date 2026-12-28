@@ -12055,6 +12055,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::model_tests::a_model_goes_only_after_every_node_deleted_its_copy
           - canaveral_domain::apply::cluster_tests::model_tests::a_copy_that_is_wanted_again_is_fetched_again
           - canaveral_domain::apply::cluster_tests::model_tests::byte_counts_leave_the_version_alone
+          - canaveral_domain::apply::cluster_tests::model_tests::a_use_that_starts_during_a_release_blocks_no_other_change
           - canaveral_domain::apply::cluster_tests::model_tests::a_removed_node_is_not_waited_for
           - canaveral_domain::apply::cluster_tests::model_tests::invalid_declarations_are_refused
           - canaveral_store::snapshot::models_and_their_copies_survive_restart_and_snapshot

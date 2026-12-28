@@ -98,9 +98,9 @@ fn remove(reader: &impl Reader, id: Uuid, expected: Option<Version>) -> Decision
 
 /// Refused while the node says the files are in use. A use that starts at the
 /// same moment is the node's to protect: it reports `Gone` only once it could
-/// delete.
+/// delete. Such a copy was released before, so it blocks no later change.
 fn release(copy: &mut ModelCopy) -> Decision<()> {
-    if copy.in_use {
+    if copy.in_use && !copy.removing {
         return Err(ErrorCode::ModelInUse.into());
     }
     copy.removing = true;
