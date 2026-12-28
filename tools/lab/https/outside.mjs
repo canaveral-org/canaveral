@@ -1,6 +1,7 @@
 // Everything the HTTPS end-to-end test needs from outside a node: a DNS
 // server, an ACME certificate authority that really asks port 80, and an
 // image registry. Usage: outside.mjs DIRECTORY ADDRESS REGISTRY_ADDRESS
+// [SECONDS OF THE FIRST CERTIFICATE]
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
@@ -9,7 +10,7 @@ import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
 
-const [directory, address, registry] = process.argv.slice(2);
+const [directory, address, registry, first = '150'] = process.argv.slice(2);
 const file = (name) => path.join(directory, name);
 const origin = 'https://authority.example.com:14000';
 const log = (event) => console.log(JSON.stringify({ at: new Date().toISOString(), ...event }));
@@ -104,10 +105,10 @@ async function validate(order) {
 
 const stamp = (seconds) => new Date(seconds * 1000).toISOString().replace(/[-:T]/g, '').replace(/\..*/, 'Z');
 
-/** The first certificate is short, so the test also sees its renewal. */
+/** The first certificate can be short, so a test also sees its renewal. */
 function sign(name, csr) {
   const now = Math.floor(Date.now() / 1000);
-  const life = issued === 0 ? 150 : 3600;
+  const life = issued === 0 ? Number(first) : 3600;
   issued += 1;
   const request = file(`request-${issued}.der`);
   const leaf = file(`leaf-${issued}.pem`);

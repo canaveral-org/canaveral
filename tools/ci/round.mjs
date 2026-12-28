@@ -32,6 +32,7 @@ const nativeSuites = {
   'core/vm-firecracker': { packages: [], fixture: 'tools/ci/build-firecracker-fixture.sh' },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'], arm: true },
   'core/host-executor-vm': { packages: ['conntrack', 'nftables'] },
+  'core/linux-https-wire': { packages: ['conntrack', 'nftables'], arm: true },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'], arm: true },
   'core/restore-linux': { packages: ['conntrack', 'jq', 'nftables'] },
   'core/container-native': { packages: [], arm: true },
