@@ -99,7 +99,8 @@ impl FakeService {
             Self::Healthy => fixture::healthy_use(),
             Self::Starting => fixture::first_use(),
             Self::Broken => fixture::ended_use(),
-            Self::Waiting => fixture::no_use(),
+            // One that is stopped has no copies, so the API names none.
+            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
         }
     }
 }
