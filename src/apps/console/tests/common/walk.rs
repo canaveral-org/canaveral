@@ -55,12 +55,16 @@ pub struct Node {
     pub id: String,
     pub role: String,
     pub name: String,
+    pub description: String,
+    /// Whether it shows what is in it, for something that can.
+    pub expanded: Option<bool>,
+    pub level: Option<u64>,
     /// The id of the element, for a test that acts on it.
     pub element: String,
     parent: Option<String>,
-    actions: Vec<String>,
+    pub actions: Vec<String>,
     has_state: bool,
-    selected: bool,
+    pub selected: bool,
 }
 
 impl Node {
@@ -69,7 +73,7 @@ impl Node {
     }
 
     /// A disabled control offers nothing to do.
-    fn is_enabled(&self) -> bool {
+    pub fn is_enabled(&self) -> bool {
         self.actions
             .iter()
             .any(|action| action == "Click" || action == "Focus")
@@ -84,6 +88,9 @@ impl Node {
 pub struct Tree {
     pub nodes: Vec<Node>,
     pub focus: Option<String>,
+    /// What the arrow keys mark in the element with the focus, which a screen
+    /// reader reads as if that had the focus.
+    pub marked: Option<String>,
     tab_stops: usize,
 }
 
@@ -104,6 +111,7 @@ impl Tree {
         Self {
             nodes,
             focus: id("gpui_focus"),
+            marked: id("active_descendant_focus"),
             tab_stops: json["frame"]["tab_stop_count"].as_u64().unwrap_or(0) as usize,
         }
     }
@@ -175,6 +183,9 @@ fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>
         id: id.clone(),
         role: text(&aria["role"]),
         name: text(&aria["label"]),
+        description: text(&aria["description"]),
+        expanded: aria["expanded"].as_bool(),
+        level: aria["level"].as_u64(),
         element: text(&node["element_id"]),
         parent: parent.map(str::to_owned),
         actions: aria["on_action"]

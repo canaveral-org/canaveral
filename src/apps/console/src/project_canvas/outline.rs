@@ -52,6 +52,8 @@ impl Outline {
                 }
                 Thing::Volume(_) => outline.volumes += 1,
                 Thing::Route(_) => outline.addresses += 1,
+                // Only the canvas itself has it, while its form is open.
+                Thing::New => continue,
             }
             if let Some(state) = &block.state {
                 if matches!(tone, Tone::Warning | Tone::Danger) {
@@ -159,7 +161,7 @@ fn short(thing: Thing, block: &BlockVisual) -> String {
 fn kind(thing: Thing) -> Kind {
     match thing {
         Thing::Route(_) => Kind::Address,
-        Thing::Service(_) => Kind::Service,
+        Thing::Service(_) | Thing::New => Kind::Service,
         Thing::Volume(_) => Kind::Volume,
     }
 }
