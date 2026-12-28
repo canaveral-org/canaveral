@@ -301,6 +301,9 @@ async fn access_is_granted_to_a_candidate(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    // Nothing is said about a role before one is chosen.
+    assert!(!tree.contains(words::ADMIN_ALLOWS), "{tree}");
+    assert!(!tree.contains(words::MEMBER_ALLOWS), "{tree}");
     assert!(!tree.contains(r#""label": "Viewer""#), "{tree}");
     // A member and a role are both needed.
     click(cx, window, format!("candidate-{LIN}"));
@@ -310,6 +313,7 @@ async fn access_is_granted_to_a_candidate(cx: &mut TestAppContext) {
         Stage::Editing(Some(errors::CHOICE_MISSING))
     );
     click(cx, window, "project-role-member");
+    assert!(spoken(cx, window).contains(words::MEMBER_ALLOWS));
     assert_eq!(count(&fixture, "createProjectMember"), 0);
     fixture.api.reply(
         "createProjectMember",
@@ -369,7 +373,13 @@ async fn a_role_is_changed_and_access_removed(cx: &mut TestAppContext) {
     assert!(tree.contains(words::ROLE_INTRO), "{tree}");
     assert!(tree.contains(r#""label": "Admin""#), "{tree}");
     assert!(!tree.contains(r#""label": "Viewer""#), "{tree}");
+    assert!(tree.contains(words::MEMBER_ALLOWS), "{tree}");
+    // The dialog says what the role allows before it is confirmed.
     click(cx, window, "project-role-admin");
+    let tree = spoken(cx, window);
+    assert!(tree.contains(r#""Grace Example""#), "{tree}");
+    assert!(tree.contains(words::ADMIN_ALLOWS), "{tree}");
+    assert!(!tree.contains(words::MEMBER_ALLOWS), "{tree}");
     assert_eq!(count(&fixture, "editProjectMember"), 0);
     fixture.api.reply(
         "editProjectMember",

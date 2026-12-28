@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 141 operations.
+There are 143 operations.
 
 ## Operations
 
@@ -2877,6 +2877,41 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `getProjectWorkQueue`
+
+Read what runs and what waits for room in a project
+
+`GET /organisations/{organisationId}/projects/{projectId}/work-queue`
+
+SDK: `CanaveralClient::get_project_work_queue`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `organisationId` | `Id` | yes |  |
+| `projectId` | `Id` | yes |  |
+
+Success: `200`: `WorkQueue`.
+
+SDK response type: `canaveral_sdk::types::WorkQueue`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `getRecoveryKey`
 
 Read the fingerprint of the installation recovery key
@@ -3253,6 +3288,34 @@ Errors:
 | `410` | `capability_lease_ended`, `cursor_expired` |
 | `413` | `payload_too_large` |
 | `415` | `unsupported_media_type` |
+| `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getWorkQueue`
+
+Read what runs and what waits for room
+
+`GET /work-queue`
+
+SDK: `CanaveralClient::get_work_queue`.
+
+Success: `200`: `WorkQueue`.
+
+SDK response type: `canaveral_sdk::types::WorkQueue`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
 | `429` | `capability_busy`, `hostname_verification_limited`, `rate_limited`, `receipt_quota_exceeded` |
 | `500` | `internal` |
 | `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
@@ -6077,6 +6140,7 @@ Messages: to the API none, from the API none.
 | `MetricsReason` | `canaveral_sdk::types::MetricsReason` |
 | `MetricsSample` | `canaveral_sdk::types::MetricsSample` |
 | `MetricsState` | `canaveral_sdk::types::MetricsState` |
+| `MissingRoom` | `canaveral_sdk::types::MissingRoom` |
 | `ModelCommit` | `canaveral_sdk::types::ModelCommit` |
 | `ModelFile` | `canaveral_sdk::types::ModelFile` |
 | `ModelListing` | `canaveral_sdk::types::ModelListing` |
@@ -6179,6 +6243,7 @@ Messages: to the API none, from the API none.
 | `RouteResource` | `canaveral_sdk::types::RouteResource` |
 | `RouteSpec` | `canaveral_sdk::types::RouteSpec` |
 | `RouteWrite` | `canaveral_sdk::types::RouteWrite` |
+| `RunningWork` | `canaveral_sdk::types::RunningWork` |
 | `SecretRef` | `canaveral_sdk::types::SecretRef` |
 | `ServiceCopyMetrics` | `canaveral_sdk::types::ServiceCopyMetrics` |
 | `ServiceImage` | `canaveral_sdk::types::ServiceImage` |
@@ -6246,9 +6311,12 @@ Messages: to the API none, from the API none.
 | `VolumeSpec` | `canaveral_sdk::types::VolumeSpec` |
 | `VolumeState` | `canaveral_sdk::types::VolumeState` |
 | `VolumeUsage` | `canaveral_sdk::types::VolumeUsage` |
+| `WaitingWork` | `canaveral_sdk::types::WaitingWork` |
 | `WatchCheckpoint` | `canaveral_sdk::types::WatchCheckpoint` |
 | `WatchDelete` | `canaveral_sdk::types::WatchDelete` |
 | `WatchMessage` | `canaveral_sdk::types::WatchMessage` |
 | `WatchProblem` | `canaveral_sdk::types::WatchProblem` |
 | `WatchSubject` | `canaveral_sdk::types::WatchSubject` |
 | `WatchUpsert` | `canaveral_sdk::types::WatchUpsert` |
+| `WorkQueue` | `canaveral_sdk::types::WorkQueue` |
+| `WorkRef` | `canaveral_sdk::types::WorkRef` |
