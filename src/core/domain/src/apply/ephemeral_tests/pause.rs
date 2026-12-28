@@ -532,7 +532,8 @@ fn a_node_that_stopped_it_at_its_end_pauses_it_even_after_a_renewal() {
     state(world.send(world.owner, renew), EphemeralState::Ready);
     tick_until(&mut world.tx, deadline);
     state(world.stopped(1), EphemeralState::Paused);
-    assert_eq!(world.held(1).0, size(0, 100));
+    // Only its disk is still held, next to all of the other.
+    assert_eq!(world.held(1).0, size(100, 200));
     assert_eq!(world.lease(1).pause_problem, None);
     // Any other that runs is not paused by its node.
     let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
