@@ -18,7 +18,7 @@ scratch=$(mktemp -d /var/lib/canaveral-restore.XXXXXXXX)
 tag=cvlr$$
 net=10.213.77
 cgroup=/sys/fs/cgroup/canaveral-$tag # and the name of a worker
-declare -A holder=()
+declare -A holder=() id=()
 pids=()
 say() { printf '%6ds %s\n' "$SECONDS" "$*"; }
 cleanup() {
@@ -164,7 +164,10 @@ diagnose() {
     printf '== %s\n' "$name"
     local_status "$name" | jq -c '{daemonRunning, mesh, backup}'
   done
-  cli "${services[@]}" list | jq -c '.items[] | {name: .spec.name, generation, observed, conditions, replicaSteps}'
+  for name in "${id[@]}"; do
+    cli "${services[@]}" show "$name" | jq -c '{name: .spec.name, generation, observed, conditions, replicaSteps}'
+  done
+  cli "${volumes[@]}" list | jq -c '.items[]'
 }
 local_status() { on "$1" "$daemon" --output json status --local --state-dir "$scratch/$1/state" --runtime-dir "$scratch/$1/run"; }
 
@@ -184,6 +187,14 @@ org=10000000-0000-4000-8000-000000000001
 project=10000000-0000-4000-8000-000000000002
 cli org create fixture --id $org --self-owner >/dev/null
 cli project --organisation $org create fixture --id $project >/dev/null
+# Let the project start images from a registry.
+policy() {
+  jq -r '"header = \"Authorization: Bearer " + .token + "\""' "$scratch/session.json" |
+    on control curl -fsS --config - "$@" "http://127.0.0.1:18080/api/v1/organisations/$org/projects/$project/ephemeral-policy"
+}
+policy | jq '.imageSources = ["registry"]' >"$scratch/policy"
+policy -X PUT -H 'Content-Type: application/json' -H 'Operation-Id: 10000000-0000-4000-8000-000000000008' \
+  --data-binary "@$scratch/policy" >/dev/null
 
 tool() {
   local path
@@ -193,7 +204,7 @@ tool() {
 declare -A node=()
 worker() { # NAME INDEX
   local name=$1 dir=$scratch/$1 host=$scratch/$1/host
-  echo '{"control":false,"host":["container"]}' >"$scratch/roles"
+  echo '{"control":false,"host":["container","volume"]}' >"$scratch/roles"
   cli join-token create --name "$name" --endpoint "$net.10:18443" --roles-file "$scratch/roles" | jq -er .joinString >"$dir/offer"
   on "$name" "$daemon" --output json join --name "$name" --state-dir "$dir/state" --offer-file "$dir/offer" >"$dir/joined"
   node[$name]=$(jq -er .nodeId "$dir/joined")
@@ -235,7 +246,7 @@ C
   local role
   jq -n --arg org $org '{kind: "dedicated", organisationId: $org}' >"$scratch/tenancy"
   jq -n '{cpuMillicores: 0, memoryBytes: 0, diskBytes: 0, gpuMemoryBytes: 0} as $zero | {permanent: ($zero +
-    {cpuMillicores: 800, memoryBytes: 402653184, diskBytes: 268435456}), ephemeral: $zero, headroom: $zero, failoverReserve: null}' >"$scratch/budgets"
+    {cpuMillicores: 800, memoryBytes: 402653184, diskBytes: 268435456}), ephemeral: $zero, headroom: $zero, failoverReserve: null, volumeBytes: 134217728}' >"$scratch/budgets"
   configure() {
     role=$(cli node show "${node[$name]}" | jq -er .version) &&
       cli node update "${node[$name]}" --version "$role" --tenancy-file "$scratch/tenancy" --budgets-file "$scratch/budgets" >/dev/null
@@ -277,7 +288,7 @@ plain='mkdir -p /tmp/w; exec httpd -f -p 8080 -h /tmp/w'
 # shellcheck disable=SC2016
 writer='mark=$(cat /proc/sys/kernel/random/uuid); echo "start $mark" >>/data/log; sync
   httpd -p 8080 -h /data; while :; do echo "$(date +%s) $mark" >>/data/log; sync; sleep 1; done'
-declare -A id=([writer]=10000000-0000-4000-8000-000000000011 [plain]=10000000-0000-4000-8000-000000000012
+id=([writer]=10000000-0000-4000-8000-000000000011 [plain]=10000000-0000-4000-8000-000000000012
   [late]=10000000-0000-4000-8000-000000000013)
 shown() { cli "${services[@]}" show "${id[$1]}"; }
 ready() {
