@@ -3,9 +3,23 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Counts the proposals. A durable store writes each one to its log and
 /// copies it to every control node, also when apply then refuses it.
-struct Counted {
+pub(super) struct Counted {
     store: Arc<MemoryStore>,
     proposals: AtomicUsize,
+}
+
+impl Counted {
+    pub(super) fn new(store: &Arc<MemoryStore>) -> Arc<Self> {
+        Arc::new(Self {
+            store: Arc::clone(store),
+            proposals: AtomicUsize::new(0),
+        })
+    }
+
+    /// The proposals since the last call.
+    pub(super) fn take(&self) -> usize {
+        self.proposals.swap(0, Ordering::SeqCst)
+    }
 }
 
 impl Store for Counted {
@@ -30,10 +44,7 @@ impl Store for Counted {
 #[tokio::test]
 async fn a_refused_change_never_reaches_the_log() {
     let f = Fixture::build().await;
-    let store = Arc::new(Counted {
-        store: Arc::clone(&f.s),
-        proposals: AtomicUsize::new(0),
-    });
+    let store = Counted::new(&f.s);
     let server = Server::start_with(
         Arc::clone(&store),
         ListenConfig {
@@ -89,7 +100,7 @@ async fn a_refused_change_never_reaches_the_log() {
                 accepted_or_failed.push(format!("{name} answered {actor} with {}", reply.status));
             }
             refused += 1;
-            if store.proposals.swap(0, Ordering::SeqCst) != 0 {
+            if store.take() != 0 {
                 written.push(format!("{name} by {actor}"));
             }
         }

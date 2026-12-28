@@ -26,7 +26,7 @@ fn main() {
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, render_pieces, FakeSession, Snapshot};
+    use render::{render, render_pieces, FakeService, FakeSession, Snapshot};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -37,10 +37,13 @@ fn main() {
             route: Route::Account,
             appearance,
             session,
+            service: FakeService::Mixed,
+            panel: false,
             size: (800, 600),
             scale,
             machines: None,
             steps: Vec::new(),
+            blocks: 12,
         })
         .unwrap();
         let pixels = scale as u32;
@@ -64,10 +67,13 @@ fn main() {
             route: Route::Projects,
             appearance,
             session: FakeSession::SignedOut,
+            service: FakeService::Mixed,
+            panel: false,
             size: (1300, 860),
             scale: 1.,
             machines: None,
             steps: Vec::new(),
+            blocks: 12,
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();

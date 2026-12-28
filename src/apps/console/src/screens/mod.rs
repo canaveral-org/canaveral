@@ -66,6 +66,8 @@ use crate::{
     api::Session,
     kit::{self, MainAction},
     model::{route::Route, text},
+    project_canvas::screen::ProjectCanvas,
+    service_panel::{self, ServicePanel},
 };
 
 use self::{
@@ -79,6 +81,14 @@ use self::{
 
 /// Goes to a screen, as the navigation does.
 pub type Navigate = Rc<dyn Fn(Route, &mut Window, &mut App)>;
+
+/// The service on screen.
+struct OneService {
+    place: (Id, Id, Id),
+    panel: Entity<ServicePanel>,
+    /// What the panel reads, to reach it without the panel.
+    service: Entity<ServiceScreen>,
+}
 
 /// The screens that are built, each made on its first visit.
 pub struct Screens {
@@ -96,9 +106,11 @@ pub struct Screens {
     projects: Option<Entity<ProjectsScreen>>,
     /// The last project visited, with its organisation.
     project: Option<((Id, Id), Entity<ProjectScreen>)>,
+    /// The canvas of the last project visited, with its organisation.
+    canvas: Option<((Id, Id), Entity<ProjectCanvas>)>,
     services: Option<Entity<ServicesScreen>>,
     /// The last service visited, with its organisation and project.
-    service: Option<((Id, Id, Id), Entity<ServiceScreen>)>,
+    service: Option<OneService>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -126,6 +138,7 @@ impl Screens {
             placement: None,
             projects: None,
             project: None,
+            canvas: None,
             services: None,
             service: None,
             vms: None,
@@ -199,6 +212,18 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
+            Route::ProjectCanvas(organisation, project) => {
+                // Another project replaces the one kept, which stops reading.
+                let key = (organisation, project);
+                if self.canvas.as_ref().is_none_or(|(kept, _)| *kept != key) {
+                    let navigate = self.navigate.clone();
+                    let screen =
+                        cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
+                    self.canvas = Some((key, screen));
+                }
+                let (_, screen) = self.canvas.as_ref().expect("just kept");
+                screen.clone().into_any_element()
+            }
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);
@@ -221,14 +246,17 @@ impl Screens {
             Route::Service(organisation, project, id) => {
                 // Another service replaces the one kept.
                 let key = (organisation, project, id);
-                if self.service.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let screen = cx.new(|cx| {
-                        ServiceScreen::new(organisation, project, id, self.navigate.clone(), cx)
+                if self.service.as_ref().is_none_or(|kept| kept.place != key) {
+                    let panel = service_panel::screen(key, self.navigate.clone(), cx);
+                    let service = panel.read(cx).service().clone();
+                    self.service = Some(OneService {
+                        place: key,
+                        panel,
+                        service,
                     });
-                    self.service = Some((key, screen));
                 }
-                let (_, screen) = self.service.as_ref().expect("just kept");
-                screen.clone().into_any_element()
+                let kept = self.service.as_ref().expect("just kept");
+                kept.panel.clone().into_any_element()
             }
             Route::VirtualMachines => {
                 let navigate = self.navigate.clone();
@@ -291,6 +319,14 @@ impl Screens {
                 .clone()
                 .into_any_element(),
         }
+    }
+
+    /// The canvas of a project, if it is the one kept.
+    pub fn project_canvas(&self, organisation: Id, project: Id) -> Option<&Entity<ProjectCanvas>> {
+        self.canvas
+            .as_ref()
+            .filter(|(kept, _)| *kept == (organisation, project))
+            .map(|(_, screen)| screen)
     }
 
     pub fn queue(&self) -> Option<&Entity<QueueScreen>> {
@@ -380,18 +416,32 @@ impl Screens {
     pub fn service(&self, organisation: Id, project: Id, id: Id) -> Option<&Entity<ServiceScreen>> {
         self.service
             .as_ref()
-            .filter(|(kept, _)| *kept == (organisation, project, id))
-            .map(|(_, screen)| screen)
+            .filter(|kept| kept.place == (organisation, project, id))
+            .map(|kept| &kept.service)
     }
 
     /// The name of what a screen shows, once it is read, for its title.
     pub fn name(&self, route: Route, cx: &App) -> Option<String> {
-        let Route::Service(organisation, project, id) = route else {
+        match route {
+            Route::Service(organisation, project, id) => {
+                let service = self.service(organisation, project, id)?.read(cx).service();
+                let read = service.read(cx).state().loaded()?;
+                Some(read.resource.spec.name.clone())
+            }
+            Route::ProjectCanvas(organisation, project) => {
+                self.project_canvas(organisation, project)?.read(cx).name()
+            }
+            _ => None,
+        }
+    }
+
+    /// What a screen puts beside its title.
+    pub fn tools(&self, route: Route, cx: &mut App) -> Option<AnyElement> {
+        let Route::ProjectCanvas(organisation, project) = route else {
             return None;
         };
-        let service = self.service(organisation, project, id)?.read(cx).service();
-        let read = service.read(cx).state().loaded()?;
-        Some(read.resource.spec.name.clone())
+        let screen = self.project_canvas(organisation, project)?.clone();
+        Some(screen.update(cx, |screen, cx| screen.tools(cx)))
     }
 
     /// The one thing that a screen is most often opened to do, for the bar
@@ -427,7 +477,7 @@ impl Screens {
 
 /// What a screen that reads from the API shows while nobody is signed in,
 /// with Try again when connecting again could help.
-fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
+pub(crate) fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
     let state = session.read(cx).state();
     let session = session.clone();
     kit::signed_out(

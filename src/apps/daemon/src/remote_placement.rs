@@ -5,8 +5,8 @@ use crate::{local, local_cli::Failure};
 use canaveral_domain::*;
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;
-pub(crate) use images::ImportCatalogue;
-use images::{bounded_image_lookup, ImageResolutions, ImageWork};
+pub(crate) use images::ImageResolver;
+use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork};
 use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
@@ -395,14 +395,14 @@ impl PlacementReconciler {
         &mut self,
         store: &SqliteStore,
         replicated: bool,
-        imports: Option<&ImportCatalogue>,
+        imports: Option<&ImageResolver>,
         signal: Option<&ChangeSignal>,
     ) -> Result<bool, Failure> {
         self.step_with_resolver(store, replicated, signal, |project, spec| {
             imports.map(|imports| {
                 let imports = imports.clone();
                 let spec = spec.clone();
-                bounded_image_lookup(async move { imports.resolve(project, &spec).await.ok() })
+                bounded_image_lookup(async move { imports.resolve(project, &spec).await })
             })
         })
         .await
@@ -414,17 +414,18 @@ impl PlacementReconciler {
         replicated: bool,
         signal: Option<&ChangeSignal>,
         work: ImageWork,
-        images: Option<ServiceImages>,
+        images: ImageLookup,
     ) -> Result<(), Failure> {
-        let success = images.is_some();
+        let success = images.is_ok();
         let result = self
             .submit(
                 store,
                 replicated,
                 RemotePlacement::ResolveImages {
+                    failure: images.as_ref().err().cloned().flatten(),
                     object: work.object,
                     generation: work.generation,
-                    images,
+                    images: images.ok(),
                 },
                 signal,
             )
@@ -459,7 +460,7 @@ impl PlacementReconciler {
         resolve: impl FnOnce(ProjectScope, &ServiceSpec) -> Option<F>,
     ) -> Result<bool, Failure>
     where
-        F: Future<Output = Option<ServiceImages>> + Send + 'static,
+        F: Future<Output = ImageLookup> + Send + 'static,
     {
         if let Some((work, images)) = self.images.finish() {
             self.record_images(store, replicated, signal, work, images)
@@ -741,7 +742,7 @@ impl PlacementReconciler {
 
     /// One look at a slot: read its committed state and submit at most one
     /// placement action.
-    async fn visit<F: Future<Output = Option<ServiceImages>> + Send + 'static>(
+    async fn visit<F: Future<Output = ImageLookup> + Send + 'static>(
         &mut self,
         store: &SqliteStore,
         replicated: bool,
@@ -877,7 +878,7 @@ impl PlacementReconciler {
                         {
                             self.images.spawn(work, lookup);
                         } else {
-                            self.record_images(store, replicated, signal, work, None)
+                            self.record_images(store, replicated, signal, work, Err(None))
                                 .await?;
                         }
                     }
@@ -963,7 +964,7 @@ pub(crate) async fn run(
     store: &SqliteStore,
     controller: NodeActor,
     replicated: bool,
-    catalogue: Option<ImportCatalogue>,
+    images: ImageResolver,
     signal: Option<&ChangeSignal>,
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
@@ -974,7 +975,7 @@ pub(crate) async fn run(
         for _ in 0..64 {
             if !matches!(
                 reconciler
-                    .step(store, replicated, catalogue.as_ref(), signal)
+                    .step(store, replicated, Some(&images), signal)
                     .await,
                 Ok(true)
             ) {
@@ -1213,11 +1214,109 @@ mod tests {
         tokio::time::advance(IMAGE_LOOKUP_TIMEOUT).await;
         tokio::task::yield_now().await;
         let (_, result) = images.finish().expect("hung lookup must time out");
-        assert!(result.is_none());
+        assert!(result
+            .unwrap_err()
+            .is_some_and(|text| text.contains("in time")));
         assert!(images.eligible(extra));
     }
 
     use std::{fs, os::unix::fs::PermissionsExt};
+
+    /// A service that names its image by digest needs no import file. An ID
+    /// still needs one, and says what to do instead.
+    #[tokio::test]
+    async fn a_registry_image_resolves_without_an_import_file() {
+        let directory = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
+        let resolver = ImageResolver::open(None, directory.path()).unwrap();
+        let project = ProjectScope {
+            organisation_id: Uuid::from_u128(5),
+            project_id: Uuid::from_u128(6),
+        };
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        let named = |registry: &str| {
+            ServiceImage::Registry(RegistryImageRef {
+                registry: registry.into(),
+                repository: "library/nginx".into(),
+                digest: digest.clone(),
+                tag: Some("1.29".into()),
+            })
+        };
+        let parse =
+            |text: String| canaveral_container::registry::RegistryReference::parse(&text).unwrap();
+        assert_eq!(
+            resolver.reference(project, &named("docker.io")).unwrap(),
+            parse(format!("registry-1.docker.io/library/nginx@{digest}"))
+        );
+        assert_eq!(
+            resolver
+                .reference(project, &named("registry.example:5000"))
+                .unwrap(),
+            parse(format!("registry.example:5000/library/nginx@{digest}"))
+        );
+        let imported = ServiceImage::from(ImageRef {
+            id: Uuid::from_u128(8),
+        });
+        let spec = ServiceSpec {
+            architecture: "aarch64".into(),
+            replicas: 1,
+            containers: vec![ServiceContainer {
+                name: "web".into(),
+                image: imported,
+                resources: Resources::default(),
+                ports: vec![],
+                health_check: None,
+                restart_policy: RestartPolicy::Never,
+                volumes: vec![],
+                secrets: vec![],
+                command: None,
+                args: None,
+                environment: None,
+            }],
+        };
+        let failure = resolver.resolve(project, &spec).await.unwrap_err().unwrap();
+        assert!(
+            failure.contains(&Uuid::from_u128(8).to_string()),
+            "{failure}"
+        );
+        assert!(
+            failure.contains("by registry, repository and digest"),
+            "{failure}"
+        );
+    }
+
+    /// The longest image name still fits the stored sentence.
+    #[test]
+    fn a_resolution_failure_names_the_image_and_fits_its_condition() {
+        use canaveral_container::registry::PullError;
+        let image = ServiceImage::Registry(RegistryImageRef {
+            registry: "registry.example".into(),
+            repository: "r".repeat(237),
+            digest: format!("sha256:{}", "ab".repeat(32)),
+            tag: None,
+        });
+        for (error, says) in [
+            (PullError::NotFound, "does not exist"),
+            (PullError::Authentication, "without a login"),
+            (PullError::Platform, "no version for x86_64"),
+            (PullError::RateLimited, "limiting downloads"),
+            (PullError::Transport, "could not be reached"),
+            (PullError::Redirect, "not allowed"),
+            (PullError::TotalSize, "larger than"),
+            (PullError::DigestMismatch, "something other than"),
+            (PullError::MediaType, "not in a format"),
+            (PullError::Staging, "could not check"),
+        ] {
+            let text = super::images::resolution_failure(&image, "x86_64", &error);
+            assert!(
+                text.contains(says) && text.contains(&image.to_string()),
+                "{text}"
+            );
+            assert!(text.len() <= 512, "{} bytes: {text}", text.len());
+        }
+    }
 
     #[test]
     fn imports_are_private_scoped_and_digest_pinned() {
@@ -1240,18 +1339,18 @@ mod tests {
         let write =
             |rows| private_file::write(&file, &serde_json::to_vec(&rows).unwrap(), true).unwrap();
         write(vec![row(&digest)]);
-        let imports = ImportCatalogue::open(&file, directory.path()).unwrap();
+        let imports = ImageResolver::open(Some(&file), directory.path()).unwrap();
         assert!(imports.imports.contains_key(&(project, image)));
         assert!(!imports.imports.contains_key(&(other, image)));
         // The resolution directory must have a trusted parent even if it already exists.
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o770)).unwrap();
-        assert!(ImportCatalogue::open(&file, directory.path()).is_err());
+        assert!(ImageResolver::open(Some(&file), directory.path()).is_err());
         fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(ImportCatalogue::open(&file, directory.path()).is_err());
+        assert!(ImageResolver::open(Some(&file), directory.path()).is_err());
         write(vec![row(&digest), row(&digest)]);
-        assert!(ImportCatalogue::open(&file, directory.path()).is_err());
+        assert!(ImageResolver::open(Some(&file), directory.path()).is_err());
         write(vec![row("registry.example/hello:latest")]);
-        assert!(ImportCatalogue::open(&file, directory.path()).is_err());
+        assert!(ImageResolver::open(Some(&file), directory.path()).is_err());
     }
 }
