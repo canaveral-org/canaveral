@@ -19,7 +19,7 @@ use rustls::{
 };
 use serde::{de::DeserializeOwned, Serialize};
 use std::{
-    io::{self, BufRead, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, ErrorKind, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
     sync::Arc,
     time::{Duration, Instant},
@@ -173,11 +173,36 @@ impl Link {
     }
 }
 
-/// Asks the local network who started from one of these media. An answer only
-/// says where to look: [`Link::open`] finds out whether it is true.
+/// The address for everybody on each network that this computer is part of. A
+/// question to 255.255.255.255 reaches only one of them.
+pub(super) fn networks() -> Vec<Ipv4Addr> {
+    #[cfg(unix)]
+    {
+        use nix::{ifaddrs::getifaddrs, net::if_::InterfaceFlags};
+        let mut networks: Vec<_> = getifaddrs()
+            .into_iter()
+            .flatten()
+            .filter(|interface| {
+                interface
+                    .flags
+                    .contains(InterfaceFlags::IFF_UP | InterfaceFlags::IFF_BROADCAST)
+            })
+            .filter_map(|interface| Some(interface.broadcast?.as_sockaddr_in()?.ip()))
+            .collect();
+        networks.sort();
+        networks.dedup();
+        if !networks.is_empty() {
+            return networks;
+        }
+    }
+    vec![Ipv4Addr::BROADCAST]
+}
+
+/// Asks these networks who started from one of these media. An answer only says
+/// where to look: [`Link::open`] finds out whether it is true.
 pub(super) fn find(
     records: &[Record],
-    to: Ipv4Addr,
+    networks: &[Ipv4Addr],
     port: u16,
 ) -> io::Result<Vec<(usize, SocketAddr)>> {
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -187,7 +212,12 @@ pub(super) fn find(
     for _ in 0..3 {
         for record in records {
             let question = format!("{PROTOCOL} find {}\n", record.id);
-            socket.send_to(question.as_bytes(), (to, port))?;
+            // One network that is down does not hide the others.
+            let mut sent = Err(ErrorKind::NetworkUnreachable.into());
+            for &network in networks {
+                sent = sent.or(socket.send_to(question.as_bytes(), (network, port)));
+            }
+            sent?;
         }
         let end = Instant::now() + Duration::from_millis(700);
         while let Some(left) = end
@@ -357,7 +387,7 @@ pub(super) mod tests {
             }
         });
         let records = [record("aa").0, record("bb").0];
-        let found = find(&records, Ipv4Addr::LOCALHOST, address.port()).unwrap();
+        let found = find(&records, &[Ipv4Addr::LOCALHOST], address.port()).unwrap();
         assert_eq!(found, [(1, address)]);
     }
 }

@@ -29,6 +29,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 uuid = { workspace = true, features = ["v4"] }
 
 [target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["net"] }
 rustix = { version = "1.1", features = ["fs", "process"] }
 
 [dev-dependencies]

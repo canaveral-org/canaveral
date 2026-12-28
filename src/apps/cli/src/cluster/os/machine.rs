@@ -2,7 +2,7 @@
 //! Canaveral OS on one disk of one of them.
 
 use super::{
-    link::{find, Link, PORT},
+    link::{find, networks, Link, PORT},
     medium::Record,
     problem, Failure,
 };
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, SocketAddr},
     path::Path,
 };
 
@@ -161,7 +161,7 @@ fn places(
         let address = SocketAddr::new(address, PORT);
         return Ok((0..records.len()).map(|which| (which, address)).collect());
     }
-    find(records, Ipv4Addr::BROADCAST, PORT).map_err(|error| {
+    find(records, &networks(), PORT).map_err(|error| {
         problem(format!(
             "cannot ask the local network for machines: {error}. Name the machine with --address"
         ))
