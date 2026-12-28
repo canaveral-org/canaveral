@@ -819,7 +819,9 @@ impl ServicePanel {
         cx: &App,
     ) -> Option<AnyElement> {
         let text = list_words::other_conditions(service, copies)?;
-        Some(kit::note("conditions", vec![text], cx).into_any_element())
+        let text = kit::paragraphs("text", vec![text], cx);
+        let card = self.surface("conditions", cx).p(px(12.)).child(text);
+        Some(card.into_any_element())
     }
 
     /// The panel's own head, beside a canvas. A screen has its title above.
