@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
+pub(super) mod models;
 pub(super) use images::{forget_images, pin_images, pinned_images};
 use keys::{
     ConsumerStoppedKey, CopyIdentityKey, CopyOwner, ExecutionVolumesKey, FloorKey,
@@ -960,6 +961,15 @@ pub(in crate::apply) fn delete_data(
         }
         Some(_) => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Whether a node of this cluster still has the current copy of a volume.
+/// One on a removed node is stale.
+pub(in crate::apply) fn has_current_copy(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<bool> {
+    Ok(copy(reader, object)?.is_some_and(|copy| !copy.stale))
 }
 
 fn begin_delete(

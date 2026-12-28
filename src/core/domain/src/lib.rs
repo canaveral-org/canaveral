@@ -59,12 +59,12 @@ pub use canaveral_domain_environment::{
     EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
-    authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Operator, OperatorState, Organisation, OrganisationMember, OrganisationProjection,
-    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey,
-    ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier,
-    Visibility, MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME,
-    OPERATOR_ORGANISATION_FIELDS,
+    authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
+    CredentialKind, KeyAction, Operator, OperatorState, Organisation, OrganisationMember,
+    OrganisationProjection, OrganisationRole, OrganisationState, OwnerSetup, PasswordHash,
+    Principal, Project, ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules,
+    Session, SetupAudit, SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES,
+    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,
@@ -77,20 +77,21 @@ pub use canaveral_domain_network::{
     HostnameWrappingKeyStatus, IngressBackend, IngressBind, IngressLimits, IngressObservations,
     IngressPortRange, IngressPreparation, IngressProjection, IngressPublication, IngressQuery,
     IngressReason, IngressRetirement, IngressRuntimeState, IngressState, IngressStatus,
-    SharedWebListeners, WrappedHostnameKey, HOSTNAME_CHALLENGE_FRESH_SECONDS,
-    HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS, HOSTNAME_PROOF_MAX_AGE,
-    INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_FASTEST_REFRESH_MILLIS,
-    INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION, INGRESS_REFRESH_WINDOW_MILLIS,
-    MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY, MAX_HOSTNAME_PRIVATE_KEY_BYTES,
-    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
+    SharedWebListeners, WrappedHostnameKey, EARLIEST_CERTIFICATE_DATE,
+    HOSTNAME_CHALLENGE_FRESH_SECONDS, HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS,
+    HOSTNAME_PROOF_MAX_AGE, INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS,
+    INGRESS_FASTEST_REFRESH_MILLIS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
+    INGRESS_REFRESH_WINDOW_MILLIS, MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY,
+    MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
     database_object, database_service_id, volume_consumer_id, volume_detach_proof_id,
     volume_engine_id, volume_object, Database, DatabaseEngine, DatabasePhase, DatabaseRuntime,
-    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
-    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile,
+    ModelProgress, ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess, VolumeCondition,
+    VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
     MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
 };
 pub use cluster_records::{
@@ -141,6 +142,7 @@ pub use remote_service::{
     RemoteVolumeWork, ServiceVolumeCopy,
 };
 pub use store::LocalVolumeCursor;
+pub use store::MAX_OPEN_PERMITS;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,

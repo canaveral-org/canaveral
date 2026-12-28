@@ -1,6 +1,6 @@
 //! Storage's HTTP adapter: the operations of `src/core/storage/domain/api/storage.yaml`.
 //!
-//! Public database and volume operations, and the look-up of a published model. The shared code in `api.rs` keeps the
+//! Public database, volume and AI model operations. The shared code in `api.rs` keeps the
 //! order of the checks, paging, timing headers and response shaping; this
 //! module decodes Storage's reads and commands. The internal volume
 //! protocols (allocation, reports, planning, copies and engine floors) are
@@ -16,6 +16,11 @@ use uuid::Uuid;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::LookUpModel, Endpoint::ModelLookup),
+    (OperationId::ListModels, Endpoint::Models),
+    (OperationId::GetModel, Endpoint::Model),
+    (OperationId::AddModel, Endpoint::Model),
+    (OperationId::SetModelNodes, Endpoint::Model),
+    (OperationId::RemoveModel, Endpoint::Model),
     (OperationId::ListDatabases, Endpoint::Databases),
     (OperationId::GetDatabase, Endpoint::Database),
     (OperationId::CreateDatabase, Endpoint::Database),
@@ -49,6 +54,19 @@ struct DatabaseBinding {
 }
 
 input!(DatabaseRunningInput { running: bool });
+// A missing licence must not read as "the publisher states none".
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelPut {
+    repository: String,
+    revision: String,
+    #[serde(deserialize_with = "serde::Deserialize::deserialize")]
+    license: Option<String>,
+    files: Vec<ModelFile>,
+    nodes: Vec<Uuid>,
+}
+
+input!(ModelNodes { nodes: Vec<Uuid> });
 input!(VolumeGrow { size_bytes: u64 });
 input!(VolumeRecoveryInput {
     copy_id: Uuid,
@@ -67,8 +85,8 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
-        Endpoint::Databases | Endpoint::Volumes => Read::List,
-        Endpoint::Database | Endpoint::Volume => {
+        Endpoint::Databases | Endpoint::Volumes | Endpoint::Models => Read::List,
+        Endpoint::Database | Endpoint::Volume | Endpoint::Model => {
             Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
         }
         Endpoint::VolumeRecovery => Read::Query(QueryKind::VolumeRecovery {
@@ -93,14 +111,7 @@ struct ModelListing {
     license: Option<String>,
     needs_account: bool,
     files: Vec<ModelFile>,
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ModelFile {
-    path: String,
-    size_bytes: u64,
-    sha256: String,
+    omitted_files: usize,
 }
 
 impl From<Listing> for ModelListing {
@@ -110,6 +121,7 @@ impl From<Listing> for ModelListing {
             revision: listing.name.revision().into(),
             license: listing.license,
             needs_account: listing.needs_account,
+            omitted_files: listing.omitted_files,
             files: listing
                 .files
                 .into_iter()
@@ -160,7 +172,7 @@ pub(super) async fn mutation(
         (ClearVolumeHold | DiscardVolumeCopy, &Method::PUT)
         | (Database, &Method::PUT | &Method::PATCH | &Method::DELETE)
         | (DatabaseRunning, &Method::PUT)
-        | (Volume, &Method::PUT | &Method::PATCH | &Method::DELETE) => {
+        | (Volume | Model, &Method::PUT | &Method::PATCH | &Method::DELETE) => {
             Ok(decode(endpoint, method, ids, request).await)
         }
         _ => Err(Box::new(request)),
@@ -192,6 +204,26 @@ async fn decode(
                 }
             }
         }
+        (Model, &Method::PUT) => {
+            let input: ModelPut = body(request).await?;
+            Mutation::AddModel {
+                id: endpoint.object(ids)?.id,
+                spec: Box::new(ModelSpec {
+                    repository: input.repository,
+                    revision: input.revision,
+                    license: input.license,
+                    files: input.files,
+                }),
+                nodes: input.nodes,
+            }
+        }
+        (Model, &Method::PATCH) => Mutation::SetModelNodes {
+            id: endpoint.object(ids)?.id,
+            nodes: body::<ModelNodes>(request).await?.nodes,
+        },
+        (Model, &Method::DELETE) => Mutation::RemoveModel {
+            id: endpoint.object(ids)?.id,
+        },
         (Database, &Method::PUT) => {
             let mut spec: DatabaseSpec = body(request).await?;
             let served = spec.engine == DatabaseEngine::Postgresql;

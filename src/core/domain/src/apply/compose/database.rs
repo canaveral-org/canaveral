@@ -396,10 +396,11 @@ pub(in crate::apply) fn status(
         &mut service,
     )?;
     if phase == Phase::Running {
-        // The last report of a node says nothing once the node is out of reach.
-        if removed(reader, runtime.node_id)? {
+        // The last report of a node says nothing once the node is out of reach
+        // or its copy of the data was given up, also when it comes back empty.
+        if !storage::has_current_copy(reader, volume_object(project, object.id))? {
             return Ok(DatabaseStatus {
-                reason: Some("host_unreachable".into()),
+                reason: Some(PermanentConditionType::VolumeNotReady.condition().reason),
                 ..plain(Phase::NotReady)
             });
         }
@@ -424,13 +425,5 @@ pub(in crate::apply) fn status(
         reason,
         address: (runtime.state == DatabaseState::Running)
             .then(|| format!("{}.cvl", service_name(&database.spec.name))),
-    })
-}
-
-fn removed(reader: &impl Reader, node_id: Uuid) -> StorageResult<bool> {
-    let node = Subject::Object(obj(Collection::Nodes, node_id));
-    Ok(match reader.get(&RecordKey::Subject(node))? {
-        Some(Record::Resource(Resource::Node(node))) => node.cluster.state == NodeState::Removed,
-        _ => true,
     })
 }
