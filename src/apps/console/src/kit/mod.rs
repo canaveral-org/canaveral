@@ -33,8 +33,8 @@ use gpui_kit::{
         live_region::LiveRegion,
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
-        WindowExt as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
+        TitleBar, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
@@ -215,6 +215,25 @@ pub fn action(
     )
 }
 
+/// A button that is only words until someone points at it, for what is seldom
+/// done and should not be done by mistake.
+pub fn quiet_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    // The words, not the edge of the button, line up with the rest.
+    div().flex().ml(px(-8.)).child(
+        Button::new(id)
+            .ghost()
+            .small()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// The button for what a form is for. A form has one, and its other buttons are
 /// an [`action`].
 pub fn main_action(
@@ -356,6 +375,7 @@ pub fn pressable(
         name: name.into(),
         surface,
         expanded: None,
+        focus: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -369,6 +389,7 @@ pub struct Pressable {
     name: SharedString,
     surface: Div,
     expanded: Option<bool>,
+    focus: Option<FocusHandle>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
@@ -377,6 +398,12 @@ impl Pressable {
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
+        self
+    }
+
+    /// Takes the focus with `handle`, for a screen that leads back to it.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
         self
     }
 
@@ -389,8 +416,9 @@ impl Pressable {
 
 impl RenderOnce for Pressable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
-        let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
+        let own = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+        let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
+        let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
         self.surface
             .id(self.id)
