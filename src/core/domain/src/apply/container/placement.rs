@@ -830,7 +830,9 @@ fn due_move(
         }
         let changing = copies.iter().any(|copy| copy.old);
         if changing || extra.is_some() {
-            if let Some(slot) = unseen {
+            // While only the extra copy still has to stop, nobody asks.
+            let asked = changing || extra.is_some_and(|extra| extra.usable);
+            if let Some(slot) = unseen.filter(|_| asked) {
                 return Ok(Some(ServiceMove::Settle { slot }));
             }
             // Until the images are known, nobody can say that a new copy would
