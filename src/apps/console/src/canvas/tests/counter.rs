@@ -21,6 +21,8 @@ type Submission = (SubmissionId, BlockId, &'static str, PortType);
 pub(super) struct CounterState {
     pub(super) action_override: RefCell<Option<(Action, Answer)>>,
     pub(super) rule_override: RefCell<Option<Answer>>,
+    /// The answer for one port, before that for all of them.
+    pub(super) port_override: RefCell<Option<(&'static str, Answer)>>,
     pub(super) submissions: RefCell<Vec<Submission>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) commands: RefCell<Vec<Command>>,
@@ -102,7 +104,12 @@ impl Provider for Counter {
         self.0.commands.borrow().clone()
     }
 
-    fn connection(&self, _: BlockId, _: &Port, _: PortType) -> Answer {
+    fn connection(&self, _: BlockId, port: &Port, _: PortType) -> Answer {
+        if let Some((name, answer)) = self.0.port_override.borrow().as_ref() {
+            if *name == port.name {
+                return answer.clone();
+            }
+        }
         self.0
             .rule_override
             .borrow()

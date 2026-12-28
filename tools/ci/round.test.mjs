@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { skippedTests } from './check-stack.mjs';
-import { groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { consoleCoverage, groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -46,6 +46,14 @@ test('the round runs each planned check once and builds started programs first',
   const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
   assert.equal(native.length, 2);
   for (const { id, cache } of [...groups, ...native]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
+});
+
+test('a change of the Console compares the map with its compiled tests', () => {
+  const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
+  assert.deepEqual(consoleCoverage(['core/sdk'], suites), []);
+  const [{ prepare: [build], checks: [check] }] = consoleCoverage(['core/console'], suites);
+  assert.deepEqual([build.args.at(-1), build.directory], ['cargo test --locked --features daemon-integration --no-run', 'src/apps/console']);
+  assert.deepEqual([check.args.at(-1), check.directory], ['node tools/ci/check-coverage.mjs --job core/console', '.']);
 });
 
 test('the parts of a divided suite run every test once', () => {
@@ -99,7 +107,7 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
 test('native suites run the steps of the developer list on a machine of their own', async () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
-  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'container-native',
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'restore-linux', 'container-native',
     'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-mesh-wire-arm', 'container-native-arm',
     'project-network-native-arm', 'storage-native-arm'].map(name => 'native-' + name));
   for (const { id, name, cache, checks, arm } of groups) {

@@ -18,6 +18,7 @@ pub const REFERENCE_PATH: &str = "docs/api-reference.md";
 /// their path is not a plain identifier or they are WebSockets.
 fn hand_built(operation_id: &str) -> Option<&'static str> {
     Some(match operation_id {
+        "connectService" => "`CanaveralClient::connect_service`",
         "invokeCapability" => {
             "`CanaveralClient::invoke_capability` and `CapabilitySession::invoke`"
         }

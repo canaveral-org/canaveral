@@ -1,12 +1,13 @@
-use crate::{output::Ring, Error, Execution, MemberOutput};
+use crate::{output::Ring, Error, Execution, MemberOutput, RunLog};
+use canaveral_domain::container_output::LogStream;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder},
     io::Write,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{net::unix::pipe, sync::oneshot, task::JoinHandle};
 
@@ -16,9 +17,22 @@ type Key = (Execution, String);
 
 /// A clone exposes only snapshots and never acquires the runtime lock.
 #[derive(Clone, Default)]
-pub struct OutputReader(Arc<Mutex<BTreeMap<Key, Rings>>>);
+pub struct OutputReader(
+    Arc<Mutex<BTreeMap<Key, Rings>>>,
+    Arc<Mutex<BTreeMap<Execution, RunLog>>>,
+);
 
 impl OutputReader {
+    /// The lines of a started execution. They stay readable through the
+    /// returned log after the execution is gone.
+    pub fn log(&self, execution: Execution) -> Option<RunLog> {
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&execution)
+            .cloned()
+    }
+
     pub fn snapshot(&self, execution: Execution) -> Vec<MemberOutput> {
         let rings: Vec<_> = self
             .0
@@ -44,6 +58,10 @@ impl OutputReader {
             .filter_map(|key| all.remove(&key).map(|rings| (key.1, rings)))
             .collect();
         drop(all);
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&execution);
         Self::render(rings)
     }
 
@@ -67,13 +85,53 @@ pub(super) struct Collector {
     reader: OutputReader,
     tasks: Mutex<BTreeMap<Key, Capture>>,
     drain: tokio::runtime::Runtime,
+    /// Pipes of an earlier process. The containers that write to them can
+    /// still run, and wait once a pipe is full.
+    left: Mutex<BTreeSet<PathBuf>>,
 }
 
 struct Capture {
-    rings: Rings,
+    sink: Sink,
     paths: [PathBuf; 2],
     stop: Option<oneshot::Sender<()>>,
     drain: JoinHandle<()>,
+}
+
+/// Where the output of one container goes: the tail of each stream, and the
+/// lines it shares with the other containers of its run.
+#[derive(Clone)]
+struct Sink {
+    rings: Rings,
+    log: RunLog,
+    name: String,
+}
+
+impl Sink {
+    fn append(&self, index: usize, bytes: &[u8]) {
+        if let Ok(mut rings) = self.rings.lock() {
+            rings[index].push(bytes);
+        }
+        let stream = [LogStream::Stdout, LogStream::Stderr][index];
+        self.log.push(&self.name, stream, bytes, unix_millis());
+    }
+
+    fn mark_lost(&self) {
+        for ring in self
+            .rings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter_mut()
+        {
+            ring.mark_truncated();
+        }
+        self.log.lose(&self.name);
+    }
+}
+
+fn unix_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis() as u64)
 }
 
 impl Drop for Capture {
@@ -101,15 +159,16 @@ impl Collector {
             return Err(Error::PrivateDirectory);
         }
         let directory = directory.canonicalize()?;
-        // A prior worker's pipes can survive a crash, but hold no persistent data.
+        let mut left = BTreeSet::new();
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
             if !entry.file_type()?.is_fifo() {
                 return Err(Error::PrivateDirectory);
             }
-            fs::remove_file(entry.path())?;
+            left.insert(entry.path());
         }
         Ok(Self {
+            left: Mutex::new(left),
             directory,
             reader: OutputReader::default(),
             tasks: Mutex::default(),
@@ -129,6 +188,53 @@ impl Collector {
         execution: Execution,
         name: &str,
         id: &str,
+    ) -> Option<[String; 2]> {
+        self.capture_member(execution, name, id, create_pipe)
+    }
+
+    /// Goes on reading what a member writes that an earlier process started.
+    /// What that process had read is gone, so the output counts as cut. A
+    /// member without pipes was started without capture and stays so.
+    pub(super) fn resume_member(
+        &self,
+        execution: Execution,
+        name: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        let known = {
+            let mut left = self.left.lock().map_err(|_| Error::EngineUnavailable)?;
+            ["stdout", "stderr"]
+                .map(|stream| left.remove(&self.directory.join(format!("{id}.{stream}"))))
+        };
+        if known == [false, false] {
+            return Ok(());
+        }
+        // Without a reader the member would wait for ever on a full pipe.
+        self.capture_member(execution, name, id, read_pipe)
+            .ok_or(Error::EngineUnavailable)?;
+        let tasks = self.tasks.lock().map_err(|_| Error::EngineUnavailable)?;
+        if let Some(capture) = tasks.get(&(execution, name.to_owned())) {
+            capture.sink.mark_lost();
+        }
+        Ok(())
+    }
+
+    /// Removes the pipes of an earlier process that nothing resumed.
+    pub(super) fn discard_left(&self) {
+        let Ok(mut left) = self.left.lock() else {
+            return;
+        };
+        for path in std::mem::take(&mut *left) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn capture_member(
+        &self,
+        execution: Execution,
+        name: &str,
+        id: &str,
+        open_pipe: impl Fn(&Path) -> std::io::Result<pipe::Receiver>,
     ) -> Option<[String; 2]> {
         let mut tasks = self.tasks.lock().ok()?;
         let key = (execution, name.to_owned());
@@ -167,17 +273,29 @@ impl Collector {
         };
         let rings = Rings::default();
         readers.insert(key.clone(), Arc::clone(&rings));
+        let sink = Sink {
+            rings,
+            log: self
+                .reader
+                .1
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(execution)
+                .or_default()
+                .clone(),
+            name: name.to_owned(),
+        };
         let (stop, ending) = oneshot::channel();
         let drain = self.drain.spawn(drain(
             endpoints,
-            Arc::clone(&rings),
+            sink.clone(),
             ending,
             pipe::Receiver::try_read,
         ));
         tasks.insert(
             key,
             Capture {
-                rings,
+                sink,
                 paths,
                 stop: Some(stop),
                 drain,
@@ -201,21 +319,18 @@ impl Collector {
                 Ok(Ok(()))
             ) {
                 capture.drain.abort();
-                for ring in capture
-                    .rings
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .iter_mut()
-                {
-                    ring.mark_truncated();
-                }
+                capture.sink.mark_lost();
             }
+            capture.sink.log.finish(name, unix_millis());
         }
     }
 
     pub(super) fn discard(&self, execution: Execution) {
         if let Ok(mut rings) = self.reader.0.lock() {
             rings.retain(|(owner, _), _| *owner != execution);
+        }
+        if let Ok(mut logs) = self.reader.1.lock() {
+            logs.remove(&execution);
         }
     }
 }
@@ -232,12 +347,16 @@ pub(super) fn task_streams(
     })
 }
 
-fn open_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
+fn create_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
     rustix::fs::mkfifoat(
         rustix::fs::CWD,
         path,
         rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
     )?;
+    read_pipe(path)
+}
+
+fn read_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
     // The local write end keeps an idle stream open until the shim opens it.
     pipe::OpenOptions::new()
         .read_write(true)
@@ -246,15 +365,10 @@ fn open_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
 
 async fn drain(
     [stdout, stderr]: [pipe::Receiver; 2],
-    rings: Rings,
+    sink: Sink,
     mut ending: oneshot::Receiver<()>,
     read: impl Fn(&pipe::Receiver, &mut [u8]) -> std::io::Result<usize>,
 ) {
-    let append = |index: usize, bytes: &[u8]| {
-        if let Ok(mut rings) = rings.lock() {
-            rings[index].push(bytes);
-        }
-    };
     let mut out = [0; 8192];
     let mut err = [0; 8192];
     let mut capture = true;
@@ -280,14 +394,10 @@ async fn drain(
                 }
             } => {
                 match value {
-                    Ok((index, n)) if capture => append(index, if index == 0 { &out[..n] } else { &err[..n] }),
+                    Ok((index, n)) if capture => sink.append(index, if index == 0 { &out[..n] } else { &err[..n] }),
                     Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => {
                         let _ = writeln!(std::io::stderr(), "condition=host_executor_output_drain_discarding");
-                        if let Ok(mut rings) = rings.lock() {
-                            for ring in rings.iter_mut() {
-                                ring.mark_truncated();
-                            }
-                        }
+                        sink.mark_lost();
                         capture = false;
                     }
                     _ => {}
@@ -303,7 +413,7 @@ async fn drain(
             match rustix::io::read(pipe, &mut out) {
                 Ok(n) if n != 0 => {
                     if capture {
-                        append(index, &out[..n]);
+                        sink.append(index, &out[..n]);
                     }
                 }
                 _ => break,
@@ -336,7 +446,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let paths = ["stdout", "stderr"].map(|name| directory.path().join(name));
-        let pipes = paths.each_ref().map(|path| open_pipe(path).unwrap());
+        let pipes = paths.each_ref().map(|path| create_pipe(path).unwrap());
         // The shim opens the write end first, then holds an additional read
         // end. NONBLOCK makes a missing executor reader fail with ENXIO
         // instead of hanging the test at the writer open.
@@ -348,9 +458,15 @@ mod tests {
             .each_ref()
             .map(|path| open(path, OFlags::RDONLY, Mode::empty()).unwrap());
         let rings = Rings::default();
+        let log = RunLog::default();
+        let sink = Sink {
+            rings: rings.clone(),
+            log: log.clone(),
+            name: "web".into(),
+        };
         let fault = Arc::new(AtomicBool::new(false));
         let (stop, ending) = oneshot::channel();
-        let handle = tokio::spawn(drain(pipes, rings.clone(), ending, {
+        let handle = tokio::spawn(drain(pipes, sink, ending, {
             let fault = fault.clone();
             move |pipe, buf| {
                 if fault.load(Ordering::Acquire) {
@@ -393,6 +509,72 @@ mod tests {
             assert!(tail.truncated);
             assert_eq!(tail.text, expected);
         }
+        log.finish("web", 0);
+        let lines = log.read(0, 10_000, true, 0);
+        assert!(lines.dropped);
+        assert!(lines
+            .lines
+            .iter()
+            .map(|line| (line.stream, line.text.as_str()))
+            .eq([
+                (LogStream::Stdout, "stdout before fault"),
+                (LogStream::Stderr, "stderr before fault"),
+            ]));
+    }
+
+    /// A writer that goes on without its reader waits at most, and the next
+    /// process reads all that it wrote.
+    #[test]
+    fn a_later_process_goes_on_reading_a_member() {
+        use std::num::NonZeroU64;
+        let temp = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::from_u128(1).try_into().unwrap();
+        let execution = Execution {
+            organisation: id,
+            workload: id,
+            permit: id,
+            slot: 0,
+            generation: NonZeroU64::MIN,
+            node_incarnation: NonZeroU64::MIN,
+        };
+        let first = Collector::open(temp.path()).unwrap();
+        let [stdout, _] = first.open_member(execution, "web", "web").unwrap();
+        first.open_member(execution, "other", "other").unwrap();
+        let mut writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&stdout)
+            .unwrap();
+        // A process that is killed removes nothing.
+        for (_, mut capture) in std::mem::take(&mut *first.tasks.lock().unwrap()) {
+            capture.drain.abort();
+            capture.paths = [PathBuf::new(), PathBuf::new()];
+        }
+        drop(first);
+        writer.write_all(b"while nobody read\n").unwrap();
+
+        let second = Collector::open(temp.path()).unwrap();
+        second.resume_member(execution, "web", "web").unwrap();
+        // One that was started without capture has nothing to read.
+        second.resume_member(execution, "quiet", "quiet").unwrap();
+        second.discard_left();
+        assert!(!temp.path().join("stdio/other.stdout").exists());
+        writer.write_all(b"and after\n").unwrap();
+        let log = second.reader().log(execution).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let lines = loop {
+            let read = log.read(0, 10_000, true, 0);
+            if read.lines.len() == 2 || std::time::Instant::now() > until {
+                break read;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(lines.dropped);
+        assert!(lines
+            .lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .eq(["while nobody read", "and after"]));
     }
 
     #[test]

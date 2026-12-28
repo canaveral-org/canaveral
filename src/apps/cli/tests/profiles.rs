@@ -202,3 +202,159 @@ async fn profiles_keep_a_sign_in_per_installation() {
     .await;
     assert_eq!(both.status.code(), Some(2));
 }
+
+/// An API with one organisation and one project that keeps the paths it got.
+async fn serve_places(paths: Arc<Mutex<Vec<String>>>) -> String {
+    let routes = Router::new()
+        .route(
+            "/api/v1/auth/sessions/{id}",
+            put(|| async { Json(json!({"token": token(), "session": {"accountId": "a"}})) }),
+        )
+        .fallback(move |uri: axum::http::Uri| async move {
+            let path = uri.path().trim_start_matches("/api/v1").to_owned();
+            let items = match path.as_str() {
+                "/organisations" => json!([{"id": ORGANISATION, "name": "Acme"}]),
+                path if path.ends_with("/projects") => json!([{"id": PROJECT, "name": "Shop"}]),
+                _ => json!([]),
+            };
+            paths.lock().unwrap().push(path);
+            Json(json!({"items": items, "nextCursor": null, "watchCursor": null}))
+        });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    format!("http://{address}")
+}
+
+const ORGANISATION: &str = "00000000-0000-4000-8000-000000000001";
+const PROJECT: &str = "00000000-0000-4000-8000-000000000002";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_remembered_project_never_changes_what_member_and_work_are_about() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = Arc::new(Mutex::new(Vec::new()));
+    let api = serve_places(paths.clone()).await;
+    let password = home.path().join("password");
+    std::fs::write(&password, "secret\n").unwrap();
+    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let password = password.to_str().unwrap();
+    let run =
+        async |words: &[&str]| canaveral(home.path(), &[&["--api", &api], words].concat()).await;
+    let sign_in = async |account: &str| {
+        let words = ["login", account, "--password-file", password];
+        json(&run(&words).await);
+    };
+
+    sign_in("00000000-0000-4000-8000-000000000007").await;
+    json(&run(&["use", "acme", "shop"]).await);
+    let project = format!("/organisations/{ORGANISATION}/projects/{PROJECT}");
+    for (words, about) in [
+        (&["volume", "list"][..], format!("{project}/volumes")),
+        // Without --project these are about more than one project.
+        (
+            &["member", "list"][..],
+            format!("/organisations/{ORGANISATION}/members"),
+        ),
+    ] {
+        json(&run(words).await);
+        assert_eq!(paths.lock().unwrap().last(), Some(&about));
+    }
+    json(&run(&["work"]).await);
+    let about = paths.lock().unwrap().last().unwrap().clone();
+    assert!(!about.contains("organisations"), "{about}");
+
+    // Another account on the same profile starts without a choice.
+    sign_in("00000000-0000-4000-8000-000000000008").await;
+    let refused = run(&["volume", "list"]).await;
+    assert_eq!(refused.status.code(), Some(2));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_shell_completes_commands_and_the_names_of_the_cluster() {
+    let home = tempfile::tempdir().unwrap();
+    let api = serve_places(Arc::default()).await;
+    let password = home.path().join("password");
+    std::fs::write(&password, "secret\n").unwrap();
+    std::fs::set_permissions(&password, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let account = "00000000-0000-4000-8000-000000000007";
+    let login = ["--api", &api, "login", account, "--password-file"];
+    let login = [&login[..], &[password.to_str().unwrap()]].concat();
+    json(&canaveral(home.path(), &login).await);
+
+    // The script calls the program by its name, so it has to be on the PATH.
+    let program = Path::new(env!("CARGO_BIN_EXE_canaveral"));
+    let programs = home.path().join("bin");
+    std::fs::create_dir(&programs).unwrap();
+    std::os::unix::fs::symlink(program, programs.join("cvl")).unwrap();
+    std::os::unix::fs::symlink(program, programs.join("canaveral")).unwrap();
+    let path = format!("{}:/usr/bin:/bin", programs.display());
+    // What bash gives a completion function when a person presses Tab. It
+    // splits an address at its colons.
+    let tab = |program: &str, words: &str| {
+        let script = format!(
+            r#"eval "$(canaveral completion bash)" || exit 1
+               COMP_WORDS=({program} {words} "$1"); COMP_CWORD=$((${{#COMP_WORDS[@]}} - 1))
+               COMP_TYPE=9
+               _clap_complete_{program} {program} "$1"
+               printf '%s\n' "${{COMPREPLY[@]}}""#
+        );
+        let (home, path, api) = (home.path().to_owned(), path.clone(), api.clone());
+        async move |typed: &str| {
+            let typed = typed.to_owned();
+            let output = tokio::task::spawn_blocking(move || {
+                Command::new("bash")
+                    .args(["--norc", "-c", &script, "bash", &typed])
+                    .env_clear()
+                    .env("HOME", home)
+                    .env("PATH", path)
+                    .env("CANAVERAL_CORE_API", api)
+                    .output()
+                    .unwrap()
+            });
+            let output = output.await.unwrap();
+            assert!(output.stderr.is_empty(), "{output:?}");
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        }
+    };
+    assert_eq!(tab("canaveral", "service")("del").await, "delete");
+    assert_eq!(tab("cvl", "use")("").await, "Acme");
+    assert_eq!(tab("cvl", "use Acme")("S").await, "Shop");
+    assert_eq!(tab("cvl", "service -o Acme -p")("").await, "Shop");
+    let options = tab("cvl", "service delete")("--v").await;
+    assert_eq!(options, "--version");
+    // Bash splits an option from its value at the `=`.
+    assert_eq!(tab("cvl", "use --profile = default")("").await, "Acme");
+    assert_eq!(
+        tab("cvl", "service --organisation = Acme --project =")("S").await,
+        "Shop"
+    );
+    // Signed out at that address, so there is no name and no error. The
+    // options are what is left.
+    let elsewhere = "--api http : //127.0.0.1 : 9 use";
+    let left = tab("cvl", elsewhere)("").await;
+    assert!(left.lines().all(|word| word.starts_with("--")), "{left}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn each_shell_gets_a_script_for_both_names() {
+    let home = tempfile::tempdir().unwrap();
+    for shell in ["bash", "zsh", "fish"] {
+        let output = canaveral(home.path(), &["completion", shell]).await;
+        assert!(output.status.success());
+        let script = String::from_utf8(output.stdout).unwrap();
+        for name in ["canaveral", "cvl"] {
+            let call = format!("{name} -- ");
+            let quoted = format!("\"{name}\" -- ");
+            assert!(
+                script.contains(&call) || script.contains(&quoted),
+                "{script}"
+            );
+        }
+        assert!(
+            script.contains(&format!("CANAVERAL_COMPLETE=\"{shell}\""))
+                || script.contains(&format!("CANAVERAL_COMPLETE={shell}"))
+        );
+    }
+    let output = canaveral(home.path(), &["completion", "tcsh"]).await;
+    assert_eq!(output.status.code(), Some(2));
+}

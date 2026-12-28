@@ -58,6 +58,7 @@ pub enum Capability {
     Apps,
     Network,
     Lifecycle,
+    Device,
     #[serde(other)]
     Unknown,
 }
@@ -126,16 +127,21 @@ operations! {
         CommandsRun => "commands.run": Process, CommandsInspect => "commands.inspect": Inspect,
         CommandsCancel => "commands.cancel": CommandId
     },
-    Display { DisplayOpen => "display.open": DisplayOpen, DisplayFrames => "display.frames": DisplayFrames, DisplayClose => "display.close": ViewId },
+    Display { DisplayOpen => "display.open": DisplayOpen, DisplayFrames => "display.frames": DisplayFrames, DisplayClose => "display.close": ViewId, DisplayRecord => "display.record": Recording },
     Input { InputPointer => "input.pointer": Pointer, InputKeys => "input.keys": Keys, InputText => "input.text": Text, InputGestures => "input.gestures": Gestures },
     Accessibility { AccessibilityTree => "accessibility.tree": AccessibilityTree, AccessibilityQuery => "accessibility.query": AccessibilityQuery, AccessibilityAct => "accessibility.act": AccessibilityAct },
-    Apps { AppsInstall => "apps.install": AppInstall, AppsLaunch => "apps.launch": AppId, AppsTerminate => "apps.terminate": AppId, AppsList => "apps.list": AppList },
+    Apps {
+        AppsInstall => "apps.install": AppInstall, AppsLaunch => "apps.launch": AppId, AppsTerminate => "apps.terminate": AppId, AppsList => "apps.list": AppList,
+        AppsRemove => "apps.remove": AppId, AppsOpen => "apps.open": AppLink, AppsNotify => "apps.notify": AppMessage,
+        AppsLog => "apps.log": AppLog, AppsCrashes => "apps.crashes": AppList, AppsCrash => "apps.crash": AppCrashRead
+    },
     Network { NetworkTunnel => "network.tunnel": NetworkTunnel, NetworkForward => "network.forward": NetworkForward },
     Lifecycle {
         LifecycleStart => "lifecycle.start": Empty, LifecycleStop => "lifecycle.stop": Empty,
         LifecycleRestart => "lifecycle.restart": Empty, LifecycleSnapshot => "lifecycle.snapshot": Snapshot,
         LifecycleRestore => "lifecycle.restore": SnapshotId
     },
+    Device { DeviceControls => "device.controls": Empty, DevicePress => "device.press": DevicePress, DeviceSet => "device.set": DeviceSetting },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -246,10 +252,20 @@ impl Request {
                 Download::Unknown => return Err(Error::CapabilityUnsupported),
                 _ => true,
             },
+            DisplayRecord => match self.args::<Recording>()? {
+                Recording::Read(_) => false,
+                Recording::Unknown => return Err(Error::CapabilityUnsupported),
+                _ => true,
+            },
+            DeviceSet => match self.args::<DeviceSetting>()? {
+                DeviceSetting::Unknown => return Err(Error::CapabilityUnsupported),
+                _ => true,
+            },
             FilesWrite | FilesDelete | FilesMkdir | CommandsRun | CommandsCancel | TerminalOpen
             | TerminalResize | TerminalWrite | TerminalClose | TerminalReconnect | DisplayOpen
             | DisplayClose | InputPointer | InputKeys | InputText | InputGestures
-            | AccessibilityAct | AppsInstall | AppsLaunch | AppsTerminate => true,
+            | AccessibilityAct | AppsInstall | AppsLaunch | AppsTerminate | AppsRemove
+            | AppsOpen | AppsNotify | DevicePress => true,
             _ => false,
         })
     }

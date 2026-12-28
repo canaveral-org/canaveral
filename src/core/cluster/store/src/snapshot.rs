@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP55` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP57` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -717,6 +717,8 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP53"
             | b"CNVSNP54"
             | b"CNVSNP55"
+            | b"CNVSNP56"
+            | b"CNVSNP57"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1094,6 +1096,8 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP53",
         b"CNVSNP54",
         b"CNVSNP55",
+        b"CNVSNP56",
+        b"CNVSNP57",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1418,6 +1422,8 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP53",
         b"CNVSNP54",
         b"CNVSNP55",
+        b"CNVSNP56",
+        b"CNVSNP57",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -2601,8 +2607,10 @@ async fn volume_dispatch_and_ledger_survive_restart_and_snapshot() {
             7_002,
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Scheduled,
                 },
