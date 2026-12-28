@@ -7915,6 +7915,7 @@ coverage:
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
           - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - accessibility::the_canvas_of_a_project_works_with_only_a_keyboard
+          - accessibility::a_collapsed_group_is_one_block_for_the_keyboard
           - accessibility::the_form_of_a_new_service_works_with_only_a_keyboard
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
@@ -8139,6 +8140,10 @@ coverage:
           - cluster_map::a_machine_opens_beside_the_map_and_closes_again
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
           - canaveral_console::model::text::map::tests::a_part_agrees_with_its_ring
+          - cluster_map::a_machine_without_measurements_says_why
+          - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
+          - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
+          - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
@@ -8429,6 +8434,44 @@ coverage:
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
+  - capabilities:
+      - feature:console-update-consent
+    checks:
+      - job: core/console-app
+        tests:
+          - canaveral_console::update::tests::panel::nothing_is_installed_until_the_person_agrees
+          - canaveral_console::update::tests::panel::a_refused_build_says_why_and_can_be_asked_for_again
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::panel::a_build_from_source_offers_no_updates
+          - canaveral_console::update::tests::panel::an_app_without_update_keys_looks_for_nothing_and_shows_no_error
+  - capabilities:
+      - feature:console-update-refusals
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::only_the_key_of_the_track_makes_an_update
+          - canaveral_console::update::tests::a_changed_or_unsigned_description_is_refused
+          - canaveral_console::update::tests::an_older_build_or_one_for_something_else_is_refused
+          - canaveral_console::update::tests::a_build_for_a_later_macos_is_not_for_this_one
+          - canaveral_console::update::tests::a_build_that_the_release_tooling_signed_is_accepted
+      - job: core/console-app
+        tests:
+          - canaveral_console::update::tests::a_changed_archive_or_another_app_is_refused_and_the_app_stays
+          - canaveral_console::update::tests::an_older_release_is_not_even_fetched
+  - capabilities:
+      - feature:console-update-keeps-a-working-app
+    checks:
+      - job: core/console-app
+        tests:
+          - canaveral_console::update::tests::the_newest_build_of_the_track_replaces_the_app
+          - canaveral_console::update::tests::the_track_is_kept_on_the_app
+          - canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
+          - canaveral_console::update::tests::panel::quitting_before_the_new_build_has_started_puts_this_one_back
+          - canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::a_started_build_says_so_only_in_an_update_folder
   - capabilities:
       - feature:console-app-bundle
     checks:
@@ -14671,6 +14714,19 @@ coverage:
           - durable::another_control_node_is_refused_while_a_service_exists
           - canaverald::control_membership::tests::only_a_change_that_ends_the_sole_control_node_is_held_back
   - capabilities:
+      - feature:departing-leader-hands-over
+      - feature:control-change-keeps-one-voter
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::liveness::a_departing_leader_hands_over_to_a_voter_that_stays
+          - canaveral_store::replication::tests::liveness::a_joining_leader_hands_over_to_a_voter_that_stays
+          - canaveral_store::replication::tests::liveness::a_departing_leader_keeps_leading_until_a_voter_that_stays_answers
+      - job: core/foundation
+        tests:
+          - durable::another_control_node_is_refused_while_a_service_exists
+          - canaverald::control_membership::tests::a_change_must_keep_one_of_the_current_voters
+  - capabilities:
       - feature:ephemeral-single-voter-clock
       - feature:installation-watch-operator-role-loss
       - config-limit:api_advertise
@@ -17556,6 +17612,12 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::find::the_map_shows_what_is_out_of_sight_and_goes_there
+          - canaveral_console::canvas::tests::find::a_block_that_is_shown_is_not_below_the_map
+          - canaveral_console::canvas::tests::find::the_map_makes_way_for_the_one_selected_block
+          - canaveral_console::canvas::tests::find::a_block_is_found_with_the_keys
+          - canaveral_console::canvas::tests::find::a_block_is_found_in_a_collapsed_group
+          - canaveral_console::canvas::tests::find::the_search_follows_the_blocks_and_the_pointer
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
@@ -17593,6 +17655,7 @@ coverage:
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
           - canaveral_console::canvas::tests::view::the_selected_block_stays_in_sight_when_the_view_gets_smaller
+          - canaveral_console::canvas::tests::view::a_block_is_brought_into_sight_for_the_application
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
@@ -17691,6 +17754,8 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald::storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor
+          - canaverald::storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again
+          - canaverald::storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer
