@@ -385,6 +385,18 @@ fn samples() -> Golden {
             object: remote_service,
             next: ServiceMove::Retire { slot: 31 },
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::StartNew { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Replace { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Settle { slot: 31 },
+        }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
             node: remote_node,

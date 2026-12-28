@@ -1576,6 +1576,10 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // An edit from before this rule replaced every copy of a service at once.
+    ServiceSteps {
+        service_steps: RuleCommand,
+    },
     // Before schema 64 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
@@ -1653,6 +1657,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceSteps { service_steps } => Self::Command {
+                command: Box::new(service_steps.command),
+                forwarded_by: service_steps.forwarded_by,
+                rules: CommandRules::ServiceSteps,
             },
             EncodedCommand::HostDrain { host_drain } => Self::Command {
                 command: Box::new(host_drain.command),
@@ -1743,6 +1752,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSteps,
+            } => Self::ServiceSteps {
+                service_steps: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

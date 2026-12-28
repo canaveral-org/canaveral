@@ -333,3 +333,87 @@ fn an_extra_copy_that_lost_its_room_does_not_hold_up_the_change() {
     assert_eq!(generations(&cluster, 3), [new; 3]);
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }
+
+/// Edits the name the way an entry from before the steps was applied.
+fn rename_before_steps(cluster: &mut Cluster, name: &str) {
+    let object = cluster.service();
+    let version = permanent::row(&cluster.tx, object).ok().unwrap().version;
+    let mut edit = command(
+        cluster.owner,
+        90_001,
+        Some(version),
+        patch_spec(object, json!({ "name": name })),
+    );
+    edit.at = maintenance::clock(&cluster.tx).unwrap().at;
+    let outcome = apply_under(&mut cluster.tx, edit, CommandRules::HostDrain).unwrap();
+    assert!(
+        matches!(outcome, Outcome::V1(Applied::Resource(_))),
+        "{outcome:?}"
+    );
+}
+
+/// The rule comes from the log entry, so every voter replays it the same way.
+#[test]
+fn an_edit_from_before_the_steps_still_stops_every_copy_first() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    rename_before_steps(&mut cluster, "renamed");
+    assert_eq!(kept(&cluster), 0);
+    assert!(cluster.serving(service).is_empty());
+    cluster.settle(0);
+    assert_eq!(cluster.serving(service).len(), 3);
+}
+
+/// Such an entry also dropped what an extra copy had reported.
+#[test]
+fn an_edit_from_before_the_steps_forgets_the_report_of_an_extra_copy() {
+    let reported = |old: bool| {
+        let mut cluster = Cluster::new(&HOSTS, 2);
+        cluster.drain(HOST, true);
+        let mut extra = None;
+        for _ in 0..20 {
+            cluster.control();
+            cluster.hosts();
+            let value = permanent::row(&cluster.tx, cluster.service()).ok().unwrap();
+            if let Some(slot) = cluster.moves().standins.into_keys().next() {
+                if value.observed.iter().any(|report| report.replica == slot) {
+                    extra = Some(slot);
+                    break;
+                }
+            }
+        }
+        let extra = extra.expect("a reported extra copy");
+        if old {
+            rename_before_steps(&mut cluster, "renamed");
+        } else {
+            rename(&mut cluster, "renamed");
+        }
+        permanent::row(&cluster.tx, cluster.service())
+            .ok()
+            .unwrap()
+            .observed
+            .iter()
+            .any(|report| report.replica == extra)
+    };
+    assert!(!reported(true));
+    assert!(reported(false));
+}
+
+/// The steps are only for services without failover protection.
+#[test]
+fn another_protection_ends_a_change_that_is_under_way() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let object = cluster.service();
+    rename(&mut cluster, "renamed");
+    assert_eq!(kept(&cluster), 3);
+    let applied = cluster.command(
+        Actor::Node(CONTROL),
+        None,
+        Mutation::SetPermanentProtection {
+            object,
+            protection: PermanentProtection::FailoverProtected,
+        },
+    );
+    assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    assert_eq!(kept(&cluster), 0, "no copy stays on the earlier settings");
+}

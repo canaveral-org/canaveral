@@ -49,7 +49,7 @@ impl Cluster {
         run(&mut self.tx, command)
     }
 
-    fn drain(&mut self, node: NodeActor, draining: bool) {
+    pub(super) fn drain(&mut self, node: NodeActor, draining: bool) {
         let version = fixture_node(&self.tx, node).version;
         let applied = self.command(
             Actor::Session(verifier(1)),

@@ -843,10 +843,12 @@ pub enum CommandRules {
     ServiceStop,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
+    /// An edit replaces the copies of a service one by one.
+    ServiceSteps,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::HostDrain;
+    pub const CURRENT: Self = Self::ServiceSteps;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -855,14 +857,15 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::HostDrain => true,
+            | Self::HostDrain
+            | Self::ServiceSteps => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop | Self::HostDrain => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::HostDrain | Self::ServiceSteps => true,
         }
     }
 
@@ -873,7 +876,7 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::HostDrain => true,
+            Self::ServiceStop | Self::HostDrain | Self::ServiceSteps => true,
         }
     }
 
@@ -886,7 +889,21 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::HostDrain => true,
+            Self::HostDrain | Self::ServiceSteps => true,
+        }
+    }
+
+    /// Whether an edit keeps copies on the earlier settings until their turn.
+    fn service_steps(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::HostDrain => false,
+            Self::ServiceSteps => true,
         }
     }
 
@@ -894,9 +911,11 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::HostDrain => {
-                ProjectRules::AdminsBuild
-            }
+            Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::HostDrain
+            | Self::ServiceSteps => ProjectRules::AdminsBuild,
         }
     }
 }

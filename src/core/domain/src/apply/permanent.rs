@@ -2786,6 +2786,8 @@ pub(super) fn prepare_under(
                 return Ok(plan);
             }
             put_protection(&mut plan, object, Some(*class));
+            // Every copy starts again under the new protection.
+            container::rollout::forget(&mut plan, object);
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
         EditPermanent { patch, manager, .. } => {
@@ -2883,8 +2885,9 @@ pub(super) fn prepare_under(
                     held = first.min(span);
                     let kept = held.max(next_count);
                     // An extra copy may go on serving during the change.
+                    let extra = rules.service_steps() && !stop;
                     value.observed.retain(|report| {
-                        report.replica < kept || (!stop && standins.contains(&report.replica))
+                        report.replica < kept || (extra && standins.contains(&report.replica))
                     });
                     update_quota(
                         &mut plan,
@@ -2919,8 +2922,12 @@ pub(super) fn prepare_under(
                 if kind == PermanentKind::Service {
                     let span = (held > next_count).then_some(held);
                     project_retiring(&mut plan, reader, object, &mut value, span, &standins)?;
-                    let rollout =
-                        container::rollout::begin(&mut plan, reader, object, &earlier, &value)?;
+                    // Entries from before replaced every copy at once.
+                    let rollout = if rules.service_steps() {
+                        container::rollout::begin(&mut plan, reader, object, &earlier, &value)?
+                    } else {
+                        ServiceRollout::default()
+                    };
                     container::moves::end_unneeded(&mut plan, reader, object, &value, &rollout)?;
                 }
                 if *manager != value.managed_by {
@@ -3255,6 +3262,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     // until each one finishes, from the highest down.
     let mut spans = BTreeMap::new();
     let mut standins = BTreeMap::new();
+    let mut rollouts = BTreeMap::new();
     let mut cleanup_runs = BTreeSet::new();
     // Execution evidence: health records and the permits of tracked or
     // cleanup runs that may own them.
@@ -3268,7 +3276,15 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             (RecordKey::ServiceMoves(object), Record::ServiceMoves(moves)) => {
                 standins.insert(*object, moves.standins.clone());
             }
-            (RecordKey::ServiceReplicaSpan(_) | RecordKey::ServiceMoves(_), row) => {
+            (RecordKey::ServiceRollout(object), Record::ServiceRollout(rollout)) => {
+                rollouts.insert(*object, rollout.clone());
+            }
+            (
+                RecordKey::ServiceReplicaSpan(_)
+                | RecordKey::ServiceMoves(_)
+                | RecordKey::ServiceRollout(_),
+                row,
+            ) => {
                 return fail(format!("{key:?} holds {row:?}"));
             }
             (RecordKey::ServiceHealth(id), Record::ServiceHealth(_)) => health.push(*id),
@@ -3404,6 +3420,20 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             })
         {
             return fail(format!("{object:?} holds invalid extra copies {copies:?}"));
+        }
+    }
+    for (object, rollout) in &rollouts {
+        let kept: BTreeSet<_> = rollout.kept.values().copied().collect();
+        let settings: BTreeSet<_> = rollout.settings.keys().copied().collect();
+        if kept != settings
+            || !resources.get(object).is_some_and(|value| {
+                kept.iter().all(|generation| *generation < value.generation)
+                    && rollout.kept.keys().all(|slot| *slot < span(object, value))
+            })
+        {
+            return fail(format!(
+                "{object:?} holds invalid earlier settings {rollout:?}"
+            ));
         }
     }
     let extra = |object: &Object, slot: u16| {
