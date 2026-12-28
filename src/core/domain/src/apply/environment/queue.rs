@@ -1287,7 +1287,7 @@ mod tests {
     // or write the stored queue and service counters.
     #[test]
     fn stored_counters_are_private_to_environment() {
-        for (name, count) in [("Queue", 6), ("Service", 4)] {
+        for (name, count) in [("Queue", 7), ("Service", 4)] {
             let fields = fields(name);
             assert_eq!(fields.len(), count, "{name}: {fields:?}");
             for line in fields {
