@@ -362,7 +362,7 @@ pub(in crate::apply) fn status(
         // Only the data is left to remove.
         return Ok(plain(Phase::Deleting));
     };
-    let phase = match runtime.state {
+    let mut phase = match runtime.state {
         DatabaseState::Deleting => Phase::Deleting,
         DatabaseState::Stopped => {
             let gone = service
@@ -395,6 +395,21 @@ pub(in crate::apply) fn status(
         id,
         &mut service,
     )?;
+    if phase == Phase::Running {
+        // The last report of a node says nothing once the node is out of reach.
+        if removed(reader, runtime.node_id)? {
+            return Ok(DatabaseStatus {
+                reason: Some("host_unreachable".into()),
+                ..plain(Phase::NotReady)
+            });
+        }
+        let out_of_reach = |condition: &PermanentCondition| {
+            condition.kind == PermanentConditionType::VolumeNotReady
+        };
+        if service.conditions.iter().any(out_of_reach) {
+            phase = Phase::NotReady;
+        }
+    }
     // The most specific condition is projected last.
     let reason = (!matches!(phase, Phase::Running | Phase::Stopped))
         .then(|| {
@@ -409,5 +424,13 @@ pub(in crate::apply) fn status(
         reason,
         address: (runtime.state == DatabaseState::Running)
             .then(|| format!("{}.cvl", service_name(&database.spec.name))),
+    })
+}
+
+fn removed(reader: &impl Reader, node_id: Uuid) -> StorageResult<bool> {
+    let node = Subject::Object(obj(Collection::Nodes, node_id));
+    Ok(match reader.get(&RecordKey::Subject(node))? {
+        Some(Record::Resource(Resource::Node(node))) => node.cluster.state == NodeState::Removed,
+        _ => true,
     })
 }

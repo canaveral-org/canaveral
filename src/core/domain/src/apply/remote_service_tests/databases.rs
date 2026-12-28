@@ -311,6 +311,54 @@ impl Served {
         }
         confirm_network_cleanup(&mut self.tx, service, host);
     }
+
+    /// The host passes the health check of the server.
+    fn answer(&mut self, work: PermanentWork) {
+        let sample = ServiceProbeReport {
+            version: 1,
+            container: 0,
+            sequence: 1,
+            passed: true,
+        };
+        self.report(work, 3, RemoteResult::Probe { sample });
+        assert_eq!(self.phase(), DatabasePhase::Running);
+    }
+
+    fn remove_host(&mut self) {
+        let node = self.host();
+        let version = fixture_node(&self.tx, node).version;
+        let remove = Mutation::RemoveNode { node, force: true };
+        let operator = Actor::Session(verifier(1));
+        assert_eq!(self.by(operator, Some(version), remove), Applied::Empty);
+    }
+
+    /// The host never comes back, and the cluster shut it out.
+    fn lose_host(&mut self) {
+        let host = self.host();
+        self.remove_host();
+        self.seq += 1;
+        fence(&mut self.tx, self.seq, host);
+        assert!(self.copy().unwrap().stale);
+    }
+
+    /// The fence proves the end of a server that can no longer report it.
+    fn confirm_server_gone(&mut self, object: Object) {
+        let confirm = Mutation::ConfirmPermanentRemoval { object };
+        let reply = self.by(Actor::Node(CONTROL), None, confirm);
+        assert_eq!(reply, Applied::Empty);
+    }
+
+    /// An operator gives up the copy on a lost host.
+    fn discard(&mut self) {
+        let (object, copy) = (self.volume(), self.copy().unwrap());
+        let discard = Mutation::DiscardVolumeCopy {
+            object,
+            copy_id: copy.id,
+            epoch: copy.epoch,
+        };
+        let operator = Actor::Session(verifier(1));
+        assert_eq!(self.by(operator, None, discard), Applied::Empty);
+    }
 }
 
 #[test]
@@ -601,6 +649,79 @@ fn a_deleted_database_goes_with_its_server_and_data_once_nothing_uses_it() {
         );
     }
     database_reply(f.send(None, postgresql(again, "orders", small())));
+}
+
+/// The volume of a database refuses a direct delete, so whichever step is
+/// last has to finish the deletion.
+#[test]
+fn a_deletion_ends_without_the_node_once_its_copy_is_given_up() {
+    let give_up: [fn(&mut Served, PermanentWork); 3] = [
+        // Only the data was left when the node was lost.
+        |f, work| {
+            database_reply(f.delete());
+            f.leave(work);
+            f.lose_host();
+            f.discard();
+        },
+        // The server leaves first, and then the copy.
+        |f, work| {
+            f.lose_host();
+            database_reply(f.delete());
+            f.confirm_server_gone(work.object);
+            assert_eq!(f.phase(), DatabasePhase::Deleting);
+            f.discard();
+        },
+        // The copy leaves first, and then the server.
+        |f, work| {
+            f.lose_host();
+            f.discard();
+            assert_ne!(f.phase(), DatabasePhase::Running);
+            database_reply(f.delete());
+            f.confirm_server_gone(work.object);
+        },
+    ];
+    for (case, give_up) in give_up.into_iter().enumerate() {
+        let mut f = Served::running();
+        f.allocate();
+        let work = f.launch();
+        give_up(&mut f, work);
+        for gone in [f.database, f.volume(), work.object] {
+            assert_eq!(
+                read_resource(&f.tx, f.owner, gone),
+                Err(ErrorCode::NotFound),
+                "case {case}: {gone:?}"
+            );
+        }
+        // The name is free again.
+        let again = database_object(f.project, id(1_601));
+        database_reply(f.send(None, postgresql(again, "orders", small())));
+    }
+}
+
+#[test]
+fn a_running_database_says_that_its_node_is_out_of_reach() {
+    let mut f = Served::running();
+    f.allocate();
+    let work = f.launch();
+    f.answer(work);
+    let status = |f: &Served| {
+        let status = f.read().status.unwrap();
+        (status.phase, status.reason)
+    };
+    let later = maintenance::clock(&f.tx).unwrap().at + 5;
+    maintenance::advance(&mut f.tx, later).unwrap();
+    assert_eq!(
+        status(&f),
+        (DatabasePhase::NotReady, Some("volume_not_ready".into()))
+    );
+    let host = f.host();
+    attest(&mut f.tx, host);
+    assert_eq!(status(&f), (DatabasePhase::Running, None));
+    f.remove_host();
+    assert_eq!(
+        status(&f),
+        (DatabasePhase::NotReady, Some("host_unreachable".into()))
+    );
 }
 
 #[test]

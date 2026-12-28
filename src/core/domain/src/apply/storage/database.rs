@@ -193,6 +193,18 @@ pub(in crate::apply) fn of_data(
     }
 }
 
+/// Whether the volume `volume_id` holds the data of a database that is
+/// being deleted.
+pub(in crate::apply) fn deleting(
+    reader: &impl Reader,
+    project: ProjectScope,
+    volume_id: Uuid,
+) -> StorageResult<bool> {
+    Ok(of_data(reader, project, volume_id)?
+        .and_then(|database| database.runtime)
+        .is_some_and(|runtime| runtime.state == DatabaseState::Deleting))
+}
+
 /// Refuses a direct change or use of a volume that holds a database's data.
 pub(in crate::apply) fn require_not_data(
     reader: &impl Reader,
