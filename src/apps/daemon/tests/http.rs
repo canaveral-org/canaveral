@@ -80,6 +80,8 @@ mod ingress_cases;
 mod project_permissions;
 #[path = "http/recovery_key.rs"]
 mod recovery_key_routes;
+#[path = "http/refused_changes.rs"]
+mod refused_changes;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -1714,6 +1716,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         ("sessionId", Uuid::new_v4()),
         ("requestId", ephemeral_request_id(actor)),
         ("resourceId", id(995)),
+        ("leaseId", id(2)),
         (
             "joinTokenId",
             id(if actor == "operator_member" { 920 } else { 921 }),
@@ -4257,7 +4260,15 @@ async fn existing_account_accepts_invitation() {
 #[tokio::test]
 async fn receipt_quota_still_replays() {
     let f = Fixture::build().await;
-    let server = f.serve().await;
+    let store = refused_changes::Counted::new(&f.s);
+    let server = Server::start_with(
+        Arc::clone(&store),
+        ListenConfig {
+            bind: ([127, 0, 0, 1], 0).into(),
+            ..ListenConfig::default()
+        },
+    )
+    .await;
     let viewer = f.auth("viewer");
     let operation = Uuid::new_v4();
     let body = Some(json!({"displayName": "Test name at capacity"}));
@@ -4278,11 +4289,14 @@ async fn receipt_quota_still_replays() {
             .await
             .assert_status(200);
     }
+    assert_eq!(store.take(), usize::from(RECEIPT_QUOTA));
     let version = u64::from(RECEIPT_QUOTA) + 1;
     server
         .send(Method::PATCH, "/me", viewer, body.clone(), Some(version))
         .await
         .code(ErrorCode::ReceiptQuotaExceeded);
+    // Every proposal is written to the log, also a refused one.
+    assert_eq!(store.take(), 0, "the refused change was proposed");
     let replay = server
         .send_id(Method::PATCH, "/me", viewer, body, Some(1), operation)
         .await;

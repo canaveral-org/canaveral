@@ -338,6 +338,8 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     // An older executor opens the socket again and leaves the newer file.
     std::fs::remove_file(&host.socket).unwrap();
     assert!(features(own()).is_empty());
+    // File times move in steps of a few milliseconds; a restart takes longer.
+    tokio::time::sleep(Duration::from_millis(50)).await;
     let older = UnixListener::bind(&host.socket).unwrap();
     assert!(features(own()).is_empty());
     drop(older);
@@ -346,7 +348,11 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let file = host
         .socket
         .with_file_name(canaverald::EXECUTOR_FEATURES_FILE);
-    std::fs::remove_file(file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    assert!(features(own()).is_empty());
+    // An executor that cannot write the file still answers its daemon.
+    std::fs::create_dir(&file).unwrap();
+    drop(host.bind().unwrap());
     assert!(features(own()).is_empty());
 }
 

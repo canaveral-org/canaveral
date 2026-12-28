@@ -4274,6 +4274,42 @@ fn assignment_lookup_and_fencing_reconcile_pruned_receipts() {
     );
 }
 
+/// A full quota is refused by the read before a proposal exactly when apply
+/// would refuse it.
+#[test]
+fn the_lookup_before_a_proposal_answers_a_full_quota_like_apply() {
+    let (mut tx, _) = fixture();
+    fill_budget(&mut tx, ReceiptBudget::Scheduler(CONTROL), AT);
+    let mut change = command(
+        Actor::Node(CONTROL),
+        1,
+        None,
+        Mutation::Assign {
+            node: HOST,
+            expected_revision: 1,
+            workload_id: id(802),
+            request: placement_request(),
+            slot: None,
+        },
+    );
+    let window = issuer_deadline(AT, maintenance::SCHEDULER_RECEIPT_WINDOW).unwrap();
+    change.at = window - 1;
+    let refused = ErrorCode::ReceiptQuotaExceeded;
+    assert!(matches!(
+        replay(&tx, &change),
+        Err(Failure::Rejected(code)) if code == refused
+    ));
+    assert_eq!(run(&mut tx, change.clone()), Applied::Rejected(refused));
+    change.at = window;
+    assert!(matches!(replay(&tx, &change), Ok(None)));
+    assert!(matches!(
+        run(&mut tx, change.clone()),
+        Applied::Resource(Resource::Node(_))
+    ));
+    // Its own receipt fills the budget again, and still answers.
+    assert!(matches!(replay(&tx, &change), Ok(Some(_))));
+}
+
 #[test]
 fn one_principal_cannot_hold_back_another_principals_budget() {
     let (mut tx, _) = fixture();
