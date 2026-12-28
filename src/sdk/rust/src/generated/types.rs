@@ -2476,6 +2476,55 @@ impl Fits for EphemeralCapacity {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoice {
+    #[serde(rename = "access")]
+    pub access: EphemeralNetworkAccess,
+    #[serde(rename = "architecture")]
+    pub architecture: String,
+    #[serde(rename = "image")]
+    pub image: String,
+    #[serde(rename = "kind")]
+    pub kind: EphemeralKind,
+    #[serde(rename = "minimum")]
+    pub minimum: ResourceAmounts,
+    #[serde(rename = "workloadKind")]
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Fits for EphemeralChoice {
+    fn fits(&self) -> bool {
+        true
+            && self.access.fits()
+            && self.architecture.fits()
+            && self.image.fits()
+            && self.kind.fits()
+            && self.minimum.fits()
+            && self.workload_kind.fits()
+    }
+}
+
+string_enum! {
+    EphemeralChoiceWorkloadKind {
+        General => "general",
+        MacosGuest => "macos_guest",
+        IosSimulator => "ios_simulator",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EphemeralChoices {
+    #[serde(rename = "items")]
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Fits for EphemeralChoices {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EphemeralGeneration {
     #[serde(rename = "generation")]
     pub generation: EphemeralGenerationNumber,
@@ -5112,6 +5161,169 @@ string_enum! {
         Joining => "joining",
         Active => "active",
         Removed => "removed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystem {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+    #[serde(rename = "reportedAt", default, skip_serializing_if = "Option::is_none")]
+    pub reported_at: Option<Timestamp>,
+    #[serde(rename = "state")]
+    pub state: NodeSystemState,
+    #[serde(rename = "system", default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<NodeSystemReport>,
+}
+
+impl Fits for NodeSystem {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.now.fits()
+            && self.reported_at.fits()
+            && self.state.fits()
+            && self.system.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReceipt {
+    #[serde(rename = "message")]
+    pub message: String,
+    #[serde(rename = "outcome")]
+    pub outcome: NodeSystemReceiptOutcome,
+}
+
+impl Fits for NodeSystemReceipt {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.outcome.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemReceiptOutcome {
+        Accepted => "accepted",
+        Changed => "changed",
+        Unsupported => "unsupported",
+        Busy => "busy",
+        Refused => "refused",
+        Undelivered => "undelivered",
+        Unknown_ => "unknown",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReport {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+    #[serde(rename = "health")]
+    pub health: NodeSystemReportHealth,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "restarting")]
+    pub restarting: bool,
+    #[serde(rename = "updates", default, skip_serializing_if = "Option::is_none")]
+    pub updates: Option<NodeSystemUpdates>,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for NodeSystemReport {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+            && self.health.fits()
+            && self.name.fits()
+            && self.restarting.fits()
+            && self.updates.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemReportHealth {
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "state")]
+    pub state: NodeSystemReportHealthState,
+}
+
+impl Fits for NodeSystemReportHealth {
+    fn fits(&self) -> bool {
+        true
+            && self.message.fits()
+            && self.state.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemReportHealthState {
+        Checking => "checking",
+        Healthy => "healthy",
+        Failed => "failed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemRequest {
+    #[serde(rename = "bootId")]
+    pub boot_id: Id,
+}
+
+impl Fits for NodeSystemRequest {
+    fn fits(&self) -> bool {
+        true
+            && self.boot_id.fits()
+    }
+}
+
+string_enum! {
+    NodeSystemState {
+        Current => "current",
+        Outdated => "outdated",
+        None => "none",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSystemUpdates {
+    #[serde(rename = "checkedAt", default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<Timestamp>,
+    #[serde(rename = "install", default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<String>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "onTrial", default, skip_serializing_if = "Option::is_none")]
+    pub on_trial: Option<bool>,
+    #[serde(rename = "pendingVersion", default, skip_serializing_if = "Option::is_none")]
+    pub pending_version: Option<String>,
+    #[serde(rename = "previousVersion", default, skip_serializing_if = "Option::is_none")]
+    pub previous_version: Option<String>,
+    #[serde(rename = "state")]
+    pub state: String,
+    #[serde(rename = "track", default, skip_serializing_if = "Option::is_none")]
+    pub track: Option<String>,
+}
+
+impl Fits for NodeSystemUpdates {
+    fn fits(&self) -> bool {
+        true
+            && self.checked_at.fits()
+            && self.install.fits()
+            && self.message.fits()
+            && self.on_trial.fits()
+            && self.pending_version.fits()
+            && self.previous_version.fits()
+            && self.state.fits()
+            && self.track.fits()
     }
 }
 
@@ -9037,6 +9249,9 @@ pub fn round_trip(
         "EnrolmentProblem" => again::<EnrolmentProblem>(value),
         "EnvironmentVariable" => again::<EnvironmentVariable>(value),
         "EphemeralCapacity" => again::<EphemeralCapacity>(value),
+        "EphemeralChoice" => again::<EphemeralChoice>(value),
+        "EphemeralChoiceWorkloadKind" => again::<EphemeralChoiceWorkloadKind>(value),
+        "EphemeralChoices" => again::<EphemeralChoices>(value),
         "EphemeralGeneration" => again::<EphemeralGeneration>(value),
         "EphemeralGenerationNumber" => again::<EphemeralGenerationNumber>(value),
         "EphemeralImageSource" => again::<EphemeralImageSource>(value),
@@ -9195,6 +9410,15 @@ pub fn round_trip(
         "NodePlacementPut" => again::<NodePlacementPut>(value),
         "NodeRoles" => again::<NodeRoles>(value),
         "NodeState" => again::<NodeState>(value),
+        "NodeSystem" => again::<NodeSystem>(value),
+        "NodeSystemReceipt" => again::<NodeSystemReceipt>(value),
+        "NodeSystemReceiptOutcome" => again::<NodeSystemReceiptOutcome>(value),
+        "NodeSystemReport" => again::<NodeSystemReport>(value),
+        "NodeSystemReportHealth" => again::<NodeSystemReportHealth>(value),
+        "NodeSystemReportHealthState" => again::<NodeSystemReportHealthState>(value),
+        "NodeSystemRequest" => again::<NodeSystemRequest>(value),
+        "NodeSystemState" => again::<NodeSystemState>(value),
+        "NodeSystemUpdates" => again::<NodeSystemUpdates>(value),
         "NodeTenancy" => again::<NodeTenancy>(value),
         "NodeTenancyDedicated" => again::<NodeTenancyDedicated>(value),
         "NodeTenancyShared" => again::<NodeTenancyShared>(value),

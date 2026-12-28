@@ -76,6 +76,7 @@ use crate::{
     model::{route::Route, text},
     project_canvas::screen::ProjectCanvas,
     service_panel::{self, ServicePanel},
+    shell::GoTo,
 };
 
 use self::{
@@ -168,7 +169,7 @@ impl Screens {
         if let (Some((_, form)), false) =
             (&self.new_service, matches!(route, Route::NewService(..)))
         {
-            form.update(cx, |form, _| form.leave());
+            form.update(cx, |form, cx| form.leave(cx));
         }
         if let (Some((_, canvas)), false) =
             (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
@@ -387,6 +388,41 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
+    /// The name of the thing that `route` shows, once it has been read. A
+    /// screen that shows a list has none.
+    pub fn name(&self, route: Route, cx: &App) -> Option<String> {
+        match route {
+            Route::Organisation(id) => {
+                let read = self.organisation(id)?.read(cx).organisation().read(cx);
+                Some(read.state().loaded()?.name.clone())
+            }
+            // It is the same map, and the panel has the name of the node.
+            Route::Node(_) => Some(Route::Nodes.title().into()),
+            Route::Project(organisation, project) => {
+                let screen = self.project(organisation, project)?.read(cx);
+                Some(screen.project().read(cx).state().loaded()?.name.clone())
+            }
+            Route::Service(organisation, project, id) => {
+                let service = self.service(organisation, project, id)?;
+                let read = service.read(cx).shown(cx)?;
+                Some(read.resource.spec.name.clone())
+            }
+            Route::Vm(organisation, project, id) => {
+                let read = self.vm(organisation, project, id)?.read(cx).vm().read(cx);
+                Some(read.state().loaded()?.resource.spec.name.clone())
+            }
+            Route::RouteDetail(organisation, project, id) => {
+                let screen = self.route(organisation, project, id)?.read(cx);
+                let read = screen.route().read(cx);
+                Some(read.state().loaded()?.resource.spec.name.clone())
+            }
+            Route::ProjectCanvas(organisation, project) => {
+                self.project_canvas(organisation, project)?.read(cx).name()
+            }
+            _ => None,
+        }
+    }
+
     pub fn queue(&self) -> Option<&Entity<QueueScreen>> {
         self.queue.as_ref()
     }
@@ -503,23 +539,6 @@ impl Screens {
             .map(|(_, screen)| screen)
     }
 
-    /// The name of what a screen shows, once it is read, for its title.
-    pub fn name(&self, route: Route, cx: &App) -> Option<String> {
-        match route {
-            // It is the same map, and the panel has the name of the node.
-            Route::Node(_) => Some(Route::Nodes.title().into()),
-            Route::Service(organisation, project, id) => {
-                let service = self.service(organisation, project, id)?;
-                let read = service.read(cx).shown(cx)?;
-                Some(read.resource.spec.name.clone())
-            }
-            Route::ProjectCanvas(organisation, project) => {
-                self.project_canvas(organisation, project)?.read(cx).name()
-            }
-            _ => None,
-        }
-    }
-
     /// Where a screen looks, such as the organisation and the project, to be
     /// changed beside its title.
     pub fn place(&self, route: Route, cx: &App) -> Vec<AnyElement> {
@@ -587,15 +606,32 @@ impl Screens {
     }
 }
 
-/// What a screen that reads from the API shows while nobody is signed in,
-/// with Try again when connecting again could help.
+/// What a screen that reads from the API shows while nobody is signed in: the
+/// way to sign in, or Try again when connecting again could help.
 pub(crate) fn signed_out(session: &Entity<Session>, cx: &App) -> AnyElement {
+    signed_out_saying(text::unavailable(session.read(cx).state()), session, cx)
+}
+
+/// [`signed_out`], in the words of the screen.
+fn signed_out_saying(texts: Vec<String>, session: &Entity<Session>, cx: &App) -> AnyElement {
     let state = session.read(cx).state();
     let session = session.clone();
+    let sign_in = state.can_sign_in();
+    let action = if sign_in {
+        Some(text::GO_TO_SIGN_IN)
+    } else {
+        state.can_retry().then_some(text::TRY_AGAIN)
+    };
     kit::signed_out(
-        text::unavailable(state),
-        state.can_retry(),
-        move |_, _, cx| session.update(cx, |session, cx| session.retry_connection(cx)),
+        texts,
+        action,
+        move |_, window, cx| {
+            if sign_in {
+                window.dispatch_action(Box::new(GoTo(Route::Connection)), cx);
+            } else {
+                session.update(cx, |session, cx| session.retry_connection(cx));
+            }
+        },
         cx,
     )
     .into_any_element()

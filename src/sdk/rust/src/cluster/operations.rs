@@ -142,6 +142,24 @@ crate::operations::operations! {
     set_node_placement: SET_NODE_PLACEMENT
         (node_id) if_match [version] json [body: crate::types::NodePlacementPut]
         -> crate::types::Node;
+    /// Read the operating system of one machine.
+    ///
+    /// `getNodeSystem`: `GET /nodes/{nodeId}/system`
+    get_node_system: GET_NODE_SYSTEM
+        (node_id)
+        -> crate::types::NodeSystem;
+    /// Restart one machine.
+    ///
+    /// `restartNode`: `POST /nodes/{nodeId}/system/restart`
+    restart_node: RESTART_NODE
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
+    /// Install the newest version on one machine now.
+    ///
+    /// `updateNodeSystem`: `POST /nodes/{nodeId}/system/update`
+    update_node_system: UPDATE_NODE_SYSTEM
+        (node_id) json [body: crate::types::NodeSystemRequest]
+        -> crate::types::NodeSystemReceipt;
     /// Read aggregate node budget usage.
     ///
     /// `getNodeUsage`: `GET /nodes/{nodeId}/usage`
