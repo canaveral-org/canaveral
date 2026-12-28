@@ -101,7 +101,8 @@ async fn escape_leads_back_from_the_menus(cx: &mut TestAppContext) {
     assert_eq!(focused(cx, window), before);
 
     // Whoever left the menus with Tab is not taken back by a later Escape.
-    press(cx, window, &["f10", "shift-tab"]);
+    press(cx, window, &["f10"]);
+    press(cx, window, &["shift-tab"]);
     let left = focused(cx, window);
     assert_ne!(left.as_deref(), Some(text::APP_NAME));
     press(cx, window, &["tab"]);

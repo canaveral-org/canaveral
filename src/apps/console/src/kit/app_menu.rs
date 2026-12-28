@@ -43,8 +43,11 @@ impl AppMenus {
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focus.contains_focused(window, cx) {
             self.came_from = window.focused(cx).map(|from| {
-                let left = cx.on_focus_out(&self.focus, window, |menus, _, _, _| {
-                    menus.came_from = None;
+                let left = cx.on_focus_out(&self.focus, window, |menus, _, window, _| {
+                    // Going to another window and back changes nothing here.
+                    if window.is_window_active() {
+                        menus.came_from = None;
+                    }
                 });
                 (from, left)
             });
