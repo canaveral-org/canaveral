@@ -48,7 +48,7 @@ async fn a_secret_says_who_uses_it_and_gets_a_new_value(cx: &mut TestAppContext)
     click(cx, window, "replace");
     expect(
         &spoken(cx, window),
-        &["Used by web and api", words::NOT_SHOWN],
+        &["Used by api and web", words::NOT_SHOWN],
     );
     cx.update_window(window, |_, window, cx| window.input("made up value", cx))
         .unwrap();

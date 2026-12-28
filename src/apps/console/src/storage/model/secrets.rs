@@ -48,10 +48,13 @@ pub struct Used {
     pub others: Vec<String>,
 }
 
-/// The names of the services that read a secret.
+/// The names of the services that read a secret, in the same order however the
+/// services were read.
 pub fn readers_of(id: Id, services: &[ServiceResource]) -> Vec<String> {
     let readers = services.iter().filter(|service| names(service, id));
-    readers.map(|service| service.spec.name.clone()).collect()
+    let mut readers: Vec<_> = readers.map(|service| service.spec.name.clone()).collect();
+    readers.sort_unstable();
+    readers
 }
 
 fn names(service: &ServiceResource, id: Id) -> bool {
