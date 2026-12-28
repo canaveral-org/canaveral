@@ -15850,6 +15850,40 @@ coverage:
           - canaverald-bin::node_enrolment::executor::tests::a_restart_keeps_the_images_for_a_replacement_dispatched_after_the_old_replicas_go
           - canaverald-bin::node_enrolment::executor::tests::a_retained_namespace_is_named_once_and_retried_after_a_pause
   - capabilities:
+      - feature:host-executor-separate-daemon-account
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_three_calls_reach_the_executors_own_queue
+          - canaverald-bin::node_enrolment::executor::socket::tests::another_account_is_refused_before_its_call_is_read
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_daemon_refuses_a_socket_of_another_account
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_replayed_or_altered_launch_never_replaces_the_first
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_launch_for_another_node_is_refused
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_call_cannot_name_a_path
+          - canaverald-bin::node_enrolment::executor::socket::tests::an_oversized_or_cut_call_is_dropped_and_the_next_one_answered
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_silent_caller_cannot_hold_the_socket
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_flood_of_launches_is_held_at_the_limit
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_launch_sent_while_the_executor_is_down_is_handed_over_later
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_socket_opens_only_in_a_directory_the_executor_controls
+          - canaverald-bin::node_enrolment::first_placement::tests::first_placement_checks_signed_horizon_and_full_committed_binding
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
+      - daemon:host-executor-trust-control
+      - feature:host-executor-pinned-control-trust
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::member::host_trust::tests::nothing_is_trusted_until_the_owner_accepts_it
+          - canaverald-bin::node_enrolment::member::host_trust::tests::a_daemon_cannot_point_the_executor_at_other_control_nodes
+          - canaverald-bin::node_enrolment::member::host_trust::tests::signed_control_changes_move_the_trust_and_never_back
+          - canaverald-bin::node_enrolment::member::host_trust::tests::another_enrolment_needs_the_owner_again
+          - canaverald-bin::node_enrolment::member::host_trust::tests::only_the_daemon_accounts_own_private_file_is_read
+  - capabilities:
       - daemon:host-executor-clear-namespace
       - feature:host-executor-operator-clears-a-foreign-namespace
       - container-operation:Runtime.clear_foreign_namespace
