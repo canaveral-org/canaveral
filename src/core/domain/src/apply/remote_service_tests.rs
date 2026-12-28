@@ -171,6 +171,7 @@ fn placement(tx: &MemoryTransaction, object: Object, replica: u16) -> View {
 
 fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> NodeActor {
     let node = reserve_replica(tx, object, replica);
+    let generation = permanent::row(tx, object).ok().unwrap().generation;
     assert!(matches!(
         remote(
             tx,
@@ -178,7 +179,7 @@ fn place_replica(tx: &mut MemoryTransaction, object: Object, replica: u16) -> No
             RemotePlacement::Offer {
                 object,
                 replica,
-                generation: 1,
+                generation,
                 node,
             }
         ),
@@ -246,7 +247,7 @@ fn dispatch(
 }
 
 #[test]
-fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
+fn the_controller_must_find_a_local_pin_to_a_member() {
     let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
@@ -356,6 +357,14 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
     let query = scan(HOST, HOST_KEY, tenant, SAMPLE, cursor);
     assert!(read_as(&tx, Actor::Node(HOST), query).is_err());
+
+    // The host becomes a control node and leaves its volumes to its executor.
+    let mut promoted = node.clone();
+    promoted.cluster.roles.control = true;
+    let features = &mut promoted.inventory.features;
+    features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut tx, promoted);
+    assert_eq!(page(&tx, cursor).as_ref(), Ok(&candidate));
     for disable in [
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
@@ -400,15 +409,20 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
-#[path = "remote_service_tests/databases.rs"]
-mod databases;
 #[path = "remote_service_tests/vm.rs"]
 mod vm;
+
+#[path = "remote_service_tests/restored_control.rs"]
+mod restored_control;
+
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
+
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
 
 struct ServiceWithVolume {
     tx: MemoryTransaction,
@@ -1378,8 +1392,12 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         Record::ExecutionRevision(work.permit.id),
     )
     .unwrap();
-    // A drain alone stops no service.
-    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(Vec::new()));
+    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(vec![id]));
+    tx.put(
+        RecordKey::PermanentDrain(HOST),
+        Record::ExecutionRevision(0),
+    )
+    .unwrap();
 
     let old = permanent::row(&tx, object).ok().unwrap();
     let mut newer = old.clone();
@@ -5163,8 +5181,6 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
 
-#[path = "remote_service_tests/moves.rs"]
-mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 

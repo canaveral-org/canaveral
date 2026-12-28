@@ -15,20 +15,22 @@ use canaveral_domain_foundation::{
 };
 
 mod image;
-mod postgresql;
 mod readiness;
 mod remote;
 mod visit;
 
 pub use image::{
     environment_name_valid, environment_value_valid, EnvironmentVariable, ImageName,
-    RegistryImageRef, ServiceImage, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    POSTGRESQL_FEATURE, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
+    RegistryImageRef, ServiceImage, EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE,
+    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
 };
-pub use postgresql::{postgresql_launch, DatabaseLaunch, POSTGRESQL_VERSION};
-pub use readiness::{healthy, probe_check, running, valid_until, Health};
+pub use readiness::{healthy, last_seen, observed, probe_check, running, valid_until, Health};
 pub use remote::{PlacementTime, RemoteProgress, RemoteRefusal, RemoteResult};
-pub use visit::{plan_visit, slot_withdrawing, ServiceSlot, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, ServiceSlot, VisitAction,
+    VisitPlacement,
+};
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -300,17 +302,6 @@ pub struct ServiceSpec {
     /// No replica runs, and every setting stays, including `replicas`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped: bool,
-    /// Set by Canaveral on the service that runs a database, never by a
-    /// caller. A host gives its container what that engine needs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub engine: Option<ServiceEngine>,
-}
-
-/// The program a service runs, when Canaveral chose it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ServiceEngine {
-    Postgresql,
 }
 
 /// Immutable image metadata carried from the project registry resolver to the
@@ -448,6 +439,17 @@ pub fn service_launch_digest(
     Fingerprint::of(&bytes)
 }
 
+/// An image as a project names it: by the digest its services are pinned to.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectImage {
+    pub project_id: Uuid,
+    pub digest: String,
+}
+
+/// How many images a host asks about at once. They fit in one request.
+pub const MAX_PROJECT_IMAGES: usize = 100;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedServiceImages {
@@ -480,16 +482,6 @@ impl ServiceSpec {
                 .any(|container| !container.volumes.is_empty())
         {
             return Err(ErrorCode::VolumeWriterBusy);
-        }
-        // One server owns its data directory, so an engine never has a
-        // second copy or a second container beside it.
-        if self.engine.is_some()
-            && (self.replicas != 1
-                || !matches!(self.containers.as_slice(), [server]
-                    if server.volumes.len() == 1 && server.volumes[0].destination.is_some()
-                        && server.command.is_some()))
-        {
-            return Err(ErrorCode::InvalidRequest);
         }
         let mut names = BTreeSet::new();
         let mut ports = BTreeSet::new();
@@ -535,7 +527,7 @@ impl ServiceSpec {
     }
 }
 
-/// Whether an enrolled dedicated Linux node can take a new service copy.
+/// Whether an enrolled dedicated Linux node can host a remote service.
 pub fn eligible(node: &Node, project: ProjectScope) -> bool {
     eligible_as(node, project, HostRole::Container)
 }
@@ -545,14 +537,8 @@ pub fn eligible_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     serves_as(node, project, role) && !node.cluster.placement.draining
 }
 
-/// Whether the node may finish what it already holds: keep running, starting
-/// again and reporting its service copies, and let go of them. A draining node
-/// takes nothing new, but each copy leaves only once control withdraws it.
-pub fn serves(node: &Node, project: ProjectScope) -> bool {
-    serves_as(node, project, HostRole::Container)
-}
-
-/// The same for a workload that needs `role` on its host.
+/// Whether the node may finish what it already holds. A draining node takes
+/// nothing new, but it still has to let go of the old.
 pub fn serves_as(node: &Node, project: ProjectScope, role: HostRole) -> bool {
     node.inventory.platform == HostPlatform::Linux
         && node.cluster.tenancy

@@ -676,9 +676,6 @@ async fn control_host_requires_its_current_role_and_a_private_root_before_alloca
     node.cluster = initial.clone();
     node.cluster.roles.control = false;
     assert!(!worker::eligible(&node, f.node));
-    node.cluster = initial.clone();
-    node.cluster.placement.draining = true;
-    assert!(worker::eligible(&node, f.node));
     node.cluster = initial;
     node.cluster.placement.fenced = true;
     assert!(!worker::eligible(&node, f.node));

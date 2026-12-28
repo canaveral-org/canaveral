@@ -107,6 +107,12 @@ pub(super) fn explain(
         .last_attempt_at
         .map(|started| dates::at(reader, started))
         .transpose()?;
+    if claim.state == HostnameState::Pending {
+        // The verification says what is missing. No certificate failed.
+        status.state = HostnameCertificateState::NotRequested;
+        status.failure_reason = None;
+        return Ok(());
+    }
     if matches!(claim.state, HostnameState::Verified | HostnameState::Active)
         && dates::ahead(reader)?.is_some()
         && dates::at(reader, at)? < EARLIEST_CERTIFICATE_DATE

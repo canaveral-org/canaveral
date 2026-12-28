@@ -159,7 +159,6 @@ pub enum RecordKey {
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
-    ServiceMoves(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -440,7 +439,6 @@ pub enum Record {
         generation: Version,
         count: u32,
     },
-    ServiceMoves(ServiceMoves),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -864,7 +862,6 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
-    /// Project admins build, and role changes are recorded.
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
@@ -878,12 +875,10 @@ pub enum CommandRules {
     ServiceSecrets,
     /// Also recognizes a stopped VM and its SSH keys in an edit.
     VmSettings,
-    /// A drain also accepts hosts with services, and moves them.
-    HostDrain,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::HostDrain;
+    pub const CURRENT: Self = Self::VmSettings;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -895,8 +890,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::VmSettings => true,
         }
     }
 
@@ -908,8 +902,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::VmSettings => true,
         }
     }
 
@@ -924,8 +917,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::VmSettings => true,
         }
     }
 
@@ -938,15 +930,8 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => {
-                true
-            }
+            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings => true,
         }
-    }
-
-    /// Whether a drain accepts a host that runs more than VMs.
-    fn drains_services(self) -> bool {
-        self == Self::HostDrain
     }
 
     fn route_redirects(self) -> bool {
@@ -960,8 +945,7 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain => true,
+            | Self::VmSettings => true,
         }
     }
 
@@ -975,7 +959,7 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain => true,
+            Self::ServiceSecrets | Self::VmSettings => true,
         }
     }
 
@@ -990,7 +974,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain => true,
+            Self::VmSettings => true,
         }
     }
 
@@ -1004,22 +988,9 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings
-            | Self::HostDrain => ProjectRules::AdminsBuild,
+            | Self::VmSettings => ProjectRules::AdminsBuild,
         }
     }
-}
-
-/// Whether the copy in `replica` may stay where it is: the service wants it
-/// and has not told it to leave its host.
-pub(crate) fn keeps_copy(
-    reader: &dyn Reader,
-    object: Object,
-    value: &PermanentResource,
-    replica: u16,
-) -> StorageResult<bool> {
-    Ok(container::moves::wanted(reader, object, value, replica)?
-        && !container::moves::slot(reader, object, value, replica)?.withdrawn)
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
@@ -1515,12 +1486,6 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 )
                 .map_err(projection_failure)?;
             }
-            if let Resource::Database(database) = &mut value {
-                database.status = Some(
-                    compose::database::status(reader, object, database)
-                        .map_err(projection_failure)?,
-                );
-            }
             View::Resource(value)
         }
         QueryKind::Get(Subject::Account(_)) => return Err(ErrorCode::NotFound.into()),
@@ -1547,6 +1512,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
+        QueryKind::NodeModels { node, after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::Page(storage::models::on_node(
+                reader,
+                node,
+                after,
+                page_size(limit)?,
+            )?)
+        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1565,9 +1539,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
+        }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
+        }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1607,9 +1589,6 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
-        QueryKind::ServiceMove { object, time } => {
-            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
-        }
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -1729,8 +1708,6 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
-                    standins: container::moves::standin_slots(reader, object)?,
-                    moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
             }
@@ -1905,6 +1882,18 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at)?)
+        }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -2214,12 +2203,12 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
-            }
-            if let Resource::Database(database) = &mut value {
-                database.status = Some(
-                    compose::database::status(reader, object, database)
-                        .map_err(projection_failure)?,
-                );
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

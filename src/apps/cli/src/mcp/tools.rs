@@ -1,8 +1,12 @@
-use super::client::{Client, Problem, Target};
+use super::{
+    super::simulator::{choose, list as simulators, offered},
+    app::App,
+    client::{after_install, Client, Problem, Target},
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{Body, ListOptions};
 use serde_json::{json, Map, Value};
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 use tokio::time::{sleep, timeout, Instant};
 use uuid::Uuid;
 
@@ -84,6 +88,7 @@ fn build_list() -> Vec<Value> {
     let boolean = || json!({"type":"boolean"});
     let generation = || ("generation", integer(1, MAX_NUMBER), true);
     let request_id = || ("requestId", id(), true);
+    let app = || ("app", string(1, 256), true);
     let operation = || ("operationId", id(), true);
     vec![
         tool(
@@ -168,6 +173,34 @@ fn build_list() -> Vec<Value> {
             "environment_list",
             "List requests visible in the configured project.",
             &[cursor(), ("limit", integer(1, 50), false)],
+        ),
+        tool(
+            "simulator_list",
+            "List the iPhone and iPad simulators that Macs lend to this project.",
+            &[],
+        ),
+        tool(
+            "simulator_borrow",
+            "Request a new iPhone or iPad simulator on a Mac. Wait for it with environment_wait \
+             and give it back with environment_release; its apps and data go away then or when \
+             its time is up.",
+            &[
+                request_id(),
+                operation(),
+                (
+                    "device",
+                    json!({"type":"string","minLength":1,"maxLength":128,"description":
+                        "iPhone, iPad or a device from simulator_list. Default: iPhone."}),
+                    false,
+                ),
+                (
+                    "ios",
+                    json!({"type":"string","minLength":1,"maxLength":32,"description":
+                        "iOS version, such as 27 or 27.3. Default: the newest there is."}),
+                    false,
+                ),
+                ("minutes", integer(1, 1440), true),
+            ],
         ),
         tool(
             "capabilities_list",
@@ -268,6 +301,68 @@ fn build_list() -> Vec<Value> {
             &[("text", string(1, MAX_TEXT), true)],
             true,
         ),
+        target_tool(
+            "input_gestures",
+            "Move fingers over a touch screen in the pixels of display_screenshot. One point is a \
+             tap; more points are a swipe, each at its time.",
+            &[(
+                "points",
+                array(
+                    object(&[
+                        ("touch", integer(0, 9), true),
+                        ("x", integer(0, 1280), true),
+                        ("y", integer(0, 1024), true),
+                        ("time_ms", integer(0, 10_000), true),
+                    ]),
+                    256,
+                ),
+                true,
+            )],
+            true,
+        ),
+        target_tool(
+            "accessibility_tree",
+            "Read the buttons, texts and other elements on the screen.",
+            &[cursor(), limit(200)],
+            false,
+        ),
+        target_tool(
+            "accessibility_query",
+            "Find elements on the screen by a part of their name or by their role.",
+            &[("selector", string(1, 256), true), cursor(), limit(200)],
+            false,
+        ),
+        target_tool(
+            "accessibility_act",
+            "Press an element that accessibility_tree or accessibility_query returned. After the \
+             screen has changed, read it again.",
+            &[
+                ("node", string(1, 128), true),
+                ("action", choices(&["press"]), true),
+            ],
+            true,
+        ),
+        target_tool(
+            "apps_install",
+            "Install an app built for the iOS simulator. Reserves this mutation and the ones \
+             before nextMutation in the answer.",
+            &[(
+                "file",
+                json!({"type":"string","minLength":1,"maxLength":MAX_TEXT,"description":
+                    "Absolute path on this computer of a .app directory, an .ipa, or a .app in \
+                     a zip or tar.gz."}),
+                true,
+            )],
+            true,
+        ),
+        target_tool(
+            "apps_list",
+            "List the installed apps.",
+            &[cursor(), limit(200)],
+            false,
+        ),
+        target_tool("apps_launch", "Open an app.", &[app()], true),
+        target_tool("apps_terminate", "Close an app.", &[app()], true),
         target_tool("lifecycle_start", "Start the target.", &[], true),
         target_tool("lifecycle_stop", "Stop the target.", &[], true),
         target_tool("lifecycle_restart", "Restart the target.", &[], true),
@@ -368,13 +463,12 @@ pub(super) async fn call(client: &Client, params: Value) -> Result<Value, (i32, 
     {
         return Err((-32602, "Invalid tool arguments"));
     }
-    let outcome = if name.starts_with("environment_") {
+    let outcome = if name.starts_with("simulator_") {
+        simulator(client, name, args).await
+    } else if name.starts_with("environment_") {
         environment(client, name, args.clone()).await.map(|value| {
-            if name == "environment_request" && value["state"] == "refused" {
-                let code = value["refusal"].as_str().unwrap_or("api_error");
-                let mut error = tool_error(Problem::local(code));
-                error["structuredContent"]["value"] = value;
-                error
+            if name == "environment_request" {
+                requested(value)
             } else {
                 tool_success(value, false)
             }
@@ -383,6 +477,45 @@ pub(super) async fn call(client: &Client, params: Value) -> Result<Value, (i32, 
         capability(client, name, args.clone()).await
     };
     Ok(outcome.unwrap_or_else(tool_error))
+}
+
+fn requested(value: Value) -> Value {
+    if value["state"] != "refused" {
+        return tool_success(value, false);
+    }
+    let code = value["refusal"].as_str().unwrap_or("api_error");
+    let mut error = tool_error(Problem::local(code));
+    error["structuredContent"]["value"] = value;
+    error
+}
+
+async fn simulator(client: &Client, name: &str, args: &Map<String, Value>) -> ToolValue {
+    let (api, organisation, project) = (&client.api, client.organisation, client.project);
+    let choices = client
+        .environment(api.list_ephemeral_choices(organisation, project), None)
+        .await?;
+    let offered = offered(&choices);
+    if name == "simulator_list" {
+        return Ok(tool_success(json!({"items": simulators(&offered)}), false));
+    }
+    let text = |key: &str| args.get(key).and_then(Value::as_str);
+    let chosen = match choose(&offered, text("device").unwrap_or("iPhone"), text("ios")) {
+        Ok(chosen) => chosen,
+        Err(answer) => {
+            let details = json!({"code": "simulator_not_available", "message": answer});
+            return Ok(
+                json!({"isError":true,"content":[{"type":"text","text":answer}],
+                "structuredContent":details}),
+            );
+        }
+    };
+    let minutes = args["minutes"].as_u64().expect("validated minutes") as u32;
+    let mut args = args.clone();
+    let request = take_id(&mut args, "requestId").expect("validated request ID");
+    let operation = take_id(&mut args, "operationId");
+    let body = Body::raw(chosen.request(minutes));
+    let call = api.submit_ephemeral(organisation, project, request, body);
+    client.environment(call, operation).await.map(requested)
 }
 
 fn take_id(args: &mut Map<String, Value>, key: &str) -> Option<Uuid> {
@@ -473,6 +606,13 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
     let mut data = match name {
         "commands_inspect" => target.inspect(channel, Value::Object(args)).await?,
         "display_screenshot" => return screenshot(&target, channel, mutation.unwrap(), id).await,
+        "apps_install" => return install(&target, channel, mutation.unwrap(), id, &args).await,
+        _ if matches!(capability, "apps" | "accessibility") => {
+            let args = Value::Object(args);
+            target
+                .invoke_slowly(channel, &operation, mutation, args, id)
+                .await?
+        }
         _ => {
             target
                 .invoke(channel, &operation, mutation, Value::Object(args), id)
@@ -504,6 +644,38 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
     }
     clean_json(&mut data);
     Ok(tool_success(data, true))
+}
+
+/// The numbers that this takes depend on the app's size, so every answer after the first
+/// step names the next free one.
+async fn install(
+    target: &Target<'_>,
+    channel: Uuid,
+    mutation: u64,
+    id: Option<Uuid>,
+    args: &Map<String, Value>,
+) -> ToolValue {
+    let file = PathBuf::from(args["file"].as_str().expect("validated path"));
+    let app = tokio::task::spawn_blocking(move || App::open(&file)).await;
+    let app = app.map_err(|_| Problem::local("app_not_readable"))??;
+    let next = after_install(mutation, app.bytes);
+    if next > MAX_NUMBER {
+        return Err(Problem::local("invalid_request"));
+    }
+    let id = id.expect("validated operation ID");
+    Ok(match target.install(channel, mutation, app, id).await {
+        Ok(mut installed) => {
+            clean_json(&mut installed);
+            installed["nextMutation"] = json!(next);
+            tool_success(installed, true)
+        }
+        Err(problem) => {
+            let mut error = tool_error(problem);
+            error["structuredContent"]["nextMutation"] = json!(next);
+            error["content"][0]["text"] = json!(error["structuredContent"].to_string());
+            error
+        }
+    })
 }
 
 async fn command_wait(
