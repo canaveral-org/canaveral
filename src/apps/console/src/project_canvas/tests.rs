@@ -515,6 +515,7 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
+        Action::Disconnect,
         Action::Remove,
     ] {
         assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));

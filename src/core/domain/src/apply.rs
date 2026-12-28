@@ -1049,7 +1049,15 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
-        Settled::New { .. } => None,
+        Settled::New { receipt_key, .. } => {
+            if let Some(key) = receipt_key {
+                let budget = receipt_budget(reader, key.principal, &command.mutation)?;
+                if !maintenance::has_room(reader, budget, command.at)? {
+                    return Err(ErrorCode::ReceiptQuotaExceeded.into());
+                }
+            }
+            None
+        }
     })
 }
 
