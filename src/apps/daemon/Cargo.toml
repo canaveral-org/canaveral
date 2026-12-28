@@ -73,10 +73,15 @@ canaveral-volume = { path = "../../core/storage/volumes" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 canaveral-network = { path = "../../core/networking/workloads" }
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
 nix = { version = "0.31", features = ["fs", "socket", "user"] }
 rustix = { version = "1", features = ["mount", "thread"] }
 socket2 = { version = "0.6", features = ["all"] }
+tar = { version = "0.4", default-features = false }
 zbus = { version = "6.9", default-features = false, features = ["tokio"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 canaverald = { path = ".", default-features = false, features = ["testing"] }

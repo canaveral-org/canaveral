@@ -39,6 +39,8 @@ pub struct Settings {
     /// What the driver keeps about machines that run.
     pub root: PathBuf,
     pub qemu: PathBuf,
+    /// The folder of a QEMU that brings its own libraries.
+    pub bundle: Option<PathBuf>,
     pub firmware_code: PathBuf,
     pub firmware_variables: PathBuf,
     /// The program that watches over a machine's deadline.
@@ -112,6 +114,7 @@ impl Hypervisor {
             root: settings.root,
             // Only a guest without a disk of its own needs the image tool.
             qemu_img: settings.qemu.clone(),
+            qemu_bundle: settings.bundle,
             qemu_system: settings.qemu,
             helper: settings.helper,
             cgroup_subtree: Some(settings.cgroup),

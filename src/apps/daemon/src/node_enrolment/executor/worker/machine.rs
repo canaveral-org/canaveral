@@ -25,6 +25,8 @@ pub(super) struct Settings {
     image_root: PathBuf,
     image_cache_bytes: u64,
     qemu: Tool,
+    #[serde(default)]
+    bundle: Option<PathBuf>,
     firmware_code: PathBuf,
     firmware_variables: PathBuf,
 }
@@ -74,6 +76,7 @@ impl Settings {
             installation,
             root: self.root.clone(),
             qemu: self.qemu.path.clone(),
+            bundle: self.bundle.clone(),
             firmware_code: self.firmware_code.clone(),
             firmware_variables: self.firmware_variables.clone(),
             helper: helper().map_err(|error| unavailable("helper")(&error))?,

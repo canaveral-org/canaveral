@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # A real Ubuntu guest in the real executor: its disk, its network and its way
-# back. Needs KVM, QEMU and UEFI firmware, and root for the network.
+# back. Needs KVM, and root for the network. QEMU and its firmware are the ones
+# that Canaveral installs.
 source tools/ci/container-fixture.sh
 
 test -e /dev/kvm || { echo "This host has no KVM" >&2; exit 1; }
-case $(uname -m) in
-  aarch64) code=/usr/share/AAVMF/AAVMF_CODE.no-secboot.fd variables=/usr/share/AAVMF/AAVMF_VARS.fd ;;
-  x86_64) code=/usr/share/OVMF/OVMF_CODE_4M.fd variables=/usr/share/OVMF/OVMF_VARS_4M.fd ;;
-esac
-# Kept between runs where the caller gives a folder: the image is large.
+# Kept between runs where the caller gives folders: the image is large.
 images=${CNV_VM_IMAGES:-$fixture/system-images}
-sudo install -d -m 0700 -- "$images"
+engine=${CNV_VM_ENGINE:-$fixture/vm-engine}
+sudo install -d -m 0700 -- "$images" "$engine"
 
 cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
@@ -37,14 +35,12 @@ sudo mount --make-private "$fixture/service-mounts"
 settings=(
   "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE"
   "CNV_VM_IMAGES=$images"
-  "CNV_QEMU_SYSTEM=/usr/bin/qemu-system-$(uname -m)"
-  "CNV_QEMU_FIRMWARE_CODE=$(realpath -- "$code")"
-  "CNV_QEMU_FIRMWARE_VARS=$(realpath -- "$variables")"
+  "CNV_VM_ENGINE=$engine"
   "CNV_QEMU_HELPER=$helper"
 )
 cases=node_enrolment::control::renewal_tests::host_executor_native
-# The case itself has no way out, so the image is fetched before it.
-sudo -n env "${settings[@]}" "$test_bin" --exact "$cases::machine::the_system_image_is_on_this_host" --ignored --nocapture
+# The case itself has no way out, so what it needs is fetched before it.
+sudo -n env "${settings[@]}" "$test_bin" --exact "$cases::machine::the_engine_and_the_system_image_are_on_this_host" --ignored --nocapture
 namespace=org-00000000000000000000000000000005
 sudo -n env "${settings[@]}" unshare --net -- sh -ec '
   ip link set lo up

@@ -29,7 +29,7 @@ const nativeSuites = {
   'core/foundation': { packages: ['openssh-server', 'qemu-system-x86'], only: (step, skipped) => step.platform === 'Linux' || skipped.some(name => step.run.includes(name)) },
   'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'] },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'] },
-  'core/host-executor-vm': { packages: ['conntrack', 'nftables', 'ovmf', 'qemu-system-x86'] },
+  'core/host-executor-vm': { packages: ['conntrack', 'nftables'] },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'] },
   'core/container-native': { packages: [] },
   'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'] },

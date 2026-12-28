@@ -64,6 +64,7 @@ mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
     use canaveral_container::{install_pinned_runtime, PinnedRuntime};
+    use canaverald::compute::engine::{self, Engine};
     use canaverald::member_volumes::{not_held, release_mount};
     use serde_json::{json, Value};
     use std::io;
@@ -103,6 +104,7 @@ mod linux {
                 }
                 Action::Fetch => {
                     let runtime = fetch(&self.root)?;
+                    fetch_engine(&self.root)?;
                     Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
                 }
                 Action::Run => {
@@ -219,8 +221,13 @@ mod linux {
         }
 
         fn configure(&self) -> io::Result<()> {
-            let runtime = fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
-            let settings = self.settings(&runtime, Machine::read()?)?;
+            let other = |error: Failure| io::Error::other(error.to_string());
+            let runtime = fetch(&self.root).map_err(other)?;
+            let mut settings = self.settings(&runtime, Machine::read()?)?;
+            if let Some(engine) = fetch_engine(&self.root).map_err(other)? {
+                engine.use_now()?;
+                settings["virtualMachines"] = self.virtual_machines(&engine)?;
+            }
             replace(
                 &self.root.join("executor.json"),
                 &serde_json::to_vec(&settings)?,
@@ -274,6 +281,24 @@ mod linux {
             });
             keep(&mut settings, &self.root.join(KEPT_SETTINGS))?;
             Ok(settings)
+        }
+
+        /// A machine's folder holds the socket of its screen, so its path has
+        /// to stay short.
+        fn virtual_machines(&self, engine: &Engine) -> io::Result<Value> {
+            for name in ["machines", "machine-images"] {
+                private_state_dir(&self.data(name))?;
+            }
+            let (path, sha256) = engine.program();
+            Ok(json!({
+                "root": self.data("machines"),
+                "imageRoot": self.data("machine-images"),
+                "imageCacheBytes": machine_image_bytes(disk_size(&self.root)?),
+                "qemu": {"path": path, "sha256": sha256},
+                "bundle": engine.directory,
+                "firmwareCode": engine.firmware_code(),
+                "firmwareVariables": engine.firmware_variables(),
+            }))
         }
 
         /// A container records the path of its runc, and the executor takes a
@@ -392,19 +417,36 @@ mod linux {
     /// brings its disk for images along.
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
-        fetch(Path::new(STATE)).map(|_| ())
+        fetch(Path::new(STATE))?;
+        fetch_engine(Path::new(STATE)).map(|_| ())
     }
 
     /// This release's runtime, downloaded if it is not there yet.
     fn fetch(root: &Path) -> Result<PinnedRuntime, Failure> {
-        let programs = root.join("runtime");
+        fetched(root, "runtime", install_pinned_runtime)
+    }
+
+    /// What this release runs virtual machines with, on a machine that can.
+    fn fetch_engine(root: &Path) -> Result<Option<Engine>, Failure> {
+        if !Path::new("/dev/kvm").exists() {
+            return Ok(None);
+        }
+        fetched(root, "vm-engine", engine::install).map(Some)
+    }
+
+    fn fetched<T: Send>(
+        root: &Path,
+        name: &str,
+        install: impl FnOnce(&Path) -> io::Result<T> + Send,
+    ) -> Result<T, Failure> {
+        let programs = root.join(name);
         private_state_dir(root)
             .and_then(|()| private_state_dir(&programs))
             .and_then(|()| {
                 // The download blocks, and this may be an async thread.
                 std::thread::scope(|scope| {
                     scope
-                        .spawn(|| install_pinned_runtime(&programs))
+                        .spawn(|| install(&programs))
                         .join()
                         .map_err(|_| io::Error::other("the download stopped"))?
                 })
@@ -427,6 +469,17 @@ mod linux {
     /// machine would keep less than it gives.
     fn cache_bytes(free: u64) -> Option<u64> {
         (free >= 8 * GB).then(|| (free / 4).clamp(4 * GB, 200 * GB) & !0xf_ffff)
+    }
+
+    /// The most that downloaded system images take. They are only a copy, so
+    /// a machine that needs another one gets it again.
+    fn machine_image_bytes(disk: u64) -> u64 {
+        (disk / 8).clamp(4 * GB, 40 * GB)
+    }
+
+    fn disk_size(path: &Path) -> io::Result<u64> {
+        let disk = rustix::fs::statvfs(path)?;
+        Ok(disk.f_blocks.saturating_mul(disk.f_frsize))
     }
 
     /// Claim the space now. Otherwise a disk that others filled would show up
@@ -703,6 +756,9 @@ mod linux {
             assert_eq!(mb(cache_bytes(8 * GB)), gb(4));
             assert_eq!(mb(cache_bytes(100 * GB)), gb(25));
             assert_eq!(mb(cache_bytes(4000 * GB)), gb(200));
+            assert_eq!(machine_image_bytes(10 * GB), 4 * GB);
+            assert_eq!(machine_image_bytes(160 * GB), 20 * GB);
+            assert_eq!(machine_image_bytes(4000 * GB), 40 * GB);
             let memory = |memory_bytes| {
                 Machine {
                     cpu_millis: 1000,

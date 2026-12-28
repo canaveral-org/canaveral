@@ -10,6 +10,7 @@ use canaveral_image_cache::{
     },
     Limits, MediaKind,
 };
+use canaverald::compute::engine::{self, Engine};
 use std::process::Command as Tool;
 
 pub(super) const DISK_BYTES: u64 = 5 << 30;
@@ -49,10 +50,18 @@ impl Sources for Only {
     }
 }
 
-/// Run this first, in a network namespace that reaches the publisher.
+/// Kept between runs as well. Only the first run downloads it.
+fn engine() -> Engine {
+    let root = std::env::var_os("CNV_VM_ENGINE").expect("the VM case requires CNV_VM_ENGINE");
+    engine::install(Path::new(&root)).unwrap()
+}
+
+/// Run this first, in a network namespace that reaches the publishers.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "downloads the listed Ubuntu image to CNV_VM_IMAGES"]
-async fn the_system_image_is_on_this_host() {
+#[ignore = "downloads QEMU to CNV_VM_ENGINE and the listed Ubuntu image to CNV_VM_IMAGES"]
+async fn the_engine_and_the_system_image_are_on_this_host() {
+    let engine = tokio::task::spawn_blocking(engine).await.unwrap();
+    println!("the engine is {}", engine.directory.display());
     let images = NodeImages::open(
         &image_root(),
         Limits {
@@ -95,14 +104,15 @@ impl Drop for Machines {
 
 /// The part of the executor's settings that makes it a host for VMs.
 pub(super) fn settings(private: &Path) -> serde_json::Value {
-    let path = |name| PathBuf::from(std::env::var_os(name).expect(name));
+    let engine = engine();
     serde_json::json!({
         "root": machines(private),
         "imageRoot": image_root(),
         "imageCacheBytes": CACHE_BYTES,
-        "qemu": tool(path("CNV_QEMU_SYSTEM")),
-        "firmwareCode": path("CNV_QEMU_FIRMWARE_CODE"),
-        "firmwareVariables": path("CNV_QEMU_FIRMWARE_VARS"),
+        "qemu": tool(engine.program().0),
+        "bundle": engine.directory,
+        "firmwareCode": engine.firmware_code(),
+        "firmwareVariables": engine.firmware_variables(),
     })
 }
 

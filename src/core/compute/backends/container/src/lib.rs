@@ -47,7 +47,7 @@ pub use native::{
 };
 pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 #[cfg(any(target_os = "linux", test))]
-pub use pinned::{install_pinned_runtime, PinnedRuntime};
+pub use pinned::{fetch_pinned, install_pinned_runtime, use_set, PinnedRuntime};
 #[cfg(any(target_os = "linux", test))]
 pub use runtime::{ImagePreparer, Runtime};
 pub use spec::*;
