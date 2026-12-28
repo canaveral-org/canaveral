@@ -108,9 +108,14 @@ fn amounts(gauge: Gauge, amount: fn(u64) -> String, unit: &str, whole: String) -
         (None, Some(part), _) => format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
         (None, None, _) => USE_UNKNOWN.into(),
     };
+    // Below an amount with its unit there is no room to say it again.
+    let below = match (&used, &reserved) {
+        (Some(_), Some(part)) => Some(format!("{part} reserved")),
+        _ => short,
+    };
     let first = used.unwrap_or_else(|| USE_UNKNOWN.into());
     Amounts {
-        drawn: std::iter::once(first).chain(short).collect(),
+        drawn: std::iter::once(first).chain(below).collect(),
         spoken,
     }
 }
@@ -493,7 +498,7 @@ mod tests {
             reserved: share(gib(20), gib(80)),
         });
         assert_eq!(both.spoken, "6.4 of 8 GB in use, 2 GB reserved");
-        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 GB reserved"]);
+        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 reserved"]);
         let reserved = memory_part(Gauge {
             used: None,
             reserved: share(gib(1_056), gib(2_560)),
