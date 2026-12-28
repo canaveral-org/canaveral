@@ -10,9 +10,10 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    px, relative, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder, Pixels, RenderOnce,
+    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    TestSupportExt as _, Window,
 };
 
 use super::{

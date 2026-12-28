@@ -237,6 +237,22 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
     .unwrap()
 }
 
+/// The areas that scroll and show too little at a time to read in.
+pub fn too_low(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let least = window.viewport_size().height / 4.;
+        let areas = window.elements().into_iter();
+        areas
+            .filter(|it| it.path().last() == Some(&"scroll-area".into()))
+            .map(|it| it.bounds().size.height)
+            .filter(|height| *height < least)
+            .map(|height| format!("only {height:?} of what scrolls is in sight"))
+            .collect()
+    })
+    .unwrap()
+}
+
 /// Presses `key` until the focus is back where the walk began. Returns the
 /// stops in order, the places that the arrow keys lead to in a bar on the way,
 /// and what is wrong with them.

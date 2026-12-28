@@ -2,6 +2,7 @@
 //! what else is there and the one main action.
 
 use gpui_kit::{
+    base::A11yDisabledExt as _,
     component::{
         button::{Button, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, StyledExt as _,
@@ -138,6 +139,8 @@ pub fn side_bar(
                     .when(place.current, |this| this.font_medium())
                     .child(place.title),
             )
+            // A bar scrolls only to the controls that are wrapped in this.
+            .a11y_disabled(false)
     });
     div()
         .id("navigation")
@@ -206,6 +209,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             .focus_visible(|style| style.border_color(ring))
             .on_click(move |_, window, cx| on_select(window, cx))
             .child(place.title)
+            .a11y_disabled(false)
     });
     div()
         .id("tabs")
@@ -298,7 +302,10 @@ pub fn top_bar(
                 .children(place),
         )
         .children(notice)
-        .children(tools)
+        .children(tools.map(|tools| {
+            let around = div().flex().flex_none().max_w_full();
+            around.child(tools)
+        }))
         .children(action.map(MainAction::render))
 }
 

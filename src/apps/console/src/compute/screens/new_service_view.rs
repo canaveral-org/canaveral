@@ -939,20 +939,29 @@ impl Render for NewServiceScreen {
         let wide = self
             .width
             .is_some_and(|width| kit::in_points(width, cx) >= WIDE);
+        // Where little is in sight, the picture moves out of the way.
+        let low = kit::is_low(window, cx);
         div()
             .size_full()
             .relative()
             .flex()
             .flex_col()
             .child(self.measure(cx))
-            .children((!wide).then(|| self.preview(false, cx)))
+            .children((!wide && !low).then(|| self.preview(false, cx)))
             .child(kit::scrolling(
                 "form",
                 div()
                     .flex()
-                    .items_start()
+                    .map(|this| {
+                        if low && !wide {
+                            this.flex_col()
+                        } else {
+                            this.items_start()
+                        }
+                    })
                     .gap_6()
                     .p_6()
+                    .children((!wide && low).then(|| self.preview(false, cx)))
                     .child(form)
                     .children(wide.then(|| self.preview(true, cx))),
             ))

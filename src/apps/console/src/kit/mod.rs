@@ -43,7 +43,7 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
@@ -101,6 +101,23 @@ pub fn icon_button(
 /// The narrowest window, in points of the usual text, where the bar above a screen has room for the words of
 /// a second button.
 const ROOM_FOR_WORDS: f32 = 900.;
+
+/// The lowest window, in points of the usual text, where the bars above a
+/// screen leave enough room for the screen itself. Only larger text gets there.
+const ROOM_FOR_BARS: f32 = 400.;
+
+/// The same for its width, and for a panel beside the work.
+const ROOM_FOR_PANEL: f32 = 640.;
+
+/// Whether a panel takes the place of the work and does not stand beside it.
+pub fn is_narrow(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().width, cx) < ROOM_FOR_PANEL
+}
+
+/// Whether what is around a screen has to scroll with it.
+pub fn is_low(window: &Window, cx: &App) -> bool {
+    in_points(window.viewport_size().height, cx) < ROOM_FOR_BARS
+}
 
 /// A button for the bar above a screen, beside the main one. In a small window
 /// it shows only its icon, and its words on hover, so that the names of the
@@ -768,6 +785,7 @@ pub fn rows(
     let quiet = cx.theme().muted_foreground;
     let tone = cx.theme().sidebar_accent;
     let dot = cx.theme().sidebar_accent_foreground;
+    let large = text_size::percent(cx) > 100;
     let rows = rows.into_iter().enumerate().map(move |(index, row)| {
         div()
             .id(index)
@@ -781,6 +799,8 @@ pub fn rows(
             .py_2()
             .rounded_md()
             .when(row.current, |this| this.bg(tone))
+            // Larger text puts the buttons below what they are for.
+            .when(large, |this| this.flex_wrap())
             .child(
                 div()
                     .flex()
@@ -804,7 +824,15 @@ pub fn rows(
                             ),
                     ),
             )
-            .child(div().flex().flex_none().gap_2().children(row.actions))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .max_w_full()
+                    .when(large, |this| this.flex_wrap())
+                    .gap_2()
+                    .children(row.actions),
+            )
     });
     div()
         .id(id)

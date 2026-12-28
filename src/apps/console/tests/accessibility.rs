@@ -85,7 +85,8 @@ fn walk_screens(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
     let mut problems = Vec::new();
     for route in every_screen() {
         visit(cx, window, shell, route);
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{}: {it}", route.title())));
     }
     report(problems);

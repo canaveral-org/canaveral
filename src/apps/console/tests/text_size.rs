@@ -10,7 +10,7 @@ use canaveral_console::{
     model::{route::Route, text},
 };
 use common::{open, press, private_folder, settle, visit, walk, walk::Tree, Fixture, LAB, PROJECT};
-use gpui_kit::{px, OwnedMenuItem, TestAppContext};
+use gpui_kit::{px, AppContext as _, OwnedMenuItem, TestAppContext};
 
 fn size(cx: &mut TestAppContext) -> u16 {
     cx.update(|cx| percent(cx))

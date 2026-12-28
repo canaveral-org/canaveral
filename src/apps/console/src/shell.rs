@@ -95,7 +95,7 @@ fn step_text(larger: bool, cx: &mut App) {
 fn set_text(percent: u16, cx: &mut App) {
     if percent != kit::text_size::percent(cx) {
         kit::text_size::set(percent, cx);
-        kit::announce(text::text_size(percent), cx);
+        kit::announce(&text::text_size(percent), cx);
     }
 }
 
@@ -460,6 +460,41 @@ impl Shell {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
         let content = self.content(route, window, cx);
+        // A canvas reaches the edges and moves by itself. The form keeps its
+        // buttons in sight below what moves. The map and the panel beside it
+        // each scroll by themselves.
+        let scrolls = !matches!(
+            route,
+            Route::ProjectCanvas(..) | Route::NewService(..) | Route::Nodes | Route::Node(_)
+        );
+        let bars = div()
+            .flex_none()
+            .child(self.top_bar(cx))
+            .children(self.tabs(window, cx).map(|tabs| div().px_6().child(tabs)));
+        let around = div()
+            .id("content")
+            .test_support()
+            .role(Role::ScrollView)
+            .aria_label(route.title())
+            // Below the bars, so the first stop for Tab is on the screen.
+            .track_focus(&self.content)
+            .flex()
+            .flex_col();
+        let place = SharedString::from(format!("{route:?}"));
+        let screen = if scrolls && kit::is_low(window, cx) {
+            let around = around.child(div().p_6().child(content));
+            kit::scrolling(place, div().child(bars).child(around)).into_any_element()
+        } else {
+            let around = around.flex_1().min_h_0().map(|this| {
+                if scrolls {
+                    this.child(kit::scrolling(place, div().p_6().child(content)))
+                } else {
+                    this.child(content)
+                }
+            });
+            let whole = div().flex().flex_col().flex_1().min_h_0();
+            whole.child(bars).child(around).into_any_element()
+        };
         div()
             .id("main")
             .test_support()
@@ -470,36 +505,7 @@ impl Shell {
             .h_full()
             .flex()
             .flex_col()
-            .child(self.top_bar(cx))
-            .children(
-                self.tabs(window, cx)
-                    .map(|tabs| div().flex_none().px_6().child(tabs)),
-            )
-            .child(
-                div()
-                    .id("content")
-                    .test_support()
-                    .role(Role::ScrollView)
-                    .aria_label(route.title())
-                    // Below the bars, so the first stop for Tab is on the screen.
-                    .track_focus(&self.content)
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(match route {
-                        // A canvas reaches the edges and moves by itself. The
-                        // form keeps its buttons in sight below what moves.
-                        Route::ProjectCanvas(..) | Route::NewService(..) => content,
-                        // The map and the panel beside it each scroll by themselves.
-                        Route::Nodes | Route::Node(_) => content,
-                        _ => kit::scrolling(
-                            SharedString::from(format!("{route:?}")),
-                            div().p_6().child(content),
-                        )
-                        .into_any_element(),
-                    }),
-            )
+            .child(screen)
             .child(kit::announcement("screen", route.title()))
             .child(kit::announcement("session-said", self.session_status(cx)))
             .child(kit::announced(cx))

@@ -11,9 +11,9 @@ use std::{
 
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
-    WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity,
+    Window,
 };
 
 use super::{
@@ -371,7 +371,6 @@ impl ProjectCanvas {
         let navigate = self.navigate.clone();
         div()
             .flex()
-            .flex_none()
             .flex_wrap()
             .items_center()
             .gap_2()
