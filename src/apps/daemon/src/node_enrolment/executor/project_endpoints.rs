@@ -723,11 +723,12 @@ mod tests {
         let name = Uuid::from_u128(3);
         evidence.set(page(10, 1, 25), time(0), time(0));
         assert_eq!(evidence.live(time(0), name, None).count(), 0);
-        // Only a second of authority remains after the consumer margin.
+        // Only a second of authority remains after the consumer margin. The
+        // host counts 998 ms for it, because its clock may run slow.
         evidence.set(page(11, 2, 23), time(700), time(701));
-        assert_eq!(evidence.live(time(1699), name, None).count(), 1);
+        assert_eq!(evidence.live(time(1697), name, None).count(), 1);
         evidence.set(page(11, 2, 23), time(1400), time(1401));
-        assert_eq!(evidence.live(time(1700), name, None).count(), 0);
+        assert_eq!(evidence.live(time(1698), name, None).count(), 0);
         evidence.set(page(12, 3, 37), time(2100), time(2101));
         evidence.failed(time(1400), &Failure::Api(ErrorCode::NotFound));
         evidence.failed(time(2800), &Failure::Api(ErrorCode::NotFound));
