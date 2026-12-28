@@ -169,7 +169,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 }
 
-/// Volumes had no name before schema 60. An entry from then must give the
+/// Volumes had no name before schema 65. An entry from then must give the
 /// rows it gave, and the volume must read with the same name everywhere.
 #[tokio::test]
 async fn volumes_from_before_names_replay_the_same_and_get_a_name() {

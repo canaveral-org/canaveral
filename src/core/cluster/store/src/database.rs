@@ -1400,9 +1400,9 @@ fn migrate(
             // Format 57 gates managed database declarations and bindings.
             // Format 58 gates the rule that only project owners build.
             // Format 59 gates service volume destinations.
-            // Format 60 gates volume names, managers and usage.
+            // Format 65 gates volume names, managers and usage.
             // None of them changes the SQLite tables.
-            56..=60 => {
+            56..=65 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

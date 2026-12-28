@@ -203,7 +203,7 @@ pub enum Mutation {
         #[serde(default, skip_serializing_if = "crate::PermanentManager::is_direct")]
         manager: crate::PermanentManager,
     },
-    /// Before schema 60, the only change to a volume. Kept so that a log
+    /// Before schema 65, the only change to a volume. Kept so that a log
     /// from then gives the same results: it never grows a volume in use.
     GrowVolume {
         object: Object,

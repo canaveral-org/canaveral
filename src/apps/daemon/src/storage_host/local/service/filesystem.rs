@@ -116,12 +116,18 @@ pub(super) fn flush_or_hold(
 ) -> io::Result<()> {
     not_held(mount)?;
     let hold = hold_file(mount);
-    File::create_new(&hold)?;
+    let failed = |step: &str, error: io::Error| {
+        let (mount, hold) = (mount.display(), hold.display());
+        let message = format!("this volume stays mounted at {mount}. Could not {step} {hold}");
+        io::Error::new(error.kind(), format!("{message}: {error}"))
+    };
+    File::create_new(&hold).map_err(|error| failed("create", error))?;
     if let Err(error) = flush() {
         tracing::warn!(%error, "could not flush a service volume");
         return Err(held(mount));
     }
-    std::fs::remove_file(hold)
+    std::fs::remove_file(&hold)
+        .map_err(|error| failed("remove (nothing was lost, so you can delete it)", error))
 }
 
 /// Refuse a volume with lost writes until an operator deletes its hold file.
@@ -184,7 +190,12 @@ mod tests {
     fn a_volume_without_room_for_its_hold_is_not_flushed() {
         let root = tempfile::tempdir().unwrap();
         let mount = root.path().join("missing/service-volume-a1");
-        assert!(flush_or_hold(&mount, || panic!("nothing would remember a failure")).is_err());
+        let error = flush_or_hold(&mount, || panic!("nothing would remember a failure"));
+        let message = error.unwrap_err().to_string();
+        assert!(
+            message.contains(&*mount.to_string_lossy()) && message.contains("Could not create"),
+            "{message}"
+        );
     }
 
     #[test]

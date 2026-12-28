@@ -161,6 +161,7 @@ enum Endpoint {
     IngressPublication,
     Installation,
     Diagnostics,
+    ModelLookup,
     Databases,
     Database,
     Volumes,
@@ -586,6 +587,7 @@ impl Endpoint {
     fn hides_authentication_failure(self) -> bool {
         cluster::HIDES_AUTHENTICATION_FAILURE.contains(&self)
             || identity::HIDES_AUTHENTICATION_FAILURE.contains(&self)
+            || storage::HIDES_AUTHENTICATION_FAILURE.contains(&self)
     }
 
     fn collection(self, ids: &Ids) -> ApiResult<Collection> {
@@ -996,7 +998,7 @@ async fn get<S: Store>(
         read
     } else if let Some(kind) = network::query(endpoint, ids)? {
         Read::Query(kind)
-    } else if let Some(read) = storage::query(endpoint, ids)? {
+    } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
     } else if let Some(read) = compute::query(endpoint, ids)? {
         read
@@ -1434,7 +1436,9 @@ mod tests {
                     .await
                     .map(|read| read.is_some()),
                 "network" => network::query(endpoint, &ids).map(|read| read.is_some()),
-                "storage" => storage::query(endpoint, &ids).map(|read| read.is_some()),
+                "storage" => storage::query(state, endpoint, &ids, actor, None)
+                    .await
+                    .map(|read| read.is_some()),
                 "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
@@ -1533,6 +1537,7 @@ mod tests {
                     "getVolumeRecovery",
                     "listDatabases",
                     "listVolumes",
+                    "lookUpModel",
                     "manageVolume",
                 ],
             ),
