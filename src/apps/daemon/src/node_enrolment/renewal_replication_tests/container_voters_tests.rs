@@ -630,6 +630,17 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
 
+    // The voter that the host asks first now accepts connections and then says
+    // nothing. The host does not wait for it to give up.
+    let (stop, server) = servers.remove(old);
+    stop.send(()).unwrap();
+    server.await.unwrap();
+    let hanging = TcpListener::bind(endpoints[old]).await.unwrap();
+    container.read(work, "beside a voter that hangs").await;
+    drop(hanging);
+    voters[old].listener = Some(TcpListener::bind(endpoints[old]).await.unwrap());
+    servers.insert(old, voters[old].serve_with(stores[old].clone(), feature));
+
     // Three voters become one. The cut-off voter, which the host asks first,
     // answers that it has no quorum. The other departing voter accepts
     // connections and then says nothing.
