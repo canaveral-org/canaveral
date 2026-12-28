@@ -29,7 +29,7 @@ async fn signed(checkpoint: Checkpoint, authority: &Authority) -> Proof {
 async fn a_control_node_stops_for_good_only_when_a_restored_one_took_its_place() {
     let fixture = RenewalFixture::start().await;
     let state = crate::node_enrolment::private_scratch();
-    let fence = Fence::new(state.path());
+    let fence = Fence::new(state.path(), None);
     let own = &fixture.authority;
     let running = || drop(lock_state(state.path()).expect("the node may still start"));
 
@@ -103,12 +103,20 @@ async fn answers(fixture: &RenewalFixture, proof: Proof) -> impl Future<Output =
 async fn a_control_node_asks_at_its_address_before_anything_runs() {
     let fixture = RenewalFixture::start().await;
     let state = fixture.directory.path();
-    let fence = Fence::new(state);
+    let fence = Fence::new(state, None);
 
     // Nothing but itself is there, so it goes on.
     let same = signed(fixture.checkpoint.clone(), &fixture.authority).await;
     tokio::join!(answers(&fixture, same).await, fence.clear(&fixture.store));
     assert!(!state.join("superseded.json").exists());
+
+    // It does not wait for an answer from its own listener.
+    let listening = fixture.listener.local_addr().unwrap();
+    let start = std::time::Instant::now();
+    Fence::new(state, Some(listening))
+        .clear(&fixture.store)
+        .await;
+    assert!(start.elapsed() < std::time::Duration::from_secs(2));
 
     // Its replacement has the address now.
     let mut newer = fixture.checkpoint.clone();

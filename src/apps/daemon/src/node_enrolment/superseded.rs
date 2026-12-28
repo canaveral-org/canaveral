@@ -16,7 +16,7 @@ use canaveral_store::SqliteStore;
 use canaverald::control_proof::{self, Checkpoint, Proof};
 use std::{
     collections::BTreeMap,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -74,13 +74,16 @@ pub(super) async fn show(
 /// Stops this control node for good once it has been replaced.
 pub(crate) struct Fence {
     state: PathBuf,
+    /// Where this node itself listens for other machines.
+    listening: Option<SocketAddr>,
     stopped: watch::Sender<bool>,
 }
 
 impl Fence {
-    pub(crate) fn new(state: &Path) -> Self {
+    pub(crate) fn new(state: &Path, listening: Option<SocketAddr>) -> Self {
         Self {
             state: state.to_owned(),
+            listening,
             stopped: watch::Sender::new(false),
         }
     }
@@ -124,21 +127,37 @@ impl Fence {
     }
 
     /// Ask at the address this node had whether another one answers there.
-    /// A node that finds itself, or nobody, carries on.
+    /// A node that finds itself, or nobody, carries on. While this machine has
+    /// that address, only the others can tell: a question would come back to
+    /// this node, which does not answer yet when it starts.
     async fn ask(&self, store: &SqliteStore) -> Result<(), Failure> {
         let ca = super::load::<Authority>(&self.state.join(super::control::CA_FILE))?
             .ok_or_else(crypto_error)?;
         let own = latest(store, &ca).await?;
         let node = ca.node.node_id;
-        let Some(endpoints) = own.checkpoint.endpoints.get(&node).cloned() else {
+        let mut endpoints = own
+            .checkpoint
+            .endpoints
+            .get(&node)
+            .cloned()
+            .unwrap_or_default();
+        endpoints.retain(|endpoint| !self.is_here(*endpoint));
+        if endpoints.is_empty() {
             return Ok(());
-        };
+        }
         let other = show(&endpoints, &[ca.certificate], own).await?;
         let own = control_proof::current(store)
             .await
             .map_err(|_| crypto_error())?;
         self.check(&other, &own, node);
         Ok(())
+    }
+
+    /// Whether a connection to `endpoint` ends at this node's own listener.
+    fn is_here(&self, endpoint: SocketAddr) -> bool {
+        self.listening
+            .is_some_and(|listening| listening.port() == endpoint.port())
+            && is_local(endpoint)
     }
 
     /// The first question, before anything may run. Never returns when this
@@ -164,6 +183,20 @@ impl Fence {
             let _ = self.ask(store).await;
         }
     }
+}
+
+/// Whether this machine has the address of `endpoint`: the system then uses it
+/// as the source as well. This sends nothing.
+fn is_local(endpoint: SocketAddr) -> bool {
+    let any: IpAddr = match endpoint {
+        SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
+        SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
+    };
+    let source = UdpSocket::bind((any, 0)).and_then(|socket| {
+        socket.connect(endpoint)?;
+        socket.local_addr()
+    });
+    source.is_ok_and(|source| source.ip() == endpoint.ip())
 }
 
 fn replaced() -> Failure {

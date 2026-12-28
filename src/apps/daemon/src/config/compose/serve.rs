@@ -859,7 +859,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         if backup.is_some() {
             enrolment.offer_backups(Arc::clone(&copies));
         }
-        let fence = Arc::new(node_enrolment::Fence::new(&state));
+        let fence = Arc::new(node_enrolment::Fence::new(&state, enrolment.bound_address()));
         enrolment.fence_with(Arc::clone(&fence));
         // After a restore, anything that lets work run waits. The API answers.
         // It also waits until this node knows that it was not replaced itself.
