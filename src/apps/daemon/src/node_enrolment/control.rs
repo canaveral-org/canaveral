@@ -5748,6 +5748,41 @@ pub(super) mod tests {
         (store, operator)
     }
 
+    /// Control as in `fixture`, and a worker with this one role that counts
+    /// as a Mac, whatever these tests run on.
+    pub(in crate::node_enrolment) async fn fixture_with_mac(
+        directory: &Path,
+        db: &Path,
+        role: HostRole,
+    ) -> (Arc<SqliteStore>, Actor, [NodeActor; 2]) {
+        let (store, operator) = fixture(directory, db).await;
+        let ca = control_identity(&store, directory, true, None).await;
+        let ca = ca.unwrap().unwrap();
+        let (endpoint, stop, transport) =
+            test_listener(&store, directory, TestPeers::default()).await;
+        let mut inventory = canaverald::inventory(directory, true).await.unwrap();
+        inventory.platform = canaveral_domain::HostPlatform::Macos;
+        inventory.memory_bytes = 64 << 30;
+        inventory.disk = Some(canaveral_domain::DiskInventory {
+            total_bytes: 64 << 30,
+            available_bytes: 64 << 30,
+        });
+        let trusted = [ca.certificate];
+        let (_, mac) = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [21; 32],
+            (role, None),
+        )
+        .await;
+        stop.send(()).unwrap();
+        transport.await.unwrap();
+        (store, operator, [ca.node, mac.subject.actor()])
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await

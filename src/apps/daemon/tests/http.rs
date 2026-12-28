@@ -7880,6 +7880,12 @@ fn vm_host_id(actor: &str) -> Uuid {
 /// Enrols and activates a host whose only role is the VM host role, through
 /// real commands, as the phase 1 drain target.
 async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
+    let inventory = volume_matrix_node(f, f.node).await.inventory;
+    seed_host(f, node_id, HostRole::Vm, inventory).await
+}
+
+/// Enrols and activates a host with this one role, through real commands.
+async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole, inventory: NodeInventory) -> Node {
     let local = volume_matrix_node(f, f.node).await;
     let control = NodeActor {
         node_id: f.node,
@@ -7901,7 +7907,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
             name: None,
             roles: Some(NodeRoles {
                 control: false,
-                host: [HostRole::Vm].into_iter().collect(),
+                host: [role].into(),
             }),
         },
         None,
@@ -7918,9 +7924,9 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Mutation::EnrolNode {
             node_id,
             previous_incarnation: None,
-            name: "Fixture VM host".into(),
-            inventory: local.inventory.clone(),
-            mesh_public_key: format!("vm-host-{node_id}"),
+            name: "Fixture host".into(),
+            inventory,
+            mesh_public_key: format!("host-{node_id}"),
             enrolment_public_key: None,
             endpoints: vec![],
         },
@@ -7933,7 +7939,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Actor::Node(control),
         Mutation::ActivateNode {
             node: host,
-            certificate_fingerprint: format!("vm-host-cert-{node_id}"),
+            certificate_fingerprint: format!("host-cert-{node_id}"),
             certificate_issuer: issuer,
             control_ca: None,
         },
@@ -7942,7 +7948,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
     )
     .await
     else {
-        panic!("VM host did not activate")
+        panic!("the host did not activate")
     };
     active
 }

@@ -1639,6 +1639,7 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "listEphemeralChoices",
                     "releaseEphemeral",
                     "renewEphemeral",
                     "setOrganisationEphemeralCeiling",
