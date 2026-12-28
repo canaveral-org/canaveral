@@ -189,6 +189,8 @@ pub(crate) const LEGACY_FOREIGN_WRITES: &[ForeignWrite] = &[
     row(Ct, C, "permanent_reservation", Legacy("CVRL-98")),
     row(Ct, C, "permanent_usage", Legacy("CVRL-98")),
     row(Ct, C, "subject", Legacy("CVRL-98")),
+    // Hosts run services and Linux VMs through one placement path.
+    row(Ct, Cm, "subject", Composed),
     row(S, C, "capacity_ledger", Legacy("CVRL-96")),
     row(S, C, "subject", Legacy("CVRL-96")),
     row(S, Cm, "subject", Legacy("CVRL-96")),
@@ -265,6 +267,10 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::ProjectNetworkSequence => Owner::Network,
         K::DatabaseName(..)
         | K::DatabaseService(_)
+        | K::SecretValue(_)
+        | K::SecretName(..)
+        | K::SecretCount(_)
+        | K::SecretsKey
         | K::PinnedServiceImages(_)
         | K::VolumeCopy(_)
         | K::VolumeCopyIdentity(_)
@@ -376,6 +382,7 @@ fn object_owner(object: &Object) -> Owner {
         Collection::PermanentReconcile | Collection::PermanentRuns { .. } => Owner::Execution,
         Collection::Models
         | Collection::Databases { .. }
+        | Collection::Secrets { .. }
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
@@ -437,12 +444,22 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::WithdrawIngress { .. }
         | M::ConfirmIngressWithdrawal { .. } => Owner::Network,
         M::RemotePlacement { .. } => Owner::Container,
+        // These stage a database with its volume and its service.
+        M::CreateDatabase {
+            launch: Some(_), ..
+        }
+        | M::SetDatabaseRunning { .. }
+        | M::DeleteDatabase { .. } => Owner::Composition,
         M::AddModel { .. }
         | M::SetModelNodes { .. }
         | M::RemoveModel { .. }
         | M::ReportModel { .. }
         | M::CreateDatabase { .. }
         | M::BindDatabase { .. }
+        | M::RegisterSecretsKey { .. }
+        | M::CreateSecret { .. }
+        | M::ReplaceSecret { .. }
+        | M::DeleteSecret { .. }
         | M::CreateVolume { .. }
         | M::GrowVolume { .. }
         | M::DeleteVolume { .. }
@@ -460,11 +477,10 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }
         | M::SetPermanentProtection { object, .. }
+        | M::FinishServiceScaleDown { object, .. }
         | M::ConfirmPermanentRemoval { object } => by_kind(object),
         M::UpdatePermanentRun { work, .. } => by_kind(&work.object),
-        M::ReportServiceProbe { .. }
-        | M::RefreshServiceReadiness { .. }
-        | M::FinishServiceScaleDown { .. } => Owner::Container,
+        M::ReportServiceProbe { .. } | M::RefreshServiceReadiness { .. } => Owner::Container,
         M::RelativeTime { .. } => Owner::Foundation,
         M::AdvanceClock { .. } => Owner::Environment,
         // Initialise stages the installation, the first node, the receipt
@@ -575,6 +591,16 @@ pub(crate) fn check_plan(
         ported,
         LEGACY_FOREIGN_WRITES,
     );
+}
+
+/// Checks a part of a composed plan against the owner that staged it.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn check_staged(
+    owner: Owner,
+    writes: &[(RecordKey, super::Record)],
+    ported: &[RecordKey],
+) {
+    check_writes(owner, writes, ported, LEGACY_FOREIGN_WRITES);
 }
 
 #[cfg(any(test, feature = "testing"))]

@@ -748,6 +748,26 @@ pub(crate) const BIND_DATABASE: Route = Route {
     body: true,
 };
 
+/// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
+pub(crate) const DELETE_DATABASE: Route = Route {
+    operation_id: "deleteDatabase",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
+/// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
+pub(crate) const SET_DATABASE_RUNNING: Route = Route {
+    operation_id: "setDatabaseRunning",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
 /// `getProjectEphemeralPolicy`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-policy`
 pub(crate) const GET_PROJECT_EPHEMERAL_POLICY: Route = Route {
     operation_id: "getProjectEphemeralPolicy",
@@ -1188,6 +1208,56 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     body: false,
 };
 
+/// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+pub(crate) const LIST_SECRETS: Route = Route {
+    operation_id: "listSecrets",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const GET_SECRET: Route = Route {
+    operation_id: "getSecret",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const CREATE_SECRET: Route = Route {
+    operation_id: "createSecret",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const REPLACE_SECRET: Route = Route {
+    operation_id: "replaceSecret",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const DELETE_SECRET: Route = Route {
+    operation_id: "deleteSecret",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
 pub(crate) const LIST_SERVICES: Route = Route {
     operation_id: "listServices",
@@ -1254,6 +1324,16 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
     query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
+/// `connectService`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
+pub(crate) const CONNECT_SERVICE: Route = Route {
+    operation_id: "connectService",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect",
+    query: &[],
     versioned: false,
     body: false,
 };
@@ -1574,6 +1654,8 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_DATABASE,
     CREATE_DATABASE,
     BIND_DATABASE,
+    DELETE_DATABASE,
+    SET_DATABASE_RUNNING,
     GET_PROJECT_EPHEMERAL_POLICY,
     SET_PROJECT_EPHEMERAL_POLICY,
     LIST_EPHEMERAL,
@@ -1618,6 +1700,11 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    LIST_SECRETS,
+    GET_SECRET,
+    CREATE_SECRET,
+    REPLACE_SECRET,
+    DELETE_SECRET,
     LIST_SERVICES,
     GET_SERVICE,
     CREATE_SERVICE,
@@ -1625,6 +1712,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_SERVICE,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    CONNECT_SERVICE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

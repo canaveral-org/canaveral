@@ -1193,6 +1193,8 @@ fn samples() -> Golden {
             },
             volumes: vec![VolumeRef { id }],
             secrets: vec![SecretRef { id }],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     };
     let service_spec = PermanentSpec {
@@ -1201,6 +1203,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
+            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
@@ -1212,6 +1215,7 @@ fn samples() -> Golden {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -1504,6 +1508,7 @@ fn samples() -> Golden {
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
+        server: None,
     };
     let model_spec = ModelSpec {
         repository: "example/tiny".into(),
@@ -1519,7 +1524,41 @@ fn samples() -> Golden {
         node_id: id,
         incarnation: 1,
     };
+    let secret = secret_object(project, id);
+    let sealed = SealedSecret::new({
+        let padded = SECRET_PADDING_BYTES;
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    })
+    .unwrap();
     let storage_mutations = [
+        (
+            Actor::Internal,
+            Mutation::RegisterSecretsKey {
+                key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateSecret {
+                object: secret,
+                name: "fixture-secret".into(),
+                sealed: sealed.clone(),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReplaceSecret {
+                object: secret,
+                revision: 2,
+                sealed,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteSecret { object: secret },
+        ),
         (
             Actor::Session(verifier),
             Mutation::AddModel {
@@ -1562,7 +1601,43 @@ fn samples() -> Golden {
             Mutation::CreateDatabase {
                 object: database,
                 spec: database_spec.clone(),
+                launch: None,
             },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateDatabase {
+                object: database,
+                spec: DatabaseSpec {
+                    server: Some(DatabaseServer {
+                        node_id: Some(id),
+                        ..DatabaseServer::default()
+                    }),
+                    ..database_spec.clone()
+                },
+                launch: Some(Box::new(postgresql_launch())),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: Some(Box::new(DatabaseStart {
+                    server: DatabaseServer::default(),
+                    launch: postgresql_launch(),
+                })),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteDatabase { object: database },
         ),
         (
             Actor::Session(verifier),
@@ -1754,12 +1829,20 @@ fn samples() -> Golden {
                 ..ModelCopy::waiting(id)
             }],
         })),
+        Resource::Secret(Box::new(Secret {
+            id,
+            project,
+            name: "fixture-secret".into(),
+            version,
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,
             version,
             spec: database_spec,
             service_id: Some(id),
+            runtime: None,
+            status: None,
         })),
         Resource::Volume(Box::new(Volume {
             id,

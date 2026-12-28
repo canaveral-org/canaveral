@@ -188,7 +188,9 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
                 spec: DatabaseSpec {
                     name: "app".into(),
                     engine: DatabaseEngine::Sqlite,
+                    server: None,
                 },
+                launch: None,
             },
         ),
         (
@@ -340,6 +342,39 @@ fn members_use_apps_and_borrow_environments_without_reading_output() {
         f.send(writer, None, create_service(f.first, 701)),
         Applied::Rejected(_)
     ));
+}
+
+#[test]
+fn a_key_may_have_every_action_but_none_twice() {
+    let mut f = Projects::new();
+    let every = vec![
+        KeyAction::ProjectRead,
+        KeyAction::EphemeralUse,
+        KeyAction::PermanentWrite,
+        KeyAction::SecretUse,
+        KeyAction::SecretWrite,
+        KeyAction::ClientConnect,
+    ];
+    let create = |actions| Mutation::CreateProjectKey {
+        project: f.first,
+        key_id: id(730),
+        name: "Every action".into(),
+        actions,
+        verifier: verifier(61),
+    };
+    let (twice, all) = (
+        create([every.clone(), vec![KeyAction::ProjectRead]].concat()),
+        create(every.clone()),
+    );
+    assert_eq!(
+        f.send(f.ada, None, twice),
+        Applied::Rejected(ErrorCode::InvalidRequest)
+    );
+    let created = f.send(f.ada, None, all);
+    let Applied::Resource(Resource::ProjectKey(key)) = created else {
+        panic!("{created:?}");
+    };
+    assert_eq!(key.actions, every);
 }
 
 #[test]

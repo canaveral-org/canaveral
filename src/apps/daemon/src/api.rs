@@ -74,6 +74,7 @@ pub(crate) struct State<S> {
     pub sign_in_slots: Arc<Semaphore>,
     pub setup_slots: Arc<Semaphore>,
     pub watch_limits: watch::Admission,
+    pub client_connections: Arc<crate::client_stream::Connections>,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
@@ -177,14 +178,20 @@ enum Endpoint {
     Model,
     Databases,
     Database,
+    DatabaseRunning,
     Volumes,
     Volume,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    Secrets,
+    Secret,
+    /// The writes that carry a value.
+    SealSecret,
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceConnection,
     ServiceMetrics,
     ImageLookup,
     ControlSet,
@@ -542,6 +549,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
         watch_limits: watch::Admission::new(limits),
+        client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
@@ -589,6 +597,7 @@ struct Ids {
     session_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
+    port_name: Option<String>,
 }
 
 fn required(id: Option<Uuid>) -> ApiResult<Uuid> {
@@ -629,7 +638,11 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::Database | Self::Databases => Collection::Databases {
+            Self::ServiceConnection => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
+            },
+            Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
             Self::Volume
@@ -637,6 +650,9 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
             Self::Node | Self::Nodes => Collection::Nodes,
@@ -674,12 +690,16 @@ impl Endpoint {
     fn object(self, ids: &Ids) -> ApiResult<Object> {
         let id = match self {
             Self::Database
+            | Self::DatabaseRunning
             | Self::Volume
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::Secret
+            | Self::SealSecret
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -711,6 +731,9 @@ async fn dispatch<S: Store + 'static>(
     let (mut parts, body) = req.into_parts();
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
+    }
+    if matches!(endpoint, Endpoint::ServiceConnection) {
+        return container::connect(state, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -774,6 +797,7 @@ async fn dispatch<S: Store + 'static>(
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
             | Endpoint::PriorityLevels
+            | Endpoint::DatabaseRunning
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -789,7 +813,14 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Password) {
         return identity::change_password(&state, credentials.actor, request, id).await;
     }
-    let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
+    let mut sealed_request = None;
+    let (actor, mutation) = if matches!(endpoint, Endpoint::SealSecret) {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::seal(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
+    } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (
             actor,
@@ -803,7 +834,10 @@ async fn dispatch<S: Store + 'static>(
             input::mutation(endpoint, &expected, ids, node, request).await?,
         )
     };
-    let fingerprint = input::fingerprint(&mutation, actor, if_match)?;
+    let fingerprint = match sealed_request {
+        Some(fingerprint) => fingerprint,
+        None => input::fingerprint(&mutation, actor, if_match)?,
+    };
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -846,11 +880,12 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            };
+            let status =
+                if expected == Method::PUT && !matches!(endpoint, Endpoint::DatabaseRunning) {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                };
             let mut response = (status, Json(json!({ "version": version }))).into_response();
             set_etag(&mut response, version);
             Ok(response)
@@ -859,8 +894,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::DatabaseRunning
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1454,6 +1491,7 @@ mod tests {
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
+            port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
             capability_operation: Some("files.read".into()),
@@ -1577,19 +1615,26 @@ mod tests {
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
+                    "createSecret",
                     "createVolume",
+                    "deleteDatabase",
+                    "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
                     "getModel",
+                    "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
                     "growVolume",
                     "listDatabases",
                     "listModels",
+                    "listSecrets",
                     "listVolumes",
                     "lookUpModel",
                     "removeModel",
+                    "replaceSecret",
+                    "setDatabaseRunning",
                     "setModelNodes",
                 ],
             ),
@@ -1602,6 +1647,7 @@ mod tests {
             (
                 container::BINDINGS,
                 &[
+                    "connectService",
                     "createService",
                     "deleteService",
                     "editService",

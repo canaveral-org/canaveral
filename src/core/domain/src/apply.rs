@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::database;
+use storage::{database, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -139,6 +139,12 @@ pub enum RecordKey {
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
     DatabaseService(Object),
+    /// The sealed value, apart from the resource that anybody can list.
+    SecretValue(Object),
+    SecretName(ProjectScope, String),
+    /// How many secrets the project keeps. Absent for none.
+    SecretCount(ProjectScope),
+    SecretsKey,
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -367,6 +373,15 @@ fn is_zero(value: &u64) -> bool {
 pub enum Record {
     DatabaseName(Uuid),
     DatabaseServiceCount(u64),
+    /// The revision it was sealed for, beside it: whoever delivers a value
+    /// reads both in one snapshot.
+    SecretValue {
+        revision: Version,
+        sealed: SealedSecret,
+    },
+    SecretName(Uuid),
+    SecretCount(u64),
+    SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
     HostnameClaim(Box<HostnameClaim>),
@@ -659,6 +674,7 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. } => return Action::Internal,
@@ -692,6 +708,7 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
@@ -855,6 +872,12 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also recognizes ports open to clients in an edit.
+    ServiceClients,
+    /// Also checks the secrets a service names.
+    ServiceSecrets,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
 }
@@ -870,6 +893,9 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::LevelOrder => true,
         }
     }
@@ -877,9 +903,13 @@ impl CommandRules {
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects | Self::LevelOrder => {
-                true
-            }
+            Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::LevelOrder => true,
         }
     }
 
@@ -890,7 +920,27 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects | Self::LevelOrder => true,
+            Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::LevelOrder => true,
+        }
+    }
+
+    fn service_client_ports(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings | Self::LevelOrder => {
+                true
+            }
         }
     }
 
@@ -902,7 +952,40 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::LevelOrder => true,
+            Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::LevelOrder => true,
+        }
+    }
+
+    fn service_secrets(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients => false,
+            Self::ServiceSecrets | Self::VmSettings | Self::LevelOrder => true,
+        }
+    }
+
+    fn vm_settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::VmSettings | Self::LevelOrder => true,
         }
     }
 
@@ -914,7 +997,10 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => false,
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
             Self::LevelOrder => true,
         }
     }
@@ -927,6 +1013,9 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
             | Self::LevelOrder => ProjectRules::AdminsBuild,
         }
     }
@@ -1426,6 +1515,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 )
                 .map_err(projection_failure)?;
             }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
+            }
             View::Resource(value)
         }
         QueryKind::Get(Subject::Account(_)) => return Err(ErrorCode::NotFound.into()),
@@ -1702,6 +1797,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
@@ -1750,6 +1848,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 return Err(ErrorCode::Forbidden.into());
             }
             View::Clock(at)
+        }
+        QueryKind::SecretsKey => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::SecretsKey(secrets::key(reader)?)
         }
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
@@ -2063,6 +2165,7 @@ fn list(
         | Collection::VolumeEngineFloors { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
+        | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
@@ -2072,6 +2175,18 @@ fn list(
     }
     .map(|scope| check_watch(reader, identity, scope).map(|grant| (scope, grant)))
     .transpose()?;
+    // A key that only manages secrets may list them, but not watch the project.
+    let watch = match (collection, watch) {
+        (Collection::Secrets { project }, None) => {
+            let scope = WatchScope::Project { project };
+            match check_watch(reader, identity, scope) {
+                Ok(grant) => Some((scope, grant)),
+                Err(Failure::Rejected(_)) => None,
+                Err(error) => return Err(error),
+            }
+        }
+        (_, watch) => watch,
+    };
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
@@ -2120,6 +2235,12 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+            }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

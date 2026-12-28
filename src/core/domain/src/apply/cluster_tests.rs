@@ -1992,6 +1992,12 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
+        | Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -4835,6 +4841,8 @@ mod database_tests;
 mod model_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
+#[path = "secret_tests.rs"]
+mod secret_tests;
 #[path = "storage_tests.rs"]
 mod storage_tests;
 
@@ -5979,6 +5987,8 @@ fn compose_vm() -> PermanentSpec {
             },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     }
 }
