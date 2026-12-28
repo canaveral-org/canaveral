@@ -130,12 +130,11 @@ install -m 0755 "$scratch/runc" "$scratch/tools/runc"
 version=$(jq -r --arg a "$arch" '.[$a][] | select(.name == "containerd").version' "$pins")
 export PATH="$scratch/tools:$PATH"
 
-control() { # MACHINE, more arguments
+control() { # MACHINE ADDRESS
   local name=$1
-  shift
   become "$name" "$daemon" --output json serve --state-dir "$scratch/$name/state" --runtime-dir "$scratch/$name/run" \
-    --host false --mesh-advertise 198.18.124.10:51820 --bind 127.0.0.1:18080 --replication-bind 127.0.0.1:18444 --enrolment-bind "$net.10:18443" \
-    --ordinary-renewal true --backup-minutes 1 "$@" >>"$scratch/$name.log" 2>&1 &
+    --host false --mesh-advertise 198.18.124.10:51820 --bind 127.0.0.1:18080 --replication-bind 127.0.0.1:18444 --enrolment-bind "$net.$2:18443" \
+    --ordinary-renewal true --backup-minutes 1 >>"$scratch/$name.log" 2>&1 &
   serving=$!
   pids+=("$serving")
 }
@@ -173,7 +172,7 @@ local_status() { on "$1" "$daemon" --output json status --local --state-dir "$sc
 machine control 10
 machine w1 11
 machine w2 12
-control control
+control control 10
 wait_for 30 answers control
 printf 'Restore fixture operator password\n' >"$scratch/password"
 cli setup --credential-file "$scratch/control/state/operator-setup.token" --password-file "$scratch/password" \
@@ -341,7 +340,7 @@ wait_for 30 asked
 "$client" --output json backup unlock --key-file "$scratch/recovery-key" "$request" | jq -er .unlockCode >&7
 exec 7>&-
 wait "$restoring"
-control fresh
+control fresh 10
 restored=$serving
 mesh fresh 10 "$first"
 at=fresh
@@ -385,7 +384,7 @@ machine moved 13
 cp -a "$scratch/control/state/." "$scratch/moved/state/"
 rm -rf "$scratch/moved/state/runtime"
 ends() { ! kill -0 "$1" 2>/dev/null; }
-control moved --enrolment-bind "$net.13:18443"
+control moved 13
 moved=$serving
 wait_for 30 ends "$moved"
 grep -q 'which took its place' "$scratch/moved.log"
