@@ -77,11 +77,27 @@ async fn the_system_image_is_on_this_host() {
     .expect("the image did not arrive");
 }
 
+/// What the driver keeps of the machines of the case in `local`. The path of
+/// a socket may have 107 characters, and the case's own folder is deep.
+fn machines(local: &Path) -> PathBuf {
+    let case = local.file_name().unwrap().to_str().unwrap();
+    Path::new("/var/lib").join(case.replace("run-", "cnv-vm-"))
+}
+
+/// Gone with the case, also after a failure.
+struct Machines(PathBuf);
+
+impl Drop for Machines {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The part of the executor's settings that makes it a host for VMs.
 pub(super) fn settings(private: &Path) -> serde_json::Value {
     let path = |name| PathBuf::from(std::env::var_os(name).expect(name));
     serde_json::json!({
-        "root": private.join("machines"),
+        "root": machines(private),
         "imageRoot": image_root(),
         "imageCacheBytes": CACHE_BYTES,
         "qemu": tool(path("CNV_QEMU_SYSTEM")),
@@ -191,12 +207,12 @@ impl Seen {
 
     /// Why a wait took too long, for the log of the failed test.
     fn explain(&self) {
-        let look =
-            "df -h .; ls -ln queue/* machines; pgrep -fa -- \"$PWD/machines\" | cut -c1-300; \
+        let look = "df -h .; ls -ln queue/* $MACHINES; pgrep -fa -- $MACHINES | cut -c1-300; \
              for link in queue/*/netns; do nsenter --net=$link ip -br address; done; \
-             find machines -type f -name '*.log' -exec tail -c 3000 {} +";
+             find $MACHINES -type f -name '*.log' -exec tail -c 3000 {} +";
         let _ = Tool::new("sh")
             .args(["-c", look])
+            .env("MACHINES", machines(&self.0))
             .current_dir(&self.0)
             .status();
     }
@@ -204,7 +220,7 @@ impl Seen {
     fn machines(&self) -> usize {
         Tool::new("pgrep")
             .args(["-fc", "--"])
-            .arg(self.0.join("machines"))
+            .arg(machines(&self.0))
             .output()
             .ok()
             .and_then(|output| String::from_utf8(output.stdout).ok()?.trim().parse().ok())
@@ -342,6 +358,7 @@ impl Case<'_> {
     }
 
     pub(super) async fn run(mut self) {
+        let _machines = Machines(machines(self.local));
         let key = self.local.join("key");
         assert!(Tool::new("ssh-keygen")
             .args(["-q", "-t", "ed25519", "-N", "", "-f"])
