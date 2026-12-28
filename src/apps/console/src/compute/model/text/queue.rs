@@ -69,6 +69,7 @@ pub const ADMITTED: &str = "Admitted";
 pub const DEADLINE: &str = "Deadline";
 pub const MAX_DEADLINE: &str = "Longest deadline";
 pub const NOTICE: &str = "Preemption notice until";
+pub const KEPT: &str = "Files kept until";
 pub const FENCED: &str = "Fenced";
 pub const ENDED: &str = "Ended";
 
@@ -98,6 +99,9 @@ pub fn state(state: &EphemeralState) -> String {
         Expired => "Expired",
         PreemptionNotice => "Under preemption notice",
         Preempted => "Preempted",
+        Pausing => "Pausing",
+        Paused => "Paused",
+        Resuming => "Waiting to resume",
         Destroyed => "Destroyed",
         Cancelled => "Cancelled",
         DeadlinePassed => "Waited too long",
@@ -239,6 +243,9 @@ pub fn lease(lease: &EphemeralLease) -> Vec<(&'static str, String)> {
     ];
     if let Some(notice) = lease.notice_deadline {
         details.push((NOTICE, format::moment(notice)));
+    }
+    if let Some(until) = lease.kept_until {
+        details.push((KEPT, format::moment(until)));
     }
     details.push((FENCED, yes_no(lease.fenced)));
     if let Some(how) = &lease.ended_as {

@@ -254,6 +254,12 @@ pub enum EphemeralState {
     Expired,
     PreemptionNotice,
     Preempted,
+    /// Its node stops it and keeps its disk.
+    Pausing,
+    /// Only its disk is left, until `EphemeralLease::kept_until`.
+    Paused,
+    /// Paused, and waiting for room on its node to start again.
+    Resuming,
     Destroyed,
     /// Terminal reason recorded on destruction after confirmed host failure.
     Failed,
@@ -266,6 +272,11 @@ impl EphemeralState {
     /// Whether a request in this state holds a lease on a node.
     pub fn running(self) -> bool {
         matches!(self, Self::Admitted | Self::Ready | Self::PreemptionNotice)
+    }
+
+    /// Whether only the disk of a request in this state is left on its node.
+    pub fn paused(self) -> bool {
+        matches!(self, Self::Paused | Self::Resuming)
     }
 }
 
@@ -285,6 +296,14 @@ pub struct EphemeralLease {
     pub notice_hold: Option<Uuid>,
     pub ended_as: Option<EphemeralState>,
     pub fenced: bool,
+    /// When the disk of a paused environment is wiped. While it is set, the
+    /// lease holds only disk space on its node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<Timestamp>,
+    /// Admitted again after a pause, and not ready yet. If it cannot start,
+    /// it is paused again until this time and not wiped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resumed_until: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -308,6 +327,20 @@ pub struct EphemeralRequest {
     pub state: EphemeralState,
     pub refusal: Option<ErrorCode>,
     pub lease: Option<EphemeralLease>,
+}
+
+impl EphemeralRequest {
+    /// What the lease of this request holds on its node and of its quota.
+    pub fn held(&self) -> Resources {
+        if self.lease.is_some_and(|lease| lease.kept_until.is_some()) {
+            Resources {
+                disk_bytes: self.spec.resources.disk_bytes,
+                ..Resources::default()
+            }
+        } else {
+            self.spec.resources
+        }
+    }
 }
 
 /// An image a node keeps for one project.

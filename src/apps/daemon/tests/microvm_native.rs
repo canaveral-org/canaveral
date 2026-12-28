@@ -252,6 +252,8 @@ fn request(lease: Uuid, seconds: u64) -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            kept_until: None,
+            resumed_until: None,
         }),
     }
 }

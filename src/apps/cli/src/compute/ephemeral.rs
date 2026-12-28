@@ -9,7 +9,7 @@ use super::{
     Api, Failure, Refusal,
 };
 use canaveral_sdk::{
-    types::{EphemeralPolicy, EphemeralSubmit},
+    types::{EphemeralGeneration, EphemeralPolicy, EphemeralSubmit},
     Body,
 };
 use clap::Subcommand;
@@ -48,6 +48,20 @@ pub(super) enum Environment {
         id: Uuid,
         #[arg(long)]
         generation: u64,
+    },
+    /// Stop an environment and keep its files, so that you can resume it.
+    Pause {
+        id: Uuid,
+        /// The current generation when left out.
+        #[arg(long)]
+        generation: Option<u64>,
+    },
+    /// Start a paused environment again, with its files.
+    Resume {
+        id: Uuid,
+        /// The current generation when left out.
+        #[arg(long)]
+        generation: Option<u64>,
     },
     /// Withdraw a request that is still waiting.
     Cancel {
@@ -99,7 +113,9 @@ static ENVIRONMENTS: Listing = Listing {
         ("STATE", |request| {
             let tone = match request["state"].as_str() {
                 Some("ready") => Tone::Good,
-                Some("waiting" | "admitted" | "preemption_notice") => Tone::Waiting,
+                Some("waiting" | "admitted" | "preemption_notice" | "pausing" | "resuming") => {
+                    Tone::Waiting
+                }
                 Some("refused" | "deadline_passed" | "preempted") => Tone::Bad,
                 _ => Tone::Plain,
             };
@@ -107,7 +123,9 @@ static ENVIRONMENTS: Listing = Listing {
         }),
         ("IMAGE", |request| Cell::of(&request["spec"]["image"])),
         ("ENDS", |request| {
-            Cell::new(render::when(&request["lease"]["deadline"]))
+            let lease = &request["lease"];
+            let kept = lease.get("keptUntil");
+            Cell::new(render::when(kept.unwrap_or(&lease["deadline"])))
         }),
         ("GENERATION", |request| Cell::of(&request["generation"])),
         ("ID", |request| Cell::of(&request["id"])),
@@ -157,6 +175,14 @@ impl Environment {
                     .release_ephemeral(org, project, id, Body::raw(body))
                     .untyped()
             }
+            Self::Pause { id, generation } => {
+                let body = generation_of(api, (org, project, id), generation).await?;
+                client.pause_ephemeral(org, project, id, body).untyped()
+            }
+            Self::Resume { id, generation } => {
+                let body = generation_of(api, (org, project, id), generation).await?;
+                client.resume_ephemeral(org, project, id, body).untyped()
+            }
             Self::Cancel { id, generation } => {
                 let body = json!({ "generation": generation });
                 client
@@ -170,6 +196,22 @@ impl Environment {
         };
         api.send(call).await.map(Some)
     }
+}
+
+/// The body that names `generation`, or else the request's current one.
+async fn generation_of(
+    api: &Api,
+    (org, project, id): (Uuid, Uuid, Uuid),
+    generation: Option<u64>,
+) -> Result<Body<EphemeralGeneration>, Failure> {
+    let generation = match generation {
+        Some(generation) => json!(generation),
+        None => {
+            let read = api.client.get_ephemeral(org, project, id).untyped();
+            api.send(read).await?["generation"].clone()
+        }
+    };
+    Ok(Body::raw(json!({ "generation": generation })))
 }
 
 impl OrgPolicy {

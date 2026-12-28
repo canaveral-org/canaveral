@@ -265,7 +265,8 @@ impl Worker {
         loop {
             let full = held >= self.settings.max_microvms as usize;
             let capacity = match self.runtime.probe() {
-                Ok(_) if full => None,
+                // A full node still starts what it paused.
+                Ok(_) if full => Some(self.settings.capacity(&BTreeSet::new())),
                 Ok(_) => Some(self.settings.capacity(&self.images)),
                 Err(_) => {
                     self.condition.failing(&local("microvm_host_kvm_missing"));
@@ -298,11 +299,9 @@ impl Worker {
                         reports.remove(&report.lease_id);
                     }
                     held = answer.leases.len();
-                    if answer
-                        .leases
-                        .iter()
-                        .any(|request| request.state != EphemeralState::Ready)
-                    {
+                    if answer.leases.iter().any(|request| {
+                        request.state != EphemeralState::Ready && !request.state.paused()
+                    }) {
                         pause = BUSY;
                     }
                     self.start_steps(answer, sampled, &mut steps, &mut busy);
@@ -437,6 +436,7 @@ fn step(
         Ok(LeaseProgress::Ready { .. }) => admitted.then_some(LeaseOutcome::Ready),
         Ok(LeaseProgress::Failed) => Some(LeaseOutcome::Failed),
         Ok(LeaseProgress::Removed) => Some(LeaseOutcome::Removed),
+        Ok(LeaseProgress::Kept) => (!request.state.paused()).then_some(LeaseOutcome::Paused),
         Ok(LeaseProgress::Pending) => None,
         // Nothing of the lease is on this host after these.
         Err(

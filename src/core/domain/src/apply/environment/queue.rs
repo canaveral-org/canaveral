@@ -688,7 +688,13 @@ pub(in crate::apply) fn explain(
         Target::Object(request_object(project, id)),
     )?;
     let value = request(reader, project, id)?;
-    let reason = if value.state != EphemeralState::Waiting || at >= value.spec.queue_deadline {
+    let reason = if value.state == EphemeralState::Resuming {
+        if lease_lapsed(&value, at)? {
+            Some(ErrorCode::EphemeralTransition)
+        } else {
+            resumption(reader, at, &value)?.err()
+        }
+    } else if value.state != EphemeralState::Waiting || at >= value.spec.queue_deadline {
         Some(ErrorCode::EphemeralTransition)
     } else if load_scopes(reader, project, queue(reader)?)?
         .iter()

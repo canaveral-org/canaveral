@@ -148,6 +148,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // control role.
         Mutation::AdmitEphemeral { .. }
         | Mutation::AdmitOfferedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
@@ -162,6 +163,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // to the lease assigned to that node and incarnation.
         Mutation::ReadyEphemeral { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::ReportPermanent { .. } => Some(RelayAuthority::OwnNode),
         Mutation::AllocateVolume { .. } => Some(RelayAuthority::Voter),
@@ -273,6 +275,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CancelEphemeralPreemption { .. }
         | Mutation::FinishEphemeralPreemption { .. }
         | Mutation::FailEphemeral { .. }
+        | Mutation::PausedEphemeral { .. }
+        | Mutation::AdmitResumedEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::AssignPermanent { .. }
         | Mutation::WithdrawUnadmittedVm { .. }
@@ -332,6 +336,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CancelEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
+        | Mutation::PauseEphemeral { .. }
+        | Mutation::ResumeEphemeral { .. }
         | Mutation::IssueLeaseKey { .. }
         | Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }

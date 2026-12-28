@@ -165,16 +165,22 @@ impl EphemeralScreen {
             .as_ref()
             .is_some_and(|lease| lease.ended_as.is_none())
         {
-            actions.push(
-                kit::action(
-                    "renew",
-                    words::RENEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.renew(window, cx)),
-                )
-                .into_any_element(),
+            let paused = matches!(
+                request.state,
+                EphemeralState::Pausing | EphemeralState::Paused | EphemeralState::Resuming
             );
+            if !paused {
+                actions.push(
+                    kit::action(
+                        "renew",
+                        words::RENEW,
+                        None,
+                        true,
+                        cx.listener(|this, _, window, cx| this.renew(window, cx)),
+                    )
+                    .into_any_element(),
+                );
+            }
             actions.push(
                 kit::action(
                     "release",

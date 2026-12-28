@@ -2651,6 +2651,25 @@ pub type ManageVmRequest = PermanentManagement;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PauseEphemeralParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub request_id: Id,
+}
+
+impl Validate for PauseEphemeralParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.request_id.validate().map_err(|e| e.within("requestId"))?;
+        Ok(())
+    }
+}
+
+pub type PauseEphemeralRequest = EphemeralGeneration;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlaceCanvasBlocksParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -2790,6 +2809,25 @@ impl Validate for RenewEphemeralParams {
 }
 
 pub type RenewEphemeralRequest = EphemeralRenew;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResumeEphemeralParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub request_id: Id,
+}
+
+impl Validate for ResumeEphemeralParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.request_id.validate().map_err(|e| e.within("requestId"))?;
+        Ok(())
+    }
+}
+
+pub type ResumeEphemeralRequest = EphemeralGeneration;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -5112,6 +5150,29 @@ impl IssueLeaseKeyResponse {
     }
 }
 
+/// The successes of `pauseEphemeral`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PauseEphemeralResponse {
+    /// 200
+    Ok(EphemeralRequest),
+}
+
+impl PauseEphemeralResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `explainEphemeral`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExplainEphemeralResponse {
@@ -5166,6 +5227,29 @@ pub enum RenewEphemeralResponse {
 }
 
 impl RenewEphemeralResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `resumeEphemeral`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ResumeEphemeralResponse {
+    /// 200
+    Ok(EphemeralRequest),
+}
+
+impl ResumeEphemeralResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

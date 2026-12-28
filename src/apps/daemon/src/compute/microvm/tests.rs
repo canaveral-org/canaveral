@@ -180,6 +180,8 @@ impl Fixture {
                     notice_hold: None,
                     ended_as: None,
                     fenced: false,
+                    kept_until: None,
+                    resumed_until: None,
                 }),
             },
         }

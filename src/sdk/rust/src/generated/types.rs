@@ -2503,10 +2503,14 @@ pub struct EphemeralLease {
     pub fenced: bool,
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "keptUntil", default, skip_serializing_if = "Option::is_none")]
+    pub kept_until: Option<u64>,
     #[serde(rename = "maxDeadline")]
     pub max_deadline: Timestamp,
     #[serde(rename = "noticeDeadline")]
     pub notice_deadline: Option<Timestamp>,
+    #[serde(rename = "resumedUntil", default, skip_serializing_if = "Option::is_none")]
+    pub resumed_until: Option<u64>,
 }
 
 impl Fits for EphemeralLease {
@@ -2517,8 +2521,10 @@ impl Fits for EphemeralLease {
             && self.ended_as.fits()
             && self.fenced.fits()
             && self.id.fits()
+            && self.kept_until.fits()
             && self.max_deadline.fits()
             && self.notice_deadline.fits()
+            && self.resumed_until.fits()
     }
 }
 
@@ -2765,6 +2771,9 @@ string_enum! {
         Expired => "expired",
         PreemptionNotice => "preemption_notice",
         Preempted => "preempted",
+        Pausing => "pausing",
+        Paused => "paused",
+        Resuming => "resuming",
         Destroyed => "destroyed",
         Cancelled => "cancelled",
         DeadlinePassed => "deadline_passed",

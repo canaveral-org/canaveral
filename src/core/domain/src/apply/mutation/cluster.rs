@@ -1379,6 +1379,50 @@ pub(in crate::apply) fn reserve(
     Ok(plan)
 }
 
+/// Keeps only `resources` of a reservation. This never needs room, so it
+/// holds on a draining node too.
+pub(in crate::apply) fn shrink_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    resources: Resources,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let value = view::node_at(reader, node)?;
+    let mut ledger = node_ledger(reader, node.node_id)?;
+    let reservation = ledger
+        .reservations
+        .get_mut(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    reservation.resources = reservation.resources.component_min(resources);
+    reservation.borrowed = reservation.borrowed.component_min(resources);
+    ledger.revision = ledger.revision.checked_add(1).ok_or(StoreError::Corrupt)?;
+    write_ledger(value, ledger, at)
+}
+
+/// Replaces a shrunk reservation with the whole `request`, which the node
+/// admits like a new one.
+pub(in crate::apply) fn grow_reservation(
+    reader: &impl Reader,
+    node: NodeActor,
+    workload_id: Uuid,
+    request: &PlacementRequest,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let revision = node_ledger(reader, node.node_id)?.revision;
+    let (value, mut ledger) = assignment_target(reader, node, revision)?;
+    ledger
+        .reservations
+        .remove(&workload_id)
+        .ok_or(StoreError::Corrupt)?;
+    let facts = AssignmentFacts {
+        slot: Ok(()),
+        hold: Ok(()),
+        reserved: false,
+    };
+    reserve(value, ledger, revision, workload_id, request, &facts, at)
+}
+
 /// The ledger revision at which `node` holds the lease `workload_id`.
 pub(in crate::apply) fn lease_revision(
     reader: &impl Reader,

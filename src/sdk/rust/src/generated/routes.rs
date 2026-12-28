@@ -848,6 +848,16 @@ pub(crate) const ISSUE_LEASE_KEY: Route = Route {
     body: true,
 };
 
+/// `pauseEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause`
+pub(crate) const PAUSE_EPHEMERAL: Route = Route {
+    operation_id: "pauseEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/pause",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
 /// `explainEphemeral`: `GET /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/placement`
 pub(crate) const EXPLAIN_EPHEMERAL: Route = Route {
     operation_id: "explainEphemeral",
@@ -873,6 +883,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     operation_id: "renewEphemeral",
     method: "PUT",
     path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `resumeEphemeral`: `PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume`
+pub(crate) const RESUME_EPHEMERAL: Route = Route {
+    operation_id: "resumeEphemeral",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/resume",
     query: &[],
     versioned: false,
     body: true,
@@ -1534,9 +1554,11 @@ pub(crate) const ROUTES: &[Route] = &[
     INVOKE_CAPABILITY,
     STREAM_CAPABILITIES,
     ISSUE_LEASE_KEY,
+    PAUSE_EPHEMERAL,
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    RESUME_EPHEMERAL,
     LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,

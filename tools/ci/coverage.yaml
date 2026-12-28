@@ -1762,6 +1762,8 @@ coverage:
       - mcp-tool:environment_wait
       - mcp-tool:environment_renew
       - mcp-tool:environment_release
+      - mcp-tool:environment_pause
+      - mcp-tool:environment_resume
       - mcp-tool:environment_cancel
       - mcp-tool:environment_list
       - mcp-tool:capabilities_list

@@ -110,6 +110,16 @@ impl BaseStamp {
     }
 }
 
+/// Open a disk that belongs to one instance and has no base image.
+pub(super) fn open_private(path: &Path) -> io::Result<(File, BaseStamp)> {
+    let mut file = File::open(path)?;
+    if file.as_raw_fd() < 3 {
+        file = rustix::io::fcntl_dupfd_cloexec(&file, 3)?.into();
+    }
+    let stamp = BaseStamp::read(&file)?;
+    Ok((file, stamp))
+}
+
 pub(super) fn open_base(
     path: &Path,
     sha256: &[u8; 32],

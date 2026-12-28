@@ -72,6 +72,10 @@ pub enum ErrorCode {
     EphemeralClockUnavailable,
     /// `ephemeral_intent_conflict`
     EphemeralIntentConflict,
+    /// `ephemeral_pause_unsupported`
+    EphemeralPauseUnsupported,
+    /// `ephemeral_paused_disk_full`
+    EphemeralPausedDiskFull,
     /// `ephemeral_policy_denied`
     EphemeralPolicyDenied,
     /// `ephemeral_quota`
@@ -376,6 +380,8 @@ impl ErrorCode {
         Self::EphemeralAdmissionChanged,
         Self::EphemeralClockUnavailable,
         Self::EphemeralIntentConflict,
+        Self::EphemeralPauseUnsupported,
+        Self::EphemeralPausedDiskFull,
         Self::EphemeralPolicyDenied,
         Self::EphemeralQuota,
         Self::EphemeralTransition,
@@ -545,6 +551,8 @@ impl ErrorCode {
             Self::EphemeralAdmissionChanged => "ephemeral_admission_changed",
             Self::EphemeralClockUnavailable => "ephemeral_clock_unavailable",
             Self::EphemeralIntentConflict => "ephemeral_intent_conflict",
+            Self::EphemeralPauseUnsupported => "ephemeral_pause_unsupported",
+            Self::EphemeralPausedDiskFull => "ephemeral_paused_disk_full",
             Self::EphemeralPolicyDenied => "ephemeral_policy_denied",
             Self::EphemeralQuota => "ephemeral_quota",
             Self::EphemeralTransition => "ephemeral_transition",
@@ -717,6 +725,8 @@ impl From<&str> for ErrorCode {
             "ephemeral_admission_changed" => Self::EphemeralAdmissionChanged,
             "ephemeral_clock_unavailable" => Self::EphemeralClockUnavailable,
             "ephemeral_intent_conflict" => Self::EphemeralIntentConflict,
+            "ephemeral_pause_unsupported" => Self::EphemeralPauseUnsupported,
+            "ephemeral_paused_disk_full" => Self::EphemeralPausedDiskFull,
             "ephemeral_policy_denied" => Self::EphemeralPolicyDenied,
             "ephemeral_quota" => Self::EphemeralQuota,
             "ephemeral_transition" => Self::EphemeralTransition,

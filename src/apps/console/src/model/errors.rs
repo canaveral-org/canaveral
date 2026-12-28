@@ -1225,6 +1225,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The request or lease cannot change this way from its current state.",
             "Load it again to see its state.",
         ),
+        EphemeralPauseUnsupported => w(
+            "This kind of machine cannot be paused.",
+            "Release it when you no longer need it.",
+        ),
+        EphemeralPausedDiskFull => w(
+            "The paused machines there already use all the disk space they may use.",
+            "Release a paused machine on that node first.",
+        ),
         EphemeralQuota => w(
             "This would go over the limit for short-lived machines.",
             "Release one, or ask an owner to raise the limit.",

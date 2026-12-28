@@ -198,6 +198,8 @@ enum Endpoint {
     CancelEphemeral,
     RenewEphemeral,
     ReleaseEphemeral,
+    PauseEphemeral,
+    ResumeEphemeral,
     ExplainEphemeral,
     LeaseKey,
     Access(capabilities::AccessOperation),
@@ -885,11 +887,11 @@ async fn timed_resource_response<S: Store>(
     fallback: Option<Timestamp>,
 ) -> ApiResult<Response> {
     let expires_at = match &resource {
-        Resource::Ephemeral(value) => Some(
-            value
-                .lease
-                .map_or(value.spec.queue_deadline, |lease| lease.deadline),
-        ),
+        Resource::Ephemeral(value) => {
+            Some(value.lease.map_or(value.spec.queue_deadline, |lease| {
+                lease.kept_until.unwrap_or(lease.deadline)
+            }))
+        }
         Resource::JoinToken(value) => Some(value.expires_at),
         Resource::SetupAudit(value) => Some(value.expires_at),
         _ => fallback,
@@ -1617,8 +1619,10 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "pauseEphemeral",
                     "releaseEphemeral",
                     "renewEphemeral",
+                    "resumeEphemeral",
                     "setOrganisationEphemeralCeiling",
                     "setOrganisationEphemeralPolicy",
                     "setProjectEphemeralPolicy",

@@ -37,6 +37,9 @@ const BOOT_LIMIT: Duration = Duration::from_secs(60);
 const PREPARE_LIMIT: Duration = Duration::from_secs(60);
 /// One attempt to reach the agent. A guest that still boots does not answer.
 const AGENT_TIMEOUT: Duration = Duration::from_millis(500);
+/// How long a guest may take to end its programs and write its disk before a
+/// pause. After it the machine stops anyway, as after a power cut.
+const REST_LIMIT: Duration = Duration::from_secs(20);
 
 /// An operator-provisioned installation image. The paths name trusted host
 /// files. Request image names are only catalog keys.
@@ -58,6 +61,8 @@ pub enum LeaseProgress {
     Removed,
     /// A lease stopped or expired locally and its disposal is confirmed.
     Failed,
+    /// The microVM is stopped, and its disk is kept for a later start.
+    Kept,
 }
 
 #[derive(Debug)]
@@ -108,6 +113,10 @@ trait Provider: Send + Sync {
         id: Uuid,
         owner: &SupervisorToken,
     ) -> canaveral_vm::Result<Option<InstanceHandle>>;
+    /// Ask the guest to end its programs and write its disk.
+    fn rest(&self, instance: &InstanceHandle, timeout: Duration) -> io::Result<()>;
+    /// Keep the disk of a stopped instance, so that it can start again.
+    fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()>;
     /// Open the private channel to the guest's agent.
     fn connect_agent(&self, instance: &InstanceHandle, timeout: Duration)
         -> io::Result<UnixStream>;
@@ -155,6 +164,14 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
         self.recover_sandbox_for_cleanup(id, owner)
     }
 
+    fn rest(&self, instance: &InstanceHandle, timeout: Duration) -> io::Result<()> {
+        canaveral_vm::firecracker::FirecrackerDriver::rest(self, instance, timeout)
+    }
+
+    fn keep(&self, instance: &InstanceHandle, owner: &SupervisorToken) -> canaveral_vm::Result<()> {
+        self.keep_sandbox(instance, owner)
+    }
+
     fn connect_agent(
         &self,
         instance: &InstanceHandle,
@@ -200,6 +217,9 @@ struct Record {
     host_spec: Option<VmSpec>,
     cutoff: Cutoff,
     phase: Phase,
+    /// It starts from a kept disk, which a failed start must not cost.
+    #[serde(default)]
+    restarted: bool,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -222,6 +242,8 @@ enum Phase {
         run: RunRef,
         startup: Duration,
     },
+    /// Paused: stopped, with its disk.
+    Kept(InstanceHandle),
     Removing {
         instance: Option<InstanceHandle>,
         generation: Option<Uuid>,
@@ -240,7 +262,7 @@ impl Phase {
 
     fn instance(&self) -> Option<InstanceHandle> {
         match self {
-            Self::Starting(instance) => Some(instance.clone()),
+            Self::Starting(instance) | Self::Kept(instance) => Some(instance.clone()),
             Self::Resuming { run, .. } | Self::Running { run, .. } => Some(run.instance.clone()),
             Self::Removing { instance, .. } => instance.clone(),
             Self::Preparing | Self::Removed => None,
@@ -392,7 +414,8 @@ impl LinuxMicroVm {
                 | EphemeralState::Preempted
                 | EphemeralState::Destroyed
         );
-        if !ending && !request.state.running() {
+        let pausing = request.state == EphemeralState::Pausing || request.state.paused();
+        if !ending && !pausing && !request.state.running() {
             return Err(LeaseError::WrongAssignment);
         }
         let _lock = self.lock(lease.id)?;
@@ -430,6 +453,10 @@ impl LinuxMicroVm {
             }
             record
         } else {
+            if pausing || (!ending && lease.resumed_until.is_some()) {
+                // Its disk is gone. A start from the image would hide that.
+                return Ok(LeaseProgress::Failed);
+            }
             if !ending && request.state != EphemeralState::Admitted {
                 return Err(LeaseError::MissingJournal);
             }
@@ -455,8 +482,41 @@ impl LinuxMicroVm {
                     pending: true,
                 },
                 phase: Phase::Preparing,
+                restarted: false,
             }
         };
+        if pausing {
+            let changed = request.version != record.version;
+            record.version = request.version;
+            if changed || !matches!(record.phase, Phase::Kept(_)) {
+                return self.keep(&path, &mut record);
+            }
+            return Ok(LeaseProgress::Kept);
+        }
+        if let (Phase::Kept(instance), EphemeralState::Admitted) =
+            (record.phase.clone(), request.state)
+        {
+            record.phase = Phase::Starting(instance);
+            record.restarted = true;
+            record.started_at = sampled_at;
+            record.cutoff = Cutoff {
+                committed: deadline,
+                local,
+                epoch: request.version,
+                pending: true,
+            };
+            record.version = request.version;
+            if local <= now {
+                return self.keep(&path, &mut record);
+            }
+            journal::save(&path, &record)?;
+            let instance = record.phase.instance().expect("just set");
+            // The next step finds out what a failed start left.
+            self.provider
+                .start_paused(&instance, &record.owner, record.cutoff.local)?;
+            let driver = self.provider.scoped(&record.owner);
+            return self.recover_start(&*driver, &path, &mut record, instance);
+        }
         let out_of_time = remaining == 0 || local <= now || record.cutoff.local <= now;
         let cleanup = ending || lease.fenced || out_of_time;
         let changed_deadline =
@@ -471,12 +531,11 @@ impl LinuxMicroVm {
         }
         record.version = request.version;
         if cleanup || matches!(record.phase, Phase::Removing { .. } | Phase::Removed) {
+            if !ending {
+                return self.give_up(&path, &mut record);
+            }
             self.remove(&path, &mut record)?;
-            return Ok(if ending {
-                LeaseProgress::Removed
-            } else {
-                LeaseProgress::Failed
-            });
+            return Ok(LeaseProgress::Removed);
         }
 
         // A saved launch plan must still satisfy the current lease network policy.
@@ -552,6 +611,7 @@ impl LinuxMicroVm {
                 }
                 self.finish_inactive(&path, &mut record, observed.state)
             }
+            Phase::Kept(_) => Err(LeaseError::StaleRequest),
             Phase::Removing { .. } | Phase::Removed => unreachable!("cleanup handled above"),
         }
     }
@@ -679,8 +739,7 @@ impl LinuxMicroVm {
         if observed.generation != Some(run.generation) || observed.state != VmState::Running {
             if observed.generation == Some(run.generation) && observed.state == VmState::Paused {
                 // A resume may have been submitted before the crash. Never issue it twice.
-                self.remove(path, record)?;
-                return Ok(LeaseProgress::Failed);
+                return self.give_up(path, record);
             }
             return self.finish_inactive(path, record, observed.state);
         }
@@ -691,11 +750,11 @@ impl LinuxMicroVm {
             if now.saturating_sub(resumed_at.elapsed()) < BOOT_LIMIT {
                 return Ok(LeaseProgress::Pending);
             }
-            self.remove(path, record)?;
-            return Ok(LeaseProgress::Failed);
+            return self.give_up(path, record);
         }
         let startup = now.saturating_sub(record.started_at.elapsed());
         record.phase = Phase::Running { run, startup };
+        record.restarted = false;
         journal::save(path, record)?;
         Ok(LeaseProgress::Ready { startup })
     }
@@ -725,13 +784,89 @@ impl LinuxMicroVm {
         state: VmState,
     ) -> Result<LeaseProgress, LeaseError> {
         match state {
-            VmState::Stopped | VmState::ExitedUnverified => {
-                self.remove(path, record)?;
-                Ok(LeaseProgress::Failed)
-            }
+            VmState::Stopped | VmState::ExitedUnverified => self.give_up(path, record),
             VmState::NotOwned => Err(LeaseError::OwnershipUnconfirmed),
             _ => Ok(LeaseProgress::Pending),
         }
+    }
+
+    /// End a lease that cannot go on. A microVM that was paused before is
+    /// paused again, and any other is removed.
+    fn give_up(&self, path: &Path, record: &mut Record) -> Result<LeaseProgress, LeaseError> {
+        if record.restarted {
+            return self.keep(path, record);
+        }
+        self.remove(path, record)?;
+        Ok(LeaseProgress::Failed)
+    }
+
+    /// Stop the microVM and keep its disk.
+    fn keep(&self, path: &Path, record: &mut Record) -> Result<LeaseProgress, LeaseError> {
+        let instance = match &record.phase {
+            Phase::Preparing | Phase::Removing { .. } | Phase::Removed => None,
+            phase => phase.instance(),
+        };
+        let Some(instance) = instance else {
+            self.remove(path, record)?;
+            return Ok(LeaseProgress::Failed);
+        };
+        if !matches!(record.phase, Phase::Kept(_)) {
+            let driver = self.provider.scoped(&record.owner);
+            if driver.observe(&instance)?.state == VmState::Running {
+                if let Err(error) = self.provider.rest(&instance, REST_LIMIT) {
+                    tracing::warn!(condition = "microvm_pause_unclean", lease = %record.lease_id, ?error, "a microVM did not end its programs before its pause");
+                }
+            }
+            Self::stop(&*driver, &instance, record.phase.generation())?;
+            self.provider.keep(&instance, &record.owner)?;
+            record.phase = Phase::Kept(instance);
+        }
+        record.restarted = false;
+        journal::save(path, record)?;
+        Ok(LeaseProgress::Kept)
+    }
+
+    /// Stop whatever runs of an instance, and prove it. `generation` is the
+    /// run that the journal names.
+    fn stop(
+        driver: &dyn Driver,
+        instance: &InstanceHandle,
+        generation: Option<Uuid>,
+    ) -> Result<(), LeaseError> {
+        let observed = driver.observe(instance)?;
+        // A kept instance has no run. The journal can still name its last one.
+        if observed.state == VmState::Stopped && observed.generation.is_none() {
+            return Ok(());
+        }
+        if observed.state == VmState::NotOwned
+            || generation.is_some_and(|generation| observed.generation != Some(generation))
+        {
+            return Err(LeaseError::OwnershipUnconfirmed);
+        }
+        if observed.state == VmState::Stopped {
+            return Ok(());
+        }
+        let generation = observed
+            .generation
+            .ok_or(LeaseError::OwnershipUnconfirmed)?;
+        let run = RunRef {
+            instance: instance.clone(),
+            generation,
+        };
+        let stopped = match observed.state {
+            VmState::ExitedUnverified => StopOutcome::ExitedUnverified,
+            _ => driver.force_stop(&run)?,
+        };
+        match stopped {
+            StopOutcome::Stopped => (),
+            StopOutcome::ExitedUnverified => driver.acknowledge_exit(&run)?,
+            _ => return Err(LeaseError::OwnershipUnconfirmed),
+        }
+        let proof = driver.observe(instance)?;
+        if proof.state != VmState::Stopped || proof.generation != Some(generation) {
+            return Err(LeaseError::OwnershipUnconfirmed);
+        }
+        Ok(())
     }
 
     fn remove(&self, path: &Path, record: &mut Record) -> Result<(), LeaseError> {
@@ -753,34 +888,7 @@ impl LinuxMicroVm {
                 return Err(LeaseError::OwnershipUnconfirmed);
             }
             let driver = self.provider.scoped(&record.owner);
-            let observed = driver.observe(&instance)?;
-            if observed.state == VmState::NotOwned
-                || generation.is_some_and(|generation| observed.generation != Some(generation))
-            {
-                return Err(LeaseError::OwnershipUnconfirmed);
-            }
-            if observed.state != VmState::Stopped {
-                let generation = observed
-                    .generation
-                    .ok_or(LeaseError::OwnershipUnconfirmed)?;
-                let run = RunRef {
-                    instance: instance.clone(),
-                    generation,
-                };
-                let stopped = match observed.state {
-                    VmState::ExitedUnverified => StopOutcome::ExitedUnverified,
-                    _ => driver.force_stop(&run)?,
-                };
-                match stopped {
-                    StopOutcome::Stopped => (),
-                    StopOutcome::ExitedUnverified => driver.acknowledge_exit(&run)?,
-                    _ => return Err(LeaseError::OwnershipUnconfirmed),
-                }
-                let proof = driver.observe(&instance)?;
-                if proof.state != VmState::Stopped || proof.generation != Some(generation) {
-                    return Err(LeaseError::OwnershipUnconfirmed);
-                }
-            }
+            Self::stop(&*driver, &instance, generation)?;
             driver.destroy(&instance)?;
         }
         record.phase = Phase::Removed;

@@ -21,6 +21,8 @@ pub use linux::{Config, FirecrackerDriver};
 /// Phase 4 can resolve an image reference into this digest-checked local input.
 pub type LocalImage = crate::BootDisk;
 pub const AGENT_PORT: u32 = 1024;
+/// Where the first process of a sandbox waits to be paused.
+pub const REST_PORT: u32 = 1025;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SandboxEngine {
