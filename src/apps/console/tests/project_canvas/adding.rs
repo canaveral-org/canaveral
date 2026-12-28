@@ -279,6 +279,80 @@ async fn the_place_of_a_made_service_is_saved_with_the_others(cx: &mut TestAppCo
     assert_eq!(positions(cx, &screen), shown, "nothing jumps");
 }
 
+/// The answers of the project come late, and nobody waits for them.
+#[gpui_kit::test]
+async fn the_next_service_waits_until_the_last_one_has_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+
+    let routes = fixture.api.reply_later("listRoutes");
+    let answer = fixture.api.reply_later("createService");
+    click(cx, window, "create");
+    shop.create(&fixture, answer);
+    for _ in 0..2 {
+        settle(cx);
+        spoken(cx, window);
+    }
+    assert!(
+        !spoken(cx, window).contains("Look up"),
+        "the form is closed"
+    );
+    click(cx, window, "add-service");
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open again: {tree}");
+    assert_eq!(positions(cx, &screen), shown, "its block still stands");
+
+    let none = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
+    routes.send(FakeResponse::new(200, none));
+    for _ in 0..2 {
+        settle(cx);
+        spoken(cx, window);
+    }
+    assert_eq!(positions(cx, &screen), shown, "it has its spot");
+    click(cx, window, "add-service");
+    assert!(spoken(cx, window).contains("Look up"), "now it opens");
+}
+
+#[gpui_kit::test]
+async fn a_service_made_while_nobody_looks_gets_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    click(cx, window, "create");
+    // They go elsewhere before the answer, and stay there after it.
+    visit(cx, window, &shell, Route::Account);
+    shop.create(&fixture, answer);
+    settle(cx);
+    assert_eq!(cx.update(|cx| shell.read(cx).route()), Route::Account);
+
+    shop.answer(&fixture);
+    fixture
+        .api
+        .reply("getProject", FakeResponse::new(200, project()));
+    fixture.api.reply("listProjectMembers", admin());
+    visit(cx, window, &shell, canvas_route());
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is still open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
+    assert_eq!(positions(cx, &screen), shown);
+    let selected = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.selection().count()
+    });
+    assert_eq!(selected, 0, "nobody asked for its details");
+}
+
 #[gpui_kit::test]
 async fn the_coming_block_is_brought_into_sight_beside_the_form(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
