@@ -178,6 +178,8 @@ fn every_operation_has_one_method_unless_the_sdk_builds_it_by_hand() {
         [
             "connectService",
             "invokeCapability",
+            "openVmScreen",
+            "openVmSsh",
             "streamCapabilities",
             "watchResources"
         ]

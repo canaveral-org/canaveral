@@ -237,6 +237,11 @@ pub enum QueryKind {
         object: Object,
         port: String,
     },
+    /// The same for the screen or the SSH server of a virtual machine.
+    VmTarget {
+        object: Object,
+        door: crate::VmDoor,
+    },
     PermanentRunScan {
         after: Option<Uuid>,
     },

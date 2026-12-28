@@ -109,7 +109,7 @@ fn a_port_is_closed_to_clients_until_it_says_otherwise() {
         base.target(owner, "http"),
         Ok(ClientTarget {
             principal: ClientPrincipal::Account(id(120)),
-            port: SERVICE_PORT,
+            door: ClientDoor::Port(SERVICE_PORT),
             copies: base.works.to_vec(),
         })
     );

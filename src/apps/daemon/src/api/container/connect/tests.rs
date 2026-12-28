@@ -49,10 +49,18 @@ fn copy(replica: u16) -> PermanentWork {
     }
 }
 
+fn machine() -> Object {
+    let mut machine = service();
+    if let Collection::Permanent { resource_kind, .. } = &mut machine.collection {
+        *resource_kind = PermanentKind::Vm;
+    }
+    machine
+}
+
 fn target(copies: Vec<PermanentWork>) -> ClientTarget {
     ClientTarget {
         principal: ClientPrincipal::Account(id(7)),
-        port: PORT,
+        door: ClientDoor::Port(PORT),
         copies,
     }
 }
@@ -72,11 +80,19 @@ impl Access {
 
 impl Store for Access {
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
-        let QueryKind::ClientTarget { object, port } = query.kind else {
-            return Err(StoreError::Unavailable);
-        };
         assert!(matches!(query.actor, Actor::Session(_)));
-        assert_eq!((object, port.as_str()), (service(), "http"));
+        match query.kind {
+            QueryKind::ClientTarget { object, port } => {
+                assert_eq!((object, port.as_str()), (service(), "http"));
+            }
+            QueryKind::VmTarget { object, door } => {
+                assert_eq!(object, machine());
+                if let Ok(target) = &*self.0.lock().unwrap() {
+                    assert_eq!(ClientDoor::from(door), target.door);
+                }
+            }
+            _ => return Err(StoreError::Unavailable),
+        }
         if self.1.load(Ordering::Relaxed) {
             std::future::pending::<()>().await;
         }
@@ -169,8 +185,12 @@ impl Fixture {
     }
 
     fn request(&self) -> tungstenite::handshake::client::Request {
+        self.request_for("services", "ports/http/connect")
+    }
+
+    fn request_for(&self, kind: &str, way: &str) -> tungstenite::handshake::client::Request {
         let mut request = format!(
-            "ws://{}/api/v1/organisations/{}/projects/{}/services/{}/ports/http/connect",
+            "ws://{}/api/v1/organisations/{}/projects/{}/{kind}/{}/{way}",
             self.address,
             id(1),
             id(2),
@@ -205,7 +225,8 @@ impl Fixture {
     async fn connected(&self, work: PermanentWork) -> (Client, DuplexStream) {
         let (client, service) = tokio::join!(connect_async(self.request()), async {
             let job = self.relay.take(work.node()).await.expect("an offer");
-            assert_eq!(job.offer, Offer { work, port: PORT });
+            let door = ClientDoor::Port(PORT);
+            assert_eq!(job.offer, Offer { work, door });
             let (ours, service) = tokio::io::duplex(1024);
             assert!(job.ready(ours));
             service
@@ -496,8 +517,8 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
                 .verifier(&CredentialKind::Session.generate().unwrap())
                 .unwrap(),
         ),
-        service: service(),
-        port: "http".into(),
+        object: service(),
+        way: Way::Port("http".into()),
     };
     let changes = state.config.change_signal.subscribe();
     let watching = monitor(&state, &wanted, copy(0), changes);
@@ -530,4 +551,41 @@ async fn a_short_store_outage_is_survived_and_a_longer_one_is_not() {
     assert_eq!(watching.await, ErrorCode::Unavailable);
     let took = since.elapsed();
     assert!(in_time.contains(&took), "{took:?}");
+}
+
+#[tokio::test]
+async fn a_virtual_machine_has_a_screen_and_an_ssh_server() {
+    let mut work = copy(0);
+    work.object = machine();
+    for (way, door) in [
+        ("screen", ClientDoor::Screen {}),
+        ("ssh", ClientDoor::Port(22)),
+    ] {
+        let fixture = Fixture::start(Ok(ClientTarget {
+            door,
+            ..target(vec![work])
+        }))
+        .await;
+        let request = fixture.request_for("vms", way);
+        let (client, mut server) = tokio::join!(connect_async(request), async {
+            let job = fixture.relay.take(work.node()).await.expect("an offer");
+            assert_eq!(job.offer, Offer { work, door });
+            let (ours, server) = tokio::io::duplex(1024);
+            assert!(job.ready(ours));
+            server
+        });
+        let mut client = client.unwrap().0;
+        assert_eq!(event(&mut client).await, json!({"type": "open"}));
+        for _ in 0..WINDOW / CHUNK {
+            assert_eq!(event(&mut client).await["type"], "credit");
+        }
+        server.write_all(b"RFB or SSH").await.unwrap();
+        assert_eq!(&message(&mut client).await.into_data()[..], b"RFB or SSH");
+
+        // Whoever may no longer operate the machine is out at once.
+        fixture.store.set(Err(ErrorCode::NotFound));
+        fixture.signal.notify();
+        assert_eq!(ending(&mut client).await, ("not_found".into(), 4404));
+        assert_eq!(server.read(&mut [0; 1]).await.unwrap(), 0);
+    }
 }

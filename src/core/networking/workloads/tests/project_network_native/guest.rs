@@ -1,11 +1,14 @@
 use super::*;
+use socket2::{Domain, Socket, Type};
 use std::ffi::{c_int, c_ulong};
 use std::fs::OpenOptions;
+use std::net::TcpListener;
 use std::os::fd::{AsFd, AsRawFd};
 
 const TUNSETIFF: c_ulong = 0x4004_54ca;
 const IFF_TAP_NO_PI: u16 = 0x1002;
 const LINK: &str = "eth0";
+const PATIENCE: Duration = Duration::from_secs(2);
 
 extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
@@ -18,6 +21,17 @@ fn enter(guest: &str) {
         Some(rustix::thread::LinkNameSpaceType::Network),
     )
     .unwrap();
+}
+
+/// Runs `work` in the namespace. A socket stays in the one it was made in.
+fn inside<T: Send + 'static>(guest: &Guest, work: impl FnOnce() -> T + Send + 'static) -> T {
+    let guest = guest.0;
+    std::thread::spawn(move || {
+        enter(guest);
+        work()
+    })
+    .join()
+    .unwrap()
 }
 
 /// Opens a tap device of the thread's network namespace, or makes it.
@@ -120,6 +134,28 @@ pub(super) fn run() {
         web_address.to_string()
     );
     println!("native packet proof: a machine and a container reach each other");
+
+    let doors = inside(&system, move || {
+        [SSH_PORT, 80].map(|port| TcpListener::bind((address, port)).unwrap())
+    });
+    let dial = |port| TcpStream::connect_timeout(&SocketAddr::from((address, port)), PATIENCE);
+    dial(SSH_PORT).expect("this host reaches the SSH server of a machine");
+    assert!(dial(80).is_err(), "this host reached another port");
+    drop(doors);
+    // Not even from the port that the answers come from.
+    let gateway = link.gateway;
+    let host = TcpListener::bind((gateway, 2222)).unwrap();
+    let entered = inside(&system, move || {
+        let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+        socket.set_reuse_address(true).unwrap();
+        let from = SocketAddr::from((address, SSH_PORT));
+        socket.bind(&from.into()).unwrap();
+        let to = SocketAddr::from((gateway, 2222));
+        socket.connect_timeout(&to.into(), PATIENCE).is_ok()
+    });
+    assert!(!entered, "a machine opened a connection to its host");
+    drop(host);
+    println!("native packet proof: this host enters a machine and not the reverse");
 
     // With a route everywhere, only the host keeps it in its project.
     let gateway = link.gateway.to_string();

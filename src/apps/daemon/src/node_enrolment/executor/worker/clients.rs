@@ -1,15 +1,23 @@
 //! Client connections to the copies on this host. Control asks for one, and
 //! the host connects to the copy from inside the copy's own network
-//! namespace, as its health checks do, so no network rule has to allow it.
+//! namespace, as its health checks do, so no network rule has to allow it. The
+//! namespace of a virtual machine has no address of its own, so the host
+//! reaches the machine from its side of the project network. The screen is a
+//! socket on this host.
 
 use super::*;
-use canaverald::client_stream::{Answer, Offer, DIAL_WAIT};
+use canaverald::client_stream::{Answer, Duplex, Offer, Tunnel, DIAL_WAIT};
 use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
 use std::{
     net::{SocketAddr, TcpStream as StdStream},
     os::fd::AsFd,
 };
-use tokio::{net::TcpStream, sync::Semaphore, task::JoinSet, time::interval};
+use tokio::{
+    net::{TcpStream, UnixStream},
+    sync::Semaphore,
+    task::JoinSet,
+    time::interval,
+};
 
 /// The most connections this host carries at once.
 const CONNECTIONS: usize = 256;
@@ -25,26 +33,45 @@ type Publications = Arc<Mutex<BTreeMap<Uuid, Publication>>>;
 /// Where a copy can be reached from this host.
 #[derive(Clone)]
 pub(super) struct Entrance {
-    pub(super) namespace: Arc<File>,
-    pub(super) address: Ipv4Addr,
-    /// The ports its containers declare.
-    pub(super) ports: Vec<u16>,
+    /// Where its address answers, if not on this host's own side.
+    namespace: Option<Arc<File>>,
+    address: Ipv4Addr,
+    /// The ports its containers declare, or the SSH port of a machine.
+    ports: Vec<u16>,
+    screen: Option<PathBuf>,
 }
 
 impl Entrance {
-    pub(super) fn of(intent: &Intent, namespace: Arc<File>, address: Ipv4Addr) -> Self {
-        let ports = match &intent.dispatch.spec.workload {
-            PermanentConfig::Service(service) => service
-                .containers
-                .iter()
-                .flat_map(|container| container.ports.iter().map(|port| port.port))
-                .collect(),
-            _ => Vec::new(),
+    pub(super) fn of(
+        intent: &Intent,
+        namespace: Arc<File>,
+        address: Ipv4Addr,
+        screen: Option<PathBuf>,
+    ) -> Self {
+        let (namespace, ports) = match &intent.dispatch.spec.workload {
+            PermanentConfig::Service(service) => {
+                let ports = service
+                    .containers
+                    .iter()
+                    .flat_map(|container| container.ports.iter().map(|port| port.port))
+                    .collect();
+                (Some(namespace), ports)
+            }
+            PermanentConfig::Vm(_) => (None, vec![network::SSH_PORT]),
+            _ => (Some(namespace), Vec::new()),
         };
         Self {
             namespace,
             address,
             ports,
+            screen,
+        }
+    }
+
+    fn has(&self, door: ClientDoor) -> bool {
+        match door {
+            ClientDoor::Port(port) => self.ports.contains(&port),
+            ClientDoor::Screen {} => self.screen.is_some(),
         }
     }
 }
@@ -106,7 +133,7 @@ async fn carry(
     let (answer, copy) = match entrance {
         _ if !has_slot => (Answer::Busy, None),
         None => (Answer::Gone, None),
-        Some(entrance) => match dial(entrance, offer.port).await {
+        Some(entrance) => match dial(entrance, offer.door).await {
             Some(copy) => (Answer::Ready, Some(copy)),
             None => (Answer::Refused, None),
         },
@@ -139,14 +166,14 @@ async fn carry(
 }
 
 /// The way into the offered copy, if this host runs exactly that copy, its
-/// own checks pass and it declares the port.
+/// own checks pass and it has the door.
 fn entrance(publications: &Publications, queue: &Queue, offer: Offer) -> Option<Entrance> {
     let (_, now) = queue.sample()?;
     let publications = publications.lock().ok()?;
     let found = publications.values().find(|one| one.work == offer.work)?;
     (!found.consumer_refused
         && found.local_until.is_some_and(|until| now < until)
-        && found.entrance.ports.contains(&offer.port))
+        && found.entrance.has(offer.door))
     .then(|| found.entrance.clone())
 }
 
@@ -163,7 +190,23 @@ fn published(publications: &Publications, queue: &Queue, offer: Offer) -> bool {
     })
 }
 
-async fn dial(entrance: Entrance, port: u16) -> Option<TcpStream> {
+async fn dial(entrance: Entrance, door: ClientDoor) -> Option<Tunnel> {
+    fn boxed(stream: impl Duplex + 'static) -> Tunnel {
+        Box::new(stream)
+    }
+    match door {
+        ClientDoor::Port(port) => dial_port(entrance, port).await.map(boxed),
+        ClientDoor::Screen {} => {
+            let opened = UnixStream::connect(entrance.screen?);
+            match tokio::time::timeout(DIAL_WAIT, opened).await {
+                Ok(Ok(stream)) => Some(boxed(stream)),
+                _ => None,
+            }
+        }
+    }
+}
+
+async fn dial_port(entrance: Entrance, port: u16) -> Option<TcpStream> {
     let (connected, result) = tokio::sync::oneshot::channel();
     let target = SocketAddr::from((entrance.address, port));
     // Only this short-lived thread enters the namespace. The socket belongs
@@ -172,10 +215,9 @@ async fn dial(entrance: Entrance, port: u16) -> Option<TcpStream> {
         .name("client-dial".into())
         .spawn(move || {
             let connect = || {
-                move_into_link_name_space(
-                    entrance.namespace.as_fd(),
-                    Some(LinkNameSpaceType::Network),
-                )?;
+                if let Some(namespace) = &entrance.namespace {
+                    move_into_link_name_space(namespace.as_fd(), Some(LinkNameSpaceType::Network))?;
+                }
                 let stream = StdStream::connect_timeout(&target, DIAL_WAIT)?;
                 stream.set_nodelay(true)?;
                 stream.set_nonblocking(true)?;

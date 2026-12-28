@@ -9,7 +9,7 @@
 use crate::{
     capability::{parse_event, within, CapabilitySession},
     client::Call,
-    generated::routes::CONNECT_SERVICE,
+    generated::routes::{CONNECT_SERVICE, OPEN_VM_SCREEN, OPEN_VM_SSH},
     generated::types::{
         NetworkControl, NetworkControlReject, NetworkControlVariant1, NetworkControlVariant1Type,
         NetworkEvent, NetworkOpen, NetworkOpenRequest, NetworkOpenRequestAccept,
@@ -50,14 +50,43 @@ impl CanaveralClient {
         service_id: Uuid,
         port_name: &str,
     ) -> Result<NetworkStream, Error> {
+        let params = [
+            organisation_id.to_string(),
+            project_id.to_string(),
+            service_id.to_string(),
+            port_name.to_owned(),
+        ];
+        self.dial(Call::new(self, &CONNECT_SERVICE, &params)).await
+    }
+
+    /// Open the screen of a virtual machine. The stream carries RFB 3.8, as a
+    /// VNC viewer speaks it. The screen is there before the system inside has
+    /// started. The API ends the connection when the caller may no longer
+    /// operate the virtual machine, or it stops.
+    pub async fn open_vm_screen(
+        &self,
+        organisation_id: Uuid,
+        project_id: Uuid,
+        vm_id: Uuid,
+    ) -> Result<NetworkStream, Error> {
+        let params = [organisation_id, project_id, vm_id].map(|id| id.to_string());
+        self.dial(Call::new(self, &OPEN_VM_SCREEN, &params)).await
+    }
+
+    /// Open one TCP connection to the SSH server of a virtual machine, which
+    /// then asks for a key of its own.
+    pub async fn open_vm_ssh(
+        &self,
+        organisation_id: Uuid,
+        project_id: Uuid,
+        vm_id: Uuid,
+    ) -> Result<NetworkStream, Error> {
+        let params = [organisation_id, project_id, vm_id].map(|id| id.to_string());
+        self.dial(Call::new(self, &OPEN_VM_SSH, &params)).await
+    }
+
+    async fn dial(&self, call: Call) -> Result<NetworkStream, Error> {
         within(self.shared.timeout, async {
-            let params = [
-                organisation_id.to_string(),
-                project_id.to_string(),
-                service_id.to_string(),
-                port_name.to_owned(),
-            ];
-            let call = Call::new(self, &CONNECT_SERVICE, &params);
             let socket = self
                 .connect(call, CONNECT_PROTOCOL, MAX_MESSAGE_BYTES)
                 .await?;

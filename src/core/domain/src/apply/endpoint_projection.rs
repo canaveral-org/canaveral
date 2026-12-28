@@ -107,11 +107,7 @@ pub(super) fn client_target(
         Action::ConnectClient,
         Target::Object(object),
     )?;
-    let principal = match identity {
-        Identity::Person { account, .. } => ClientPrincipal::Account(account),
-        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
-        _ => return Err(ErrorCode::NotFound.into()),
-    };
+    let principal = principal(identity)?;
     let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
         return Err(ErrorCode::NotFound.into());
     };
@@ -136,7 +132,54 @@ pub(super) fn client_target(
         .collect();
     Ok(ClientTarget {
         principal,
-        port,
+        door: ClientDoor::Port(port),
+        copies,
+    })
+}
+
+fn principal(identity: Identity) -> Decision<ClientPrincipal> {
+    match identity {
+        Identity::Person { account, .. } => Ok(ClientPrincipal::Account(account)),
+        Identity::Key { object, .. } => Ok(ClientPrincipal::ProjectKey(object.id)),
+        _ => Err(ErrorCode::NotFound.into()),
+    }
+}
+
+/// What the caller may reach of the virtual machine `object` from outside
+/// the cluster. A machine that is off, or that has no lasting execution on a
+/// host, has no copy.
+pub(super) fn vm_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    door: VmDoor,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Vm,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(reader, identity, Action::OperateVm, Target::Object(object))?;
+    let principal = principal(identity)?;
+    let Some(Resource::Permanent(vm)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    if vm.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_in(reader, object, 0, &vm, clock)?
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .into_iter()
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        door: door.into(),
         copies,
     })
 }

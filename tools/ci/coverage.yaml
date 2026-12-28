@@ -4112,6 +4112,22 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
   - capabilities:
+      - api:openVmScreen
+      - api:openVmSsh
+      - query:VmTarget
+      - feature:vm-screen-and-ssh-for-project-admins
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::only_an_admin_of_its_project_enters_a_running_vm
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::a_virtual_machine_has_a_screen_and_an_ssh_server
+          - canaverald::client_stream::tests::an_offer_names_a_port_or_the_screen
+      - job: core/project-network-native
+        tests:
+          - project_network_native::virtual_machine_packets
+  - capabilities:
       - feature:vm-linux-network-namespace
     checks:
       - job: core/vm-linux

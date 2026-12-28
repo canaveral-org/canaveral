@@ -1,8 +1,8 @@
 //! Compute's HTTP adapter: the operations of `src/core/compute/domain/api/compute.yaml`.
 //!
-//! The six virtual machine operations. They run on the shared permanent
-//! resource code in `api.rs` and `input.rs`, bound here for
-//! `PermanentKind::Vm`; power stays with Access's lifecycle capabilities.
+//! The operations of a virtual machine run on the shared permanent resource
+//! code in `api.rs` and `input.rs`, bound here for `PermanentKind::Vm`. Its
+//! screen and its SSH server are client connections, as to a service port.
 
 use super::{input::Decoded, Binding, Endpoint, Ids, Read};
 use crate::ApiResult;
@@ -35,11 +35,19 @@ pub(super) const BINDINGS: &[Binding] = &[
         OperationId::ManageVm,
         Endpoint::PermanentManagement(PermanentKind::Vm),
     ),
+    (
+        OperationId::OpenVmScreen,
+        Endpoint::VmConnection(VmDoor::Screen),
+    ),
+    (OperationId::OpenVmSsh, Endpoint::VmConnection(VmDoor::Ssh)),
 ];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[
+    Endpoint::VmConnection(VmDoor::Screen),
+    Endpoint::VmConnection(VmDoor::Ssh),
+];
 
 /// Compute's reads. `None` for an endpoint Compute does not read.
 pub(super) fn query(endpoint: Endpoint, ids: &Ids) -> ApiResult<Option<Read>> {

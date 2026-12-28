@@ -360,7 +360,7 @@ fn ready_replicas<'a, R: Reader>(
     })
 }
 
-fn ready_in(
+pub(in crate::apply) fn ready_in(
     reader: &impl Reader,
     object: Object,
     replica: u16,

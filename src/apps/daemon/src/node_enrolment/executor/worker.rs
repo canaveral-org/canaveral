@@ -1837,7 +1837,8 @@ impl Host {
             return Err(local("host_executor_assignment_fenced"));
         }
         let probe_namespace = Arc::new(probe_namespace);
-        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address);
+        let screen = driver.machine().and_then(machine::Machine::screen);
+        let entrance = clients::Entrance::of(intent, Arc::clone(&probe_namespace), address, screen);
         let mut probes =
             super::probes::Probes::open(&self.queue, intent, probe_namespace, address)?;
         let started = cut.issue(

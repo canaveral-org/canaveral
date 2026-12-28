@@ -41,6 +41,9 @@ pub enum Action {
     ReadServiceOutput,
     /// Reach a service port that is open to clients from outside the cluster.
     ConnectClient,
+    /// See and use the screen of a virtual machine, and reach its SSH server.
+    /// Whoever sits at the screen can do anything inside.
+    OperateVm,
     ReadVolume,
     WriteVolume,
     ReadDatabase,
@@ -303,6 +306,7 @@ pub fn authorise_under(
             | UseSecret
             | PublishIngress
             | ReadServiceOutput
+            | OperateVm
             | ReadProjectMembers
             | ManageProjectMembers
             | ReadProjectKeys
@@ -447,6 +451,7 @@ mod tests {
             Action::PublishIngress,
             Action::ManagePermanent,
             Action::ReadServiceOutput,
+            Action::OperateVm,
             Action::ReadProjectMembers,
             Action::ManageProjectMembers,
             Action::ReadProjectKeys,
@@ -558,6 +563,7 @@ mod tests {
             (Action::WatchProject, false, false),
             (Action::WritePermanent, false, false),
             (Action::ReadServiceOutput, false, false),
+            (Action::OperateVm, false, false),
             (Action::ConnectClient, false, false),
         ] {
             assert_eq!(allowed(user, action), by_user, "{action:?}");
@@ -570,7 +576,12 @@ mod tests {
             );
             assert!(!allowed(outsider, action), "{action:?}");
         }
-        for action in [Action::ReadSecret, Action::WriteSecret, Action::UseSecret] {
+        for action in [
+            Action::ReadSecret,
+            Action::WriteSecret,
+            Action::UseSecret,
+            Action::OperateVm,
+        ] {
             assert!(!allowed(none, action), "{action:?}");
         }
     }

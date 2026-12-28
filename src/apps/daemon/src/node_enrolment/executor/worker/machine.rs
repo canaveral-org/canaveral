@@ -414,6 +414,12 @@ impl Machine {
         DriverError::Refused(DriverCode::InstanceNotOwned)
     }
 
+    /// The socket of its screen, once it is prepared.
+    pub(super) fn screen(&self) -> Option<PathBuf> {
+        let instance = self.instance.get()?;
+        Some(self.machines.driver.screen_socket(instance))
+    }
+
     fn run(&self) -> canaveral_vm::Result<&RunRef> {
         self.run.get().ok_or(Self::missing())
     }

@@ -115,13 +115,22 @@ pub enum ClientPrincipal {
     ProjectKey(Uuid),
 }
 
+/// Where a client's connection enters a copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClientDoor {
+    Port(u16),
+    /// The screen of a virtual machine, which speaks RFB.
+    Screen {},
+}
+
 /// What a client may reach at one committed state: a port that is open to
-/// clients, and the ready copies behind it. No copies is an answer, not a
-/// refusal.
+/// clients or a door of a virtual machine, and the ready copies behind it. No
+/// copies is an answer, not a refusal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClientTarget {
     pub principal: ClientPrincipal,
-    pub port: u16,
+    pub door: ClientDoor,
     pub copies: Vec<PermanentWork>,
 }
 
