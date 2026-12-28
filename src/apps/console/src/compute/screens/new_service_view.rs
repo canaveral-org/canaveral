@@ -717,7 +717,7 @@ impl NewServiceScreen {
     /// service was made.
     pub fn block(&self, cx: &App) -> Option<BlockVisual> {
         let (name, image) = self.named(cx);
-        let copies = usize::try_from(self.copies).unwrap_or_default();
+        let copies = usize::try_from(self.copies()).unwrap_or_default();
         self.made
             .is_none()
             .then(|| service_draft(&name, image, copies))
