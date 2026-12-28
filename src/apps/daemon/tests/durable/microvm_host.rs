@@ -39,6 +39,43 @@ fn private_file(path: &Path, content: &[u8]) {
         .unwrap();
 }
 
+/// Enrol a worker in `state`, and return its node ID. As on an installed
+/// worker, its files belong to an account other than root.
+async fn join(daemon: &Daemon, control: &WorkingDirectory, state: &Path) -> String {
+    let offer = daemon.cli(control, &["join-token", "create"]).await;
+    let offer_file = control.path().join("offer");
+    private_file(
+        &offer_file,
+        offer["joinString"].as_str().unwrap().as_bytes(),
+    );
+    let joined = timeout(
+        TIMEOUT,
+        Command::new(BIN)
+            .args(["--output", "json", "join", "--state-dir"])
+            .arg(state)
+            .arg("--offer-file")
+            .arg(&offer_file)
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(
+        joined.status.success(),
+        "join failed: {}",
+        String::from_utf8_lossy(&joined.stderr)
+    );
+    let owned = std::process::Command::new("chown")
+        .args(["-R", "65534:65534"])
+        .arg(state)
+        .status()
+        .unwrap();
+    assert!(owned.success());
+    let joined: Value = serde_json::from_slice(&joined.stdout).unwrap();
+    joined["nodeId"].as_str().unwrap().to_owned()
+}
+
 impl Cluster {
     async fn new() -> Self {
         let fixture = PathBuf::from(
@@ -55,32 +92,7 @@ impl Cluster {
         )
         .await;
         daemon.login(&control).await;
-        let offer = daemon.cli(&control, &["join-token", "create"]).await;
-        let offer_file = member.path().join("offer");
-        private_file(
-            &offer_file,
-            offer["joinString"].as_str().unwrap().as_bytes(),
-        );
-        let joined = timeout(
-            TIMEOUT,
-            Command::new(BIN)
-                .args(["--output", "json", "join", "--state-dir"])
-                .arg(member.path().join("state"))
-                .arg("--offer-file")
-                .arg(&offer_file)
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-        assert!(
-            joined.status.success(),
-            "join failed: {}",
-            String::from_utf8_lossy(&joined.stderr)
-        );
-        let joined: Value = serde_json::from_slice(&joined.stdout).unwrap();
-        let node = joined["nodeId"].as_str().unwrap().to_owned();
+        let node = join(&daemon, &control, &member.path().join("state")).await;
 
         let shown = daemon.cli(&control, &["node", "show", &node]).await;
         let mut budgets = shown["cluster"]["budgets"].clone();
@@ -193,6 +205,10 @@ impl Cluster {
     }
 
     async fn request(&self, seconds: u64) -> String {
+        self.request_with_disk(seconds, 128).await
+    }
+
+    async fn request_with_disk(&self, seconds: u64, disk_mib: u64) -> String {
         let id = Uuid::new_v4().to_string();
         let spec = self.control.path().join("environment.json");
         std::fs::write(
@@ -202,7 +218,7 @@ impl Cluster {
                 "image": IMAGE, "imageSource": "installation",
                 "architecture": std::env::consts::ARCH,
                 "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
-                    "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+                    "diskBytes": disk_mib << 20, "gpuMemoryBytes": 0},
                 "durationSeconds": seconds, "access": [], "priority": 1, "preemptible": false,
             })
             .to_string(),
@@ -570,6 +586,40 @@ async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
     agent.call("environment_release", release).await.unwrap();
     cluster.until(&id.to_string(), "destroyed").await;
     cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join() {
+    let cluster = Cluster::new().await;
+    let mut host = cluster.host();
+    // The image is larger than this disk. The request would hold the node's
+    // only place for five minutes.
+    let small = cluster.request_with_disk(300, 1).await;
+    let ended = cluster.until(&small, "destroyed").await;
+    assert_eq!(ended["lease"]["endedAs"], "failed", "{ended}");
+    let next = cluster.request(300).await;
+    let ready = cluster.until(&next, "ready").await;
+    cluster.release(&ready).await;
+    cluster.until(&next, "destroyed").await;
+    cluster.assert_nothing_left().await;
+
+    let state = cluster.member.path().join("state");
+    let again = cluster.member.path().join("again");
+    join(&cluster.daemon, &cluster.control, &again).await;
+    std::fs::rename(&state, cluster.member.path().join("before")).unwrap();
+    std::fs::rename(&again, &state).unwrap();
+    let ended = timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(status) = host.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the microVM process still runs for the previous node");
+    assert!(!ended.success());
 }
 
 #[tokio::test]

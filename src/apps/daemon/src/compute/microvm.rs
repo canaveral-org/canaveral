@@ -7,8 +7,8 @@ use canaveral_domain::{
     NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
-    Architecture, Boot, Driver, DriverError, InstanceHandle, Network, Probe, RunRef, StopOutcome,
-    SupervisorToken, VmSpec, VmState,
+    Architecture, Boot, Driver, DriverError, ErrorCode, InstanceHandle, Network, Probe, RunRef,
+    StopOutcome, SupervisorToken, VmSpec, VmState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -64,6 +64,8 @@ pub enum LeaseError {
     MissingJournal,
     EngineUnavailable,
     OwnershipUnconfirmed,
+    /// This host can never start the requested microVM. Nothing of it is left.
+    Unstartable(ErrorCode),
     Media(MediaRefusal),
     State(io::Error),
     Driver(DriverError),
@@ -157,6 +159,19 @@ impl Provider for canaveral_vm::firecracker::FirecrackerDriver {
     ) -> io::Result<UnixStream> {
         canaveral_vm::firecracker::FirecrackerDriver::connect_agent(self, instance, timeout)
     }
+}
+
+/// Whether a refusal to prepare a microVM can end by itself, so that another
+/// try makes sense.
+fn passes(refusal: ErrorCode) -> bool {
+    matches!(
+        refusal,
+        ErrorCode::FirecrackerIdentityExhausted
+            | ErrorCode::FirecrackerIdentityInUse
+            | ErrorCode::FirecrackerIdentityLookupFailed
+            | ErrorCode::InstanceLockUnavailable
+            | ErrorCode::InstanceStopIsInProgress
+    )
 }
 
 /// Host adapter for a single node incarnation. Only the local reconciler may
@@ -486,12 +501,19 @@ impl LinuxMicroVm {
                     .host_spec
                     .as_ref()
                     .ok_or(LeaseError::MissingJournal)?;
-                let instance = self.provider.prepare(
+                let prepared = self.provider.prepare(
                     lease.id,
                     &record.owner,
                     spec,
                     request.spec.resources.disk_bytes,
-                )?;
+                );
+                let instance = match prepared {
+                    Err(DriverError::Refused(code)) if !passes(code) => {
+                        self.remove(&path, &mut record)?;
+                        return Err(LeaseError::Unstartable(code));
+                    }
+                    prepared => prepared?,
+                };
                 record.host_spec = None;
                 record.phase = Phase::Starting(instance.clone());
                 journal::save(&path, &record)?;
