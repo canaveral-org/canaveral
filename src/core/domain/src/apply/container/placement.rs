@@ -2,7 +2,7 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::eligible;
+use canaveral_domain_container::{eligible, serves};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -796,7 +796,9 @@ fn dispatch_host(
 
 /// A new host has no run to walk yet: its local pin must be provisioned
 /// before placement can issue a permit. Keep this discovery on control and
-/// require the same live identity and controller-specific mesh grant.
+/// require the same live identity and controller-specific mesh grant. Every
+/// volume request passes here first, so a host that takes no new volumes has
+/// no candidate: an error would also keep it from deleting those it holds.
 pub(in crate::apply) fn enrolled_volume_candidate(
     reader: &impl Reader,
     identity: Identity,
@@ -815,8 +817,6 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     if cluster.roles.control
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !cluster.roles.host.contains(&HostRole::Container)
-        || cluster.budgets.volume_bytes == 0
-        || cluster.placement.draining
         || cluster.tenancy != (NodeTenancy::Dedicated { organisation_id })
         || node.inventory.platform != HostPlatform::Linux
         || !admitted(
@@ -843,6 +843,12 @@ pub(in crate::apply) fn enrolled_volume_candidate(
         Some(c @ Volumes { project, .. }) if project.organisation_id == organisation_id => c,
         _ => return Err(ErrorCode::InvalidRequest.into()),
     };
+    if cluster.budgets.volume_bytes == 0 || cluster.placement.draining {
+        return Ok(View::LocalVolumeCandidate {
+            object: None,
+            next: None,
+        });
+    }
     Ok(match storage::pinned_candidate(reader, host, cursor)? {
         View::LocalVolumeCandidate {
             next: Some(Organisations { .. }),
@@ -883,8 +889,9 @@ pub(in crate::apply) fn volume_work(
                 ..
             } => {
                 let view = permanent::execution(reader, identity, work.object, work.replica)?;
+                // A draining host still has to release a stopped writer.
                 if view.permit != Some(work.permit)
-                    || !eligible(&node, view.resource.project)
+                    || !serves(&node, view.resource.project)
                     || !admitted(
                         reader,
                         &node,

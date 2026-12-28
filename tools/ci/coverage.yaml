@@ -12489,6 +12489,7 @@ coverage:
           - canaverald::storage_host::tests::the_host_never_chooses_attachment_work_and_holds_final_refusals
           - canaverald::storage_compose::substitution::control_host_provisions_its_pin_and_recovers_the_same_copy_to_grow
           - canaverald::storage_compose::substitution::control_host_requires_its_current_role_and_a_private_root_before_allocating
+          - canaverald::storage_compose::substitution::control_host_without_a_budget_and_draining_still_deletes_its_volume
           - canaverald::storage_compose::substitution::fake::discover_local_intent_then_provision_after_restart
           - canaverald::storage_compose::substitution::local::discover_local_intent_then_provision_after_restart
           - canaverald::storage_compose::substitution::fake::provision_grow_restart_and_delete
@@ -15934,6 +15935,20 @@ coverage:
         tests:
           - canaveral_container::attached_network::linux::resolver_lookup_keeps_absolute_symlinks_under_task_root
   - capabilities:
+      - feature:image-start-command-found-along-path
+      - feature:image-working-directory
+      - feature:image-health-check-is-a-note
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::launch::tests::a_program_without_a_path_starts_in_the_image_directory
+          - canaveral_container::oci::tests::a_container_starts_in_the_directory_of_its_image
+          - canaveral_container::registry::tests::inspection_describes_each_platform_without_a_layer
+          - canaveral_container::registry::tests::process_projection_refuses_ambiguous_or_unsupported_defaults
+      - job: core/container-native
+        tests:
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - registry-operation:PulledImage.process
       - registry-operation:PulledImage.checked_process
       - feature:registry-verified-process-defaults
@@ -17247,6 +17262,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::volume_work_prepares_the_whole_set_and_releases_only_remaining_grants_after_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::refused_launch_keeps_the_permit_until_its_volume_detaches
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::withdrawn_offer_keeps_the_permit_until_its_volume_detaches
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_cleanup::a_host_that_takes_no_new_volumes_still_detaches_and_deletes_its_own
 
   - capabilities:
       - feature:enrolled-host-local-volume
@@ -17257,6 +17273,8 @@ coverage:
           - canaverald::storage_host::member::writer::tests::held_writer_advances_only_the_read_cursor
           - canaverald-bin::node_enrolment::control::tests::enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report
           - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_detaches_its_volume
+          - canaverald-bin::node_enrolment::control::tests::enrolled_host_without_a_budget_and_draining_still_deletes_its_volume
       - job: core/host-executor-native
         tests:
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
