@@ -1576,9 +1576,14 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 75 knows settings. An earlier version cannot read the entry.
+    // Schema 76 knows settings. An earlier version cannot read the entry.
     Settings {
         settings: RuleCommand,
+    },
+    // Schema 75 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
     },
     // Admits waiting environments by priority level.
     LevelOrder {
@@ -1673,6 +1678,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(settings.command),
                 forwarded_by: settings.forwarded_by,
                 rules: CommandRules::Settings,
+            },
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
             },
             EncodedCommand::LevelOrder { level_order } => Self::Command {
                 command: Box::new(level_order.command),
@@ -1788,6 +1798,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::Settings,
             } => Self::Settings {
                 settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

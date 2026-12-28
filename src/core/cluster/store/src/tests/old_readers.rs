@@ -141,6 +141,21 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the paths, temporary folders and commands that schema 75
+/// allows.
+#[tokio::test]
+async fn service_folder_and_command_edits_replay_the_rule_of_the_original_entry() {
+    type Change = fn(&mut canaveral_domain::ServiceSpec);
+    let changes: [Change; 3] = [
+        |service| service.containers[0].volumes[0].destination = Some("/var/lib/data".into()),
+        |service| service.containers[0].temporary_folders = Some(vec!["/var/cache/web".into()]),
+        |service| service.containers[0].command = Some(vec!["server".into()]),
+    ];
+    for change in changes {
+        service_edits_replay("level_order", before_gate::SCHEMA_VERSION, change).await;
+    }
+}
+
 /// The same for the ports that schema 67 opens to clients, and closes.
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {

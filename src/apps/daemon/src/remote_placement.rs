@@ -1418,6 +1418,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             stopped: false,
         };

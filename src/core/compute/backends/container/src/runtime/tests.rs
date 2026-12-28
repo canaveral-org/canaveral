@@ -403,6 +403,7 @@ fn replica() -> ReplicaSpec {
             .try_into()
             .unwrap(),
         working_directory: None,
+        temporary_folders: Vec::new(),
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
         limits: Limits {

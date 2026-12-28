@@ -1,7 +1,11 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 75 gates stored settings and the record of their changes. An earlier
+//! Schema 76 gates stored settings and the record of their changes. An earlier
 //! reader knows neither the rows nor the commands.
+//!
+//! Schema 75 gates volumes and temporary folders below a directory, and a
+//! service's own command given by its name. An earlier reader would refuse
+//! them or lose the temporary folders, so its rows would differ.
 //!
 //! Schema 74 gates priority levels. An earlier reader would refuse a waiting
 //! environment that names a level, and would admit another one first.
@@ -65,17 +69,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 75;
+pub(crate) const SCHEMA_VERSION: u32 = 76;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP63";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP64";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/51";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/52";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/51-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/52-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_settings {
-    pub(crate) const SCHEMA_VERSION: u32 = 74;
+    pub(crate) const SCHEMA_VERSION: u32 = 75;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP63";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/51";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/51-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_folders {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";

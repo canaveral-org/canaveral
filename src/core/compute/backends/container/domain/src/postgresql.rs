@@ -151,6 +151,7 @@ impl DatabaseLaunch {
                     id: volume_id,
                     destination: Some(self.data.clone()),
                 }],
+                temporary_folders: None,
                 secrets: Vec::new(),
                 command: Some(command),
                 args: None,
