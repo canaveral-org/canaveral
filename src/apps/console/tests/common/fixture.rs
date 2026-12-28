@@ -1491,7 +1491,7 @@ impl Fixture {
                 ("listServices", service_resources()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
-                ("listVms", json!({ "items": [], "nextCursor": null })),
+                ("listVms", vms()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
