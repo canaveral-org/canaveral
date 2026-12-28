@@ -16,8 +16,9 @@ const SETTINGS: [(&str, &str); 4] = [
     ("/proc/sys/net/ipv4/ip_forward", "1"),
     ("/proc/sys/net/ipv4/conf/all/rp_filter", "0"),
     ("/proc/sys/net/ipv4/conf/default/rp_filter", "0"),
-    ("/proc/sys/net/bridge/bridge-nf-call-iptables", "0"),
+    (BRIDGE_FILTER, "0"),
 ];
+const BRIDGE_FILTER: &str = "/proc/sys/net/bridge/bridge-nf-call-iptables";
 
 /// Wait until no other setup works in the directory of `path`, and keep it so
 /// while the result lives. `ip netns` takes the same lock.
@@ -72,6 +73,22 @@ pub fn prepare_namespace(path: &Path) -> io::Result<bool> {
         mount_own_namespace(path)
     })?;
     Ok(true)
+}
+
+/// Turn the filter on bridged packets off again. A program that loads the
+/// module later, such as Docker, turns it on in every namespace. Returns
+/// whether it was on.
+pub fn restore_bridge_filter(path: &Path) -> io::Result<bool> {
+    inside(&open_namespace(path)?, || {
+        match std::fs::read_to_string(BRIDGE_FILTER) {
+            Ok(value) if value.trim() != "0" => {
+                std::fs::write(BRIDGE_FILTER, "0")?;
+                Ok(true)
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(false),
+        }
+    })
 }
 
 /// Remove the namespace at `path`. What still runs in it keeps it alive.

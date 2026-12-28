@@ -2805,6 +2805,10 @@ async fn exchange_placement(
             placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
             _ => None,
         };
+        let tenancy = match &request {
+            placement::Request::Tenancy { nonce } => Some(*nonce),
+            _ => None,
+        };
         let settled = match &request {
             placement::Request::SettledPermits { nonce } => Some(*nonce),
             _ => None,
@@ -3066,6 +3070,20 @@ async fn exchange_placement(
                     recipient,
                     pinned,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::Tenancy {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if tenancy == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:
