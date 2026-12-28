@@ -70,13 +70,13 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
 }
 
 /// The canvas opened last. It has a list of its own beside the shared ones, so
-/// a change that reads those again reads this too.
+/// a change made beside it reads both again.
 struct Shown(Id, Id, WeakEntity<Live<ProjectThings>>);
 
 impl Global for Shown {}
 
 /// Reads the canvas of a project again, if it is open.
-pub(super) fn reload_things(organisation: Id, project: Id, cx: &mut App) {
+pub fn reload_things(organisation: Id, project: Id, cx: &mut App) {
     if let Some(Shown(shown, shown_project, things)) = cx.try_global::<Shown>() {
         if (*shown, *shown_project) == (organisation, project) {
             let _ = things.clone().update(cx, |things, cx| things.reload(cx));
