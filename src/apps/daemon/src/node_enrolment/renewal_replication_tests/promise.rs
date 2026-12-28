@@ -14,20 +14,58 @@ use canaveral_supervisor::{
     Instant,
 };
 
+/// Send the same request until the voter answers, as a host does. A busy voter
+/// can miss the time limit of one exchange. A refusal is an answer, and a
+/// failed authentication still fails.
 async fn exchange(
     endpoint: SocketAddr,
     root: &PublicControlCa,
     host: &(KeyPair, Issued, Heartbeat),
     request: crate::node_enrolment::promise::Request,
 ) -> Reply {
-    exchange_request(
-        endpoint,
-        root,
-        Some((&host.0, &host.1)),
-        Request::PromiseV1 { request },
-    )
+    let request = Request::PromiseV1 { request };
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            let client = Some((&host.0, &host.1));
+            match exchange_request(endpoint, root, client, request.clone()).await {
+                Err(error) if unanswered(&error) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                other => break other.unwrap(),
+            }
+        }
+    })
     .await
-    .unwrap()
+    .expect("the voter did not answer")
+}
+
+fn unanswered(error: &Failure) -> bool {
+    matches!(error, Failure::Network)
+        || matches!(
+            member::control_contact_condition(error),
+            Some("control_endpoint_unreachable" | "control_tls_incomplete")
+        )
+}
+
+/// The voter's signed roster, asked for again while it gives none.
+async fn attested_roster(
+    state: &member::MemberState,
+    key: &KeyPair,
+    endpoint: SocketAddr,
+) -> Signed {
+    let request = || crate::node_enrolment::promise::Request::Roster;
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        loop {
+            if let Some(roster) =
+                member::vm_sessions::promise_exchange(state, key, endpoint, request()).await
+            {
+                break roster;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the voter did not attest its roster")
 }
 
 pub(super) async fn exchange_request(
@@ -308,24 +346,23 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
             .collect(),
     };
     let authority = leader.leader_command_authority().await.unwrap();
-    let receipt = leader
-        .propose_leader_command(
-            authority,
-            Command::V2(CommandV2 {
-                actor: Actor::Internal,
-                at: 0,
-                if_match: None,
-                operation: Some(Operation {
-                    id: Uuid::from_u128(83_100),
-                    fingerprint: Fingerprint::of(b"pair promise timing"),
-                }),
-                mutation: Mutation::SetLossTimingProfile {
-                    profile: Box::new(profile),
-                },
+    let receipt = propose_led(
+        leader,
+        authority,
+        Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            if_match: None,
+            operation: Some(Operation {
+                id: Uuid::from_u128(83_100),
+                fingerprint: Fingerprint::of(b"pair promise timing"),
             }),
-        )
-        .await
-        .unwrap();
+            mutation: Mutation::SetLossTimingProfile {
+                profile: Box::new(profile),
+            },
+        }),
+    )
+    .await;
     assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
 
     // Apply each host's initial ordinary authority independently. Before
@@ -351,24 +388,11 @@ async fn authenticated_pair_promises_cross_a_voter_restart_heal_and_second_cut()
     .unwrap();
     let state =
         member::MemberState::vm_pair_fixture(hosts[0].1.clone(), &checkpoint, endpoints.to_vec());
-    let (a, b) = tokio::join!(
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[0],
-            PromiseRequest::Roster
-        ),
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[1],
-            PromiseRequest::Roster
-        ),
+    let (first, second) = tokio::join!(
+        attested_roster(&state, &hosts[0].0, endpoints[0]),
+        attested_roster(&state, &hosts[0].0, endpoints[1]),
     );
-    let attestations = [
-        a.expect("first pinned voter"),
-        b.expect("second pinned voter"),
-    ];
+    let attestations = [first, second];
     let scope = VerifiedRoster::verify(&roster, hosts[0].2.policy.duration, &attestations).unwrap();
     let request = |heartbeat| scope.requests(heartbeat).unwrap().next().unwrap();
     let send = |index: usize, heartbeat| {

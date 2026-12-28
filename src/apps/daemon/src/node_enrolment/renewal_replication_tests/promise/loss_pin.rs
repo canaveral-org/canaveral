@@ -42,39 +42,6 @@ fn loss(row: &canaveral_store::replication::ProtectedHostObservation) -> Command
     })
 }
 
-fn unanswered(error: &Failure) -> bool {
-    matches!(error, Failure::Network)
-        || matches!(
-            member::control_contact_condition(error),
-            Some("control_endpoint_unreachable" | "control_tls_incomplete")
-        )
-}
-
-/// Send the same promise request until the voter answers, as a host does. A
-/// busy voter can miss the time limit of one exchange. A refusal is an answer,
-/// and a failed authentication still fails.
-async fn exchange_until_answered(
-    endpoint: SocketAddr,
-    root: &PublicControlCa,
-    host: &(KeyPair, Issued, Heartbeat),
-    request: PromiseRequest,
-) -> Reply {
-    let request = Request::PromiseV1 { request };
-    tokio::time::timeout(SETTLE_LIMIT, async {
-        loop {
-            let client = Some((&host.0, &host.1));
-            match exchange_request(endpoint, root, client, request.clone()).await {
-                Err(error) if unanswered(&error) => {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                other => break other.unwrap(),
-            }
-        }
-    })
-    .await
-    .expect("the voter did not answer")
-}
-
 /// Propose the detector's own silence observations until the host is a
 /// suspect, as `loss_detector::run` does once per interval.
 async fn make_suspect(
@@ -304,27 +271,15 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
     .unwrap();
     let state =
         member::MemberState::vm_pair_fixture(hosts[0].1.clone(), &checkpoint, endpoints.to_vec());
-    let roster_of = |voter: usize| {
-        let (state, key, endpoint) = (&state, &hosts[0].0, endpoints[voter]);
-        tokio::time::timeout(SETTLE_LIMIT, async move {
-            loop {
-                let request = PromiseRequest::Roster;
-                match member::vm_sessions::promise_exchange(state, key, endpoint, request).await {
-                    Some(attestation) => break attestation,
-                    None => tokio::time::sleep(Duration::from_millis(100)).await,
-                }
-            }
-        })
-    };
-    let (first, second) = tokio::join!(roster_of(0), roster_of(1));
-    let attestations = [
-        first.expect("voter 0 roster"),
-        second.expect("voter 1 roster"),
-    ];
+    let (first, second) = tokio::join!(
+        attested_roster(&state, &hosts[0].0, endpoints[0]),
+        attested_roster(&state, &hosts[0].0, endpoints[1]),
+    );
+    let attestations = [first, second];
     let scope = VerifiedRoster::verify(&roster, hosts[0].2.policy.duration, &attestations).unwrap();
     let send = |voter: usize, host: usize, heartbeat: Heartbeat| {
         let promise = scope.requests(heartbeat).unwrap().next().unwrap();
-        exchange_until_answered(
+        exchange(
             endpoints[voter],
             &roots[voter],
             &hosts[host],
@@ -357,110 +312,92 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
         .propose_leader_command(authority, declare.clone())
         .await
         .is_err());
-    let mut h1 = hosts[0].2;
-    let (from_a, from_b) = (voters[a].subject.node_id, voters[b].subject.node_id);
-    let mut start = 0;
-    // A lapse of the leader's lease at the confirmation refuses the loss, and
-    // by design the leader then starts a full new wait. The scenario starts
-    // again from that moment, with a new wait and a new reservation.
-    let (pinned, proposal) = loop {
-        assert!(
-            start <= 4 * 110 * SECOND,
-            "the leader's lease lapsed at every confirmation"
-        );
-        // A lapse refuses the attempt above too, and then nothing is anchored.
-        // The clocks stand still, so a repeat anchors at the same reading.
-        tokio::time::timeout(SETTLE_LIMIT, async {
-            while leader.prepare_loss_wait(authority).await.is_err() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the leader did not install its loss wait");
-        assert_eq!(
-            leader.loss_pin_summary().await.unwrap(),
-            LossPinSummary::default()
-        );
-
-        // At 70 s H1 can still reach B, which refuses while it has fresh
-        // majority contact. A cut then lets B promise and reserve H1 through
-        // 70 + 90 + 1 s on its own clock.
-        set_clocks(&simulation, start + 70 * SECOND);
-        h1.request.challenge += 1;
-        h1.request.sent.0 = hosts[0].2.request.sent.0 + start + 70 * SECOND;
-        assert!(matches!(
-            send(b, 0, h1).await,
-            Reply::Rejected {
-                code: ErrorCode::Unavailable
-            }
-        ));
-        split(&network, &voters, true);
-        tokio::time::sleep(FRESHNESS_LAPSE).await;
-        let reserved = signed(send(b, 0, h1).await);
-        assert!(continues(h1, &reserved));
-        // The isolated leader keeps its term: pre-vote stops B from raising it.
-        // Heal A to B first so B accepts A's term before its next campaign. A
-        // symmetric heal usually keeps A too, but in one run B won an election
-        // at the heal. B elected then anchors a fresh loss wait that outlasts
-        // its own reservation, and holds that target itself, so that order
-        // yields no pending pin.
-        network.cut(from_a, from_b, false);
-        tokio::time::timeout(Duration::from_secs(10), async {
-            loop {
-                let health = stores[b].health().await.unwrap();
-                if health
-                    .peer_progress
-                    .get(&from_a)
-                    .and_then(|peer| peer.last_contact_age)
-                    .is_some_and(|age| age < Duration::from_millis(250))
-                {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the follower did not accept the leader's term after the heal");
-        network.cut(from_b, from_a, false);
-        // The same authority survives, and with it the loss installation
-        // anchored before the cut.
-        assert_eq!(elected(&voters, &stores, None).await, a);
-        assert_eq!(leader.leader_command_authority().await.unwrap(), authority);
-
-        // At 110 s A's wait from its installation (90 + 15 s) has elapsed and
-        // B's reservation has not. The intent commits; the confirmation pins A
-        // and B defers it.
-        set_clocks(&simulation, start + 110 * SECOND);
-        let mut proposal = tokio::spawn({
-            let leader = leader.clone();
-            let declare = declare.clone();
-            async move { leader.propose_leader_command(authority, declare).await }
-        });
-        let pinned = tokio::time::timeout(Duration::from_secs(15), async {
-            loop {
-                // If completion races a read, take a final sample after it.
-                let finished = proposal.is_finished();
-                let summary = leader.loss_pin_summary().await.unwrap();
-                if summary.count > 0 {
-                    break Some(summary);
-                }
-                if finished {
-                    match (&mut proposal).await.unwrap() {
-                        Err(canaveral_domain::StoreError::Unavailable) => break None,
-                        other => panic!("the loss proposal ended without a pin: {other:?}"),
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-        })
-        .await
-        .expect("the leader did not pin its confirmation");
-        if let Some(pinned) = pinned {
-            break (pinned, proposal);
+    // A lapsed lease refuses that attempt too, and then nothing is anchored.
+    // The clocks stand still, so a repeat anchors at the same reading.
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        while leader.prepare_loss_wait(authority).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        eprintln!("the lease lapsed at the confirmation; starting the scenario again");
-        start += 110 * SECOND;
-    };
+    })
+    .await
+    .expect("the leader did not install its loss wait");
+    assert_eq!(
+        leader.loss_pin_summary().await.unwrap(),
+        LossPinSummary::default()
+    );
+
+    // At 70 s H1 can still reach B, which refuses while it has fresh
+    // majority contact. A cut then lets B promise and reserve H1 through
+    // 70 + 90 + 1 s on its own clock.
+    set_clocks(&simulation, 70 * SECOND);
+    let mut h1 = hosts[0].2;
+    next(&mut h1, 70 * SECOND);
+    assert!(matches!(
+        send(b, 0, h1).await,
+        Reply::Rejected {
+            code: ErrorCode::Unavailable
+        }
+    ));
+    split(&network, &voters, true);
+    tokio::time::sleep(FRESHNESS_LAPSE).await;
+    let reserved = signed(send(b, 0, h1).await);
+    assert!(continues(h1, &reserved));
+    // The isolated leader keeps its term: pre-vote stops B from raising it.
+    // Heal A to B first so B accepts A's term before its next campaign. A
+    // symmetric heal usually keeps A too, but in one run B won an election
+    // at the heal. B elected then anchors a fresh loss wait that outlasts
+    // its own reservation, and holds that target itself, so that order
+    // yields no pending pin.
+    let (from_a, from_b) = (voters[a].subject.node_id, voters[b].subject.node_id);
+    network.cut(from_a, from_b, false);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let health = stores[b].health().await.unwrap();
+            if health
+                .peer_progress
+                .get(&from_a)
+                .and_then(|peer| peer.last_contact_age)
+                .is_some_and(|age| age < Duration::from_millis(250))
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the follower did not accept the leader's term after the heal");
+    network.cut(from_b, from_a, false);
+    // The same authority survives, and with it the loss installation
+    // anchored before the cut.
+    assert_eq!(elected(&voters, &stores, None).await, a);
+    assert_eq!(leader.leader_command_authority().await.unwrap(), authority);
+
+    // At 110 s A's wait from its installation (90 + 15 s) has elapsed and
+    // B's reservation has not. The intent commits; the confirmation pins A
+    // and B defers it.
+    set_clocks(&simulation, 110 * SECOND);
+    let mut proposal = tokio::spawn({
+        let leader = leader.clone();
+        let declare = declare.clone();
+        async move { leader.propose_leader_command(authority, declare).await }
+    });
+    let pinned = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let summary = leader.loss_pin_summary().await.unwrap();
+            if summary.count > 0 {
+                break summary;
+            }
+            if proposal.is_finished() {
+                panic!(
+                    "the loss proposal ended without a pin: {:?}",
+                    (&mut proposal).await
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the leader did not pin its confirmation");
     let subject = LossSubject::from(node);
     let [slot] = pinned.oldest.as_slice() else {
         panic!("expected exactly one pin: {pinned:?}");
@@ -513,7 +450,7 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
     next(&mut h1, 40 * SECOND);
     assert!(matches!(send(a, 0, h1).await, Reply::Rejected { .. }));
     let mut h2 = hosts[1].2;
-    next(&mut h2, start + 110 * SECOND);
+    next(&mut h2, 110 * SECOND);
     let kept = signed(send(a, 1, h2).await);
     assert!(continues(h2, &kept));
     let unpinned = signed(send(b, 0, h1).await);
