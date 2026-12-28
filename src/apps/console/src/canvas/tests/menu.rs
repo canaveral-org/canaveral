@@ -209,6 +209,28 @@ fn an_open_menu_asks_again_and_closes_with_its_block(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_provider_that_fails_over_its_menu_shows_that_it_failed(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.counter.panic_in_commands.set(true);
+        // The second time the block has failed already.
+        for _ in 0..2 {
+            window.blur(cx);
+            right_click(stage.on(COUNTER, 60., 30., cx), window, cx);
+            assert!(stage.menu(cx).is_empty());
+            assert!(stage.has_focus(window, cx));
+            let failed = "This block's provider failed.";
+            assert_eq!(stage.notice(cx).as_deref(), Some(failed));
+            let view = stage.view.read(cx);
+            let state = view.scene.node(COUNTER).unwrap().visual.state.clone();
+            assert_eq!(state.unwrap().tone, Tone::Danger);
+        }
+        stage.counter.panic_in_commands.set(false);
+        right_click(stage.on(OTHER_COUNTER, 60., 30., cx), window, cx);
+        assert_eq!(stage.menu(cx).len(), 4);
+    });
+}
+
+#[gpui_kit::test]
 fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAppContext) {
     let mut place = BlockPosition::default();
     let events = stage(cx, |stage, window, cx| {

@@ -16616,6 +16616,7 @@ coverage:
           - canaveral_console::canvas::tests::removal::applied_connection_undo_dispatches_only_after_approval_to_its_original_provider
           - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::removal::undo_goes_back_through_moves_lines_and_removals_in_order
+          - canaveral_console::canvas::tests::removal::a_removal_that_did_not_happen_is_not_undone
           - canaveral_console::canvas::tests::removal::a_line_is_removed_and_a_block_is_removed_by_their_own_answers
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
@@ -16645,6 +16646,7 @@ coverage:
           - canaveral_console::canvas::tests::menu::the_menu_is_about_one_block_and_a_press_beside_it_closes_it
           - canaveral_console::canvas::tests::menu::escape_closes_only_the_menu
           - canaveral_console::canvas::tests::menu::an_open_menu_asks_again_and_closes_with_its_block
+          - canaveral_console::canvas::tests::menu::a_provider_that_fails_over_its_menu_shows_that_it_failed
           - canaveral_console::canvas::tests::menu::the_menu_of_an_empty_spot_has_the_commands_of_the_application
           - canaveral_console::canvas::tests::menu::removing_a_line_is_a_draft_that_can_be_taken_back
           - canaveral_console::canvas::tests::menu::a_drawn_line_is_taken_back_from_its_menu

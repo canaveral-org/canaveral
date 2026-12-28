@@ -156,7 +156,8 @@ impl CanvasView {
         cx: &mut Context<Self>,
     ) {
         self.notice = None;
-        // Otherwise GPUI takes the focus from the menu for the canvas.
+        window.focus(&self.focus, cx);
+        // Otherwise GPUI does the same after the menu has taken the focus.
         window.prevent_default();
         if self.may_open_menu() {
             self.open_menu_at(self.local(event.position), window, cx);

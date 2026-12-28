@@ -6,7 +6,8 @@ use gpui_kit::{point, px, Context, Pixels, Point, Window};
 use super::{
     geometry::Place,
     view::{words, CanvasEvent, CanvasView, Gesture},
-    Action, BlockId, BlockPosition, Command, ConnectionId, ConnectionState, Refusal,
+    Action, BlockId, BlockPosition, BlockView, Command, ConnectionId, ConnectionState, Refusal,
+    Zoom,
 };
 use crate::kit::menu::{Menu, MenuEntry};
 
@@ -189,6 +190,15 @@ impl CanvasView {
         }
         cx.notify();
         let sections = self.entries(subject);
+        if let Subject::Block(id) = subject {
+            // Its provider may have failed just now, over what was asked here.
+            let view = self.canvas.view(id, Zoom::Normal);
+            if let Some(BlockView::Failed { refusal, .. }) = view {
+                self.refresh(cx);
+                self.refuse(refusal);
+                return;
+            }
+        }
         if sections.is_empty() {
             self.refuse(Refusal::new("There is nothing to choose for this."));
             return;

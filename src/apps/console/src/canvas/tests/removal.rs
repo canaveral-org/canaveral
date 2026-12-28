@@ -176,6 +176,42 @@ fn undo_goes_back_through_moves_lines_and_removals_in_order() {
 }
 
 #[test]
+fn a_removal_that_did_not_happen_is_not_undone() {
+    let (mut canvas, counter, _) = fixture();
+    let (start, end) = points();
+    let line = canvas
+        .observe_connection(start.clone(), end.clone())
+        .unwrap();
+    let place = BlockPosition { x: 10., y: 20. };
+    canvas.move_block(COUNTER, place).unwrap();
+
+    // It was kept, and then someone else removed the line.
+    let kept = canvas.draft_removal(line).unwrap();
+    canvas.discard_removal(kept).unwrap();
+    canvas.forget_connection(line).unwrap();
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![COUNTER])));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
+
+    // It was kept once, failed once and then worked, which is one step.
+    let line = canvas.observe_connection(start, end).unwrap();
+    let kept = canvas.draft_removal(line).unwrap();
+    canvas.discard_removal(kept).unwrap();
+    for result in [Err(Refusal::new("Try again.")), Ok(())] {
+        let removal = canvas.draft_removal(line).unwrap();
+        canvas.submit_removal(removal).unwrap();
+        let (submission, _) = counter.removal.borrow().unwrap();
+        canvas.finish_removal(submission, result).unwrap();
+    }
+    assert_eq!(canvas.removals().count(), 0);
+    let Ok(Undone::Drafted(again)) = canvas.undo() else {
+        panic!("the line is not proposed again");
+    };
+    canvas.discard_connection(again).unwrap();
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
+    assert_eq!(canvas.visible_connections().count(), 0);
+}
+
+#[test]
 fn a_line_is_removed_and_a_block_is_removed_by_their_own_answers() {
     let (mut canvas, counter, _) = fixture();
     let (start, end) = points();

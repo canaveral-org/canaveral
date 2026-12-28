@@ -115,8 +115,9 @@ enum Step {
     /// Where these blocks were before it.
     Moved(Vec<(BlockId, BlockPosition)>),
     Drawn(ConnectionId),
-    /// The removal of the line between these ports was proposed.
-    Removing(RemovalDraftId, Endpoint, Endpoint),
+    Removing(RemovalDraftId),
+    /// The line between these ports was removed on this person's request.
+    Removed(Endpoint, Endpoint),
 }
 
 /// What [`Canvas::undo`] did. A change that was applied is not taken back
@@ -259,7 +260,8 @@ impl Canvas {
             .retain(|_, removal| self.connections.contains_key(&removal.connection));
         self.forget_moves(id);
         self.history.retain(|step| match step {
-            Step::Removing(_, start, end) => start.block != id && end.block != id,
+            Step::Removing(removal) => self.removals.contains_key(removal),
+            Step::Removed(start, end) => start.block != id && end.block != id,
             _ => true,
         });
         Ok(())
@@ -331,9 +333,8 @@ impl Canvas {
                         Step::Drawn(id) => {
                             self.connection_state(*id) == Some(&ConnectionState::Busy)
                         }
-                        Step::Removing(id, ..) => {
-                            self.removal_state(*id) == Some(&RemovalState::Busy)
-                        }
+                        Step::Removing(id) => self.removal_state(*id) == Some(&RemovalState::Busy),
+                        Step::Removed(..) => false,
                     };
                     if stays {
                         self.history.push(step);
@@ -368,21 +369,23 @@ impl Canvas {
                 Some(ConnectionState::Real) => Undone::Removing(self.propose_removal(id)?),
                 Some(ConnectionState::Failed(_)) | None => return Ok(None),
             },
-            Step::Removing(id, start, end) => match self.removal_state(*id) {
+            &Step::Removing(id) => match self.removal_state(id) {
                 Some(RemovalState::Draft) => {
-                    self.discard_removal(*id)?;
+                    self.discard_removal(id)?;
                     Undone::Withdrawn
                 }
                 Some(RemovalState::Busy) => return Err(Refusal::new(REMOVING)),
-                Some(RemovalState::Failed(_)) => return Ok(None),
-                // It was taken back, or someone made the line again.
-                None if self.vacant(start, end, None).is_err() => return Ok(None),
-                None => {
-                    self.check_connection(start, end)?;
-                    let (start, end) = (start.clone(), end.clone());
-                    Undone::Drafted(self.connect(start, end, ConnectionState::Draft)?)
-                }
+                Some(RemovalState::Failed(_)) | None => return Ok(None),
             },
+            // Someone made the line again.
+            Step::Removed(start, end) if self.vacant(start, end, None).is_err() => {
+                return Ok(None);
+            }
+            Step::Removed(start, end) => {
+                self.check_connection(start, end)?;
+                let (start, end) = (start.clone(), end.clone());
+                Undone::Drafted(self.connect(start, end, ConnectionState::Draft)?)
+            }
         };
         Ok(Some(undone))
     }
@@ -501,19 +504,34 @@ impl Canvas {
 
     /// Record that the app no longer has this connection, whatever its state.
     pub fn forget_connection(&mut self, id: ConnectionId) -> Result<(), Refusal> {
-        if self.connections.remove(&id).is_none() {
+        if !self.connections.contains_key(&id) {
             return Err(Refusal::new("This connection does not exist."));
         }
-        // Someone else removed it, unless this removal was on its way.
-        let theirs = |step: &Step| match step {
-            Step::Removing(removal, ..) => self.removals.get(removal).is_some_and(|removal| {
-                removal.connection == id && removal.state != RemovalState::Busy
-            }),
-            _ => false,
-        };
-        self.history.retain(|step| !theirs(step));
-        self.removals.retain(|_, removal| removal.connection != id);
+        self.take_out(id);
         Ok(())
+    }
+
+    /// Takes out a line that is gone. A removal that was on its way is what
+    /// did it; without one it was someone else, which is not undone here.
+    fn take_out(&mut self, id: ConnectionId) {
+        let Some(line) = self.connections.remove(&id) else {
+            return;
+        };
+        let removals = &self.removals;
+        self.history.retain_mut(|step| {
+            let Step::Removing(removal) = step else {
+                return true;
+            };
+            match removals.get(removal) {
+                Some(removal) if removal.connection != id => true,
+                Some(removal) if removal.state == RemovalState::Busy => {
+                    *step = Step::Removed(line.start.clone(), line.end.clone());
+                    true
+                }
+                _ => false,
+            }
+        });
+        self.removals.retain(|_, removal| removal.connection != id);
     }
 
     fn connect(
@@ -571,6 +589,8 @@ impl Canvas {
             ));
         }
         entry.remove();
+        self.history
+            .retain(|step| !matches!(step, Step::Drawn(line) if *line == id));
         Ok(())
     }
 
@@ -583,9 +603,7 @@ impl Canvas {
     /// Propose to remove an applied connection, for explicit approval.
     pub fn draft_removal(&mut self, connection: ConnectionId) -> Result<RemovalDraftId, Refusal> {
         let id = self.propose_removal(connection)?;
-        let line = &self.connections[&connection];
-        let (start, end) = (line.start.clone(), line.end.clone());
-        self.history.push(Step::Removing(id, start, end));
+        self.history.push(Step::Removing(id));
         Ok(id)
     }
 
@@ -615,6 +633,8 @@ impl Canvas {
             return Err(Refusal::new("This removal has already been submitted."));
         }
         entry.remove();
+        self.history
+            .retain(|step| !matches!(step, Step::Removing(removal) if *removal == id));
         Ok(())
     }
 
@@ -674,8 +694,7 @@ impl Canvas {
         let connection = self.removal_in_state(id.0, &RemovalState::Busy)?;
         match result {
             Ok(()) => {
-                self.connections.remove(&connection);
-                self.removals.remove(&id.0);
+                self.take_out(connection);
             }
             Err(refusal) => {
                 self.removals

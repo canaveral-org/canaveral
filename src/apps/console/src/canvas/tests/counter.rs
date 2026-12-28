@@ -5,7 +5,10 @@ use super::super::{
     ConnectionRequest, Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId,
     Rgb, Side, SubmissionId, Tone, Zoom,
 };
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 pub(super) const KIND: &str = "counter";
 pub(super) const OUTPUT: &str = "total";
@@ -21,6 +24,7 @@ pub(super) struct CounterState {
     pub(super) submissions: RefCell<Vec<Submission>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
     pub(super) commands: RefCell<Vec<Command>>,
+    pub(super) panic_in_commands: Cell<bool>,
 }
 
 pub(super) struct Counter(Rc<CounterState>);
@@ -94,6 +98,7 @@ impl Provider for Counter {
     }
 
     fn commands(&self, _: BlockId) -> Vec<Command> {
+        assert!(!self.0.panic_in_commands.get(), "the provider failed");
         self.0.commands.borrow().clone()
     }
 
