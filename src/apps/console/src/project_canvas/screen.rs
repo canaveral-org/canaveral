@@ -464,6 +464,7 @@ impl ProjectCanvas {
             | CanvasEvent::Drafted(_)
             | CanvasEvent::Removing(_)
             | CanvasEvent::Withdrawn
+            | CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }
@@ -728,7 +729,7 @@ impl ProjectCanvas {
         let address = map.addresses.get(&thing);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            address.map(|address| details::address(address, cx)),
+            address.map(details::address),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

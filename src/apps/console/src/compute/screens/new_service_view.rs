@@ -148,7 +148,7 @@ impl NewServiceScreen {
     ) -> AnyElement {
         let edge = match one.chosen {
             Some(true) => kit::colors(cx).ink,
-            _ => gpui_kit::transparent_black(),
+            _ => kit::card::edge(cx),
         };
         let card = div()
             .flex()
@@ -234,7 +234,7 @@ impl NewServiceScreen {
             Some(technical.into_any_element()),
         ];
         let parts = parts.into_iter().flatten().collect();
-        kit::card("image-found", name, None, parts, cx).into_any_element()
+        kit::card("image-found", name, None, parts).into_any_element()
     }
 
     /// Whether the image can run, why not, and the button that helps when
@@ -420,7 +420,8 @@ impl NewServiceScreen {
             .p(px(14.))
             .border_2()
             .border_color(gpui_kit::transparent_black())
-            .rounded(px(16.))
+            // Inside the edge of the card.
+            .rounded(px(9.))
             .hover(move |style| style.bg(hover))
             .child(
                 div()
@@ -461,10 +462,8 @@ impl NewServiceScreen {
                 .children(content(cx))
                 .children(wrong.map(|wording| problem("wrong", Tone::Danger, &wording, cx)))
         });
-        div()
+        kit::card::card(cx)
             .w_full()
-            .rounded(px(16.))
-            .bg(hue(palette.card))
             .child(head)
             .children(content)
             .into_any_element()

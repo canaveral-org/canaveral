@@ -79,7 +79,6 @@ fn service(cx: &App) -> AnyElement {
                 .child(kit::copies("copies", state, &copies, Kind::Service, cx))
                 .into_any_element(),
         ],
-        cx,
     )
     .into_any_element()
 }
@@ -108,7 +107,6 @@ fn stored(kind: Kind, name: &'static str, share: Option<f32>, cx: &App) -> AnyEl
             .into_any_element(),
             kit::status("state", tone, word, cx).into_any_element(),
         ],
-        cx,
     )
     .into_any_element()
 }
@@ -173,7 +171,6 @@ fn machine(
                 ))
                 .into_any_element(),
         ],
-        cx,
     )
     .into_any_element()
 }

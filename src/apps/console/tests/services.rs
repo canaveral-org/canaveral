@@ -19,7 +19,9 @@ use common::{
     blocked, click, click_far, copy_report, dialog_open, open, operations, placed, press, retype,
     running_service, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    px, size, test::TestWindowExt as _, AnyWindowHandle, Entity, TestAppContext, VisualTestContext,
+};
 use serde_json::{json, Value};
 
 fn id(text: &str) -> Id {
@@ -127,6 +129,40 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     visit(cx, window, &shell, Route::Services);
     common::choose(cx, window, "project-choice", "Example Docs");
     expect(&spoken(cx, window), &[words::EMPTY, words::EMPTY_THEN]);
+}
+
+#[gpui_kit::test]
+async fn the_bar_above_the_services_stays_on_one_line_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    answer_list(&fixture);
+    visit(cx, window, &shell, Route::Services);
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let title = window.find("screen-title").bounds();
+        assert!(title.size.height < px(40.), "{title:?}");
+        // Both ways to make a service are inside the window, beside each other.
+        let json = window.find("new-service-json").bounds();
+        let form = window.find("new-service").bounds();
+        assert!(json.right() <= form.left(), "{json:?} {form:?}");
+        // The names before them keep room for a few letters and their arrow,
+        // and stay out of each other's way.
+        let organisation = window.find("organisation-choice").bounds();
+        let project = window.find("project-choice").bounds();
+        assert!(organisation.size.width > px(90.), "{organisation:?}");
+        assert!(project.size.width > px(90.), "{project:?}");
+        assert!(
+            organisation.right() <= project.left(),
+            "{organisation:?} {project:?}"
+        );
+        assert!(project.right() <= json.left(), "{project:?} {json:?}");
+        assert!(form.right() <= px(720.), "{form:?}");
+    });
 }
 
 #[gpui_kit::test]
