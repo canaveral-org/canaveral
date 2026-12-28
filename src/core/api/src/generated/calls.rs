@@ -2151,6 +2151,8 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     DisplayFrames,
     #[serde(rename = "display.close")]
     DisplayClose,
+    #[serde(rename = "display.record")]
+    DisplayRecord,
     #[serde(rename = "input.pointer")]
     InputPointer,
     #[serde(rename = "input.keys")]
@@ -2173,6 +2175,18 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     AppsTerminate,
     #[serde(rename = "apps.list")]
     AppsList,
+    #[serde(rename = "apps.remove")]
+    AppsRemove,
+    #[serde(rename = "apps.open")]
+    AppsOpen,
+    #[serde(rename = "apps.notify")]
+    AppsNotify,
+    #[serde(rename = "apps.log")]
+    AppsLog,
+    #[serde(rename = "apps.crashes")]
+    AppsCrashes,
+    #[serde(rename = "apps.crash")]
+    AppsCrash,
     #[serde(rename = "network.tunnel")]
     NetworkTunnel,
     #[serde(rename = "network.forward")]
@@ -2187,10 +2201,16 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     LifecycleSnapshot,
     #[serde(rename = "lifecycle.restore")]
     LifecycleRestore,
+    #[serde(rename = "device.controls")]
+    DeviceControls,
+    #[serde(rename = "device.press")]
+    DevicePress,
+    #[serde(rename = "device.set")]
+    DeviceSet,
 }
 
 impl InvokeCapabilityParamsCapabilityOperation {
-    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore];
+    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::DisplayRecord, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::AppsRemove, Self::AppsOpen, Self::AppsNotify, Self::AppsLog, Self::AppsCrashes, Self::AppsCrash, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore, Self::DeviceControls, Self::DevicePress, Self::DeviceSet];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -2214,6 +2234,7 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::DisplayOpen => "display.open",
             Self::DisplayFrames => "display.frames",
             Self::DisplayClose => "display.close",
+            Self::DisplayRecord => "display.record",
             Self::InputPointer => "input.pointer",
             Self::InputKeys => "input.keys",
             Self::InputText => "input.text",
@@ -2225,6 +2246,12 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::AppsLaunch => "apps.launch",
             Self::AppsTerminate => "apps.terminate",
             Self::AppsList => "apps.list",
+            Self::AppsRemove => "apps.remove",
+            Self::AppsOpen => "apps.open",
+            Self::AppsNotify => "apps.notify",
+            Self::AppsLog => "apps.log",
+            Self::AppsCrashes => "apps.crashes",
+            Self::AppsCrash => "apps.crash",
             Self::NetworkTunnel => "network.tunnel",
             Self::NetworkForward => "network.forward",
             Self::LifecycleStart => "lifecycle.start",
@@ -2232,6 +2259,9 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::LifecycleRestart => "lifecycle.restart",
             Self::LifecycleSnapshot => "lifecycle.snapshot",
             Self::LifecycleRestore => "lifecycle.restore",
+            Self::DeviceControls => "device.controls",
+            Self::DevicePress => "device.press",
+            Self::DeviceSet => "device.set",
         }
     }
 }

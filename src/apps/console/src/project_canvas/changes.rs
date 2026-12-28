@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::types::{Id, ServiceResource};
 
+use crate::model::volume_use::PER_CONTAINER;
+
 /// Where a service finds a volume: the container by its name, because others
 /// may come before it meanwhile, and a folder in it.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -264,6 +266,8 @@ pub enum BadFolder {
     Taken,
     /// The container that it is in is gone.
     Container,
+    /// The container has no room for one more.
+    Full,
 }
 
 /// The folders that belong to the system of a container. The API refuses them
@@ -308,6 +312,9 @@ pub fn folder(typed: &str, taken: &BTreeSet<String>) -> Result<String, BadFolder
     let path = format!("/{name}");
     if taken.contains(&path) {
         return Err(BadFolder::Taken);
+    }
+    if taken.len() >= PER_CONTAINER {
+        return Err(BadFolder::Full);
     }
     Ok(path)
 }
@@ -470,6 +477,10 @@ mod tests {
             assert_eq!(folder(typed, &taken), Err(BadFolder::System), "{typed:?}");
         }
         assert_eq!(folder("data", &taken), Err(BadFolder::Taken));
+        let full: BTreeSet<_> = (0..PER_CONTAINER)
+            .map(|one| format!("/data-{one}"))
+            .collect();
+        assert_eq!(folder("data", &full), Err(BadFolder::Full));
         assert_eq!(free(&taken), "/data-2");
         assert_eq!(free(&BTreeSet::new()), "/data");
     }

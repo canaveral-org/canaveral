@@ -202,6 +202,16 @@ impl ProjectCanvas {
         self.place
     }
 
+    /// The machines, for an operator.
+    pub(super) fn nodes(&self) -> &[Node] {
+        &self.known_nodes
+    }
+
+    /// Whether the machines are for this person to see, and not read yet.
+    pub(super) fn nodes_unread(&self) -> bool {
+        self.nodes.is_some() && self.known_nodes.is_empty()
+    }
+
     /// What was read last.
     pub(super) fn known_things(&self) -> Option<&ProjectThings> {
         self.known.as_ref().map(|(things, _)| things)

@@ -31,7 +31,7 @@ pub const SERVICE: &str = "Service";
 pub const VM: &str = "Virtual machine";
 pub const VOLUME: &str = "Volume";
 pub const VOLUME_GONE: &str = "Its volume no longer exists";
-pub const SERVICE_GONE: &str = "Its service no longer exists";
+pub use crate::model::text::routes::SERVICE_GONE;
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
 /// Why the next service waits for the last one.
@@ -56,9 +56,7 @@ pub fn tcp_port(port: u64) -> String {
     format!("TCP port {port}")
 }
 
-pub fn environment(port: u64) -> String {
-    format!("Something on loan, port {port}")
-}
+pub use crate::model::text::routes::on_loan as environment;
 
 /// Who changes a thing, unless people do it directly.
 pub fn manager(manager: &PermanentManager) -> Option<&'static str> {
@@ -130,6 +128,7 @@ pub fn bad_folder(problem: BadFolder) -> &'static str {
         }
         BadFolder::Taken => "Another volume is in this folder already.",
         BadFolder::Container => "The container for it is not there any more.",
+        BadFolder::Full => "The container has as many volumes as it can have.",
     }
 }
 
@@ -167,6 +166,14 @@ pub fn maybe_applied(service: &str) -> String {
          apply this again."
     )
 }
+
+/// Why a line that was just drawn is not there.
+pub fn no_line(service: &str, why: &str) -> String {
+    format!("{service} cannot have this volume. {why}")
+}
+
+pub const TWO_MACHINES: &str =
+    "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
 /// A change that is not possible any more.
 pub fn dropped(service: &str, why: &str) -> String {

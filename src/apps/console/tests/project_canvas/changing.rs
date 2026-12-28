@@ -24,11 +24,35 @@ struct Drawing {
 impl Drawing {
     async fn new(cx: &mut TestAppContext, prepare: impl FnOnce(&mut Shop, &str)) -> Self {
         let fixture = Fixture::signed_in();
+        fixture.answer_me();
+        Self::of(fixture, cx, prepare).await
+    }
+
+    /// The same for an operator, who sees two machines that can run anything.
+    async fn of_operator(cx: &mut TestAppContext, prepare: impl FnOnce(&mut Shop, &str)) -> Self {
+        let fixture = Fixture::signed_in();
+        fixture.answer_operator();
+        let mut nodes = common::nodes();
+        for node in nodes["items"].as_array_mut().unwrap() {
+            node["cluster"]["tenancy"] = json!({ "kind": "dedicated", "organisationId": LAB });
+            node["cluster"]["identity"]["enrolmentPublicKey"] = json!("made-up");
+        }
+        fixture
+            .api
+            .reply("listNodes", FakeResponse::new(200, nodes));
+        Self::of(fixture, cx, prepare).await
+    }
+
+    async fn of(
+        fixture: Fixture,
+        cx: &mut TestAppContext,
+        prepare: impl FnOnce(&mut Shop, &str),
+    ) -> Self {
         let mut shop = Shop::default();
         shop.service("api", 1);
         let volume = shop.free_volume();
         prepare(&mut shop, &volume);
-        let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+        let (window, shell, screen) = open_canvas(cx, &fixture, &shop, admin()).await;
         spoken(cx, window);
         Self {
             fixture,
@@ -215,6 +239,7 @@ async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
 async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, volume| {
         shop.service("web", 1);
+        shop.runs_on(1, NODE_TWO);
         shop.attach(0, json!([{ "id": volume, "destination": "/data" }]));
         shop.free_volume();
         shop.free_volume();
@@ -475,6 +500,70 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_volume_on_another_machine_gets_no_line(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |shop, _| shop.keeps_on(0, NODE_ONE)).await;
+    drawing.draw(cx);
+    let tree = drawing.says(cx);
+    let why =
+        "api cannot have this volume. The service cannot run on the machine that has this volume.";
+    assert!(tree.contains(why), "{tree}");
+    assert!(!tree.contains("finds the volume in this folder"), "{tree}");
+    assert!(!tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), []);
+}
+
+#[gpui_kit::test]
+async fn a_draft_is_not_sent_once_its_service_keeps_data_elsewhere(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |shop, _| {
+        shop.free_volume();
+        shop.keeps_on(1, NODE_ONE);
+    })
+    .await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    let other = drawing.shop.volumes[1]["id"].clone();
+    drawing
+        .shop
+        .attach(0, json!([{ "id": other, "destination": "/other" }]));
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    assert!(drawing.says(cx).contains(WAITS));
+    click(cx, drawing.window, "review");
+    click(cx, drawing.window, "apply");
+    let tree = drawing.says(cx);
+    let why = "api did not change. The service cannot run on the machine that has this volume.";
+    assert!(tree.contains(why), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    assert!(drawing.edits().is_empty());
+}
+
+#[gpui_kit::test]
+async fn two_drafts_do_not_put_a_service_on_two_machines(cx: &mut TestAppContext) {
+    let drawing = Drawing::of_operator(cx, |shop, _| {
+        shop.free_volume();
+        shop.keeps_on(1, NODE_ONE);
+    })
+    .await;
+    let other = drawing.shop.volumes[1]["id"].as_str().unwrap();
+    drawing.at(cx, Thing::Volume(parsed(other)));
+    press(cx, drawing.window, &["c", "left", "enter"]);
+    press(cx, drawing.window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+    click(cx, drawing.window, "review");
+    let tree = drawing.says(cx);
+    let moves = "The service then runs on the machine that has the volume.";
+    assert!(tree.contains(moves), "{tree}");
+    click(cx, drawing.window, "not-yet");
+
+    drawing.draw(cx);
+    let tree = drawing.says(cx);
+    let why = "All volumes of a service have to be on one machine";
+    assert!(tree.contains(why), "{tree}");
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+}
+
+#[gpui_kit::test]
 async fn a_draft_goes_when_someone_else_takes_its_folder(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.free_volume();
@@ -542,6 +631,7 @@ async fn a_draft_stays_with_its_container_when_others_come_before_it(cx: &mut Te
 async fn a_draft_goes_when_someone_else_takes_the_volume(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, _| {
         shop.service("web", 1);
+        shop.runs_on(1, NODE_TWO);
     })
     .await;
     drawing.draw(cx);

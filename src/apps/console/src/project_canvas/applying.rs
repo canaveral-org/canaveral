@@ -1,7 +1,7 @@
 //! The changes that wait on a canvas: they are drawn there, listed in words
 //! before anything happens, and sent as one edit for each service.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use canaveral_sdk::{
     types::{Id, ServiceResource},
@@ -24,7 +24,11 @@ use crate::{
     api::{self, MutationId, MutationState, Mutations, Session},
     canvas::{Canvas, ConnectionId, Refusal},
     kit,
-    model::errors::{self, Wording},
+    model::{
+        errors::{self, Wording},
+        text::volume_use::FOLLOWS,
+        volume_use::{self, Around, Offer},
+    },
 };
 
 /// What waits to be applied, and what is on its way.
@@ -71,6 +75,14 @@ impl ProjectCanvas {
         let Some(ends) = ends.flatten() else {
             return;
         };
+        if let Some(why) = self.misplaced(ends.0, [ends.1]) {
+            let why = words::no_line(&self.service_name(ends.0), &why);
+            if !self.waiting.dropped.contains(&why) {
+                self.waiting.dropped.push(why);
+            }
+            self.withdraw(ends, cx);
+            return;
+        }
         let Some(service) = self.service_of(ends.0) else {
             self.withdraw(ends, cx);
             return;
@@ -237,6 +249,45 @@ impl ProjectCanvas {
         fits.err().map(|why| Refusal::new(words::bad_folder(why)))
     }
 
+    /// Why a service would never start again with these volumes beside those
+    /// that already wait for it: all have to be on one machine that can run it.
+    fn misplaced(&self, id: Id, more: impl IntoIterator<Item = Id>) -> Option<String> {
+        let (things, service) = (self.known_things()?, self.service_of(id)?);
+        let changes = self.waiting.changes.of(id).into_iter();
+        let attached = changes.filter(|(_, change)| matches!(change, Change::Attach(_)));
+        let volumes: BTreeSet<_> = attached.map(|(volume, _)| volume).chain(more).collect();
+        let around = Around {
+            volumes: &things.volumes,
+            services: &things.services,
+            vms: &things.vms,
+            nodes: self.nodes(),
+        };
+        let mut machines = BTreeSet::new();
+        for volume in volumes {
+            match around.check(service, volume) {
+                Ok(volume) => machines.extend(volume_use::machine(volume)),
+                Err(why) if why == errors::VOLUME_ELSEWHERE && self.nodes_unread() => {
+                    return Some(errors::MACHINES_UNREAD.what.into());
+                }
+                Err(why) => return Some(why.what.into()),
+            }
+        }
+        (machines.len() > 1).then(|| words::TWO_MACHINES.into())
+    }
+
+    /// Whether a service goes to another machine for its first volume.
+    fn follows(&self, service: &ServiceResource) -> bool {
+        let volumes = self.known_things().map(|things| &things.volumes);
+        let changes = self.waiting.changes.of(service.id);
+        let gets = |id: Id| {
+            let mut changes = changes.iter();
+            changes.any(|(volume, change)| *volume == id && matches!(change, Change::Attach(_)))
+        };
+        let volumes = volumes.into_iter().flatten().filter(|one| gets(one.id));
+        let offers: Vec<_> = volumes.map(Offer::of).collect();
+        volume_use::moves(service, &offers)
+    }
+
     fn service_name(&self, service: Id) -> String {
         let service = self.service_of(service);
         service.map_or_else(|| words::SERVICE.into(), |known| known.spec.name.clone())
@@ -279,6 +330,9 @@ impl ProjectCanvas {
             if let Some(why) = self.bad_folder(service, change, waiting) {
                 return Err(words::refused(&why));
             }
+        }
+        if let Some(why) = self.misplaced(service, []) {
+            return Err(words::refused(&Refusal::new(why)));
         }
         let handed = self.on_blocks(cx, |blocks, canvas| blocks.submit(service, canvas));
         handed
@@ -440,6 +494,9 @@ impl ProjectCanvas {
                 } else {
                     words::RESTARTS.into()
                 });
+                if service.is_some_and(|service| self.follows(service)) {
+                    texts.push(FOLLOWS.into());
+                }
                 (self.service_name(id), texts)
             })
             .collect()
