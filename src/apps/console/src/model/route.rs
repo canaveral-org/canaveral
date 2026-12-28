@@ -155,7 +155,7 @@ impl Route {
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
             Route::Nodes => "Cluster",
-            Route::Node(_) => "Node",
+            Route::Node(_) => "Machine",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
             Route::ProjectCanvas(..) => "Project",
