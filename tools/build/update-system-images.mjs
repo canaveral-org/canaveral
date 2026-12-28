@@ -17,26 +17,46 @@ const ubuntu = (version, codename) => ({
   system: 'ubuntu', version, name: `Ubuntu ${version} LTS`,
   index: `https://cloud-images.ubuntu.com/releases/${codename}/`,
   build: /href="release-(\d{8}(?:\.\d+)?)\/"/g,
-  folder: build => `release-${build}/`,
-  sums: ['SHA256SUMS', 'sha256'],
-  file: arch => `ubuntu-${version}-server-cloudimg-${arch}.img`,
+  folder: (_, build) => `release-${build}/`,
+  sums: () => 'SHA256SUMS', algorithm: 'sha256',
+  file: ([, arch]) => `ubuntu-${version}-server-cloudimg-${arch}.img`,
 });
 const debian = (version, codename) => ({
   system: 'debian', version, name: `Debian ${version}`,
   index: `https://cloud.debian.org/images/cloud/${codename}/`,
   build: /href="(\d{8}-\d+)\/"/g,
-  folder: build => `${build}/`,
-  sums: ['SHA512SUMS', 'sha512'],
-  file: (arch, build) => `debian-${version}-generic-${arch}-${build}.qcow2`,
+  folder: (_, build) => `${build}/`,
+  sums: () => 'SHA512SUMS', algorithm: 'sha512',
+  file: ([, arch], build) => `debian-${version}-generic-${arch}-${build}.qcow2`,
 });
-const systems = [ubuntu('26.04', 'resolute'), ubuntu('24.04', 'noble'), debian('13', 'trixie')];
+// Fedora's own server gives the checksum. The download goes to a mirror nearby.
+const fedora = version => ({
+  system: 'fedora', version, name: `Fedora ${version}`,
+  index: `https://dl.fedoraproject.org/pub/fedora/linux/releases/${version}/Cloud/x86_64/images/`,
+  build: new RegExp(`href="Fedora-Cloud-(${version}-\\d+\\.\\d+)-x86_64-CHECKSUM"`, 'g'),
+  folder: ([arch]) => `../../${arch}/images/`,
+  sums: ([arch], build) => `Fedora-Cloud-${build}-${arch}-CHECKSUM`, algorithm: 'sha256',
+  file: ([arch], build) => `Fedora-Cloud-Base-Generic-${build}.${arch}.qcow2`,
+  mirrors: 'https://download.fedoraproject.org/',
+});
+const systems = [ubuntu('26.04', 'resolute'), ubuntu('24.04', 'noble'), debian('13', 'trixie'), fedora('45')];
 
 /** The checksum that a publisher's list gives for exactly this file. */
 export function checksumOf(sums, file, algorithm) {
   const digits = { sha256: 64, sha512: 128 }[algorithm];
-  const found = sums.split('\n').map(line => /^([0-9a-f]+) [ *](.+)$/.exec(line)).filter(match => match?.[2] === file);
-  if (found.length !== 1 || found[0][1].length !== digits) throw new Error(`No single ${algorithm} checksum for ${file}`);
-  return `${algorithm}:${found[0][1]}`;
+  const found = sums.split('\n').map(line => {
+    const plain = /^([0-9a-f]+) [ *](.+)$/.exec(line);
+    if (plain) return { sum: plain[1], name: plain[2] };
+    const named = /^(SHA\d+) \((.+)\) = ([0-9a-f]+)$/.exec(line);
+    return named?.[1].toLowerCase() === algorithm ? { sum: named[3], name: named[2] } : {};
+  }).filter(({ name }) => name === file);
+  if (found.length !== 1 || found[0].sum.length !== digits) throw new Error(`No single ${algorithm} checksum for ${file}`);
+  return `${algorithm}:${found[0].sum}`;
+}
+
+/** The newest build. Its numbers count: 45-1.10 comes after 45-1.4. */
+export function newestBuild(builds) {
+  return [...builds].sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
 }
 
 /** A stable UUID (version 8) made from the checksum. */
@@ -64,19 +84,18 @@ async function get(url, method = 'GET') {
 
 async function newest(system) {
   const page = await (await get(system.index)).text();
-  const build = [...page.matchAll(system.build)].map(match => match[1]).sort().at(-1);
+  const build = newestBuild([...page.matchAll(system.build)].map(match => match[1]));
   if (!build) throw new Error(`No dated build at ${system.index}`);
-  const folder = system.index + system.folder(build);
-  const [sumsFile, algorithm] = system.sums;
-  const sums = await (await get(folder + sumsFile)).text();
-  return Promise.all(architectures.map(async ([architecture, arch]) => {
+  return Promise.all(architectures.map(async arch => {
+    const folder = new URL(system.folder(arch, build), system.index).href;
     const file = system.file(arch, build);
-    const checksum = checksumOf(sums, file, algorithm);
+    const sums = await (await get(folder + system.sums(arch, build))).text();
+    const checksum = checksumOf(sums, file, system.algorithm);
     const size = Number((await get(folder + file, 'HEAD')).headers.get('content-length'));
     if (!Number.isSafeInteger(size) || size <= 0) throw new Error(`No length for ${file}`);
     return {
       id: idOf(checksum), system: system.system, version: system.version, name: system.name, build,
-      architecture, url: folder + file, checksum, size, packing: 'qcow2', superseded: false,
+      architecture: arch[0], url: (system.mirrors ? new URL(new URL(folder).pathname, system.mirrors).href : folder) + file, checksum, size, packing: 'qcow2', superseded: false,
     };
   }));
 }

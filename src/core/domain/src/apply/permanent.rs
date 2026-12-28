@@ -890,6 +890,11 @@ pub(super) fn clean_retired_remote_run(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
     );
+    // Control fenced it if it settled the replica of a removed node.
+    plan.put(
+        RecordKey::PermanentExecutionFence(work.permit.id),
+        Record::Pruned,
+    );
     publish(plan, work.object, value)
 }
 
@@ -1193,6 +1198,25 @@ fn restart_state(
         }
         _ => Err(StoreError::Corrupt),
     }
+}
+
+/// Let what the restart policy decided at generation `from` hold at `to`.
+pub(super) fn carry_restart(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    from: Version,
+    to: Version,
+) -> StorageResult<()> {
+    if let Some(restart) = restart_state(reader, object, replica, from)? {
+        let restart = PermanentRestart {
+            generation: to,
+            ..restart
+        };
+        put_restart(plan, object, replica, Some(restart));
+    }
+    Ok(())
 }
 
 /// Whether the restart policy declined another execution of this slot at
