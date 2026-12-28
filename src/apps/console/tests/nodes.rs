@@ -329,6 +329,14 @@ async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
         stage(cx, &shell),
         Stage::Editing(Some(errors::code(&ErrorCode::NodeFenced)))
     );
+    // As a version before this one does for a machine with apps.
+    let refused = FakeResponse::problem(409, "no_role");
+    fixture.api.reply("setNodePlacement", refused);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Editing(Some(words::EMPTY_NEEDS_UPDATE))
+    );
     // The SDK sends the same change once more before it gives up.
     for _ in 0..2 {
         let away = FakeResponse::problem(503, "unavailable");

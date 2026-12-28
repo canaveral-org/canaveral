@@ -416,8 +416,12 @@ pub const EMPTY: &str = "Empty this machine";
 pub const EMPTY_INTRO: &str =
     "Nothing new starts here. An app moves once another machine has room for it.";
 pub const MOVES: &str = "Moves without stopping";
+/// An app that is not well has nothing to keep up while it moves.
+pub const MOVES_UNWELL: &str = "Moves, but is not healthy now";
 pub const STOPS: &str = "Stops, because its data is here";
-pub const VMS_RESTART: &str = "Virtual machines here stop at once and start on another machine.";
+pub const VMS_STOP: &str =
+    "Virtual machines here stop at once. To start again, they need room on another machine.";
+pub const VMS_WITH_DISKS_STOP: &str = "Virtual machines here stop at once. One with a disk here starts again only when this machine is used again. Others need room on another machine.";
 pub const USE_AGAIN: &str = "Use this machine again";
 pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts again.";
 /// The installation did not say that it empties the machine. It never does
@@ -426,6 +430,12 @@ pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped he
 pub const EMPTY_UNAVAILABLE: Wording = Wording {
     what: Cow::Borrowed("The installation did not confirm this."),
     then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
+};
+/// An earlier version empties only machines that have nothing but virtual
+/// machines.
+pub const EMPTY_NEEDS_UPDATE: Wording = Wording {
+    what: Cow::Borrowed("This installation cannot empty a machine with apps yet."),
+    then: Cow::Borrowed("Update the installation, then try again."),
 };
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";

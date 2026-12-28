@@ -203,18 +203,36 @@ pub struct Machine {
     /// Whether a virtual machine can be here. The API does not say which
     /// machine has one.
     pub vms: bool,
+    /// Whether one that can be here can have a disk, which stays here too.
+    pub vm_disks: bool,
     /// Whether it is certain that nothing runs here. Without tiles that is so
     /// only when nothing is reserved either, and nothing is out of sight.
     pub empty: bool,
 }
 
+/// What becomes of the apps on a machine when it is emptied.
+#[derive(Debug, PartialEq)]
+pub struct Leaving<'a> {
+    /// Another machine takes over before they stop here.
+    pub moves: Vec<&'a Tile>,
+    /// These move too, but are not well now.
+    pub unwell: Vec<&'a Tile>,
+    /// These stop until the machine is used again, because their data is here.
+    pub stops: Vec<&'a Tile>,
+}
+
 impl Machine {
-    /// What becomes of the apps on it when it is emptied: those that move to
-    /// another machine, and those that stop until it is used again, because
-    /// their data is here.
-    pub fn leaving(&self) -> (Vec<&Tile>, Vec<&Tile>) {
+    pub fn leaving(&self) -> Leaving<'_> {
         let apps = self.tiles.iter().filter(|tile| tile.kind == Kind::App);
-        apps.partition(|tile| !tile.keeps_data)
+        let (stops, moves): (Vec<_>, Vec<_>) = apps.partition(|tile| tile.keeps_data);
+        let (moves, unwell) = moves
+            .into_iter()
+            .partition(|tile| tile.tone == Tone::Active);
+        Leaving {
+            moves,
+            unwell,
+            stops,
+        }
     }
 }
 
@@ -448,6 +466,7 @@ fn machine(
         tiles: Vec::new(),
         unseen: true,
         vms: roles.host.contains(&HostRoleV1::Vm),
+        vm_disks: true,
         empty: false,
     }
 }
@@ -796,12 +815,19 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }
         }
     }
+    // Such an app, for example in the middle of an update, can be on any.
+    let unplaced = map.elsewhere.iter().any(|tile| tile.kind == Kind::App);
+    let vm_disks = work
+        .vms
+        .iter()
+        .any(|vm| !vm.spec.workload.config.volumes.is_empty());
     map.elsewhere.extend(lost);
     let all_seen = work.hidden == 0 && map.elsewhere.is_empty();
     let nothing = |gauge: Gauge| gauge.reserved.is_some_and(|share| share.part == 0);
     for machine in &mut map.machines {
-        machine.unseen = work.hidden > 0;
-        machine.vms &= machine.unseen || !work.vms.is_empty();
+        machine.unseen = work.hidden > 0 || unplaced;
+        machine.vms &= work.hidden > 0 || !work.vms.is_empty();
+        machine.vm_disks = work.hidden > 0 || vm_disks;
         machine.empty = all_seen
             && machine.tiles.is_empty()
             && nothing(machine.processor)
@@ -1321,14 +1347,29 @@ mod tests {
         // What can be there is said before the machine is emptied.
         let mut nodes = nodes;
         nodes[0].cluster.roles.host.push(HostRoleV1::Vm);
-        let can = |work| {
+        let can = |work: Option<&Work>| {
             let machine = &draw(&nodes, work, 1).machines[0];
-            (machine.unseen, machine.vms)
+            (machine.unseen, machine.vms, machine.vm_disks)
         };
-        assert_eq!(can(None), (true, true));
-        assert_eq!(can(Some(&hidden)), (true, true));
-        assert_eq!(can(Some(&elsewhere)), (false, true));
-        assert_eq!(can(Some(&nothing)), (false, false));
+        assert_eq!(can(None), (true, true, true));
+        assert_eq!(can(Some(&hidden)), (true, true, true));
+        assert_eq!(can(Some(&elsewhere)), (false, true, false));
+        assert_eq!(can(Some(&nothing)), (false, false, false));
+        // One of them has its disk on a machine that the API does not name.
+        let mut disk = elsewhere;
+        let mut vm = serde_json::to_value(vm(json!([]))).unwrap();
+        vm["spec"]["workload"]["config"]["volumes"] = json!([{ "id": TWO }]);
+        disk.vms.push(serde_json::from_value(vm).unwrap());
+        assert_eq!(can(Some(&disk)), (false, true, true));
+        // In the middle of an update an app is on no machine by name.
+        let updating = |seen| Work {
+            services: vec![api(vec![json!({ "state": "pending" })], seen, json!([]))],
+            ..Work::default()
+        };
+        let running = updating(vec![(0, "ready", 0)]);
+        assert_eq!(can(Some(&running)), (true, false, false));
+        // This one runs nowhere yet.
+        assert_eq!(can(Some(&updating(Vec::new()))), (false, false, false));
     }
 
     #[test]

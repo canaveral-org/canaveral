@@ -30,7 +30,7 @@ use crate::{
         forms::{self, BudgetForm},
         live::LiveState,
         look::{Tone, ALMOST_FULL},
-        map::{Condition, Gauge, Kind, Machine, Share, Tile},
+        map::{Condition, Gauge, Kind, Leaving, Machine, Share, Tile},
         route::Route,
         text::{map, nodes as words},
         usage::{MachineHour, Measure},
@@ -403,6 +403,8 @@ impl NodeScreen {
 fn describe_emptying(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::Unavailable) => words::EMPTY_UNAVAILABLE,
+        // The button is there only for a machine with a role for work.
+        Some(ErrorCode::NoRole) => words::EMPTY_NEEDS_UPDATE,
         _ => change_dialog::describe(error),
     }
 }
@@ -417,7 +419,11 @@ fn can_empty(node: &Node) -> bool {
 
 /// What becomes of all that runs on `machine` when it is emptied.
 fn leaving(machine: &Machine, cx: &App) -> AnyElement {
-    let (moves, stops) = machine.leaving();
+    let Leaving {
+        moves,
+        unwell,
+        stops,
+    } = machine.leaving();
     let group = |id: &'static str, name: &'static str, tiles: Vec<&Tile>| {
         let items = super::map::placed(id, tiles)
             .into_iter()
@@ -452,9 +458,14 @@ fn leaving(machine: &Machine, cx: &App) -> AnyElement {
         .flex_col()
         .gap_4()
         .children(group("moves", words::MOVES, moves))
+        .children(group("moves-unwell", words::MOVES_UNWELL, unwell))
         .children(group("stops", words::STOPS, stops))
         .when(machine.vms, |this| {
-            this.child(quiet(words::VMS_RESTART, cx))
+            let text = match machine.vm_disks {
+                true => words::VMS_WITH_DISKS_STOP,
+                false => words::VMS_STOP,
+            };
+            this.child(quiet(text, cx))
         })
         .when(machine.unseen, |this| {
             this.child(quiet(map::NOT_KNOWN_HERE, cx))
