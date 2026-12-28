@@ -14,6 +14,7 @@
 
 use super::output::control;
 use crate::api::*;
+use canaveral_api::OperationId;
 use std::time::Duration;
 
 /// How often an edit is tried while the service changes underneath it.
@@ -34,8 +35,11 @@ pub(in crate::api) async fn post<S: Store + 'static>(
     id: Uuid,
 ) -> ApiResult<Response> {
     let state = Arc::clone(state);
-    // A caller that hangs up must not leave the service stopped.
+    // A caller that gives up while others restart leaves the row.
+    let alone = Arc::clone(&state.restarts).lock_owned().await;
+    // One that hangs up later must not leave the service stopped.
     let version = tokio::spawn(async move {
+        let _alone = alone;
         let restart = Restart {
             state: &state,
             actor,
@@ -124,7 +128,8 @@ impl<S: Store + 'static> Restart<'_, S> {
     /// The operation of one attempt. Its ID and fingerprint are the same each
     /// time the caller repeats the request, whatever the version is by then.
     fn command(&self, stopped: bool, attempt: u8) -> ApiResult<CommandV2> {
-        let step = ("restartService", self.object, self.id, stopped, attempt);
+        let restart = OperationId::RestartService.as_str();
+        let step = (restart, self.object, self.id, stopped, attempt);
         let fingerprint =
             Fingerprint::of(&serde_json::to_vec(&step).map_err(|_| ErrorCode::Internal)?);
         let id = uuid::Builder::from_custom_bytes(

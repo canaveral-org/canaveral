@@ -244,20 +244,32 @@ async fn a_service_is_not_stopped_without_room_to_start_it_again() {
         };
         test.f.s.read(query).await.unwrap()
     };
-    while room(ROOM + 1).await.is_ok() {
+    while room(ROOM + 3).await.is_ok() {
         spend().await;
     }
-    // Exactly enough. It uses two.
-    let operation = Uuid::new_v4();
-    let done = test.restart(&server, "project_admin", operation).await;
-    done.assert_status(200);
+    // Enough for two restarts, which use two each. The third finds too little,
+    // also when all three come at once.
+    let operations = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let [one, two, three] =
+        operations.map(|operation| test.restart(&server, "project_admin", operation));
+    let (one, two, three) = tokio::join!(one, two, three);
+    let (done, refused): (Vec<_>, Vec<_>) = operations
+        .into_iter()
+        .zip([one, two, three])
+        .partition(|(_, reply)| reply.status == 200);
+    assert_eq!((done.len(), refused.len()), (2, 1));
+    for (_, reply) in refused {
+        reply.code(ErrorCode::ReceiptQuotaExceeded);
+    }
+    assert!(!test.now().await.spec.stopped());
+    let (operation, done) = &done[0];
     let before = test.now().await;
     test.restart(&server, "project_admin", Uuid::new_v4())
         .await
         .code(ErrorCode::ReceiptQuotaExceeded);
     assert_eq!(test.now().await, before);
     // What was done is still answered.
-    let again = test.restart(&server, "project_admin", operation).await;
+    let again = test.restart(&server, "project_admin", *operation).await;
     again.assert_status(200);
     assert_eq!(again.json(), done.json());
     // The refusals took nothing, and the count is that of the store.

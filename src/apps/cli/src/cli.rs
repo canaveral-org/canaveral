@@ -8,16 +8,22 @@ use canaveral_sdk::{
     CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use context::{ContextFile, Led, Place, Reference};
 use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
+#[path = "networking/client_connect.rs"]
+mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+#[path = "access/context.rs"]
+mod context;
 #[path = "storage/database.rs"]
 mod database;
 #[path = "compute/ephemeral.rs"]
@@ -28,6 +34,8 @@ mod ingress_client;
 mod installation;
 #[path = "access/link.rs"]
 mod link;
+#[path = "compute/logs.rs"]
+mod logs;
 #[path = "mcp/mod.rs"]
 mod mcp;
 #[path = "storage/model.rs"]
@@ -39,11 +47,19 @@ mod output;
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+#[path = "compute/reference.rs"]
+mod reference;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/run.rs"]
+mod run;
+#[path = "storage/secret.rs"]
+mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/stack.rs"]
+mod stack;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -182,20 +198,23 @@ enum Operation {
     ///
     /// Without a project this shows the whole cluster, for operators.
     Work {
-        #[arg(long, requires = "project")]
-        organisation: Option<Uuid>,
-        #[arg(long, requires = "organisation")]
-        project: Option<Uuid>,
+        /// Organisation of the project, by name or ID [default: the one set with `use`]
+        #[arg(long, short, requires = "project")]
+        organisation: Option<Reference>,
+        /// Show only this project, by name or ID
+        #[arg(long, short)]
+        project: Option<Reference>,
     },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Choose the organisation and project that commands use when none is named.
+    #[command(after_help = "Example:\n  canaveral use acme shop")]
+    Use(context::Use),
     /// Connect to a cluster with a link, or make a link for someone else.
     Cluster {
         #[command(subcommand)]
@@ -217,16 +236,19 @@ enum Operation {
         command: resources::Org,
     },
     Member {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long, global = true)]
-        project: Option<Uuid>,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
+        /// Project, by name or ID, for its members instead of the organisation's
+        #[arg(long, short, global = true)]
+        project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
-        #[arg(long)]
-        organisation: Uuid,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
     },
@@ -237,20 +259,24 @@ enum Operation {
     },
     /// Manage project databases and their service connections.
     Database {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: database::Command,
     },
     Volume {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: volume::Command,
+    },
+    /// Manage the passwords and keys a project keeps for its services.
+    /// Services cannot use them yet.
+    Secret {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: secret::Command,
     },
     Ingress {
         #[command(subcommand)]
@@ -258,32 +284,41 @@ enum Operation {
     },
     Service {
         #[command(flatten)]
-        scope: ingress_client::Scope,
+        scope: Place,
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    /// Reach one port of a private service from this computer.
+    ///
+    /// The port has to be open to clients: set "clients": true on it in the
+    /// service's spec. It stays reachable until you stop the command, and
+    /// only for programs on this computer.
+    Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
         args_conflicts_with_subcommands = true
     )]
     Usage(usage::Usage),
     Permanent {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[arg(value_enum)]
         kind: permanent::Kind,
         #[command(subcommand)]
         command: permanent::Command,
     },
     Key {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: resources::Key,
+    },
+    /// Deploy a whole app from one file.
+    Stack {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: stack::Command,
     },
 }
 
@@ -292,6 +327,7 @@ impl Args {
     pub fn view(&self) -> View {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
+            Operation::Use(_) => return View::Sentence(context::sentence),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
@@ -418,8 +454,23 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// A local refusal that names what the person gave.
+    Guide(String),
+    /// No resource of the project has the name that the command gave.
+    UnknownName {
+        kind: &'static str,
+        name: String,
+    },
+    /// Several have it, so the command must give one of their IDs.
+    SharedName {
+        kind: &'static str,
+        name: String,
+        ids: Vec<Uuid>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
+    /// The command in a microVM ended with this code. It said the rest itself.
+    Command(u8),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -428,16 +479,67 @@ pub enum Failure {
     Uncertain {
         operation_id: Option<Uuid>,
         status: Option<u16>,
-        refusal: Option<Refusal>,
+        refusal: Option<Box<Refusal>>,
+        /// What the change was for, when the command gave its name.
+        named: Option<Uuid>,
+        /// Where it was, when the command gave no ID for that.
+        led: Led,
+    },
+    /// Mistakes in a stack file: each line, and the message with its place.
+    StackFile {
+        problems: Vec<(usize, String)>,
+    },
+    /// The plan was printed and cannot be applied.
+    StackBlocked,
+    /// A plan removes or stops something, and nobody could be asked.
+    StackNeedsYes,
+    /// A resource to export that the project does not have.
+    StackMissing(String),
+    /// A stack was applied up to this resource.
+    StackStopped {
+        item: String,
+        reason: String,
+        /// What the next run needs to finish a removal that was begun.
+        remove: Option<String>,
+        /// The service may be stopped now.
+        down: bool,
+        cause: Option<Box<Failure>>,
     },
 }
 
 impl Failure {
+    /// The same failure of a change to the resource that a name led to.
+    fn of(mut self, resource: Option<Uuid>) -> Self {
+        if let Self::Uncertain { named, .. } = &mut self {
+            *named = resource;
+        }
+        self
+    }
+
+    /// The same failure of a change in the place that names led to.
+    fn within(mut self, place: Led) -> Self {
+        if let Self::Uncertain { led, .. } = &mut self {
+            *led = place;
+        }
+        self
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
+            Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::UnknownName { .. } => 4,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Local(_)
+            | Self::Guide(_)
+            | Self::Image(_)
+            | Self::SharedName { .. }
+            | Self::StackFile { .. } => 2,
+            Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackMissing(_) => 4,
+            Self::StackStopped {
+                cause: Some(cause), ..
+            } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -467,6 +569,10 @@ impl Failure {
             Self::ControlLeader(address) => {
                 json!({"code": "control_leader_required", "leader": address})
             }
+            Self::UnknownName { .. } => json!({"code": "not_found", "title": self.to_string()}),
+            Self::SharedName { ids, .. } => {
+                json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
+            }
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
@@ -475,9 +581,50 @@ impl Failure {
                 operation_id,
                 status,
                 refusal,
+                named,
+                led,
+            } => {
+                let mut problem = json!({
+                    "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
+                    "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                });
+                if let Some(id) = named {
+                    problem["resourceId"] = json!(id);
+                }
+                if let Some(id) = led.organisation {
+                    problem["organisationId"] = json!(id);
+                }
+                if let Some(id) = led.project {
+                    problem["projectId"] = json!(id);
+                }
+                problem
+            }
+            Self::StackFile { problems } => json!({
+                "code": "invalid_stack_file",
+                "title": "The stack file has mistakes",
+                "problems": problems
+                    .iter()
+                    .map(|(line, message)| json!({"line": line, "message": message}))
+                    .collect::<Vec<_>>(),
+            }),
+            Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
+            Self::StackMissing(_) => {
+                json!({"code": "stack_resource_missing", "title": self.to_string()})
+            }
+            Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
+            Self::StackStopped {
+                item,
+                remove,
+                down,
+                cause,
+                ..
             } => json!({
-                "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
-                "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                "code": "stack_stopped",
+                "title": self.to_string(),
+                "resource": item,
+                "nextRunNeeds": remove,
+                "mayBeStopped": down,
+                "cause": cause.as_ref().map(|cause| cause.json()),
             }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
@@ -509,7 +656,53 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Guide(message) => out.write_str(message),
+            Self::UnknownName { kind, name } => write!(
+                out,
+                "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
+            ),
+            Self::SharedName { kind, name, ids } => {
+                write!(
+                    out,
+                    "{} {kind}s in this project are named {name:?}. Give the ID of the one you mean:",
+                    ids.len()
+                )?;
+                ids.iter().try_for_each(|id| write!(out, " {id}"))
+            }
             Self::Image(message) => out.write_str(message),
+            Self::Command(code) => write!(out, "the command ended with code {code}"),
+            Self::StackFile { problems } => {
+                for (index, (_, message)) in problems.iter().enumerate() {
+                    if index > 0 {
+                        out.write_str("\n")?;
+                    }
+                    out.write_str(message)?;
+                }
+                Ok(())
+            }
+            Self::StackBlocked => out.write_str("Nothing was changed."),
+            Self::StackMissing(item) => write!(out, "this project has no {item}"),
+            Self::StackNeedsYes => out.write_str(
+                "Nothing was changed. This removes something, or stops it for a while. Look at the \
+                 plan, and add --yes to do it.",
+            ),
+            Self::StackStopped {
+                item,
+                reason,
+                remove,
+                down,
+                ..
+            } => {
+                write!(out, "Stopped at {item}: {reason}. ")?;
+                if *down {
+                    write!(out, "The {item} may not be running now. ")?;
+                }
+                out.write_str("What was done before it stays. Run the same command again")?;
+                if let Some(flag) = remove {
+                    write!(out, " with {flag}")?;
+                }
+                out.write_str(" to continue.")
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -530,6 +723,8 @@ impl fmt::Display for Failure {
                 operation_id,
                 status,
                 refusal,
+                named,
+                led,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -537,12 +732,25 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match operation_id {
-                    Some(id) => write!(
+                match (operation_id, named) {
+                    (Some(operation), Some(id)) => write!(
+                        out,
+                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                    ),
+                    (Some(id), None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    None => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => return out.write_str("Read the current state before you repeat it."),
+                }?;
+                match (led.organisation, led.project) {
+                    (Some(organisation), Some(project)) => write!(
+                        out,
+                        " In that command, give the organisation as {organisation} and the project as {project}."
+                    ),
+                    (Some(id), None) => write!(out, " In that command, give the organisation as {id}."),
+                    (None, Some(id)) => write!(out, " In that command, give the project as {id}."),
+                    (None, None) => Ok(()),
                 }
             }
         }
@@ -630,7 +838,9 @@ impl From<Error> for Failure {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     status: uncertain.cause.status(),
-                    refusal: refusal(&error),
+                    refusal: refusal(&error).map(Box::new),
+                    named: None,
+                    led: Led::default(),
                 };
             }
         }
@@ -677,6 +887,11 @@ struct Api {
     client: CanaveralClient,
     store: SessionStore,
     operation_id: Option<Uuid>,
+    /// Where the profile keeps the chosen organisation and project. A single
+    /// session file has none.
+    context: Option<ContextFile>,
+    /// Where names and that choice led this command.
+    led: Arc<Mutex<Led>>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
 }
@@ -734,6 +949,8 @@ impl Api {
             client,
             store,
             operation_id,
+            context: None,
+            led: Arc::default(),
             person: false,
         })
     }
@@ -755,7 +972,9 @@ impl Api {
             Some(id) => call.operation_id(id),
             None => call,
         };
-        let response = call.await?;
+        let response = call
+            .await
+            .map_err(|error| Failure::from(error).within(self.led()))?;
         let mut value = match response.data {
             Value::Null if response.status == 204 => return Ok(json!({})),
             Value::Null => return Err(Failure::Network),
@@ -824,9 +1043,13 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         args.ca_cert.as_deref(),
         saved,
     )?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
     api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
+        Operation::Use(command) => command.run(&api).await?,
         Operation::Mcp(_) => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
@@ -950,19 +1173,27 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
-        Operation::Work {
-            organisation: Some(organisation),
-            project: Some(project),
-        } => {
-            api.send(client.get_project_work_queue(organisation, project))
-                .await?
+        Operation::Environment { place, command } => {
+            let scope = place.resolve(&api).await?;
+            match command.run(&api, scope.organisation, scope.project).await? {
+                Some(value) => value,
+                None => return Ok(None),
+            }
         }
-        Operation::Work { .. } => api.send(client.get_work_queue()).await?,
-        Operation::Environment {
+        // Without a project this is the cluster, also when `use` chose one.
+        Operation::Work { project: None, .. } => api.send(client.get_work_queue()).await?,
+        Operation::Work {
             organisation,
             project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let place = Place {
+                organisation,
+                project,
+            };
+            let scope = place.resolve(&api).await?;
+            api.send(client.get_project_work_queue(scope.organisation, scope.project))
+                .await?
+        }
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
@@ -991,6 +1222,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            let project = match &project {
+                Some(project) => Some(context::project_id(&api, organisation, project).await?),
+                None => None,
+            };
             let explain =
                 project.is_some() && command.sets_role() && !matches!(args.output, Output::Json);
             let member = command.run(&api, organisation, project).await?;
@@ -1003,32 +1239,65 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Project {
             organisation,
             command,
-        } => command.run(&api, organisation).await?,
+        } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            command.run(&api, organisation).await?
+        }
         Operation::Model { command } => command.run(&api).await?,
-        Operation::Database {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
-        Operation::Volume {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        Operation::Database { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Volume { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Secret { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Ingress { command } => command.run(&api).await?,
-        Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Logs(options),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            let mut out = std::io::stdout().lock();
+            let mut notices = std::io::stderr();
+            options
+                .run(&api, scope, args.output, &mut out, &mut notices)
+                .await?;
+            return Ok(None);
+        }
+        Operation::Service { scope, command } => {
+            command.run(&api, scope.resolve(&api).await?).await?
+        }
+        Operation::Connect(connect) => {
+            connect.run(&api, args.output).await?;
+            return Ok(None);
+        }
         Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
-            organisation,
-            project,
+            place,
             kind,
             command,
-        } => command.run(&api, organisation, project, kind).await?,
-        Operation::Key {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let scope = place.resolve(&api).await?;
+            command
+                .run(&api, scope.organisation, scope.project, kind)
+                .await?
+        }
+        Operation::Key { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Stack { place, command } => {
+            let scope = place.resolve(&api).await?;
+            let format = Format::detect(args.output);
+            return command
+                .run(&api, scope.organisation, scope.project, format)
+                .await;
+        }
     };
     Ok(Some(result))
 }
@@ -1091,6 +1360,8 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         client: fake.client_with(options),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
+        context: None,
+        led: Arc::default(),
         person: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
@@ -1102,6 +1373,20 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
 mod outcome_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[test]
+    fn shared_options_never_replace_the_help_of_a_command() {
+        use clap::CommandFactory;
+        for command in Args::command().get_subcommands() {
+            let about = command.get_about().map(ToString::to_string);
+            let about = about.unwrap_or_default();
+            assert!(
+                !about.contains("fall back"),
+                "{}: {about}",
+                command.get_name()
+            );
+        }
+    }
 
     #[test]
     fn an_address_keeps_the_certificate_of_its_sign_in_without_the_option() {
@@ -1241,6 +1526,54 @@ mod setup_tests {
         let requests = fake.requests();
         let sent: Vec<_> = requests.iter().map(|r| r.operation.as_str()).collect();
         assert_eq!(sent, ["signIn", "getRecoveryKey", "signOut"]);
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test]
+    async fn a_run_that_cannot_start_fails_and_leaves_no_request_behind() {
+        let run = || {
+            let args = "canaveral environment --organisation 00000000-0000-0000-0000-000000000001 \
+                --project 00000000-0000-0000-0000-000000000002 run --image small -- true";
+            match Args::parse_from(args.split_whitespace()).command {
+                Operation::Environment { command, .. } => command,
+                _ => panic!("expected an environment command"),
+            }
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let state = |state: &str| FakeResponse::new(200, json!({"state": state, "generation": 4}));
+
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 2);
+
+        // The API fails while the request waits. The request is withdrawn.
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("waiting"));
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply(
+            "explainEphemeral",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply("cancelEphemeral", state("cancelled"));
+        fake.reply("getEphemeral", state("cancelled"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        let requests = fake.requests();
+        let cancelled = requests
+            .iter()
+            .filter(|request| request.operation == "cancelEphemeral");
+        assert_eq!(cancelled.count(), 1);
     }
 }
 

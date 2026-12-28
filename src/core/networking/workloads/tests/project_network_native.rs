@@ -8,6 +8,9 @@ mod linux {
     mod internet {
         include!("project_network_native/internet.rs");
     }
+    mod guest {
+        include!("project_network_native/guest.rs");
+    }
     use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +24,7 @@ mod linux {
     const CASE: &str = "single_node_project_packets";
     const ROUTED_CASE: &str = "two_host_project_packets";
     const INTERNET_CASE: &str = "internet_access_packets";
+    const GUEST_CASE: &str = "virtual_machine_packets";
     const FIXTURE: &str = "CNV_NETWORK_FIXTURE";
     const DNS: u16 = 53;
     const UPSTREAM: u16 = 5354;
@@ -1437,6 +1441,7 @@ mod linux {
             println!("{CASE}: test");
             println!("{ROUTED_CASE}: test");
             println!("{INTERNET_CASE}: test");
+            println!("{GUEST_CASE}: test");
             return;
         }
         if std::env::var_os(FIXTURE).is_none() {
@@ -1465,7 +1470,13 @@ mod linux {
             [mode, address, count] if mode == "--flows" => {
                 internet::flows(address.parse().unwrap(), count.parse().unwrap())
             }
-            [mode, address] if mode == "--flood" => internet::flood(address.parse().unwrap()),
+            [mode, address, port] if mode == "--flood" => {
+                let port = port.parse().unwrap();
+                internet::flood(address.parse().unwrap(), port..port + 1)
+            }
+            [mode, address] if mode == "--flood" => {
+                internet::flood(address.parse().unwrap(), 20_000..20_016)
+            }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
@@ -1479,6 +1490,7 @@ mod linux {
                     (CASE, run as fn()),
                     (ROUTED_CASE, routed::run),
                     (INTERNET_CASE, internet::run),
+                    (GUEST_CASE, guest::run),
                 ] {
                     if name == case {
                         run();
@@ -1489,7 +1501,7 @@ mod linux {
             // own: the kernel removes the links of a deleted namespace some
             // time later, and the next case would still find them.
             cases if cases.iter().all(|case| !case.starts_with('-')) => {
-                let all = [CASE, ROUTED_CASE, INTERNET_CASE];
+                let all = [CASE, ROUTED_CASE, INTERNET_CASE, GUEST_CASE];
                 for name in cases {
                     assert!(all.contains(&name.as_str()), "no case {name}");
                 }

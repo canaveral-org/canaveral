@@ -65,7 +65,7 @@ pub(crate) struct State<S> {
     pub capability_sockets: Arc<capabilities::SocketAdmission>,
     /// Every capability target check of the HTTP routes goes through here.
     pub access_authority: Arc<dyn crate::access::TargetAuthority>,
-    pub capability_node: Option<NodeActor>,
+    pub capability_local: Arc<crate::capability_channel::LocalCapabilityHop>,
     pub capability_remote_files: bool,
     pub archive_failure: std::sync::Mutex<Option<crate::control_membership::ArchiveFailure>>,
     pub config: ApiConfig,
@@ -74,9 +74,12 @@ pub(crate) struct State<S> {
     pub sign_in_slots: Arc<Semaphore>,
     pub setup_slots: Arc<Semaphore>,
     pub watch_limits: watch::Admission,
+    pub client_connections: Arc<crate::client_stream::Connections>,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
+    /// Restarts run one at a time, so that two cannot count on the same room.
+    restarts: Arc<tokio::sync::Mutex<()>>,
     pub rate: Arc<Mutex<RateLimit>>,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
@@ -197,9 +200,15 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    Secrets,
+    Secret,
+    /// The writes that carry a value.
+    SealSecret,
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceLogs,
+    ServiceConnection,
     ServiceMetrics,
     ServiceRestart,
     ImageLookup,
@@ -522,11 +531,13 @@ async fn build_state_with_connector<S: Store + 'static>(
         ),
     };
     let access_authority = local.authority.clone();
-    let node = local.node;
     let capability_remote_files = remote
         .as_ref()
         .is_some_and(|client| client.has_data_route());
-    let capabilities = Arc::new(crate::access::remote::RoutingHop { local, remote });
+    let capabilities = Arc::new(crate::access::remote::RoutingHop {
+        local: local.clone(),
+        remote,
+    });
     let (node_id, resolver) = diagnostics.as_ref().map_or_else(
         || {
             (
@@ -543,7 +554,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         capabilities,
         capability_sockets: Arc::default(),
         access_authority,
-        capability_node: node,
+        capability_local: local.clone(),
         capability_remote_files,
         diagnostics,
         config,
@@ -554,7 +565,9 @@ async fn build_state_with_connector<S: Store + 'static>(
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
         watch_limits: watch::Admission::new(limits),
+        client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
+        restarts: Arc::default(),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
         image_lookups: container::ImageLookups::new(images),
@@ -601,6 +614,7 @@ struct Ids {
     session_id: Option<Uuid>,
     lease_id: Option<Uuid>,
     capability_operation: Option<String>,
+    port_name: Option<String>,
 }
 
 fn required(id: Option<Uuid>) -> ApiResult<Uuid> {
@@ -641,6 +655,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
+            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -649,6 +667,9 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
                 project: ids.project()?,
             },
             Self::Node | Self::Nodes => Collection::Nodes,
@@ -690,8 +711,12 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::Secret
+            | Self::SealSecret
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceLogs
+            | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -723,6 +748,9 @@ async fn dispatch<S: Store + 'static>(
     let (mut parts, body) = req.into_parts();
     if matches!(endpoint, Endpoint::Watch) {
         return watch::upgrade(state, parts).await;
+    }
+    if matches!(endpoint, Endpoint::ServiceConnection) {
+        return container::connect(state, parts).await;
     }
     if matches!(endpoint, Endpoint::LeaseKey | Endpoint::Access(_)) {
         return capabilities::dispatch(state, endpoint, parts, body).await;
@@ -802,7 +830,14 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Password) {
         return identity::change_password(&state, credentials.actor, request, id).await;
     }
-    let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
+    let mut sealed_request = None;
+    let (actor, mutation) = if matches!(endpoint, Endpoint::SealSecret) {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::seal(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
+    } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (
             actor,
@@ -816,7 +851,10 @@ async fn dispatch<S: Store + 'static>(
             input::mutation(endpoint, &expected, ids, node, request).await?,
         )
     };
-    let fingerprint = input::fingerprint(&mutation, actor, if_match)?;
+    let fingerprint = match sealed_request {
+        Some(fingerprint) => fingerprint,
+        None => input::fingerprint(&mutation, actor, if_match)?,
+    };
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -1466,6 +1504,7 @@ mod tests {
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
+            port_name: Some("http".into()),
             session_id: id(11),
             lease_id: id(12),
             capability_operation: Some("files.read".into()),
@@ -1589,19 +1628,24 @@ mod tests {
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
+                    "createSecret",
                     "createVolume",
+                    "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
                     "getModel",
+                    "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
                     "growVolume",
                     "listDatabases",
                     "listModels",
+                    "listSecrets",
                     "listVolumes",
                     "lookUpModel",
                     "removeModel",
+                    "replaceSecret",
                     "setModelNodes",
                 ],
             ),
@@ -1614,10 +1658,12 @@ mod tests {
             (
                 container::BINDINGS,
                 &[
+                    "connectService",
                     "createService",
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceLogs",
                     "getServiceMetrics",
                     "listServices",
                     "lookupImage",

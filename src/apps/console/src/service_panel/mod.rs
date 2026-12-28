@@ -14,7 +14,6 @@
 //! The panel reads the service itself and keeps reading while it is kept, so
 //! the canvas drops it when the selection changes.
 
-mod look;
 pub mod model;
 mod view;
 
@@ -73,10 +72,10 @@ pub struct ServicePanel {
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    /// The technical details are open.
+    technical: Entity<bool>,
     /// The button that showed it. The focus returns there after a change.
     change_button: Option<FocusHandle>,
-    /// The technical details are shown.
-    technical: bool,
     focus: FocusHandle,
     /// Of the buttons in its head.
     buttons: [FocusHandle; 2],
@@ -100,11 +99,13 @@ impl ServicePanel {
         let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
         let routes = live::routes(organisation, project, cx);
         let services = live::service_resources(organisation, project, cx);
+        let technical = cx.new(|_| false);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
                 cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&technical, |_, _, cx| cx.notify()),
             ],
             place,
             service,
@@ -117,8 +118,8 @@ impl ServicePanel {
             beside,
             navigate,
             changing: false,
+            technical,
             change_button: None,
-            technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
         }

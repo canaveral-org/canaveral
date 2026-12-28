@@ -10,8 +10,8 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
+    px, AnyElement, App, Bounds, Div, ElementId, Entity, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
@@ -23,7 +23,26 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    grid(id, name, cards)
+    grid(id, name, cards, 260., 400.)
+}
+
+/// The same in a narrow place, for cards that need no more than `narrowest`.
+pub fn small_cards(
+    id: &'static str,
+    name: &'static str,
+    narrowest: f32,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, narrowest, 400.)
+}
+
+/// The same for cards with a picture, which gets the room that there is.
+pub fn large_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, 280., 520.)
 }
 
 /// The same for cards of very different heights, such as one with a form: each
@@ -33,17 +52,23 @@ pub fn uneven_cards(
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards).items_start()
+    grid(id, name, cards, 260., 400.).items_start()
 }
 
-fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
+fn grid(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+    least: f32,
+    most: f32,
+) -> Stateful<Div> {
     let place = move || {
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(260.))
+            .flex_basis(px(least))
             .min_w_0()
-            .max_w(px(400.))
+            .max_w(px(most))
     };
     let cards = cards
         .into_iter()
@@ -71,33 +96,45 @@ pub fn card(
     name: impl Into<SharedString>,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> Card {
     Card {
         id: id.into(),
         name: name.into(),
         on_open,
         children,
+        ground: None,
     }
 }
 
 #[derive(IntoElement)]
-struct Card {
+pub struct Card {
     id: ElementId,
     name: SharedString,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
+    ground: Option<Hsla>,
+}
+
+impl Card {
+    /// On a panel, which is itself above the work, a card has the ground of the
+    /// work behind it to stand out.
+    pub fn on_panel(self, cx: &App) -> Self {
+        let ground = (!cx.theme().is_dark()).then(|| hsla(palette(cx).canvas));
+        Self { ground, ..self }
+    }
 }
 
 impl RenderOnce for Card {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // The same surface as a machine on the map of the cluster.
-        let surface = super::card::card(cx)
+        let surface = super::card::surface(cx)
             .flex()
             .flex_col()
             .gap_4()
             .w_full()
             .min_w_0()
             .p_4()
+            .when_some(self.ground, |card, ground| card.bg(ground))
             .children(self.children);
         let Some(on_open) = self.on_open else {
             return surface
@@ -234,40 +271,69 @@ pub fn side_panel(
     children: Vec<AnyElement>,
     cx: &App,
 ) -> impl IntoElement {
-    let name = name.into();
-    let on_close = Rc::new(on_close);
-    let escape = on_close.clone();
+    let (name, on_close) = (name.into(), Rc::new(on_close));
     let content = div()
         .flex()
         .flex_col()
         .gap_6()
         .p_4()
+        .child(panel_head(name.clone(), on_close.clone()))
+        .children(children);
+    let content = super::scrolling("panel-content", content);
+    panel(id, name, on_close, cx).child(content)
+}
+
+/// The same, for content that fills the panel and scrolls by itself, such as a
+/// form that keeps its buttons in sight.
+pub fn side_panel_of(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let (name, on_close) = (name.into(), Rc::new(on_close));
+    let head = panel_head(name.clone(), on_close.clone());
+    panel(id, name, on_close, cx)
+        .child(div().flex_none().px_4().pt_4().child(head))
+        .child(div().flex_1().min_h_0().child(content))
+}
+
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The name of a panel and the button that closes it.
+fn panel_head(name: SharedString, on_close: Close) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_2()
         .child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .id("panel-title")
-                        .role(Role::Heading)
-                        .aria_level(2)
-                        .aria_label(name.clone())
-                        .min_w_0()
-                        .truncate()
-                        .font_semibold()
-                        .child(name.clone()),
-                )
-                .child(
-                    Button::new("close-panel")
-                        .ghost()
-                        .icon(IconName::Close)
-                        .tooltip(text::CLOSE)
-                        .on_click(move |_, window, cx| on_close(window, cx)),
-                ),
+                .id("panel-title")
+                .role(Role::Heading)
+                .aria_level(2)
+                .aria_label(name.clone())
+                .min_w_0()
+                .truncate()
+                .font_semibold()
+                .child(name),
         )
-        .children(children);
+        .child(
+            Button::new("close-panel")
+                .ghost()
+                .icon(IconName::Close)
+                .tooltip(text::CLOSE)
+                .on_click(move |_, window, cx| on_close(window, cx)),
+        )
+}
+
+fn panel(
+    id: &'static str,
+    name: SharedString,
+    on_close: Close,
+    cx: &App,
+) -> impl IntoElement + ParentElement {
     div()
         .id(id)
         .test_support()
@@ -276,7 +342,7 @@ pub fn side_panel(
         .on_key_down(move |event, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
-                escape(window, cx);
+                on_close(window, cx);
             }
         })
         .flex()
@@ -285,7 +351,6 @@ pub fn side_panel(
         .w(px(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
-        .child(super::scrolling("panel-content", content))
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is
@@ -298,6 +363,17 @@ pub fn technical(
     cx: &mut App,
 ) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
+    technical_in(id, open, content, cx)
+}
+
+/// The same for a screen that keeps `open` itself, and observes it. That also
+/// lasts while there is nothing to show, such as after a read that failed.
+pub fn technical_in(
+    id: &'static str,
+    open: Entity<bool>,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
     let is_open = *open.read(cx);
     div()
         .id(id)
@@ -376,7 +452,7 @@ pub fn empty(
 
 /// Three blocks that are not there yet, joined as they would be on a canvas,
 /// with the symbol in the middle one.
-fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
+pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
     let color = hsla(palette(cx).control_edge);
     div()
         .relative()
