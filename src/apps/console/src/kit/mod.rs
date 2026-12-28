@@ -37,10 +37,10 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce,
-    Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window,
+    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, TestSupportExt as _, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
@@ -90,6 +90,36 @@ pub fn icon_button(
         .disabled(!enabled)
         .track_focus(focus)
         .on_click(on_click)
+}
+
+/// The narrowest window where the bar above a screen has room for the words of
+/// a second button.
+const ROOM_FOR_WORDS: Pixels = px(900.);
+
+/// A button for the bar above a screen, beside the main one. In a small window
+/// it shows only its icon, and its words on hover, so that the names of the
+/// organisation and the project keep their room.
+#[derive(IntoElement)]
+pub struct Tool {
+    pub id: &'static str,
+    pub symbol: Symbol,
+    pub label: &'static str,
+    pub on_press: OnSelect,
+}
+
+impl RenderOnce for Tool {
+    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+        let on_press = self.on_press;
+        let button = Button::new(self.id)
+            .outline()
+            .on_click(move |_, window, cx| on_press(window, cx));
+        let button = if window.viewport_size().width < ROOM_FOR_WORDS {
+            button.icon(self.symbol.icon()).tooltip(self.label)
+        } else {
+            button.label(self.label)
+        };
+        div().flex().flex_none().child(button)
+    }
 }
 
 /// Makes `area` scroll when there is no room for all of it, and brings the
@@ -408,7 +438,8 @@ pub fn pick(
         .max_w_64()
         .flex_shrink(1.)
         .accessibility_label(format!("{name}, {shown}"))
-        .label(shown)
+        // Not `label`, which does not cut off a name that has no room.
+        .child(div().min_w_0().truncate().child(shown))
         .dropdown_caret(true)
         .dropdown_menu(move |menu, _, _| {
             let (open, refused): (Vec<_>, Vec<_>) = options
@@ -451,6 +482,7 @@ pub fn pick(
     div()
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::Group)
+        .test_support()
         .aria_label(name)
         .flex()
         .min_w_0()
