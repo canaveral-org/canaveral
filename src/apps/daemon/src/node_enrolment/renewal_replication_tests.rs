@@ -492,7 +492,8 @@ async fn commit_membership_signed_by(
 
 // Under load the leader's Raft lease can lapse before the voters it just
 // promoted acknowledge a heartbeat. Its writes then return `Unavailable`
-// until a later heartbeat round renews the lease. Wait until this same
+// until a later heartbeat round renews the lease. A learner that did not answer
+// in time counts as behind, and the operator tries again. Wait until this same
 // leader confirms a quorum read before retrying.
 async fn lease_renewed(
     store: &SqliteStore,
@@ -502,7 +503,10 @@ async fn lease_renewed(
     barrier: &mut Option<Result<LeaderBarrier, LeaderBarrierError>>,
 ) {
     assert!(
-        matches!(error, MembershipError::Unavailable),
+        matches!(
+            error,
+            MembershipError::Unavailable | MembershipError::LearnerBehind
+        ),
         "seed {SEED}: membership {stage} failed: {error:?}"
     );
     wait_for_local_quorum(store, local, barrier).await;
