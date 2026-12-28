@@ -610,9 +610,9 @@ async fn a_short_outage_costs_nobody_their_simulator(cx: &mut TestAppContext) {
     until(cx, |_| changes(&fixture).len() == 2);
     drop(stream);
 
-    fixture
-        .api
-        .reply("getMe", FakeResponse::new(200, common::me()));
+    // Every page that was open reads again.
+    fixture.answer_me();
+    fixture.answer_queue(false);
     answer_request(&fixture, answer, true);
     ask_who(cx);
     settle(cx);
@@ -726,7 +726,7 @@ async fn a_picture_that_breaks_during_a_drag_lets_go_of_it(cx: &mut TestAppConte
     assert_eq!(changes(&fixture)[1..], expected);
 
     // The next screen has its own channel, and nothing comes from the one before.
-    fixture.answer_screen(LEASED, false, 2);
+    fixture.answer_screen(LEASED, false, 3);
     let stream = fixture.api.accept("streamCapabilities");
     open_screen(cx, window, &stream);
     click(cx, window, "screen");
@@ -746,7 +746,7 @@ async fn the_page_scrolls_past_a_screen_in_use(cx: &mut TestAppContext) {
     let answer = common::borrowed_simulator();
     let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
     fixture.answer_lease_key();
-    let stream = answer_screen(&fixture, false, 2);
+    let stream = answer_screen(&fixture, false, 3);
     open_screen(cx, window, &stream);
     click(cx, window, "screen");
     assert_eq!(common::focused(cx, window), "Screen of iPhone 17e");
