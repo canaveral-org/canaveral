@@ -324,8 +324,9 @@ impl Listeners {
                             loop {
                                 let (stream, _) =
                                     super::reactor::accept_with_backoff(|| listener.accept()).await;
-                                if accepted.try_send((ip, stream)).is_err() {
-                                    tokio::task::yield_now().await;
+                                // A burst waits in the socket's own queue.
+                                if accepted.send((ip, stream)).await.is_err() {
+                                    return;
                                 }
                             }
                         }),

@@ -59,7 +59,6 @@ pub enum HttpsRefusal {
     HostnameConnectionLimitExhausted,
     ProjectConnectionShareExhausted,
     NodeConnectionLimitExhausted,
-    ClientHelloLimitExhausted,
     HandoffFailed,
 }
 
@@ -326,7 +325,10 @@ impl Front {
     pub(super) async fn next(&mut self) -> Event {
         loop {
             tokio::select! {
-                Some(socket) = self.receiver.recv() => return Event::Socket(socket),
+                // A burst waits its turn: each hello ends within its time limit.
+                Some(socket) = self.receiver.recv(), if self.pending.len() < MAX_PENDING => {
+                    return Event::Socket(socket);
+                }
                 Some(hello) = self.pending.join_next() => {
                     if let Ok(hello) = hello {
                         return Event::Hello(hello);
@@ -356,8 +358,6 @@ impl Front {
         }
         let refusal = if self.connections() >= budget {
             Some(HttpsRefusal::NodeConnectionLimitExhausted)
-        } else if self.pending.len() >= MAX_PENDING {
-            Some(HttpsRefusal::ClientHelloLimitExhausted)
         } else {
             None
         };
@@ -684,8 +684,9 @@ impl Front {
             let task = tokio::spawn(async move {
                 loop {
                     let (stream, _) = reactor::accept_with_backoff(|| listener.accept()).await;
-                    if accepted.try_send((address, id, stream)).is_err() {
-                        tokio::task::yield_now().await;
+                    // A burst waits in the socket's own queue.
+                    if accepted.send((address, id, stream)).await.is_err() {
+                        return;
                     }
                 }
             });

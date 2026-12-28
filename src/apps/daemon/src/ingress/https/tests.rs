@@ -518,6 +518,24 @@ async fn shared_https_budgets_are_shared_by_scope_and_release_on_close() {
 }
 
 #[tokio::test]
+async fn shared_https_serves_a_burst_after_clients_that_say_nothing() {
+    let fixture = Fixture::new(true, &[(APP, 5)], 256);
+    fixture.apply().await;
+    let mut silent = Vec::new();
+    for _ in 0..80 {
+        silent.push(TcpStream::connect(fixture.address()).await.unwrap());
+    }
+    let mut visitor = fixture.admitted(APP).await;
+    echo(&mut visitor).await;
+    for client in &mut silent {
+        closed_stream(client).await;
+    }
+    let status = fixture.engine.https_status().await.unwrap();
+    let timed_out = BTreeMap::from([(HttpsRefusal::ClientHelloTimeout, 80)]);
+    assert_eq!(status.unattributed, timed_out);
+}
+
+#[tokio::test]
 async fn shared_https_reload_preserves_flows_and_withdrawal_and_fence_close_them() {
     let mut fixture = Fixture::new(true, &[(APP, 5), (API, 5)], 8);
     fixture.apply().await;
