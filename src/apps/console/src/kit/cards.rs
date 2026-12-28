@@ -63,30 +63,46 @@ fn grid(
     least: f32,
     most: f32,
 ) -> Stateful<Div> {
-    let place = move || {
-        div()
-            .flex()
-            .flex_grow(1.)
-            .flex_basis(super::points(least))
-            .min_w_0()
-            .max_w(super::points(most))
-    };
-    let cards = cards
-        .into_iter()
-        .enumerate()
-        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
-    // Without these the last row would be shared by fewer and wider cards. Rows of
-    // only these have no height, so the space between rows belongs to the cards.
-    let rest = (0..6).map(|_| place());
-    div()
+    let cards = cards.into_iter().enumerate().map(|(index, card)| {
+        let place = place(least, most).mb_4().id(index);
+        place.role(Role::ListItem).child(card).into_any_element()
+    });
+    rows(cards.collect(), least, most)
         .id(id)
         .role(Role::List)
         .aria_label(name)
+}
+
+/// Things in columns of the same width, as many as fit, for inside a card. A
+/// column is between `least` and `most` wide.
+pub fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
+    let things = things.into_iter();
+    let things = things.map(|thing| {
+        let place = place(least, most).mb_4();
+        place.child(thing).into_any_element()
+    });
+    rows(things.collect(), least, most)
+}
+
+fn place(least: f32, most: f32) -> Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(super::points(least))
+        .min_w_0()
+        .max_w(super::points(most))
+}
+
+fn rows(places: Vec<AnyElement>, least: f32, most: f32) -> Div {
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place(least, most));
+    div()
         .flex()
         .flex_wrap()
         .gap_x_4()
         .mb(px(-16.))
-        .children(cards)
+        .children(places)
         .children(rest)
 }
 
@@ -163,16 +179,37 @@ pub fn person(name: &str, cx: &App) -> impl IntoElement {
         .take(2)
         .flat_map(char::to_uppercase)
         .collect();
+    circle(cx).size_12().font_semibold().child(letters)
+}
+
+fn circle(cx: &App) -> Div {
     div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
-        .size_12()
         .rounded_full()
         .bg(hsla(palette(cx).tile))
-        .font_semibold()
-        .child(letters)
+}
+
+/// The top of a card of someone, with their whole name. Without a name they have
+/// not joined yet, so there are no letters to draw.
+pub fn person_head(
+    name: Option<&str>,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    let picture = match name {
+        Some(name) => person(name, cx).into_any_element(),
+        None => {
+            let color = cx.theme().muted_foreground;
+            let symbol = Symbol::Account.icon().size_5().text_color(color);
+            circle(cx).size_12().child(symbol).into_any_element()
+        }
+    };
+    let title = div().child(title.into());
+    head(picture, title, detail, cx)
 }
 
 /// The top of a card: what it is, by its symbol, its name and a quiet line.
@@ -182,24 +219,28 @@ pub fn card_head(
     detail: impl Into<SharedString>,
     cx: &App,
 ) -> impl IntoElement {
+    let title = div().truncate().child(title.into());
+    head(symbol_tile(symbol, cx), title, detail, cx)
+}
+
+fn head(
+    picture: impl IntoElement,
+    title: Div,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
     div()
         .flex()
         .items_center()
         .gap_3()
         .min_w_0()
-        .child(symbol_tile(symbol, cx))
+        .child(picture)
         .child(
             div()
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_semibold()
-                        .child(title.into()),
-                )
+                .child(title.text_sm().font_semibold())
                 .child(
                     div()
                         .truncate()
@@ -236,6 +277,96 @@ pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .text_xs()
         .text_color(hsla(palette(cx).quiet))
         .child(name.into())
+}
+
+/// A few amounts beside each other, each under what it is of. They go on below
+/// where there is no room.
+pub fn facts(facts: Vec<(&'static str, String)>, cx: &App) -> impl IntoElement {
+    let facts = facts.into_iter().map(|(name, value)| fact(name, value, cx));
+    div().flex().flex_wrap().gap_x_6().gap_y_2().children(facts)
+}
+
+fn fact(name: &'static str, value: String, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .min_w_0()
+        .child(quiet(name, cx))
+        .child(div().text_sm().child(value))
+}
+
+/// The same below each other, for the details of one card. A screen reader
+/// reads each on its own.
+pub fn details(
+    id: &'static str,
+    details: Vec<(&'static str, String)>,
+    cx: &App,
+) -> impl IntoElement {
+    let details = details.into_iter().enumerate();
+    let details = details.map(|(index, (name, value))| {
+        let words = format!("{name}: {value}");
+        spoken(index, words, fact(name, value, cx))
+    });
+    div().id(id).flex().flex_col().gap_2().children(details)
+}
+
+/// What something is allowed to do, one to a line with a tick before it.
+pub fn ticks(things: Vec<&'static str>, cx: &App) -> impl IntoElement {
+    let color = hsla(palette(cx).quiet);
+    let things = things.into_iter().map(|thing| {
+        div()
+            .flex()
+            .gap_2()
+            .min_w_0()
+            .child(
+                Icon::new(IconName::Check)
+                    .size_4()
+                    .mt(super::points(2.))
+                    .flex_none()
+                    .text_color(color),
+            )
+            .child(div().min_w_0().child(thing))
+    });
+    div().flex().flex_col().gap_1().text_sm().children(things)
+}
+
+/// A card as wide as the screen that says what the whole screen is about: its
+/// symbol, its name with `about` below it, and what can be done with it.
+pub fn overview(
+    id: &'static str,
+    symbol: Symbol,
+    name: String,
+    about: Vec<AnyElement>,
+    facts: Vec<(&'static str, String)>,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let title = spoken("name", name.clone(), card_title(name.clone()));
+    let facts = facts.into_iter().map(|(name, value)| {
+        let words = format!("{name}: {value}");
+        spoken(name, words, fact(name, value, cx))
+    });
+    let content = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x_8()
+        .gap_y_4()
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .items_center()
+                .gap_3()
+                .min_w_40()
+                .child(symbol_tile(symbol, cx))
+                .child(div().min_w_0().child(title).children(about)),
+        )
+        .children(facts)
+        .when(!actions.is_empty(), |content| {
+            content.child(super::row("actions", actions))
+        });
+    card(id, name, None, vec![content.into_any_element()])
 }
 
 /// Words that a screen reader reads on their own. Inside a card that opens as a
@@ -380,6 +511,18 @@ pub fn technical(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    named_technical(id, text::TECHNICAL.into(), content, window, cx)
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_technical(
+    id: &'static str,
+    name: String,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
     let chevron = if is_open {
@@ -417,9 +560,11 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().min_w_0().ml(px(-9.)).child(
-                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
-            ),
+            div()
+                .flex()
+                .min_w_0()
+                .ml(px(-9.))
+                .child(super::pressable("toggle", name, surface, toggle).expanded(is_open)),
         )
         .when(is_open, |this| this.child(content))
 }

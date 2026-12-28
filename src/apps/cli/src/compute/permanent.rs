@@ -1,4 +1,5 @@
 use super::{
+    completion,
     reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
@@ -62,6 +63,12 @@ macro_rules! of_kind {
     };
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, ValueEnum)]
+pub(super) enum Switch {
+    On,
+    Off,
+}
+
 #[derive(Subcommand)]
 pub(super) enum Command {
     /// Create one from an image or a spec file.
@@ -84,7 +91,7 @@ pub(super) enum Command {
     /// Show everything about one.
     Show {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
     /// The last output as the node holds it, without lines or times. Only
@@ -95,7 +102,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service edit web --spec change.json --wait")]
     Edit {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -109,7 +116,7 @@ pub(super) enum Command {
     #[command(after_help = "Example:\n  canaveral service delete web --wait")]
     Delete {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if it changed since this version.
         #[arg(long)]
@@ -119,7 +126,7 @@ pub(super) enum Command {
     },
     Adopt {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -128,7 +135,7 @@ pub(super) enum Command {
     },
     Release {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         #[arg(long)]
         version: u64,
@@ -136,7 +143,7 @@ pub(super) enum Command {
     /// Stop every copy of a service. Its settings and volumes stay.
     Stop {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
@@ -147,8 +154,30 @@ pub(super) enum Command {
     /// Start a stopped service again with the settings it has.
     Start {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
+        /// Refuse if the service changed since this version.
+        #[arg(long)]
+        version: Option<u64>,
+        #[command(flatten)]
+        wait: Wait,
+    },
+    /// Replace every copy of a service. It does not answer for a moment.
+    Restart {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
+    },
+    /// Give a service internet access, or take it away. Its copies are replaced.
+    ///
+    /// Turning it on stops the running copies. New ones wait until a node has a
+    /// verified internet connection. A copy that already runs stays when its
+    /// node loses that connection.
+    InternetAccess {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
+        access: Switch,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
@@ -170,7 +199,7 @@ pub(super) enum Stored {
     /// Read the current container tails for a service.
     Logs {
         /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
         id: Reference,
     },
 }
@@ -401,6 +430,9 @@ fn why_blocked(reason: &str) -> String {
         HostDraining => "the node is draining",
         HostNotEnrolled => "the node is not enrolled",
         MeshAdmissionMissing => "the node is not admitted to the mesh",
+        InternetAccessUnavailable => {
+            "it asks for internet access, and no node has a verified internet connection now"
+        }
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
         ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
@@ -455,7 +487,12 @@ impl Command {
             | Self::Delete { id, .. }
             | Self::Adopt { id, .. }
             | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
-            Self::Stop { id, .. } | Self::Start { id, .. } if matches!(kind, Kind::Service) => {
+            Self::Stop { id, .. }
+            | Self::Start { id, .. }
+            | Self::Restart { id }
+            | Self::InternetAccess { id, .. }
+                if matches!(kind, Kind::Service) =>
+            {
                 id.pin(api, org, project, kind).await?
             }
             _ => None,
@@ -506,9 +543,16 @@ impl Command {
             version.ok_or(Failure::Network)
         };
         let list = matches!(&self, Self::List(_));
+        let setting = match &self {
+            Self::Stop { .. } => json!({"stopped": true}),
+            Self::Start { .. } => json!({"stopped": false}),
+            Self::InternetAccess { access, .. } => {
+                json!({"internetAccess": *access == Switch::On})
+            }
+            _ => Value::Null,
+        };
         // The resource that a change is for, when it can be waited for.
         let mut changed = None;
-        let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
             Self::Create {
                 id, spec, image, ..
@@ -614,17 +658,27 @@ impl Command {
                     kind: "direct".into(),
                 }),
             ),
-            Self::Stop { id, version, .. } | Self::Start { id, version, .. } => {
+            Self::Stop { id, version, .. }
+            | Self::Start { id, version, .. }
+            | Self::InternetAccess { id, version, .. } => {
                 if !matches!(kind, Kind::Service) {
-                    return Err(crate::local("only services can be stopped and started"));
+                    return Err(crate::local("only a service has this setting"));
                 }
                 let id = find(id).await?;
                 changed = Some(id);
                 let version = current(id, version, &mut looked_up).await?;
-                let body = json!({"spec": {"workload": {"config": {"stopped": stopping}}}});
+                let body = json!({"spec": {"workload": {"config": setting}}});
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Restart { id } => {
+                if !matches!(kind, Kind::Service) {
+                    return Err(crate::local("only services can be restarted"));
+                }
+                let id = find(id).await?;
+                changed = Some(id);
+                client.restart_service(org, project, id).untyped()
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
@@ -668,7 +722,8 @@ impl Command {
             | Self::Edit { wait, .. }
             | Self::Delete { wait, .. }
             | Self::Stop { wait, .. }
-            | Self::Start { wait, .. } => *wait,
+            | Self::Start { wait, .. }
+            | Self::InternetAccess { wait, .. } => *wait,
             _ => Wait::default(),
         }
     }
@@ -1384,9 +1439,10 @@ mod tests {
 }
 
 #[cfg(test)]
-mod stop_tests {
+mod setting_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+    use clap::Parser;
 
     fn service(version: u64, stopped: bool) -> Value {
         let id = Uuid::from_u128(1);
@@ -1446,6 +1502,83 @@ mod stop_tests {
             );
             assert_eq!(edit.expected_version, Some(sent));
         }
+    }
+
+    #[tokio::test]
+    async fn internet_access_changes_only_that_setting() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for (word, access) in [("on", true), ("off", false)] {
+            let parsed = crate::cli::Args::try_parse_from([
+                "canaveral",
+                "permanent",
+                "--organisation",
+                "00000000-0000-0000-0000-000000000001",
+                "--project",
+                "00000000-0000-0000-0000-000000000001",
+                "service",
+                "internet-access",
+                "00000000-0000-0000-0000-000000000001",
+                word,
+            ]);
+            assert!(parsed.is_ok());
+            fake.reply("editService", FakeResponse::new(200, service(5, false)));
+            let access_switch = if access { Switch::On } else { Switch::Off };
+            Command::InternetAccess {
+                id: Reference::Id(id),
+                access: access_switch,
+                version: Some(4),
+                wait: Wait::default(),
+            }
+            .run(&api, id, id, Kind::Service)
+            .await
+            .unwrap();
+            let edit = fake.requests().pop().unwrap();
+            assert_eq!(
+                edit.body,
+                json!({"spec": {"workload": {"config": {"internetAccess": access}}}})
+            );
+            assert_eq!(edit.expected_version, Some(4));
+        }
+        let refused = Command::InternetAccess {
+            id: Reference::Id(id),
+            access: Switch::On,
+            version: None,
+            wait: Wait::default(),
+        }
+        .run(&api, id, id, Kind::Vm)
+        .await;
+        assert!(matches!(refused, Err(Failure::Local(_))));
+    }
+
+    #[tokio::test]
+    async fn a_restart_is_one_request_for_a_service_only() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for kind in [Kind::Vm, Kind::Route] {
+            let service = Reference::Id(id);
+            let failure = Command::Restart { id: service }
+                .run(&api, id, id, kind)
+                .await;
+            assert!(matches!(failure.unwrap_err(), Failure::Local(_)));
+        }
+        assert!(fake.requests().is_empty());
+        fake.reply(
+            "restartService",
+            FakeResponse::new(200, json!({"version": 9})),
+        );
+        let shown = Command::Restart {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Service)
+        .await
+        .unwrap();
+        assert_eq!(shown, json!({"version": 9}));
+        assert_eq!(fake.requests().len(), 1);
     }
 
     #[tokio::test]

@@ -103,6 +103,20 @@ mod tests {
         assert_eq!(refresh.next(&Err::<(), _>(invalid(401))), None);
         assert_eq!(refresh.next(&Err::<(), _>(invalid(403))), None);
     }
+
+    #[test]
+    fn a_service_is_stopped_once_no_copy_runs() {
+        let mut service = serde_json::json!({
+            "id": "2c000000-0000-4000-8000-000000000001",
+            "spec": { "name": "api", "workload": { "config": { "stopped": true } } },
+        });
+        let stopped = |service: &Value| ServiceName::decode(service.clone()).unwrap().stopped;
+        assert!(!stopped(&service));
+        service["conditions"] = serde_json::json!([{ "type": "stopped" }]);
+        assert!(stopped(&service));
+        service["spec"]["workload"]["config"]["stopped"] = false.into();
+        assert!(!stopped(&service));
+    }
 }
 
 /// Whether a screen drew the data since its last answer. See
@@ -578,6 +592,13 @@ fn decode<T: Decode>(value: Value) -> Option<T> {
     T::decode(value)
 }
 
+/// As the API sent it.
+impl Decode for Value {
+    fn decode(value: Value) -> Option<Self> {
+        Some(value)
+    }
+}
+
 /// A generated type that a [`Live`] reads.
 trait Decode: Sized {
     fn decode(value: Value) -> Option<Self>;
@@ -614,16 +635,33 @@ decode!(
     VolumeResource
 );
 
-/// A service of a project, by its ID, its name and its volumes. A service whose
-/// spec this version cannot read in full is still one that a database can be
-/// connected to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name, its ports and its volumes. A
+/// service whose spec this version cannot read in full is still one that a
+/// database can be connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
+        let asked = value.pointer("/spec/workload/config/stopped");
+        let conditions = value.get("conditions").and_then(Value::as_array);
+        let mut conditions = conditions.into_iter().flatten();
+        // Until it has this condition, copies of it can still run.
+        let stopped = asked.and_then(Value::as_bool) == Some(true)
+            && conditions.any(|one| one.get("type").and_then(Value::as_str) == Some("stopped"));
         let containers = value.pointer("/spec/workload/config/containers");
-        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let containers = containers.and_then(Value::as_array);
+        let ports = containers.and_then(|containers| {
+            let mut ports = Vec::new();
+            for container in containers {
+                for port in container.get("ports")?.as_array()? {
+                    ports.push(port.get("name")?.as_str()?.to_owned());
+                }
+            }
+            Some(ports)
+        });
         let volumes = containers
+            .into_iter()
+            .flatten()
             .filter_map(|container| container.get("volumes")?.as_array())
             .flatten()
             .filter_map(|used| {
@@ -640,6 +678,8 @@ impl Decode for ServiceName {
             id,
             name,
             leaving: false,
+            stopped,
+            ports,
             volumes,
         })
     }
@@ -1004,6 +1044,12 @@ pub fn vms(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VmRes
     )
 }
 
+/// The virtual machines of a project, if a screen has read them.
+pub fn known_vms(organisation: Id, project: Id, cx: &App) -> Option<&Live<Vec<VmResource>>> {
+    let ProjectList(kept, kept_project, live) = cx.try_global::<ProjectList<VmResource>>()?;
+    ((*kept, *kept_project) == (organisation, project)).then(|| live.read(cx))
+}
+
 /// One virtual machine: `getVm`.
 pub fn vm(
     organisation: Id,
@@ -1037,6 +1083,11 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
+}
+
+/// Reads the volumes of a project again.
+pub fn reload_volumes(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<VolumeResource>(organisation, project, cx);
 }
 
 /// One route: `getRoute`.

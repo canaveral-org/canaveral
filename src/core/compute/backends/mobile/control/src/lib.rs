@@ -12,7 +12,7 @@ use canaveral_capability::{
     AppId, AppInstall, AppList, Empty, Error, GesturePoint, Gestures, Keys, Limits, Operation,
     Page, Pointer, Reply, Request, Result, Text, TransferPosition, Upload, Verifier, VERSION,
 };
-use canaveral_mobile::SimulatorTarget;
+use canaveral_mobile::{SimulatorTarget, SimulatorTools};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
 mod companion;
+mod device;
+mod diagnose;
+mod record;
+
+pub use record::recordings_ended;
 
 /// The largest app a borrower can bring, as one file.
 const APP_BYTES: u64 = 2 << 30;
@@ -43,6 +48,7 @@ const OPERATIONS: &[Operation] = &[
     Operation::DisplayOpen,
     Operation::DisplayFrames,
     Operation::DisplayClose,
+    Operation::DisplayRecord,
     Operation::InputPointer,
     Operation::InputKeys,
     Operation::InputText,
@@ -55,6 +61,15 @@ const OPERATIONS: &[Operation] = &[
     Operation::AppsLaunch,
     Operation::AppsTerminate,
     Operation::AppsList,
+    Operation::AppsRemove,
+    Operation::AppsOpen,
+    Operation::AppsNotify,
+    Operation::AppsLog,
+    Operation::AppsCrashes,
+    Operation::AppsCrash,
+    Operation::DeviceControls,
+    Operation::DevicePress,
+    Operation::DeviceSet,
 ];
 
 /// A PNG of the whole screen.
@@ -70,6 +85,29 @@ pub struct Picture {
 struct Held {
     touch: Option<w::Point>,
     keys: BTreeSet<u64>,
+    buttons: BTreeSet<i32>,
+}
+
+impl Held {
+    fn let_go(&self) -> Vec<w::Event> {
+        let touch = self.touch.map(|point| touch(point, UP));
+        let keys = self.keys.iter().map(|&usage| key(usage, UP));
+        let buttons = self.buttons.iter().map(|&number| button(number, UP));
+        touch.into_iter().chain(keys).chain(buttons).collect()
+    }
+}
+
+/// A longer name of an element or line of a log is cut, so that an answer stays small.
+const TEXT_BYTES: usize = 4096;
+
+fn cut(mut text: String) -> String {
+    if text.len() > TEXT_BYTES {
+        let end = (0..=TEXT_BYTES)
+            .rev()
+            .find(|&end| text.is_char_boundary(end));
+        text.truncate(end.unwrap_or_default());
+    }
+    text
 }
 
 /// An upload by its channel and its number there.
@@ -85,7 +123,11 @@ struct Incoming {
 
 pub struct SimulatorControl {
     companion: Companion,
+    udid: String,
+    tools: SimulatorTools,
     uploads: PathBuf,
+    recordings: PathBuf,
+    film: tokio::sync::Mutex<Option<record::Film>>,
     incoming: Arc<Mutex<BTreeMap<Transfer, Incoming>>>,
     held: Mutex<BTreeMap<Uuid, Held>>,
     /// The screen's size in pixels and the pixels for each point.
@@ -107,12 +149,16 @@ impl From<Fault> for Error {
 }
 
 impl SimulatorControl {
-    /// The simulator that `IosDriver::target` names. Ask `IosDriver::lent` before every
-    /// use.
-    pub fn new(target: SimulatorTarget) -> Self {
+    /// The simulator that `IosDriver::target` names, with the tools that `IosDriver::tools`
+    /// gives for it. Ask `IosDriver::lent` before every use.
+    pub fn new(target: SimulatorTarget, tools: SimulatorTools) -> Self {
         Self {
             // In the lease's own directory, which goes with the lease.
             uploads: target.companion.with_file_name("uploads"),
+            recordings: target.companion.with_file_name("recordings"),
+            udid: target.udid,
+            tools,
+            film: tokio::sync::Mutex::default(),
             companion: Companion {
                 socket: target.companion,
             },
@@ -153,6 +199,16 @@ impl SimulatorControl {
             AppsLaunch => reply(self.launch(request).await),
             AppsTerminate => reply(self.terminate(request).await),
             AppsList => reply(self.list(request).await),
+            AppsRemove => reply(self.uninstall(request).await),
+            AppsOpen => reply(self.open(request).await),
+            AppsNotify => reply(self.notify(request).await),
+            AppsLog => reply(self.log(request).await),
+            AppsCrashes => reply(self.crashes(request).await),
+            AppsCrash => reply(self.crash(request).await),
+            DeviceControls => reply(Ok(self.controls())),
+            DevicePress => reply(self.press(channel, request).await),
+            DeviceSet => reply(self.set(request).await),
+            DisplayRecord => reply(self.record(request).await),
             _ => Reply::Error(Error::CapabilityUnsupported),
         }
     }
@@ -189,11 +245,18 @@ impl SimulatorControl {
         let Some(held) = lock(&self.held).remove(&channel) else {
             return;
         };
-        let touch = held.touch.map(|point| touch(point, UP));
-        let events = held.keys.into_iter().map(|usage| key(usage, UP));
-        let events: Vec<_> = touch.into_iter().chain(events).collect();
+        let events = held.let_go();
         if !events.is_empty() {
             let _ = self.send(events).await;
+        }
+    }
+
+    /// Lets go of everything, for when no channel can ask for it any more.
+    pub async fn release_all(&self) {
+        let mut channels: BTreeSet<_> = lock(&self.held).keys().copied().collect();
+        channels.extend(lock(&self.incoming).keys().map(|(owner, _)| *owner));
+        for channel in channels {
+            self.release(channel).await;
         }
     }
 
@@ -207,6 +270,32 @@ impl SimulatorControl {
             })
             .await?;
         Ok(())
+    }
+
+    /// Sends events that press these keys and buttons and let go of them. What breaks off in
+    /// between counts as held, so that the end of the channel lets go of it.
+    async fn press_briefly(
+        &self,
+        channel: Uuid,
+        pressed: Held,
+        events: Vec<w::Event>,
+    ) -> Result<()> {
+        {
+            let mut held = lock(&self.held);
+            let held = held.entry(channel).or_default();
+            held.keys.extend(&pressed.keys);
+            held.buttons.extend(&pressed.buttons);
+        }
+        let sent = self.send(events).await;
+        if sent.is_err() {
+            let _ = self.send(pressed.let_go()).await;
+        }
+        if let Some(held) = lock(&self.held).get_mut(&channel) {
+            held.keys.retain(|usage| !pressed.keys.contains(usage));
+            held.buttons
+                .retain(|number| !pressed.buttons.contains(number));
+        }
+        sent
     }
 
     /// A place in the view, in the points that touches count.
@@ -277,14 +366,17 @@ impl SimulatorControl {
             return Err(Error::Conflict);
         }
         let mut events = Vec::with_capacity(args.text.len() * 2);
+        let mut pressed = Held::default();
         for letter in args.text.chars() {
             let (usage, shifted) = typed(letter).ok_or(Error::InvalidRequest)?;
+            pressed.keys.insert(usage);
+            pressed.keys.extend(shifted.then_some(SHIFT));
             let shift = |direction| shifted.then(|| key(SHIFT, direction));
             events.extend(shift(DOWN));
             events.extend([key(usage, DOWN), key(usage, UP)]);
             events.extend(shift(UP));
         }
-        self.send(events).await?;
+        self.press_briefly(channel, pressed, events).await?;
         Ok(Empty {})
     }
 
@@ -384,16 +476,20 @@ impl SimulatorControl {
         .map_err(|_| Error::Io)?
     }
 
-    /// Installs an uploaded `.ipa`, or a `.app` in a zip or a tar.gz, and drops the upload.
+    /// Installs an uploaded `.ipa`, or a `.app` in a zip or a tar.gz. The upload is gone
+    /// whatever comes of it, and a newer one of its name stays.
     async fn install(&self, request: &Request) -> Result<AppId> {
         let args: AppInstall = request.args()?;
         let path = self.uploads.join(file_name(&args.path)?);
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::NotFound)
-            }
-            Err(_) => return Err(Error::Io),
+        let file = {
+            // No other upload takes this name in between.
+            let _incoming = lock(&self.incoming);
+            let file = File::open(&path).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Error::NotFound,
+                _ => Error::Io,
+            })?;
+            std::fs::remove_file(&path).map_err(|_| Error::Io)?;
+            file
         };
         let (blocks, mut read) = tokio::sync::mpsc::channel(2);
         tokio::task::spawn_blocking(move || {
@@ -431,7 +527,6 @@ impl SimulatorControl {
             Err(Fault::Refused) => return Err(Error::InvalidRequest),
             Err(fault) => return Err(fault.into()),
         };
-        let _ = std::fs::remove_file(&path);
         let mut apps = answers.into_iter().map(|answer| answer.name);
         let app = apps.rfind(|name| !name.is_empty());
         Ok(AppId {
@@ -447,11 +542,26 @@ impl SimulatorControl {
         Ok(apps.apps)
     }
 
+    async fn installed(&self, bundle: &str) -> Result<w::App> {
+        let mut apps = self.apps().await?.into_iter();
+        apps.find(|app| app.bundle_id == bundle)
+            .ok_or(Error::NotFound)
+    }
+
     async fn known(&self, request: &Request) -> Result<String> {
         let args: AppId = request.args()?;
-        let apps = self.apps().await?;
-        let known = apps.iter().any(|app| app.bundle_id == args.app);
-        known.then_some(args.app).ok_or(Error::NotFound)
+        Ok(self.installed(&args.app).await?.bundle_id)
+    }
+
+    async fn uninstall(&self, request: &Request) -> Result<Empty> {
+        let args: AppId = request.args()?;
+        let app = self.installed(&args.app).await?;
+        // iOS keeps its own apps.
+        if app.install_type.eq_ignore_ascii_case("system") {
+            return Err(Error::PermissionDenied);
+        }
+        let bundle = w::Bundle { id: app.bundle_id };
+        self.told("uninstall", &bundle).await
     }
 
     async fn launch(&self, request: &Request) -> Result<Empty> {
@@ -513,6 +623,10 @@ fn touch(point: w::Point, direction: i32) -> w::Event {
 
 fn key(usage: u64, direction: i32) -> w::Event {
     press(w::action::Kind::Key(w::Key { usage }), direction)
+}
+
+fn button(button: i32, direction: i32) -> w::Event {
+    press(w::action::Kind::Button(w::Button { button }), direction)
 }
 
 fn delay(seconds: f64) -> w::Event {
@@ -649,7 +763,7 @@ fn flatten(raw: &Raw, parent: Option<&str>, found: &mut Vec<Element>) {
             id: id.clone(),
             parent: parent.map(str::to_owned),
             role,
-            name,
+            name: cut(name),
         },
         middle,
     });

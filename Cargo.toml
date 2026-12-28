@@ -19,9 +19,21 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 uuid = { version = "1", features = ["serde"] }
 
+# The bundled SQLite is C code. The store tests spend most of their time in it.
+# Set it for both profiles so builds and tests share one compiled copy.
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
 # The installer tests repeatedly hash the real daemon image on both platforms.
 # Optimize the digest implementation while retaining the test profile's checks.
 [profile.test.package.sha2]
+opt-level = 3
+
+# Sign-in tests hash passwords with the production Argon2id cost.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
 opt-level = 3
 
 # Exercise the 100,000-request scheduler benchmark with optimized domain

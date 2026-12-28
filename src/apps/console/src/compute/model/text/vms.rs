@@ -2,12 +2,13 @@
 //! project, one of them, and what the API cannot do with them yet.
 
 use canaveral_sdk::types::{
-    PermanentConditionType, PermanentReplicaState, PermanentState, PermanentVmConfigArchitecture,
-    PlacementBlockReason, VmResource,
+    PermanentConditionType, PermanentReplicaReport, PermanentReplicaState, PermanentState,
+    PermanentVmConfigArchitecture, PlacementBlockReason, VmResource,
 };
 
 use super::permanent;
 use crate::model::{
+    format,
     look::Tone,
     specs::{self, Platform},
 };
@@ -47,14 +48,25 @@ pub const VOLUMES_LABEL: &str = "Volumes";
 pub const NONE: &str = "None";
 pub const GAPS_SECTION: &str = "Not offered yet";
 
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub fn gaps() -> Vec<String> {
-    vec![
-        "A virtual machine is saved here, but the installation does not run it yet.".into(),
-        "Starting and stopping one is not possible yet.".into(),
+/// Said below those of a project while no machine reported any of them.
+pub const NONE_RUN: &str = "These are saved, but no machine runs any of them yet.";
+/// Said of one that no machine reported.
+pub const NOT_RUN: &str = "It is saved, but no machine runs it yet.";
+
+/// Whether any machine ever reported that it runs one of these.
+pub fn any_reported(vms: &[VmResource]) -> bool {
+    vms.iter().any(|vm| !vm.observed.is_empty())
+}
+
+/// What a person may look for on the page of a virtual machine and not find,
+/// because the Console does not offer it yet.
+pub fn gaps(vm: &VmResource) -> Vec<String> {
+    let unrun = vm.observed.is_empty().then(|| NOT_RUN.into());
+    let missing = [
+        "It cannot be started or stopped from here yet.".into(),
         "Its screen, terminal and logs are not available yet.".into(),
-    ]
+    ];
+    unrun.into_iter().chain(missing).collect()
 }
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {
@@ -122,7 +134,15 @@ pub fn standing(vm: &VmResource) -> (Tone, String) {
         let first = letters.next().into_iter().flat_map(char::to_uppercase);
         return (Tone::Warning, first.chain(letters).collect());
     }
-    let (tone, words) = match vm.observed.first().map(|report| &report.state) {
+    // An edit leaves the report of the version before it until the new one runs.
+    let newest = vm
+        .observed
+        .iter()
+        .max_by_key(|report| (report.generation, report.permit_id, report.sequence));
+    let current = newest.filter(|report| report.generation == vm.generation);
+    let stopped = |report: &PermanentReplicaReport| report.state == PermanentReplicaState::Stopped;
+    let (tone, words) = match current.map(|report| &report.state) {
+        None if newest.is_some_and(|report| !stopped(report)) => (Tone::Busy, permanent::REPLACING),
         None => (Tone::Idle, permanent::NOT_REPORTED),
         Some(PermanentReplicaState::Starting) => (Tone::Busy, "Starting"),
         Some(PermanentReplicaState::Ready) => (Tone::Active, "Running"),
@@ -141,17 +161,28 @@ pub fn system(vm: &VmResource) -> &'static str {
     platform(Platform::of(&vm.spec.workload.config.boot).0)
 }
 
-pub fn row_detail(vm: &VmResource) -> String {
-    format!(
-        "{}, {}, {}",
-        permanent::state(&vm.state),
-        architecture(&vm.spec.workload.config.architecture),
-        permanent::placement(&vm.conditions, &vm.observed)
-    )
+/// What it runs and for which processors, such as "Linux, ARM, 64-bit".
+pub fn runs(vm: &VmResource) -> String {
+    let processors = architecture(&vm.spec.workload.config.architecture);
+    format!("{}, {processors}", system(vm))
 }
 
-pub fn row_name(vm: &VmResource) -> String {
-    format!("{}, {}", vm.spec.name, row_detail(vm))
+/// How large it is: what each size is of, and the size.
+pub fn sizes(vm: &VmResource) -> [(&'static str, String); 3] {
+    let size = &vm.spec.workload.config.resources;
+    [
+        ("Processor", format::cpu(size.cpu_millicores)),
+        ("Memory", format::bytes(size.memory_bytes)),
+        ("Disk", format::bytes(size.disk_bytes)),
+    ]
+}
+
+/// Its card, as it is read out.
+pub fn card_name(vm: &VmResource) -> String {
+    let mut parts = vec![open(vm), standing(vm).1, runs(vm)];
+    let sizes = sizes(vm).into_iter();
+    parts.extend(sizes.map(|(name, size)| format!("{name} {size}")));
+    parts.join(", ")
 }
 
 pub fn open(vm: &VmResource) -> String {

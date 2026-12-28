@@ -1315,6 +1315,123 @@ fn renewal_restarts_and_suspend_at_every_boundary() {
     }
 }
 
+/// The driver under this supervisor ends its runs at their deadlines on its
+/// own, so a new process can take over one that it still guards.
+#[test]
+fn a_guarded_run_goes_on_only_as_the_last_report_describes_it() {
+    let control = ScriptedControl::new();
+    type Change = fn(&mut GuardedRun, &mut Record, &TestVm);
+    let refused: [(&str, Change); 7] = [
+        ("another run", |run, _, _| {
+            run.generation = Uuid::from_u128(9)
+        }),
+        ("a later deadline", |run, _, _| run.due.0 += 1),
+        ("an earlier deadline", |run, _, _| run.due.0 -= 1),
+        ("an earlier boot", |_, record, _| {
+            record.last_report.as_mut().unwrap().origin.boot = Uuid::from_u128(9);
+        }),
+        ("no report", |_, record, _| record.last_report = None),
+        ("a deadline that passed", |_, _, vm| {
+            vm.advance(POLICY.duration.0 + 1);
+        }),
+        ("a run that was told to pause", |_, _, _| {}),
+    ];
+    let cases = std::iter::once(("as reported", None))
+        .chain(refused.map(|(what, change)| (what, Some(change))));
+    for (what, change) in cases {
+        let vm = TestVm::new();
+        let mut store = MemoryStore::default();
+        let (mut run, sent) = {
+            let mut runner = binding(
+                &vm,
+                &mut store,
+                origin(8, 1),
+                true,
+                true,
+                Recovery::Provision,
+            );
+            launch(&mut runner, POLICY.duration.0);
+            runner
+                .apply_renewal_configuration(Some(control.configuration()))
+                .unwrap();
+            // It ends before the answer to this one arrives.
+            let sent = runner.renewal_client().record_request(None).unwrap();
+            if what == "a run that was told to pause" {
+                runner.dispatch(Event::PrepareSleep);
+            }
+            let inventory = runner.report().inventory;
+            let run = GuardedRun {
+                generation: inventory.generation().unwrap(),
+                due: inventory.armed().unwrap().deadline.due,
+            };
+            (run, sent)
+        };
+        let running = vm.physical();
+        vm.advance(SECOND);
+        if let Some(change) = change {
+            change(&mut run, store.record.as_mut().unwrap(), &vm);
+        }
+        let mut next = DriverBinding::resume(
+            std::sync::Arc::new(vm.clone()),
+            &mut store,
+            vm.handle.clone(),
+            Config {
+                target: TARGET,
+                boot: origin(8, 0).boot,
+                timing: Timing::new(limits()).unwrap(),
+                protected: true,
+                has_other_node: true,
+            },
+            std::time::Duration::from_secs(2),
+            run,
+        )
+        .unwrap();
+        next.dispatch(Event::Tick);
+        if change.is_some() {
+            assert_eq!(vm.physical().state, VmState::Stopped, "{what}");
+            continue;
+        }
+        assert_eq!(vm.physical(), running);
+        let armed = next.report().inventory.armed().unwrap();
+        assert_eq!(armed.deadline.due, run.due, "it keeps its deadline");
+        // It may not start anything. Control knows it as the process that
+        // started the run, and sees no request number twice.
+        assert_eq!(
+            next.dispatch(Event::Start).outcome,
+            Some(Outcome::StartRefused)
+        );
+        next.apply_renewal_configuration(Some(control.configuration()))
+            .unwrap();
+        let heartbeat = next.renewal_client().record_request(None).unwrap();
+        assert_eq!(heartbeat.execution, sent.execution);
+        assert_eq!(heartbeat.request.origin, sent.request.origin);
+        assert!(heartbeat.request.challenge > sent.request.challenge);
+        let grant = control.grant(heartbeat, 1);
+        assert!(matches!(
+            next.dispatch(Event::Renewal(&grant)).outcome,
+            Some(Outcome::Accepted(_))
+        ));
+        let renewed = next.report().inventory.armed().unwrap().deadline.due;
+        assert_eq!(renewed.0, run.due.0 + SECOND);
+        assert_eq!(vm.physical(), running);
+        drop(next);
+        // Without another takeover it is stopped like any other survivor,
+        // under a new identity.
+        let saved = store.record.clone().unwrap();
+        let mut last = binding(
+            &vm,
+            &mut store,
+            origin(8, 3),
+            true,
+            true,
+            Recovery::Restored(&saved),
+        );
+        last.dispatch(Event::Tick);
+        assert_eq!(vm.physical().state, VmState::Stopped);
+        assert_eq!(last.report().origin, origin(8, 2));
+    }
+}
+
 #[test]
 fn generated_renewal_schedules_match_receive_in_the_model() {
     use std::io::Write;

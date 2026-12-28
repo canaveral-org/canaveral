@@ -2,13 +2,15 @@
 //! data. The same panel as a screen of its own is in `services`.
 
 mod common;
+#[path = "service_panel/volumes.rs"]
+mod volumes;
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
     model::{
         route::Route,
-        text::{services::standing, TRY_AGAIN},
+        text::{services::standing, volume_use as volume_words, TRY_AGAIN},
     },
     service_panel::{
         self,
@@ -234,7 +236,7 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
+async fn a_service_with_several_copies_cannot_have_a_volume(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = beside(cx, &fixture, common::stuck_service()).await;
     let tree = said(cx, window);
@@ -243,10 +245,12 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
         &[
             "Without a machine",
             "2 copies cannot be placed: no machine has enough room left.",
-            "1 copy cannot be placed: the machine is draining.",
+            "1 copy cannot be placed: the machine is being emptied.",
         ],
     );
-    assert!(!tree.contains(words::VOLUMES), "{tree}");
+    // It has three copies, and says why it cannot have one.
+    expect(&tree, &[words::VOLUMES, volume_words::ONE_COPY]);
+    assert!(!tree.contains(volume_words::NEW), "{tree}");
     assert!(!operations(&fixture)
         .iter()
         .any(|sent| sent == "listVolumes"));
