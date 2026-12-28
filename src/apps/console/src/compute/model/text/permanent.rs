@@ -12,10 +12,15 @@ use super::nodes;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
-pub const NO_ORGANISATION: &str =
-    "You are not a member of any organisation, so there is no project to show.";
+pub const NO_ORGANISATION: [&str; 2] = [
+    "You are not a member of any organisation, so there is no project to show.",
+    "Ask an owner to invite you, then accept the invitation on the Account screen.",
+];
 pub const LOADING_PROJECTS: &str = "Loading projects…";
-pub const NO_PROJECT: &str = "This organisation has no project that you can see.";
+pub const NO_PROJECT: [&str; 2] = [
+    "This organisation has no project that you can see.",
+    "A project holds what you run. An owner of the organisation makes one on the Projects screen.",
+];
 
 pub const OPEN: &str = "Open";
 pub const CREATE: &str = "Create";
@@ -28,7 +33,7 @@ pub const NEW_JSON_INTRO: &str = "Paste the spec as the command canaveral perman
 pub const EDIT_JSON_INTRO: &str = "This is the spec as the installation sent it, with every field. What you save replaces it, as canaveral permanent edit does.";
 pub const MANAGE: &str = "Change management";
 pub const MANAGE_TITLE: &str = "Change who manages it";
-pub const MANAGE_INTRO: &str = "A resource that a stack manages refuses direct changes. Releasing it lets people and programs change it directly again.";
+pub const MANAGE_INTRO: &str = "Someone who changes a resource of a stack directly stops the stack from changing it. Here you give it back to its stack, or release it for direct changes.";
 pub const MANAGED_BY_CHOICE: &str = "Managed by";
 pub const DIRECT: &str = "Direct changes";
 pub const STACK: &str = "A stack";

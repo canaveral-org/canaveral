@@ -1,4 +1,7 @@
 #![forbid(unsafe_code)]
+// `println!` and `eprintln!` panic once nobody reads the stream any more. A
+// daemon must outlive its log, so it writes and ignores the error.
+#![cfg_attr(all(unix, not(test)), deny(clippy::print_stdout, clippy::print_stderr))]
 
 #[cfg(unix)]
 mod config;
@@ -28,6 +31,7 @@ use local_cli::{Args, Failure, Output};
 use std::process::ExitCode;
 
 #[cfg(unix)]
+#[allow(clippy::print_stdout, reason = "The probe prints and exits")]
 fn main() -> ExitCode {
     #[cfg(target_os = "linux")]
     {
@@ -80,12 +84,13 @@ fn main() -> ExitCode {
 #[cfg(target_os = "linux")]
 #[tokio::main(flavor = "current_thread")]
 async fn run_supervisor(command: &str) -> ExitCode {
+    use std::io::Write;
     tracing::subscriber::set_global_default(supervisor_logger(std::io::stderr))
         .expect("install supervisor logger");
     match node_enrolment::supervisor::service_command(command).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{error}");
+            let _ = writeln!(std::io::stderr(), "{error}");
             ExitCode::FAILURE
         }
     }
@@ -99,6 +104,8 @@ where
     tracing_subscriber::fmt()
         .json()
         .with_writer(writer)
+        // The default reports a failed write with `eprintln!`.
+        .log_internal_errors(false)
         .finish()
 }
 
@@ -113,7 +120,10 @@ fn print_openapi() -> ExitCode {
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("canaverald: could not write the API contract: {error}");
+            let _ = writeln!(
+                std::io::stderr(),
+                "canaverald: could not write the API contract: {error}"
+            );
             ExitCode::FAILURE
         }
     }
@@ -211,6 +221,8 @@ where
     tracing_subscriber::fmt()
         .json()
         .with_writer(writer)
+        // The default reports a failed write with `eprintln!`.
+        .log_internal_errors(false)
         .with_max_level(ceiling)
         .finish()
         .with(log_filter(diagnostic))
@@ -218,7 +230,12 @@ where
 
 #[cfg(unix)]
 #[tokio::main]
+#[allow(
+    clippy::print_stdout,
+    reason = "A finished command prints its result; `serve` returns none"
+)]
 async fn run(args: Args) -> ExitCode {
+    use std::io::Write;
     let diagnostic = DiagnosticLog::from_env(std::env::var_os(DIAGNOSTIC_LOG).as_deref());
     let subscriber = daemon_logger(std::io::stderr, diagnostic.ok().flatten());
     tracing::subscriber::set_global_default(subscriber).expect("install daemon logger");
@@ -249,11 +266,10 @@ async fn run(args: Args) -> ExitCode {
         }
         Ok(None) => ExitCode::SUCCESS,
         Err(failure) => {
-            if matches!(output, Output::Json) {
-                eprintln!("{}", failure.json());
-            } else {
-                eprintln!("{failure}");
-            }
+            let _ = match output {
+                Output::Json => writeln!(std::io::stderr(), "{}", failure.json()),
+                Output::Text => writeln!(std::io::stderr(), "{failure}"),
+            };
             ExitCode::from(failure.exit_code())
         }
     }
@@ -426,6 +442,50 @@ mod tests {
             emitted(Some(DiagnosticLog::ServiceNames)),
             ["placement debug", "worker debug", "api info"]
         );
+    }
+
+    /// The test runs itself again as a process whose log pipe is already
+    /// closed. `eprintln!` would end that process.
+    #[test]
+    fn no_logger_ends_a_process_whose_log_pipe_is_closed() {
+        use std::{io::Read, process};
+        const LOGGER: &str = "CANAVERAL_TEST_CLOSED_LOG_PIPE";
+        if let Ok(logger) = std::env::var(LOGGER) {
+            // Standard input ends once the other side has closed the log pipe.
+            std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+            let log = || tracing::warn!("nobody reads this line");
+            match logger.as_str() {
+                "daemon" => {
+                    let logger = super::daemon_logger(std::io::stderr, None);
+                    tracing::subscriber::with_default(logger, log);
+                }
+                _ => {
+                    let logger = super::supervisor_logger(std::io::stderr);
+                    tracing::subscriber::with_default(logger, log);
+                }
+            }
+            println!("still running after the log line");
+            return;
+        }
+        for logger in ["daemon", "supervisor"] {
+            let mut child = process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg("tests::no_logger_ends_a_process_whose_log_pipe_is_closed")
+                .env(LOGGER, logger)
+                .stdin(process::Stdio::piped())
+                .stdout(process::Stdio::piped())
+                .stderr(process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            drop(child.stderr.take());
+            drop(child.stdin.take());
+            let ended = child.wait_with_output().unwrap();
+            assert!(ended.status.success(), "{logger}: {}", ended.status);
+            assert!(
+                String::from_utf8_lossy(&ended.stdout).contains("still running"),
+                "{logger}"
+            );
+        }
     }
 
     /// The enabled modules' DEBUG and TRACE call sites name no secret, header,
