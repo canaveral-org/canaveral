@@ -240,6 +240,7 @@ mod tests {
                         wait: Wait::default(),
                     },
                 ),
+                ("restartService", Command::Restart { id: id() }),
             ]
         };
 
