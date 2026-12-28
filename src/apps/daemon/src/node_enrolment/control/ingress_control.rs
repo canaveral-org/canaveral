@@ -42,10 +42,7 @@ pub(super) async fn reply(
     }
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, _) = captured.authenticate(leaf)?;
-    captured
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    captured.verify_host(leaf, intermediates)?;
     let node = subject.actor();
     if matches!(request, ingress::Request::Snapshot { .. }) {
         let limits = store
