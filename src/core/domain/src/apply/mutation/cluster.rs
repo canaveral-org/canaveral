@@ -1204,13 +1204,15 @@ pub(in crate::apply) fn expect_ledger_revision(
 }
 
 /// The node an operator drains or undrains, with its current ledger
-/// revision. `version` must be the node's version. Phase 1 accepts only an
-/// active, unfenced node whose only role is the VM host role: an operator
-/// command never acts on a removed or fenced node and never clears a fence.
+/// revision. `version` must be the node's version. An operator command never
+/// acts on a removed or fenced node and never clears a fence. A node without
+/// a host role runs nothing that could move. A log entry from before
+/// [`CommandRules::HostDrain`] accepts only a node that hosts nothing but VMs.
 pub(in crate::apply) fn drain_target(
     reader: &impl Reader,
     node: NodeActor,
     version: Option<Version>,
+    rules: CommandRules,
 ) -> Decision<(Node, Version)> {
     let value = view::node_at(reader, node)?;
     expect_version(value.version, version)?;
@@ -1221,7 +1223,8 @@ pub(in crate::apply) fn drain_target(
         return Err(ErrorCode::NodeFenced.into());
     }
     let roles = &value.cluster.roles;
-    if roles.control || roles.host.len() != 1 || !roles.host.contains(&HostRole::Vm) {
+    let only_vms = !roles.control && roles.host.len() == 1 && roles.host.contains(&HostRole::Vm);
+    if roles.host.is_empty() || (!rules.drains_services() && !only_vms) {
         return Err(ErrorCode::NoRole.into());
     }
     let revision = node_ledger(reader, node.node_id)?.revision;

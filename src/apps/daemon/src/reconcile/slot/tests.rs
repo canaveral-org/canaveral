@@ -53,6 +53,8 @@ fn view() -> PermanentExecution {
                     },
                     volumes: Vec::new(),
                     secrets: Vec::new(),
+                    stopped: false,
+                    ssh_keys: Vec::new(),
                 }),
             },
             version: 7,
@@ -75,6 +77,8 @@ fn view() -> PermanentExecution {
         restart_reserved: false,
         refresh_service_readiness: false,
         retiring_replica: None,
+        standin: false,
+        withdrawn: false,
         restart_due: false,
         granted_volumes: vec![],
         volumes: VolumeRequirements {
