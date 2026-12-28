@@ -251,10 +251,12 @@ mod linux {
             namespace: Arc<File>,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
-            let members = match &intent.dispatch.spec.workload {
-                PermanentConfig::Service(service) => service.containers.as_slice(),
+            let (members, engine) = match &intent.dispatch.spec.workload {
+                PermanentConfig::Service(service) => {
+                    (service.containers.as_slice(), service.engine)
+                }
                 // A machine has no checks. It answers while it runs.
-                PermanentConfig::Vm(_) => &[],
+                PermanentConfig::Vm(_) => (&[][..], None),
                 _ => return Err(local("host_executor_workload_unsupported")),
             };
             let mut checks = Vec::new();
@@ -270,7 +272,7 @@ mod linux {
                 checks.push(Check {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
-                    engine: service.engine,
+                    engine,
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
                     next: Instant(0),

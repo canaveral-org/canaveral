@@ -187,6 +187,9 @@ impl ExecutionDriver {
     pub(super) fn stop_cleanly(&self, signal: u32, permit: u64) {
         const LIMIT: u64 = 60_000_000_000;
         const MARGIN: u64 = 2_000_000_000;
+        let Engine::Containers { runtime, .. } = &self.engine else {
+            return;
+        };
         let now = || self.clock.sample_non_decreasing().map(|(_, now)| now.0);
         let Some(began) = now() else { return };
         let until = self
@@ -200,14 +203,13 @@ impl ExecutionDriver {
         {
             return;
         }
-        let requested = self
-            .runtime
+        let requested = runtime
             .lock()
             .is_ok_and(|mut runtime| runtime.request_stop(self.execution, signal).is_ok());
         let mut ended = false;
         while requested && !ended && now().is_some_and(|now| now < until) {
             std::thread::sleep(Duration::from_millis(100));
-            ended = self.runtime.lock().is_ok_and(|mut runtime| {
+            ended = runtime.lock().is_ok_and(|mut runtime| {
                 runtime
                     .observe_current(self.execution, &container_floors())
                     .is_ok_and(|seen| {
