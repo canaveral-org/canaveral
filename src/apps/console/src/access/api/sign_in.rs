@@ -54,6 +54,7 @@ impl Session {
             return;
         }
         self.new_account = None;
+        self.made_link = None;
         self.start(cx, async move {
             sign_out(&client, &signing.store, credentials).await
         });
@@ -206,9 +207,9 @@ pub(super) async fn sign_out(
 }
 
 /// Runs file work off the SDK's runtime threads.
-pub(super) async fn blocking(
-    work: impl FnOnce() -> Result<(), canaveral_sdk::stored::StoreError> + Send + 'static,
-) -> Result<(), Wording> {
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, canaveral_sdk::stored::StoreError> + Send + 'static,
+) -> Result<T, Wording> {
     tokio::task::spawn_blocking(work)
         .await
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
