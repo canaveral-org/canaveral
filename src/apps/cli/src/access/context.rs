@@ -206,22 +206,23 @@ impl Use {
 }
 
 /// The choice with the names of today. A command goes where the IDs lead, so
-/// after a rename the old name would point at the wrong thing.
+/// after a rename the old name would point at the wrong thing. Without an
+/// answer, such as offline or signed out, it is the choice as it was made.
 async fn current(api: &Api, context: Context) -> Result<Value, Failure> {
-    let organisation = context.organisation.id;
-    let read = api.send(api.client.get_organisation(organisation)).await;
-    let organisation = named_now(read, "organisation")?;
+    let read = api.client.get_organisation(context.organisation.id);
+    let read = api.send(read).await;
+    let organisation = named_now(read, context.organisation, "organisation")?;
     let project = match context.project {
         Some(project) => {
-            let read = api.client.get_project(context.organisation.id, project.id);
-            Some(named_now(api.send(read).await, "project")?)
+            let read = api.client.get_project(organisation.id, project.id);
+            Some(named_now(api.send(read).await, project, "project")?)
         }
         None => None,
     };
     Ok(json!({"organisation": organisation, "project": project}))
 }
 
-fn named_now(read: Result<Value, Failure>, what: &str) -> Result<Named, Failure> {
+fn named_now(read: Result<Value, Failure>, chosen: Named, what: &str) -> Result<Named, Failure> {
     match read {
         Ok(value) => serde_json::from_value(value).map_err(|_| Failure::Network),
         Err(Failure::Api(refusal)) if matches!(refusal.status, 403 | 404) => {
@@ -230,7 +231,7 @@ fn named_now(read: Result<Value, Failure>, what: &str) -> Result<Named, Failure>
                  canaveral use ORGANISATION PROJECT"
             )))
         }
-        Err(failure) => Err(failure),
+        Err(_) => Ok(chosen),
     }
 }
 
@@ -517,6 +518,15 @@ mod tests {
         fake.reply("getProject", FakeResponse::problem(404, "not_found"));
         let failure = show().run(&api).await.unwrap_err();
         assert!(failure.to_string().contains("the chosen project is gone"));
+        // Signed out, or without an answer, it still tells what was chosen.
+        fake.reply(
+            "getOrganisation",
+            FakeResponse::problem(401, "unauthenticated"),
+        );
+        fake.reply("getProject", FakeResponse::problem(503, "unavailable"));
+        let shown = show().run(&api).await.unwrap();
+        assert_eq!(shown["organisation"]["name"], "Acme");
+        assert_eq!(shown["project"]["name"], "Shop");
 
         // IDs work as before, without a request.
         let asked = fake.requests().len();
