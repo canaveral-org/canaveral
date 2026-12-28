@@ -19,16 +19,28 @@ const SETTINGS: [(&str, &str); 4] = [
     ("/proc/sys/net/bridge/bridge-nf-call-iptables", "0"),
 ];
 
+/// Wait until no other setup works in the directory of `path`, and keep it so
+/// while the result lives. `ip netns` takes the same lock.
+pub fn lock_namespaces(path: &Path) -> io::Result<std::fs::File> {
+    let directory = path.parent().ok_or_else(wire::malformed)?;
+    match std::fs::create_dir(directory) {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
+        Err(_) => {}
+        Ok(()) => {
+            std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))?;
+        }
+    }
+    let directory = std::fs::File::open(directory)?;
+    directory.lock()?;
+    Ok(directory)
+}
+
 /// Create the namespace at `path` unless it is there, and set it up. Returns
-/// whether it had to be created.
+/// whether it had to be created. Hold [`lock_namespaces`].
 pub fn prepare_namespace(path: &Path) -> io::Result<bool> {
-    if exists(path)? {
+    if namespace_exists(path)? {
         inside(&open_namespace(path)?, configure)?;
         return Ok(false);
-    }
-    if let Some(parent) = path.parent().filter(|parent| !parent.is_dir()) {
-        std::fs::create_dir(parent)?;
-        std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o755))?;
     }
     // An interrupted creation leaves an empty file.
     std::fs::OpenOptions::new()
@@ -47,7 +59,7 @@ pub fn prepare_namespace(path: &Path) -> io::Result<bool> {
 
 /// Remove the namespace at `path`. What still runs in it keeps it alive.
 pub fn remove_namespace(path: &Path) -> io::Result<bool> {
-    let there = exists(path)?;
+    let there = namespace_exists(path)?;
     if there {
         let path = CString::new(path.as_os_str().as_bytes())?;
         // SAFETY: the path is a valid C string and umount2 keeps no pointer.
@@ -91,7 +103,7 @@ pub fn missing_kernel_features() -> io::Result<Vec<String>> {
 
 /// Whether a namespace is mounted at `path`. An empty file of the directory
 /// itself is what an interrupted creation leaves. Anything else is refused.
-fn exists(path: &Path) -> io::Result<bool> {
+pub fn namespace_exists(path: &Path) -> io::Result<bool> {
     let metadata = match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         metadata => metadata?,

@@ -50,30 +50,49 @@ impl HostNetwork {
 impl HostNetwork {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
         use canaveral_mesh::linux::{
-            close_host_link, prepare_host_link, prepare_namespace, remove_host_link,
-            remove_namespace,
+            close_host_link, host_link_mark, lock_namespaces, namespace_exists, prepare_host_link,
+            prepare_namespace, remove_host_link, remove_namespace,
         };
         let failed = |error: std::io::Error| Failure::Startup(format!("host network: {error}"));
         let pins = self.runtime_dir.join("bpf");
-        let there = self.namespace.exists();
+        let _alone = match self.action {
+            Action::Check => None,
+            _ => Some(lock_namespaces(&self.namespace).map_err(failed)?),
+        };
+        let there = namespace_exists(&self.namespace).map_err(failed)?;
+        let mark = if there {
+            host_link_mark(&self.namespace, &self.interface).map_err(failed)?
+        } else {
+            None
+        };
         let owner = || {
             let account = nix::unistd::User::from_name(&self.daemon_account)
                 .ok()
                 .flatten()
                 .ok_or(Failure::Local("the daemon account does not exist"))?;
             let owner = link_owner(&self.state_dir, account.uid.as_raw())?;
+            if mark
+                .as_ref()
+                .is_some_and(|mark| !mark.is_empty() && *mark != owner)
+            {
+                return Err(Failure::Startup(format!(
+                    "host network: the link {} in {} belongs to another enrolment of this machine. \
+                     Restart the machine to remove it.",
+                    self.interface,
+                    self.namespace.display()
+                )));
+            }
             Ok::<_, Failure>((account, owner))
         };
         match self.action {
             Action::Check => {
-                self.check()?;
+                self.check(mark.is_some())?;
                 Ok(serde_json::json!({"ready": true}))
             }
             Action::Prepare => {
                 let (account, owner) = owner()?;
-                // Once set up, this host's own link holds the port.
                 if !there {
-                    self.check()?;
+                    self.check(false)?;
                 }
                 let created = prepare_namespace(&self.namespace).map_err(failed)?;
                 bpf::mount(&pins, &account).map_err(failed)?;
@@ -81,17 +100,18 @@ impl HostNetwork {
                 Ok(serde_json::json!({"namespace": self.namespace, "created": created}))
             }
             Action::Close => {
-                let (_, owner) = owner()?;
-                let closed = there
-                    && close_host_link(&self.namespace, &self.interface, &owner).map_err(failed)?;
+                let closed = mark.is_some()
+                    && close_host_link(&self.namespace, &self.interface, &owner()?.1)
+                        .map_err(failed)?;
                 Ok(serde_json::json!({"interface": self.interface, "closed": closed}))
             }
             Action::Remove => {
                 // The link goes first: a process that is still in the
-                // namespace would otherwise keep it and its port. A host
-                // that never joined has no link.
-                if let Some((_, owner)) = owner().ok().filter(|_| there) {
-                    remove_host_link(&self.namespace, &self.interface, &owner).map_err(failed)?;
+                // namespace would otherwise keep it and its port, without
+                // the gate. A host that never joined has no link.
+                if mark.is_some() {
+                    remove_host_link(&self.namespace, &self.interface, &owner()?.1)
+                        .map_err(failed)?;
                 }
                 bpf::unmount(&pins).map_err(failed)?;
                 let removed = remove_namespace(&self.namespace).map_err(failed)?;
@@ -101,7 +121,8 @@ impl HostNetwork {
     }
 
     /// Every reason this machine cannot carry project networks, at once.
-    fn check(&self) -> Result<(), Failure> {
+    /// Once `linked`, this host's own link holds the port.
+    fn check(&self, linked: bool) -> Result<(), Failure> {
         let mut problems = canaveral_mesh::linux::missing_kernel_features()
             .map_err(|error| Failure::Startup(format!("host network: {error}")))?;
         let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
@@ -112,7 +133,7 @@ impl HostNetwork {
                 pool.base, pool.prefix
             )
         }));
-        if let Err(error) = free_port(self.listen_port) {
+        if let Some(error) = free_port(self.listen_port).err().filter(|_| !linked) {
             problems.push(format!(
                 "UDP port {} is not free for the mesh: {error}. Stop what uses it.",
                 self.listen_port

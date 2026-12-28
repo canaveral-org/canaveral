@@ -135,9 +135,20 @@ fi
 grep -q '10.130.4.0/24 on lan0 overlaps 10.128.0.0/12' "$scratch/refusal"
 no_member_network
 ip -n "$host_b" addr del 10.130.4.1/24 dev lan0
-: >"/run/netns/$mesh_b" # as an interrupted setup leaves it
-[[ $(member_network prepare | jq .created) == true ]]
+: >"/run/netns/$mesh_b" # as an interrupted setup or removal leaves it
+[[ $(member_network close | jq .closed) == false ]]
+[[ $(member_network remove | jq .removed) == false ]]
+no_member_network
+: >"/run/netns/$mesh_b"
+# Of two setups at once, one creates the namespace and both succeed.
+member_network prepare >"$scratch/first" & first=$!
+member_network prepare >"$scratch/second"
+wait "$first"
+[[ $(jq -s 'map(.created) | sort' -c "$scratch/first" "$scratch/second") == '[false,true]' ]]
+# `ip netns` made the other one, which can show up in more than one place.
+[[ $(grep -c " /run/netns/$mesh_b " /proc/self/mounts) == $(grep -c " /run/netns/$mesh_a " /proc/self/mounts) ]]
 [[ $(member_network prepare | jq .created) == false ]]
+[[ $(member_network check | jq .ready) == true ]]
 [[ $(ip netns exec "$mesh_b" cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv4/conf/all/rp_filter | paste -sd' ') == '1 0' ]]
 [[ $(ip netns exec "$host_b" cat /proc/sys/net/ipv4/ip_forward) == 0 ]]
 [[ $(stat -c '%u %a' "$scratch/network-b/bpf") == "$account 1700" ]] # sticky by kernel
@@ -217,6 +228,14 @@ echo 'ASSERT DAEMON_MESH_HOST_SOCKET_EXPIRY'
 # Removal leaves nothing on the host, like a reboot. Setup starts over.
 kill -KILL "$worker_pid"
 wait "$worker_pid" 2>/dev/null || true
+# Without the node's identity it changes nothing, rather than leave the link.
+mv "$member_dir/node-enrolment.json" "$scratch/identity"
+if member_network remove >"$scratch/refusal" 2>&1; then
+  echo 'Removal left the link behind and reported success' >&2
+  exit 1
+fi
+[[ $(stat -f -c %T "$scratch/network-b/bpf") == bpf_fs ]] && (($(sockets "$host_b") > 0))
+mv "$scratch/identity" "$member_dir/node-enrolment.json"
 [[ $(member_network remove | jq .removed) == true ]]
 no_member_network
 [[ $(member_network remove | jq .removed) == false ]]

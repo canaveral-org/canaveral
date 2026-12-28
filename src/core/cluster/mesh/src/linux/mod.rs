@@ -17,9 +17,11 @@ mod native;
 mod netlink;
 
 #[cfg(target_os = "linux")]
-pub use host_link::{close_host_link, prepare_host_link, remove_host_link};
+pub use host_link::{close_host_link, host_link_mark, prepare_host_link, remove_host_link};
 #[cfg(target_os = "linux")]
-pub use host_namespace::{missing_kernel_features, prepare_namespace, remove_namespace};
+pub use host_namespace::{
+    lock_namespaces, missing_kernel_features, namespace_exists, prepare_namespace, remove_namespace,
+};
 #[cfg(target_os = "linux")]
 pub use native::{
     check_namespace_routes, host_route, ownership_marker, LinuxAdapter, LinuxClock, LinuxConfig,
