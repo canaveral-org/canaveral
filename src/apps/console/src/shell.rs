@@ -249,7 +249,11 @@ impl Shell {
     /// screen to go back or forward to.
     fn menus_now(&self) -> (Audience, bool, bool) {
         let history = &self.history;
-        (self.audience, history.can_go_back(), history.can_go_forward())
+        (
+            self.audience,
+            history.can_go_back(),
+            history.can_go_forward(),
+        )
     }
 
     /// Shows the menus of the window as they are now.

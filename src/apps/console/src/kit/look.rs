@@ -35,8 +35,8 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 icon_assets!(
     Pictures,
     [
-        House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock, AppWindow,
-        Braces
+        House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
+        AppWindow, Braces
     ]
 );
 
@@ -207,7 +207,9 @@ mod tests {
     #[test]
     fn every_symbol_has_a_picture() {
         use Symbol::{Account, Apps, Cluster, Home, Json, Locked, Projects, Storage};
-        let others = [Home, Projects, Cluster, Storage, Apps, Account, Locked, Json];
+        let others = [
+            Home, Projects, Cluster, Storage, Apps, Account, Locked, Json,
+        ];
         for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }

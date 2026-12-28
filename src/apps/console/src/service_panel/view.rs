@@ -23,9 +23,7 @@ use crate::{
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
-        text::{
-            apps, new_service as form, permanent as shared, services as list_words, TRY_AGAIN,
-        },
+        text::{apps, new_service as form, permanent as shared, services as list_words, TRY_AGAIN},
         usage::{self, Measure, Usage},
     },
     screens,

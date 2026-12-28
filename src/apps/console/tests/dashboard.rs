@@ -247,10 +247,6 @@ async fn an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other(
     // They visit a technical screen, and a read that fails takes nothing away.
     fixture
         .api
-        .reply("listOrganisations", ok(member_organisations()));
-    fixture.answer_projects();
-    fixture
-        .api
         .reply("listServices", FakeResponse::problem(403, "forbidden"));
     visit(cx, window, &shell, Route::Services);
     assert_eq!(route(cx, &shell), Route::Services);
