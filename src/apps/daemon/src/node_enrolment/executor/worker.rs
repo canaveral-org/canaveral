@@ -1946,7 +1946,7 @@ impl Host {
                     match liveness::after_unconfirmed_renewal(fenced_here, transient, cutoff, now) {
                         liveness::DeadlineRenewal::Retry => {}
                         liveness::DeadlineRenewal::Fenced => {
-                            self.end_cleanly(&ending, report.origin.boot, due);
+                            self.end_cleanly(&ending, due);
                             self.queue.record_authority_loss(
                                 intent,
                                 liveness::AuthorityLoss::AssignmentFenced,
@@ -2024,7 +2024,7 @@ impl Host {
                     .fenced_assignments
                     .contains(&assignment);
                 if fenced_here {
-                    self.end_cleanly(&ending, boot, due);
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2054,7 +2054,7 @@ impl Host {
                     let network = self.networks().ok()?;
                     Some(network.floors.fenced_assignments.contains(&assignment))
                 }) {
-                    self.end_cleanly(&ending, boot, due);
+                    self.end_cleanly(&ending, due);
                     self.queue.record_authority_loss(
                         intent,
                         liveness::AuthorityLoss::AssignmentFenced,
@@ -2349,11 +2349,11 @@ impl Host {
     ///
     /// Its network goes first. Until this endpoint is fenced, the controller
     /// refuses the work of every other execution on this host.
-    fn end_cleanly(&self, ending: &Ending<'_>, boot: Uuid, lease_due: Instant) {
-        let Ending { driver, intent, .. } = ending;
+    fn end_cleanly(&self, ending: &Ending<'_>, lease_due: Instant) {
+        let driver = ending.driver;
         let mut cleanup = Cleanup {
             host: self,
-            intent,
+            intent: ending.intent,
             execution: driver.execution,
             network_id: ending.network_id,
             assignment: ending.assignment,
@@ -2375,7 +2375,6 @@ impl Host {
             Ok(mut runtime) => runtime.request_exit(driver.execution).unwrap_or_default(),
             Err(_) => return,
         };
-        let permit = intent.dispatch.work.permit.id;
         let mut left = asked.len();
         while left != 0 {
             let Some((_, now)) = self.queue.sample() else {
@@ -2403,10 +2402,6 @@ impl Host {
                             )
                     })
                     .count();
-                if left != 0 {
-                    let _ =
-                        self.keep_started(intent, boot, now, lease_due, lease_due, Duration::ZERO);
-                }
             }
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -2416,7 +2411,7 @@ impl Host {
             .map(|(_, now)| now.0.saturating_sub(began.0) / 1_000_000);
         tracing::info!(
             condition = "host_executor_ended_on_request",
-            permit,
+            permit = ending.intent.dispatch.work.permit.id,
             asked = asked.len(),
             left,
             waited_ms,
