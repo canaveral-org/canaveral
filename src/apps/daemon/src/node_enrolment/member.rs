@@ -256,7 +256,7 @@ impl MemberState {
 
     /// Read the state that `account` keeps in `directory`.
     pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
-        let state: Option<Self> = load_from(&directory.join(FILE), account)?;
+        let state: Option<Self> = load_from(&directory.join(MEMBER_FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
                 || state
@@ -299,7 +299,7 @@ impl MemberState {
     }
 
     fn write(&self, directory: &Path, replace: bool) -> Result<(), Failure> {
-        save(&directory.join(FILE), self, replace)
+        save(&directory.join(MEMBER_FILE), self, replace)
     }
 
     fn finish_enrolment(
@@ -442,6 +442,13 @@ impl MemberState {
 }
 
 pub(crate) fn lock_state(directory: &Path) -> Result<std::fs::File, Failure> {
+    let lock = lock_directory(directory)?;
+    crate::state_backup::refuse_unfinished(directory)?;
+    Ok(lock)
+}
+
+/// Lock a state directory that a restore may still have to complete.
+pub(crate) fn lock_directory(directory: &Path) -> Result<std::fs::File, Failure> {
     private_file::private_state_dir(directory).map_err(|_| {
         local("state directory must be private and use trusted, non-symlink parents")
     })?;
@@ -2070,6 +2077,7 @@ pub(super) async fn exchange(
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
             | Reply::SimulatorsV1 { .. }
+            | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }

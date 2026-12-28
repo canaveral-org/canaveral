@@ -20,7 +20,9 @@ pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, cx| {
-            draw(tone, bounds.center(), size / 2., color(tone, cx), window);
+            // Its box grows with the text, and the mark with it.
+            let radius = f32::from(bounds.size.width) / 2.;
+            draw(tone, bounds.center(), radius, color(tone, cx), window);
         },
     )
     .flex_none()
