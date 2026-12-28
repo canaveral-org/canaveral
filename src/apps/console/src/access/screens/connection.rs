@@ -676,11 +676,18 @@ impl ConnectionScreen {
     fn signed_in(&self, sending: bool, cx: &mut Context<Self>) -> AnyElement {
         let session = self.session.read(cx);
         let said = text::connection(session.state(), session.title(), session.profile());
+        let difference = session
+            .compatibility()
+            .map(text::compatibility::difference)
+            .unwrap_or_default();
         div()
             .flex()
             .flex_col()
             .gap_6()
             .child(kit::paragraphs("connection", said, cx))
+            .when(!difference.is_empty(), |this| {
+                this.child(kit::paragraphs("other-version", difference, cx))
+            })
             .child(kit::action(
                 "sign-out",
                 if sending {
