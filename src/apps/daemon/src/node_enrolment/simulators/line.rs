@@ -24,6 +24,9 @@ const BEAT: Duration = Duration::from_secs(5);
 const SILENT: Duration = Duration::from_secs(20);
 /// How many calls of one simulator run at once.
 const PARALLEL: usize = 8;
+/// How long a call may take. Control has given up on it by then, so that one the
+/// companion never answers does not keep its place.
+const LONGEST: Duration = Duration::from_secs(35);
 /// The wait before a line is opened again. An older control does not know the request.
 const RETRY: Duration = Duration::from_secs(2);
 /// How long a look at the lease counts. Its supervisor ends the companion in time
@@ -166,13 +169,19 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// The worker's end: opens the line again whenever it breaks, until it is dropped.
+/// What a borrower started, such as a recording, outlasts a line.
 pub(super) async fn hold(state_dir: PathBuf, subject: SubjectId, host: Arc<Host>, lease: Uuid) {
     let mut known = String::new();
+    let mut found = None;
     loop {
         let held = async {
-            let opened = Arc::clone(&host);
-            let control = blocking(move || opened.control(lease)).await?;
-            let control = control.map_err(|error| Failure::Startup(error.message))?;
+            if found.is_none() {
+                let opened = Arc::clone(&host);
+                let control = blocking(move || opened.control(lease)).await?;
+                let control = control.map_err(|error| Failure::Startup(error.message))?;
+                found = Some(Arc::new(control));
+            }
+            let control = found.clone().ok_or_else(crypto_error)?;
             let state = MemberState::read(&state_dir)?.ok_or_else(crypto_error)?;
             let stream = open(&state, subject, lease).await?;
             carry(stream, control, Arc::clone(&host), lease).await
@@ -210,7 +219,7 @@ async fn open(
 }
 
 struct Simulator {
-    control: SimulatorControl,
+    control: Arc<SimulatorControl>,
     host: Arc<Host>,
     lease: Uuid,
     looked: Mutex<Option<Instant>>,
@@ -240,6 +249,13 @@ impl Simulator {
             Down::Beat => return (Up::Beat, Vec::new()),
             Down::Call { id, .. } | Down::Picture { id, .. } | Down::Release { id, .. } => *id,
         };
+        let code = ErrorCode::CapabilityDeadlineExceeded;
+        timeout(LONGEST, self.carry_out(id, down))
+            .await
+            .unwrap_or((Up::Failed { id, code }, Vec::new()))
+    }
+
+    async fn carry_out(&self, id: u64, down: Down) -> (Up, Vec<u8>) {
         if let Err(code) = self.lent().await {
             return (Up::Failed { id, code }, Vec::new());
         }
@@ -281,10 +297,10 @@ impl Simulator {
     }
 }
 
-/// Answers what comes over one line until it breaks.
+/// Answers what comes over one line until it breaks. Then nothing stays held down.
 pub(super) async fn carry(
     stream: impl AsyncRead + AsyncWrite + Unpin,
-    control: SimulatorControl,
+    control: Arc<SimulatorControl>,
     host: Arc<Host>,
     lease: Uuid,
 ) -> Result<(), Failure> {
@@ -333,8 +349,11 @@ pub(super) async fn carry(
                 .map_err(|_| Failure::Network)??;
         }
     };
-    tokio::select! {
+    let ended = tokio::select! {
         ended = asks => ended,
         ended = replies => ended,
-    }
+    };
+    running.shutdown().await;
+    let _ = timeout(SILENT, simulator.control.release_all()).await;
+    ended
 }

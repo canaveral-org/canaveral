@@ -785,7 +785,7 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
             json!({ "bytes": bytes })
         }
         "apps_crash" => crash(&target, channel, &args).await?,
-        _ if matches!(capability, "apps" | "accessibility") => {
+        _ if matches!(capability, "apps" | "accessibility") || name == "input_gestures" => {
             let args = Value::Object(args);
             target
                 .invoke_slowly(channel, &operation, mutation, args, id)

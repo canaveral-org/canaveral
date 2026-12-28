@@ -85,6 +85,19 @@ struct Held {
     keys: BTreeSet<u64>,
 }
 
+/// A longer name of an element or line of a log is cut, so that an answer stays small.
+const TEXT_BYTES: usize = 4096;
+
+fn cut(mut text: String) -> String {
+    if text.len() > TEXT_BYTES {
+        let end = (0..=TEXT_BYTES)
+            .rev()
+            .find(|&end| text.is_char_boundary(end));
+        text.truncate(end.unwrap_or_default());
+    }
+    text
+}
+
 /// An upload by its channel and its number there.
 type Transfer = (Uuid, u64);
 
@@ -225,6 +238,15 @@ impl SimulatorControl {
         let events: Vec<_> = touch.into_iter().chain(events).collect();
         if !events.is_empty() {
             let _ = self.send(events).await;
+        }
+    }
+
+    /// Lets go of everything, for when no channel can ask for it any more.
+    pub async fn release_all(&self) {
+        let mut channels: BTreeSet<_> = lock(&self.held).keys().copied().collect();
+        channels.extend(lock(&self.incoming).keys().map(|(owner, _)| *owner));
+        for channel in channels {
+            self.release(channel).await;
         }
     }
 
@@ -415,16 +437,20 @@ impl SimulatorControl {
         .map_err(|_| Error::Io)?
     }
 
-    /// Installs an uploaded `.ipa`, or a `.app` in a zip or a tar.gz, and drops the upload.
+    /// Installs an uploaded `.ipa`, or a `.app` in a zip or a tar.gz. The upload is gone
+    /// whatever comes of it, and a newer one of its name stays.
     async fn install(&self, request: &Request) -> Result<AppId> {
         let args: AppInstall = request.args()?;
         let path = self.uploads.join(file_name(&args.path)?);
-        let file = match File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Error::NotFound)
-            }
-            Err(_) => return Err(Error::Io),
+        let file = {
+            // No other upload takes this name in between.
+            let _incoming = lock(&self.incoming);
+            let file = File::open(&path).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => Error::NotFound,
+                _ => Error::Io,
+            })?;
+            std::fs::remove_file(&path).map_err(|_| Error::Io)?;
+            file
         };
         let (blocks, mut read) = tokio::sync::mpsc::channel(2);
         tokio::task::spawn_blocking(move || {
@@ -462,7 +488,6 @@ impl SimulatorControl {
             Err(Fault::Refused) => return Err(Error::InvalidRequest),
             Err(fault) => return Err(fault.into()),
         };
-        let _ = std::fs::remove_file(&path);
         let mut apps = answers.into_iter().map(|answer| answer.name);
         let app = apps.rfind(|name| !name.is_empty());
         Ok(AppId {
@@ -695,7 +720,7 @@ fn flatten(raw: &Raw, parent: Option<&str>, found: &mut Vec<Element>) {
             id: id.clone(),
             parent: parent.map(str::to_owned),
             role,
-            name,
+            name: cut(name),
         },
         middle,
     });

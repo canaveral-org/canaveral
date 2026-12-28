@@ -383,6 +383,8 @@ async fn text_and_keys_are_those_of_a_us_keyboard() {
     );
     assert_eq!(keys(&["F12", "Digit0"], true).await, Ok(json!({})));
     assert_eq!(fake.events(), ["key 69 down", "key 39 down"]);
+    fake.control.release_all().await;
+    assert_eq!(fake.events(), ["key 39 up", "key 69 up"]);
 }
 
 fn sign_in(y: f64) -> Value {
@@ -450,6 +452,27 @@ async fn elements_are_found_by_name_and_pressed_where_they_are() {
 }
 
 #[tokio::test]
+async fn a_very_long_text_on_the_screen_is_cut() {
+    let fake = Fake::new();
+    let notes = |last: &str| {
+        json!([{"type": "TextArea", "AXLabel": "Notes", "AXValue": "é".repeat(150_000) + last,
+            "frame": {"x": 0, "y": 0, "width": 390, "height": 844}}])
+    };
+    let read = async |last: &str| {
+        fake.show(&notes(last));
+        let arguments = json!({"cursor": null, "limit": 5});
+        let tree = fake.call(Operation::AccessibilityTree, 0, arguments).await;
+        tree.unwrap()["entries"][0].clone()
+    };
+    let (one, other) = (read("1").await, read("2").await);
+    let name = one["name"].as_str().unwrap();
+    assert!(name.starts_with("Notes: é") && (4000..=4096).contains(&name.len()));
+    // It is another text, also where that does not show.
+    assert_eq!(one["name"], other["name"]);
+    assert_ne!(one["id"], other["id"]);
+}
+
+#[tokio::test]
 async fn an_app_is_uploaded_in_parts_and_installed() {
     let fake = Fake::new();
     let app: Vec<u8> = (0..PAYLOAD_BYTES as u32 + 9)
@@ -505,8 +528,7 @@ async fn an_app_is_uploaded_in_parts_and_installed() {
     let uploads = fake.folder.path().join("uploads");
     assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 0);
 
-    // What is no app is kept from the simulator's answer, and stays the borrower's to
-    // replace.
+    // What is no app is kept from the simulator's answer, and is gone too.
     upload(200, begin(b"abc")).await.unwrap();
     let wrong = json!({"step": "chunk", "transfer": 200, "offset": 1, "data": encode(b"abc")});
     assert!(upload(201, wrong).await.is_err());
@@ -518,6 +540,7 @@ async fn an_app_is_uploaded_in_parts_and_installed() {
     lock(&fake.answers).insert("install", Answer::Status(2));
     let refused = fake.call(Operation::AppsInstall, 204, install.clone());
     assert_eq!(refused.await, Err(Error::InvalidRequest));
+    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 0);
 
     for path in ["../app.ipa", "a/b", "", ".hidden", "/etc/hosts"] {
         let mut begin = begin(b"abc");
@@ -528,9 +551,9 @@ async fn an_app_is_uploaded_in_parts_and_installed() {
     let mut second = begin(b"abc");
     second["path"] = json!("other.zip");
     upload(301, second).await.unwrap();
-    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 2);
-    fake.control.release(CHANNEL).await;
     assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 1);
+    fake.control.release(CHANNEL).await;
+    assert_eq!(std::fs::read_dir(&uploads).unwrap().count(), 0);
 }
 
 #[tokio::test]

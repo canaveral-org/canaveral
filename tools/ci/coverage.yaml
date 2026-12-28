@@ -9871,6 +9871,7 @@ coverage:
           - canaveral_mobile_control::tests::a_gesture_is_one_finger_with_its_own_times
           - canaveral_mobile_control::tests::text_and_keys_are_those_of_a_us_keyboard
           - canaveral_mobile_control::tests::elements_are_found_by_name_and_pressed_where_they_are
+          - canaveral_mobile_control::tests::a_very_long_text_on_the_screen_is_cut
           - canaveral_mobile_control::tests::an_app_is_uploaded_in_parts_and_installed
           - canaveral_mobile_control::tests::only_an_installed_app_is_opened_and_closed
           - canaveral_mobile_control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
