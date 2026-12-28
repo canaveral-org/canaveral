@@ -356,6 +356,26 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
     assert_eq!(problem(&world), Some(PauseProblem::StartFailed));
 }
 
+/// A control node that was restored from before the pause has it as ready.
+#[test]
+fn an_environment_that_its_node_paused_before_a_restore_is_paused_again() {
+    let mut world = World::new();
+    let disk = size(0, 100);
+    world.ready(1, size(700, 100));
+    let paused = state(world.stopped(1), EphemeralState::Paused);
+    assert_eq!(world.held(1), (disk, Some(disk)));
+    let lease = paused.lease.unwrap();
+    assert!(lease.kept_until.is_some());
+    assert_eq!(lease.pause_problem, None);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.answer(1);
+    // Its end is not undone.
+    let ended = Applied::Rejected(ErrorCode::EphemeralTransition);
+    state(world.release(1), EphemeralState::Released);
+    assert_eq!(world.stopped(1), ended);
+}
+
 /// The scan for lapsed leases reads a few at a time. A paused environment does
 /// not wait for its page, or a new request would take its room meanwhile.
 #[test]

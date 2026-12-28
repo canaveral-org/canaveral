@@ -505,6 +505,8 @@ impl LinuxMicroVm {
         if pausing {
             let changed = request.version != record.version;
             record.version = request.version;
+            // It can have been renewed since the last step.
+            record.cutoff.committed = deadline;
             if changed
                 || request.state == EphemeralState::Pausing
                 || !matches!(record.phase, Phase::Kept(_))
@@ -519,6 +521,7 @@ impl LinuxMicroVm {
             let remains = self.provider.remains(instance.id)?;
             if !(remains.record && remains.disk) {
                 record.version = request.version;
+                record.cutoff.committed = deadline;
                 return self.keep(&path, &mut record);
             }
             // Files that were away and came back can still name an old run.
@@ -638,9 +641,10 @@ impl LinuxMicroVm {
                 }
                 self.finish_inactive(&path, &mut record, observed.state)
             }
-            // It stopped before this host knew that control had seen it ready,
-            // so it ends like any other that stops while it runs.
-            Phase::Kept(_) => self.give_up(&path, &mut record),
+            // Control believes that it runs: it heard late that a resumed one
+            // was ready, or it was restored from before the pause. The files
+            // are here, so it is paused.
+            Phase::Kept(_) => self.keep(&path, &mut record),
             Phase::Removing { .. } | Phase::Removed => unreachable!("cleanup handled above"),
         }
     }

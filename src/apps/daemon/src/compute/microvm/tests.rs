@@ -854,8 +854,8 @@ fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
     assert_eq!(fx.instance(), instance);
     // Control heard that it was ready after all, and nothing runs any more.
     fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
-    assert_eq!(fx.now(24), LeaseProgress::Failed);
-    assert!(fx.provider.engine.list().unwrap().is_empty());
+    assert_eq!(fx.now(24), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
 
     // Its time runs out.
     let (fx, instance) = resumed();
@@ -869,6 +869,44 @@ fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
     halt(&fx);
     assert_eq!(fx.now(21), LeaseProgress::Failed);
     assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// The backup is from before the pause, so the restored control node believes
+/// that the microVM runs.
+#[test]
+fn a_restore_from_before_a_pause_does_not_cost_the_disk() {
+    let mut fx = Fixture::paused();
+    let instance = fx.instance();
+    fx.change(EphemeralState::Ready, |lease| lease.kept_until = None);
+    fx.request.version += 1 << 40;
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+    assert_eq!(fx.now(12), LeaseProgress::Kept, "control missed the report");
+    assert_eq!(fx.observe().state, VmState::Stopped);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    assert!(matches!(fx.now(30), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+}
+
+/// The node has not seen the renewal when the pause arrives.
+#[test]
+fn a_pause_right_after_a_renewal_can_be_repeated() {
+    let renewed = |lease: &mut EphemeralLease| lease.deadline += 5;
+    let mut fx = Fixture::pausing();
+    renewed(fx.request.lease.as_mut().unwrap());
+    assert_eq!(fx.now(11), LeaseProgress::Kept);
+    assert_eq!(fx.now(11), LeaseProgress::Kept, "control missed the report");
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    assert_eq!(fx.now(12), LeaseProgress::Kept);
+
+    // The disk is away when a resume with its new deadline arrives.
+    fx.lose(Lost {
+        disk: true,
+        ..Lost::default()
+    });
+    fx.resume(30);
+    assert_eq!(fx.now(30), LeaseProgress::Lost);
+    assert_eq!(fx.now(30), LeaseProgress::Lost, "control missed the report");
 }
 
 /// The journals went away while it ran, so its pause ended without its files.
