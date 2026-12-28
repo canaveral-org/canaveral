@@ -818,7 +818,7 @@ mod tests {
         assert_eq!(standing(&service).1, "Not reported yet");
         service.conditions =
             serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
-        assert_eq!(standing(&service).0, Tone::Busy);
+        assert_eq!(standing(&service).0, Tone::Warning);
         assert_eq!(standing(&service).1, "Looking up its image");
     }
 
