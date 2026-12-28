@@ -200,12 +200,24 @@ pub fn inventory() -> Result<Vec<Process>> {
     }
 }
 
+/// `inventory` with the full command line of this process, which `ps` gives for all.
+#[cfg(not(target_os = "macos"))]
+pub fn inventory_naming(_: i32) -> Result<Vec<Process>> {
+    inventory()
+}
+
 /// Every process of this account, with the full command line of each `launchd_sim` and the
 /// program's path of the others. An answer that takes longer than `INVENTORY_LIMIT` fails.
 #[cfg(target_os = "macos")]
 pub fn inventory() -> Result<Vec<Process>> {
+    inventory_naming(0)
+}
+
+/// `inventory` with the full command line of this process too.
+#[cfg(target_os = "macos")]
+pub fn inventory_naming(process: i32) -> Result<Vec<Process>> {
     // The simulators of the tests are scripts, which only their command lines name.
-    let by_arguments = |name: &str| name == LAUNCHD || cfg!(test);
+    let by_arguments = move |pid: i32, name: &str| pid == process || name == LAUNCHD || cfg!(test);
     let (sender, receiver) = mpsc::channel();
     std::thread::Builder::new().spawn(move || {
         let _ = sender.send(crate::kernel_processes::list(by_arguments));
@@ -732,7 +744,7 @@ mod tests {
                 .unwrap()
         });
         let ids = children.each_ref().map(|child| child.id() as i32);
-        let listed = crate::kernel_processes::list(|name| name == LAUNCHD);
+        let listed = crate::kernel_processes::list(|_, name| name == LAUNCHD);
         let starts = ids.map(|pid| started(pid).unwrap().unwrap());
         for child in &mut children {
             child.kill().unwrap();

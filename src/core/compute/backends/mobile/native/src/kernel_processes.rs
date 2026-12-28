@@ -9,8 +9,8 @@ use std::ffi::{c_char, CStr};
 use std::io::{Error, ErrorKind, Result};
 
 /// Every live process of this account. Its command is the path of its program, or the
-/// whole command line when `by_arguments` says that its short name needs that.
-pub fn list(by_arguments: impl Fn(&str) -> bool) -> Result<Vec<Process>> {
+/// whole command line when `by_arguments` asks for that by its PID and short name.
+pub fn list(by_arguments: impl Fn(i32, &str) -> bool) -> Result<Vec<Process>> {
     let mut processes = Vec::new();
     for pid in pids()? {
         let info = match info(pid) {
@@ -22,7 +22,7 @@ pub fn list(by_arguments: impl Fn(&str) -> bool) -> Result<Vec<Process>> {
         };
         let name = text(&info.pbi_comm);
         // The path is unknown once the program's file is deleted.
-        let path = (!by_arguments(&name)).then(|| path(pid)).flatten();
+        let path = (!by_arguments(pid, &name)).then(|| path(pid)).flatten();
         let command = path.or_else(|| arguments(pid));
         processes.push(Process {
             pid,
