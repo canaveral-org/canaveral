@@ -3,6 +3,9 @@
 //! Schema 64 gates the records of AI models. An earlier reader knows neither
 //! the rows nor the commands.
 //!
+//! Schema 63 gates operator invitations, the removal of an operator and the
+//! password change. An earlier reader knows neither the commands nor their rows.
+//!
 //! Schema 62 gates stopped services. An earlier reader would drop the field on
 //! a typed create, reject it on a raw edit and place the service again.
 //!
@@ -38,6 +41,15 @@ pub(crate) mod before_models {
 }
 
 #[cfg(test)]
+pub(crate) mod before_operator_accounts {
+    pub(crate) const SCHEMA_VERSION: u32 = 62;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP50";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/38";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/38-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
+#[cfg(test)]
 pub(crate) mod before_service_stop {
     pub(crate) const SCHEMA_VERSION: u32 = 61;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
@@ -45,7 +57,6 @@ pub(crate) mod before_service_stop {
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
 }
 
-/// Older formats, to prove that they are still refused or migrated.
 #[cfg(test)]
 pub(crate) mod before_service_inputs {
     pub(crate) const SCHEMA_VERSION: u32 = 60;

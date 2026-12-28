@@ -246,7 +246,7 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_admins_build::SNAPSHOT_FORMAT,
             crate::format::before_service_inputs::SNAPSHOT_FORMAT,
             crate::format::before_service_stop::SNAPSHOT_FORMAT,
-            "CNVSNP50",
+            crate::format::before_operator_accounts::SNAPSHOT_FORMAT,
             crate::format::before_models::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {
