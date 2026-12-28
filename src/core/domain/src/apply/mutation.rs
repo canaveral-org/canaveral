@@ -242,6 +242,19 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         DiscardVolumeCopy { object, .. } => {
             return storage::access(object, route(OperationId::DiscardVolumeCopy), false)
         }
+        StartVolumeMove { object, id, .. } => {
+            return storage::move_access(object, "PUT", &format!("/moves/{id}"))
+        }
+        CancelVolumeMove { object, id } => {
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}"))
+        }
+        RemoveVolumeMoveCopy { object, id } => {
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}/previous-copy"))
+        }
+        ReportVolumeMove { object, .. } => return storage::internal_access(object, "move-report"),
+        AdvanceVolumeMove { object, .. } => {
+            return storage::internal_access(object, "move-advance")
+        }
         GrantVolumeAttachments { work } => {
             return permanent::internal_path(work.object, "grant-volumes")
         }
@@ -649,6 +662,11 @@ pub(super) fn prepare_under(
         | Mutation::ReportVolume { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. } => storage::prepare(reader, identity, command),
         Mutation::CreatePermanent { .. }

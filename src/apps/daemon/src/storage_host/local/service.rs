@@ -413,6 +413,7 @@ pub(super) mod tests {
             id: floor.copy_id,
             node,
             reserved_bytes: 4096,
+            engine_id: None,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
             provision_started: true,

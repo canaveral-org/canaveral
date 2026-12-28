@@ -1404,8 +1404,9 @@ fn migrate(
             // Format 61 gates service images by digest, environment variables
             // and node features.
             // Format 62 gates stopped services.
+            // Format 67 gates moving a volume to another node.
             // None of them changes the SQLite tables.
-            56..=62 => {
+            56..=67 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

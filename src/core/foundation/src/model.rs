@@ -53,6 +53,8 @@ pub enum Collection {
     VolumeEngineFloors {
         node_id: Uuid,
     },
+    /// Moves that still hold a second copy, by the volume's engine ID.
+    VolumeMoves,
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -115,6 +117,7 @@ impl Collection {
         match self {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -183,6 +186,9 @@ errors! {
     VolumeNotReady => ("volume_not_ready", 409, "A required volume is unready"),
     VolumeWriterBusy => ("volume_writer_busy", 409, "The volume already has a writer"),
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
+    VolumeMoving => ("volume_moving", 409, "The volume still has a second copy from a move"),
+    VolumeMoveRefused => ("volume_move_refused", 409, "The volume cannot move to this node now"),
+    VolumeMoveFinished => ("volume_move_finished", 409, "The volume has already moved"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),

@@ -1989,6 +1989,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportVolume { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
         | Mutation::WithdrawUnadmittedVm { .. }

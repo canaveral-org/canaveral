@@ -228,6 +228,32 @@ pub(in crate::apply) fn host_verdict(
     )))
 }
 
+/// Whether `node` could take `value` now if its volumes were there.
+pub(in crate::apply) fn fits_on(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    value: &PermanentResource,
+    node: &Node,
+) -> Decision<bool> {
+    let verdict = host_verdict(
+        reader,
+        holds,
+        node,
+        value,
+        permanent_assignment(permanent::resource_object(value), 0),
+        None,
+        maintenance::clock(reader)?.at,
+        Gate::Committed,
+    )?;
+    Ok(matches!(
+        verdict,
+        HostVerdict::Candidate(NodePlacementExplanation {
+            decision: PlacementDecision::Place { .. },
+            ..
+        })
+    ))
+}
+
 /// Scheduler refusals left once every host check has passed.
 fn allocation_refusal(code: ErrorCode) -> PlacementBlockReason {
     match code {

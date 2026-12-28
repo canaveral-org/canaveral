@@ -12248,6 +12248,55 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_attachment_requires_exact_committed_dispatch_and_detach_proof
           - canaveral_store::snapshot::volume_dispatch_and_ledger_survive_restart_and_snapshot
   - capabilities:
+      - command:StartVolumeMove
+      - command:ReportVolumeMove
+      - command:AdvanceVolumeMove
+      - query:VolumeMoveWork
+      - query:VolumeMoves
+      - feature:volume-move-one-valid-place
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_moves_with_every_write_and_its_old_copy_is_kept_for_a_while
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_can_return_to_the_node_it_left
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_move_that_takes_too_long_anywhere_ends_with_one_whole_volume
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_node_that_goes_away_anywhere_and_returns_does_not_lose_the_move
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_target_that_is_replaced_anywhere_never_takes_the_volume_with_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_source_that_is_replaced_keeps_both_copies_for_a_person
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_copy_that_does_not_match_is_never_used
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_full_target_ends_the_move_at_once
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_service_that_is_started_anywhere_runs_where_the_volume_ends
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_service_that_is_stopped_anywhere_stays_stopped_until_a_person_starts_it
+  - capabilities:
+      - command:CancelVolumeMove
+      - command:RemoveVolumeMoveCopy
+      - error:volume_moving
+      - error:volume_move_finished
+      - feature:volume-move-previous-copy
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_move_that_is_cancelled_anywhere_ends_with_one_whole_volume
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_volume_with_a_second_copy_is_neither_grown_nor_deleted
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_person_can_remove_the_old_copy_early_but_not_while_it_may_be_the_last
+  - capabilities:
+      - query:VolumeMovePreview
+      - error:volume_move_refused
+      - feature:volume-move-downtime-estimate
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::a_preview_says_what_stops_and_what_is_in_the_way
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::volume_move::the_service_is_not_stopped_while_the_target_cannot_take_it
+  - capabilities:
+      - feature:volume-move-snapshot-and-restart
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::tests::volume_moves::a_volume_move_survives_snapshot_install_and_restart
+          - canaveral_store::tests::replay::schema_upgrade_reseals_the_first_release_snapshot
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - command:RefreshPermanentVolumes
       - error:volume_not_ready
       - feature:volume-project-parent-and-reference-isolation

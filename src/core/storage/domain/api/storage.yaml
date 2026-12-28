@@ -693,6 +693,61 @@ components:
             - {$ref: '#/components/schemas/VolumeBytes'}
             - type: "null"
         attached: {type: boolean}
+    VolumeMovePhase:
+      type: string
+      description: Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept.
+      enum: [copying, finishing, keeping, removing, ended]
+    VolumeMoveFailure:
+      type: string
+      description: Why the volume stayed where it was.
+      enum: [cancelled, source_failed, target_failed, target_full, checksum_mismatch, timed_out]
+    VolumeMoveBlock:
+      type: string
+      description: Why the volume cannot move to the node, or why its services were not stopped for it yet.
+      enum: [move_in_progress, volume_not_ready, placement_unsupported, same_node, node_not_found, node_unsuitable, node_unavailable, source_unavailable, node_outdated, node_full, several_volumes, service_does_not_fit]
+    VolumeMoveFirstCopy:
+      type: object
+      additionalProperties: false
+      required: [sentBytes, seconds]
+      properties:
+        sentBytes: {type: integer, minimum: 0, maximum: 1099511627776}
+        seconds: {type: integer, minimum: 0, maximum: 9007199254740991}
+    VolumeMove:
+      type: object
+      description: The last move of the volume to another node.
+      additionalProperties: false
+      required: [id, fromNodeId, toNodeId, phase, moved, failure, waiting, firstCopy, downtimeSeconds, keepSeconds, removeAt]
+      properties:
+        id: {$ref: '#/components/schemas/Id'}
+        fromNodeId: {$ref: '#/components/schemas/Id'}
+        toNodeId: {$ref: '#/components/schemas/Id'}
+        phase: {$ref: '#/components/schemas/VolumeMovePhase'}
+        moved:
+          description: Whether the volume is on its new node.
+          type: boolean
+        failure:
+          anyOf:
+            - {$ref: '#/components/schemas/VolumeMoveFailure'}
+            - type: "null"
+        waiting:
+          anyOf:
+            - {$ref: '#/components/schemas/VolumeMoveBlock'}
+            - type: "null"
+        firstCopy:
+          anyOf:
+            - {$ref: '#/components/schemas/VolumeMoveFirstCopy'}
+            - type: "null"
+        downtimeSeconds:
+          description: How long the services are expected to be down.
+          type: integer
+          minimum: 0
+          maximum: 9007199254740991
+        keepSeconds: {type: integer, minimum: 0, maximum: 31536000}
+        removeAt:
+          description: When the previous copy is removed, on the cluster's clock in seconds.
+          anyOf:
+            - {type: integer, minimum: 0, maximum: 9007199254740991}
+            - type: "null"
     VolumeResource:
       type: object
       additionalProperties: false
@@ -711,6 +766,7 @@ components:
         conditions:
           type: array
           items: {$ref: '#/components/schemas/VolumeCondition'}
+        move: {$ref: '#/components/schemas/VolumeMove'}
     VolumePage:
       type: object
       additionalProperties: false

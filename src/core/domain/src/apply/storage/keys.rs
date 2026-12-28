@@ -19,9 +19,9 @@
 use crate::apply::obj;
 use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
-    Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
-    Resource, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
-    VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit,
+    volume_engine_id, Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope,
+    Record, RecordKey, Resource, StorageResult, StoreError, Subject, Timestamp, Version,
+    VolumeCopy, VolumeEngineFloor, VolumeMove, VolumeRecoveryAction, VolumeRecoveryAudit,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -278,6 +278,20 @@ owned!(
     ))),
     decode Record::VolumeEngineFloor(floor) => floor;
     encode |floor| Record::VolumeEngineFloor(floor),
+);
+
+/// A volume's move, for as long as it holds a second copy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) struct MoveKey(pub(in crate::apply::storage) Object);
+
+owned!(
+    MoveKey, Option<VolumeMove>,
+    key |key| RecordKey::Subject(Subject::Object(obj(
+        Collection::VolumeMoves,
+        volume_engine_id(key.0),
+    ))),
+    decode Record::VolumeMove(record) => Some(*record);
+    encode |record| record.map_or(Record::Pruned, |record| Record::VolumeMove(Box::new(record))),
 );
 
 /// Storage keys for tests outside Storage, which cannot build them.

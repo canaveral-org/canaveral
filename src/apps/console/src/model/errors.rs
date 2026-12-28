@@ -1047,6 +1047,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
+        VolumeMoving => w(
+            "The volume has a second copy because of a move.",
+            "Wait for the move to end, cancel it, or remove the previous copy.",
+        ),
+        VolumeMoveRefused => w(
+            "The volume cannot move to this node now.",
+            "Read the reason in the preview of the move, or choose another node.",
+        ),
+        VolumeMoveFinished => w(
+            "The volume is already on its new node.",
+            "Start a new move to bring it back.",
+        ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
             "Load it again, then try again.",

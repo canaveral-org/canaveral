@@ -3052,6 +3052,31 @@ pub(super) fn prepare_under(
     Ok(plan)
 }
 
+/// Stops the service and starts it again as a new generation, wherever its
+/// volumes then let it run. The images stay as they are.
+pub(super) fn replace_execution(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+) -> Decision<()> {
+    let mut value = row(reader, object)?;
+    if value.state != PermanentState::Desired {
+        return Ok(());
+    }
+    if replica_span(reader, object, &value)? != value.spec.replica_count() {
+        return Err(ErrorCode::PermanentBusy.into());
+    }
+    let images = storage::pinned_images(reader, object, value.generation)?;
+    value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
+    if let Some(images) = images {
+        storage::pin_images(plan, object, value.generation, images);
+    }
+    value
+        .conditions
+        .retain(|condition| !is_volume_condition(condition));
+    publish(plan, object, value)
+}
+
 fn redact_write(plan: &mut Plan, identity: Identity) {
     if let (true, Applied::Resource(resource)) = (identity.write_only(), &plan.outcome) {
         plan.outcome = Applied::PermanentReceipt {

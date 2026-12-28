@@ -112,6 +112,9 @@ pub struct Volume {
     pub state: VolumeState,
     pub observed: Option<VolumeObservation>,
     pub conditions: Vec<VolumeCondition>,
+    /// The last move to another node, and how far it is.
+    #[serde(default, rename = "move", skip_serializing_if = "Option::is_none")]
+    pub relocation: Option<crate::VolumeMoveStatus>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -138,6 +141,11 @@ pub struct VolumeCopy {
     pub id: Uuid,
     pub node: NodeActor,
     pub reserved_bytes: u64,
+    /// The engine's name for this copy when it is not [`volume_engine_id`].
+    /// An engine never takes a deleted name back, and a volume may return to
+    /// a node it left, so every copy that a move makes has its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub engine_id: Option<Uuid>,
     pub engine_generation: Version,
     pub engine_consumer: Uuid,
     pub provision_started: bool,
@@ -329,6 +337,18 @@ pub fn volume_engine_id(object: Object) -> Uuid {
     engine_uuid(&("volume-engine-v1", object))
 }
 
+/// The engine's name for a copy that a move makes.
+pub fn moved_volume_engine_id(object: Object, copy_id: Uuid) -> Uuid {
+    engine_uuid(&("volume-engine-v2", object, copy_id))
+}
+
+impl VolumeCopy {
+    /// The name this copy has in its node's engine and floors.
+    pub fn engine_volume(&self, object: Object) -> Uuid {
+        self.engine_id.unwrap_or_else(|| volume_engine_id(object))
+    }
+}
+
 /// This identifies a proof; it grants no authority until BeginVolumeOperation
 /// verifies the committed stop and returns the proof ID in its dispatch.
 pub fn volume_detach_proof_id(object: Object, copy: &VolumeCopy) -> Option<Uuid> {
@@ -336,7 +356,7 @@ pub fn volume_detach_proof_id(object: Object, copy: &VolumeCopy) -> Option<Uuid>
     (attachment.exposure == Some(VolumeExposure::Path)).then(|| {
         engine_uuid(&(
             "volume-detach-v1",
-            volume_engine_id(object),
+            copy.engine_volume(object),
             copy.id,
             copy.engine_generation,
             copy.epoch,

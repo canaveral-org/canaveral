@@ -178,6 +178,18 @@ pub enum QueryKind {
     VolumeScan {
         after: Option<Uuid>,
     },
+    VolumeMovePreview {
+        object: Object,
+        node_id: Uuid,
+    },
+    /// The next part of a move that the calling node can do now.
+    VolumeMoveWork {
+        after: Option<Uuid>,
+    },
+    /// Every move that is not over, for control.
+    VolumeMoves {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloor {
         volume_id: Uuid,
     },
@@ -399,6 +411,15 @@ pub enum View {
         next_after: Option<Uuid>,
     },
     VolumeRecovery(crate::VolumeRecovery),
+    VolumeMovePreview(crate::VolumeMovePreview),
+    VolumeMoveWork {
+        work: Option<Box<(Object, crate::VolumeMoveJob)>>,
+        next_after: Option<Uuid>,
+    },
+    VolumeMoves {
+        items: Vec<crate::VolumeMoveStep>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {

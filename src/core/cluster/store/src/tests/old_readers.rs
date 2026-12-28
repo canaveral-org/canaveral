@@ -1,9 +1,10 @@
-//! The old-reader gate, and edits logged by the versions before it.
+//! The old-reader gate for volumes that move, and edits logged by the versions
+//! before it.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs, before_service_stop as before_gate, before_volume_destinations, ALPN,
+    before_service_inputs, before_volume_destinations, before_volume_moves as before_gate, ALPN,
     RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};

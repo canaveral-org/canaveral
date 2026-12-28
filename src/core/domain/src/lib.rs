@@ -84,11 +84,15 @@ pub use canaveral_domain_network::{
     MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
-    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    database_object, moved_volume_engine_id, volume_consumer_id, volume_detach_proof_id,
+    volume_engine_id, volume_object, Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess,
+    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
+    VolumeExposure, VolumeMove, VolumeMoveBlock, VolumeMoveFailure, VolumeMoveFirstCopy,
+    VolumeMoveJob, VolumeMovePass, VolumeMovePhase, VolumeMovePreview, VolumeMoveProof,
+    VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus, VolumeMoveStep, VolumeObservation,
+    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
+    VolumeRequirements, VolumeSpec, VolumeState, MAX_VOLUME_MOVE_KEEP_SECONDS, VOLUME_MOVE_FEATURE,
+    VOLUME_MOVE_KEEP_SECONDS,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

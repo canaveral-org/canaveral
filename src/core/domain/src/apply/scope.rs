@@ -370,7 +370,8 @@ fn object_owner(object: &Object) -> Owner {
         | Collection::Volumes { .. }
         | Collection::LiveVolumes { .. }
         | Collection::VolumeReferences { .. }
-        | Collection::VolumeEngineFloors { .. } => Owner::Storage,
+        | Collection::VolumeEngineFloors { .. }
+        | Collection::VolumeMoves => Owner::Storage,
         Collection::HostnameReconcile => Owner::Network,
         Collection::Ephemeral { .. }
         | Collection::EphemeralWaiting
@@ -437,7 +438,12 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::BeginVolumeOperation { .. }
         | M::ReportVolume { .. }
         | M::DiscardVolumeCopy { .. }
-        | M::ClearVolumeHold { .. } => Owner::Storage,
+        | M::ClearVolumeHold { .. }
+        | M::StartVolumeMove { .. }
+        | M::CancelVolumeMove { .. }
+        | M::RemoveVolumeMoveCopy { .. }
+        | M::ReportVolumeMove { .. }
+        | M::AdvanceVolumeMove { .. } => Owner::Storage,
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
