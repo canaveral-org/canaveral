@@ -55,7 +55,8 @@ pub(in crate::apply) fn prepare(
             node,
             expected_revision,
         } => {
-            let resource = permanent::row(reader, *object)?;
+            let value = permanent::row(reader, *object)?;
+            let resource = permanent::slot_resource(reader, *object, &value, *replica)?;
             let protection = permanent::protection(reader, *object)?;
             if (protection != PermanentProtection::Local && !resource.spec.cluster_vm())
                 || resource.state != PermanentState::Desired
@@ -149,6 +150,7 @@ pub(in crate::apply) fn prepare(
             };
             storage::mark_node_copies_stale(&mut plan, reader, *node, &copies)?;
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
+            storage::models::forget_node(&mut plan, reader, node.node_id)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
         }
