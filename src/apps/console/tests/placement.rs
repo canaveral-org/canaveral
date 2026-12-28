@@ -221,7 +221,7 @@ async fn the_form_is_checked_before_anything_is_sent(cx: &mut TestAppContext) {
             errors::CPU_INVALID,
         ),
         (
-            vec!["x86_64", "vm", "permanent", "1", "4 GB", "0", "0"],
+            vec!["x86_64", "vm", "permanent", "1", "4 gigs", "0", "0"],
             errors::SIZE_INVALID,
         ),
     ] {
