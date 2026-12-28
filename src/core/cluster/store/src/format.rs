@@ -1,8 +1,16 @@
 //! Coupled persistent and replication formats.
 //!
 //! Schema 64 gates the places of blocks on a project canvas. An earlier reader
-//! does not know the command or the record. Keep the store, snapshot and peer
-//! gates together so the replicas cannot disagree.
+//! does not know the command or the record.
+//!
+//! Schema 61 gates service images named by digest, service environment
+//! variables and the features a node reports. An earlier reader would refuse
+//! the image, and lose the variables and features, so its rows would differ.
+//!
+//! Schema 60 gates project role changes and their durable history.
+//!
+//! The store, snapshot and peer gates advance together so older replicas
+//! cannot apply a different rule to the same entry.
 //!
 //! From schema 58 on, a command's log entry names the project rule it was
 //! proposed under. An entry without one is from before and keeps the earlier
@@ -20,6 +28,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_canvas_places {
+    pub(crate) const SCHEMA_VERSION: u32 = 61;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_service_inputs {
     pub(crate) const SCHEMA_VERSION: u32 = 60;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP48";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/36";

@@ -1401,6 +1401,8 @@ fn migrate(
             // Format 58 gates the rule that only project owners build.
             // Format 59 gates service volume destinations.
             // Format 60 gates the project admin rule and role history.
+            // Format 61 gates service images by digest, environment variables
+            // and node features.
             // Format 64 gates the places of blocks on a project canvas.
             // None of them changes the SQLite tables.
             56..=64 => {

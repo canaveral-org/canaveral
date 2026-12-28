@@ -82,6 +82,7 @@ pub(super) fn initialise(identity: Identity) -> Command {
             installation_name: "Initial installation".into(),
             node_name: "Test node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -3950,6 +3951,7 @@ async fn plan_placement_loads_full_sqlite_snapshot() {
                     created_at: AT,
                     version: 101,
                     inventory: NodeInventory {
+                        features: Default::default(),
                         platform: HostPlatform::Linux,
                         architecture: "aarch64".into(),
                         logical_cpus: 2,

@@ -1988,6 +1988,22 @@ components:
           status:
             const: 409
       description: Internal refusal when an issuing control node or CA fingerprint does not match the trust bundle.
+    EnvironmentVariable:
+      additionalProperties: false
+      properties:
+        name:
+          maxLength: 128
+          minLength: 1
+          pattern: ^[A-Za-z_][A-Za-z0-9_]*$
+          type: string
+        value:
+          description: At most 4096 UTF-8 bytes without NUL.
+          maxLength: 4096
+          type: string
+      required:
+      - name
+      - value
+      type: object
     EphemeralCapacity:
       additionalProperties: false
       properties:
@@ -3843,6 +3859,16 @@ components:
           - totalBytes
           - availableBytes
           type: object
+        features:
+          description: Workload features the node's software carries out. A node that names none runs an earlier version. Expect names this version does not document.
+          items:
+            maxLength: 64
+            minLength: 1
+            pattern: ^[a-z0-9_]+$
+            type: string
+          maxItems: 32
+          type: array
+          uniqueItems: true
         gpuMemoryBytes:
           maximum: 9007199254740991
           minimum: 0
@@ -4251,12 +4277,19 @@ components:
           maxItems: 64
           minItems: 1
           type: array
+        environment:
+          description: Plain settings for the process. They replace variables of the same name from the image. Each name is unique, and all names and values together are at most 16384 bytes. Everyone who may read the service sees the values, so never put a password or key here.
+          items:
+            $ref: '#/components/schemas/EnvironmentVariable'
+          maxItems: 64
+          minItems: 0
+          type: array
         healthCheck:
           anyOf:
           - $ref: '#/components/schemas/PermanentHealthCheck'
           - type: 'null'
         image:
-          $ref: '#/components/schemas/ImageRef'
+          $ref: '#/components/schemas/ServiceImage'
         name:
           maxLength: 63
           minLength: 1
@@ -4671,6 +4704,7 @@ components:
       - host_fenced
       - host_draining
       - host_not_enrolled
+      - host_outdated
       - mesh_admission_missing
       - project_network_pool_exhausted
       - project_host_slices_exhausted
@@ -5215,6 +5249,35 @@ components:
       description: Raw 32-byte Ed25519 public key, base64url without padding.
       pattern: ^[A-Za-z0-9_-]{43}$
       type: string
+    RegistryImageRef:
+      additionalProperties: false
+      description: An image on a public registry, pinned by its digest.
+      properties:
+        digest:
+          description: The digest of an image, or of an index that has one for the service's architecture.
+          pattern: ^sha256:[0-9a-f]{64}$
+          type: string
+        registry:
+          description: A DNS name with an optional port, such as docker.io or ghcr.io. Addresses and names without a dot are refused.
+          maxLength: 253
+          minLength: 3
+          type: string
+        repository:
+          description: The full path, such as library/nginx.
+          maxLength: 253
+          minLength: 1
+          type: string
+        tag:
+          description: The tag this digest came from. Shown only. It is never looked up again.
+          maxLength: 128
+          minLength: 1
+          pattern: ^[A-Za-z0-9_][A-Za-z0-9_.-]*$
+          type: string
+      required:
+      - registry
+      - repository
+      - digest
+      type: object
     RemotePlacementStep:
       description: Derived from committed state when the service is read.
       oneOf:
@@ -5381,6 +5444,11 @@ components:
       required:
       - id
       type: object
+    ServiceImage:
+      description: The image a container runs. Name it by registry, repository and digest. An ID works only if the control node's operator bound it to a digest for this project.
+      oneOf:
+      - $ref: '#/components/schemas/RegistryImageRef'
+      - $ref: '#/components/schemas/ImageRef'
     ServiceMemberOutput:
       additionalProperties: false
       properties:
