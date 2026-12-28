@@ -88,7 +88,6 @@ pub(crate) mod before_service_history {
 
 #[cfg(test)]
 pub(crate) mod before_service_folders {
-    pub(crate) const SCHEMA_VERSION: u32 = 74;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP62";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/50";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/50-vm-dispatch";
