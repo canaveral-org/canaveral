@@ -868,6 +868,7 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
     let list = json!({
         "version": 4,
         "items": [{"key": KEY, "type": "integer", "value": 14, "source": "default",
+            "minimum": 1, "maximum": 365, "limits": {"minimum": null, "maximum": 7},
             "allowed": "1 to 365 days"}],
     });
     let api = Replay::start_with(|state| {
@@ -880,15 +881,21 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
                     "headers": {"content-type": "application/json", "etag": "\"4\""},
                     "body": list,
                 })
-            } else if serde_json::from_slice::<Value>(&bytes).unwrap()["value"] == 900 {
+            } else if let Some(code) =
+                match &serde_json::from_slice::<Value>(&bytes).unwrap()["value"] {
+                    value if *value == 900 => Some("setting_out_of_range"),
+                    value if *value == 50 => Some("setting_outside_limits"),
+                    _ => None,
+                }
+            {
                 json!({
                     "status": 422,
                     "headers": {"content-type": "application/problem+json"},
                     "body": {
-                        "type": "urn:canaveral:problem:setting_out_of_range",
-                        "title": "The value is outside the allowed range",
+                        "type": format!("urn:canaveral:problem:{code}"),
+                        "title": "The value was refused",
                         "status": 422,
-                        "code": "setting_out_of_range",
+                        "code": code,
                     },
                 })
             } else {
@@ -943,6 +950,24 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
     let message = String::from_utf8_lossy(&refused.stderr);
     assert!(message.contains("Allowed: 1 to 365 days"), "{message}");
     assert_eq!(api.requests().len(), 2);
+
+    // Within the range, but outside the limits that the cluster has.
+    let refused = session
+        .run_with_output("text", &["settings", "set", KEY, "50"])
+        .await;
+    let message = String::from_utf8_lossy(&refused.stderr);
+    assert!(message.contains("Allowed: 1 to 7, the limits"), "{message}");
+    assert!(!message.contains("365"), "{message}");
+    api.requests();
+
+    // One end alone keeps the other.
+    session
+        .ok(&["settings", "set", KEY, "--minimum", "2"])
+        .await;
+    assert_eq!(
+        api.requests()[1]["body"],
+        json!({"key": KEY, "limits": {"minimum": 2, "maximum": 7}})
+    );
 
     // Neither reaches the API with a change.
     let id = Uuid::from_u128(9).to_string();

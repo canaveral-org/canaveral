@@ -381,6 +381,8 @@ async fn decode(
         }
         (NodeDefaults, &Method::PATCH) => {
             let NodeDefaultsPatch { roles, budgets } = body(request).await?;
+            // The command does not check them, as voters can know other ranges.
+            budgets.validate(settings::LARGEST_BUDGET)?;
             Mutation::ChangeJoinDefaults { roles, budgets }
         }
         (Settings | NodeSettings | ProjectSettings, &Method::PATCH) => {
