@@ -72,7 +72,11 @@ async fn unknown_credentials_are_limited_and_known_ones_are_not() {
         if reply.status == 429 {
             assert_eq!(reply.headers["retry-after"], "60");
             reply.code(ErrorCode::RateLimited);
-            assert_eq!(store.count.load(Ordering::SeqCst), 0, "a limited request read");
+            assert_eq!(
+                store.count.load(Ordering::SeqCst),
+                0,
+                "a limited request read"
+            );
             break;
         }
         reply.code(ErrorCode::Unauthenticated);
@@ -161,9 +165,19 @@ async fn a_request_without_a_credential_reads_nothing() {
         let case = route_case(template, name, "unauthenticated", &f);
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let reply = server
-            .send(method, &case.path, f.auth("unauthenticated"), case.body, Some(1))
+            .send(
+                method,
+                &case.path,
+                f.auth("unauthenticated"),
+                case.body,
+                Some(1),
+            )
             .await;
-        assert!(matches!(reply.status, 401 | 404), "{name}: {}", reply.status);
+        assert!(
+            matches!(reply.status, 401 | 404),
+            "{name}: {}",
+            reply.status
+        );
         let reads = store.count.swap(0, Ordering::SeqCst);
         assert_eq!(reads, 0, "{name} read for a caller without a credential");
     }

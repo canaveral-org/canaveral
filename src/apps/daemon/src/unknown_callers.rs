@@ -6,11 +6,7 @@
 //! and programs behind the same address that are signed in. This only decides
 //! what is worth a read: every request still settles its caller as before.
 
-use crate::{
-    api::State,
-    auth::Prefix,
-    ApiResult,
-};
+use crate::{api::State, auth::Prefix, ApiResult};
 use canaveral_domain::{Actor, ErrorCode, QueryKind, Store, Verifier};
 use std::{
     collections::BTreeMap,
@@ -184,7 +180,10 @@ mod tests {
         // It gave back what it was counted for.
         assert!(entries.refilled[&source(1).into()] <= at);
         burst(&mut entries, source(1).into(), at);
-        assert!(matches!(entries.count(source(1).into(), known, at), Ok(None)));
+        assert!(matches!(
+            entries.count(source(1).into(), known, at),
+            Ok(None)
+        ));
         let expired = at + KNOWN_FOR;
         burst(&mut entries, source(1).into(), expired);
         assert!(entries.count(source(1).into(), known, expired).is_err());

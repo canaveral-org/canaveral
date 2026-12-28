@@ -719,7 +719,8 @@ async fn dispatch<S: Store + 'static>(
                 .await
         };
         known.map_err(|error: crate::ApiError| {
-            let hidden = endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+            let hidden =
+                endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
             if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
                 ErrorCode::NotFound.into()
             } else {
