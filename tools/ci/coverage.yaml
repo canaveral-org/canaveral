@@ -7795,6 +7795,7 @@ coverage:
           - stack_wire::hostnames_follow_the_rules_of_the_api
           - stack_wire::images_follow_the_rules_of_the_api
           - stack_wire::a_cluster_says_what_it_can_do_in_its_contract
+          - stack_wire::a_port_that_is_open_to_clients_is_one_setting
           - stack::a_new_stack_is_created_in_the_order_of_its_references
           - stack::a_name_that_was_deleted_before_gets_the_next_id
           - stack::two_runs_at_once_do_not_create_a_service_twice

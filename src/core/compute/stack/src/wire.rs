@@ -64,6 +64,7 @@ impl Support {
         Self {
             images: schemas.get("RegistryImageRef").is_some(),
             environment: has("PermanentContainer", "environment"),
+            clients: has("PermanentServicePort", "clients"),
             volumes: has("VolumeSpec", "name") && has("VolumeResource", "managedBy"),
             // The API has no form for these yet.
             internet: false,
@@ -158,6 +159,7 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         args,
         environment,
         ports,
+        clients,
         health,
         restart,
         volumes,
@@ -178,7 +180,14 @@ fn container(name: &str, container: &Container, ids: &Ids) -> Option<Value> {
         .collect::<Option<Vec<_>>>()?;
     let ports: Vec<_> = ports
         .iter()
-        .map(|(name, port)| json!({"name": name, "port": port}))
+        .map(|(name, port)| {
+            // Leaving it out is how the API says that a port is closed.
+            if clients.contains(name) {
+                json!({"name": name, "port": port, "clients": true})
+            } else {
+                json!({"name": name, "port": port})
+            }
+        })
         .collect();
     let mut body = json!({
         "name": name,
@@ -469,6 +478,7 @@ struct Amounts {
 struct Port {
     name: String,
     port: u16,
+    clients: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -597,6 +607,12 @@ fn read_container(
             .environment
             .into_iter()
             .map(|variable| (variable.name, variable.value))
+            .collect(),
+        clients: container
+            .ports
+            .iter()
+            .filter(|port| port.clients == Some(true))
+            .map(|port| port.name.clone())
             .collect(),
         ports: container
             .ports

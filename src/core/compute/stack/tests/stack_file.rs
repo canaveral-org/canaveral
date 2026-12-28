@@ -19,7 +19,8 @@ services:
         environment:
           LOG_LEVEL: info
           WORKERS: 4
-        ports: {{ http: 8080 }}
+        ports: {{ http: 8080, admin: 9090 }}
+        clients: [admin]
         health: {{ port: http }}
         volumes: {{ uploads: /data }}
   worker:
@@ -80,6 +81,7 @@ fn a_whole_app_is_read_with_its_defaults() {
     assert_eq!(container.environment["WORKERS"], "4");
     assert_eq!(container.volumes["uploads"], "/data");
     assert_eq!(container.restart, Restart::Always);
+    assert_eq!(container.clients, ["admin".to_owned()].into());
     let health = container.health.as_ref().unwrap();
     assert_eq!((health.interval_seconds, health.timeout_seconds), (10, 2));
     assert_eq!((health.failures, health.successes), (3, 2));
@@ -186,19 +188,27 @@ routes:
 fn a_reference_to_something_undefined_names_it_and_its_line() {
     assert_eq!(
         mistake("{ uploads: /data }", "{ upload: /data }"),
-        "15: service \"web\" uses volume \"upload\", which is not defined"
+        "16: service \"web\" uses volume \"upload\", which is not defined"
     );
     assert_eq!(
         mistake("to: web/http", "to: wbe/http"),
-        "30: route \"site\" goes to service \"wbe\", which is not defined"
+        "31: route \"site\" goes to service \"wbe\", which is not defined"
     );
     assert_eq!(
         mistake("to: web/http", "to: web/https"),
-        "30: route \"site\" goes to port \"https\", which service \"web\" does not have"
+        "31: route \"site\" goes to port \"https\", which service \"web\" does not have"
+    );
+    assert_eq!(
+        mistake("[admin]", "[http, admn]"),
+        "14: container \"web\" has no port \"admn\""
+    );
+    assert_eq!(
+        mistake("[admin]", "[admin, admin]"),
+        "14: port \"admin\" is listed twice"
     );
     assert_eq!(
         mistake("{ port: http }", "{ port: web }"),
-        "14: container \"web\" has no port \"web\""
+        "15: container \"web\" has no port \"web\""
     );
 }
 
@@ -299,7 +309,7 @@ fn limits_of_the_api_are_checked_before_anything_is_sent() {
         .replace("secrets: [mail-password]", "volumes: { uploads: /data }");
     assert_eq!(
         problems(&shared),
-        ["26: volume \"uploads\" is already used by service \"web\". Only one container can use a volume"]
+        ["27: volume \"uploads\" is already used by service \"web\". Only one container can use a volume"]
     );
 }
 
@@ -313,14 +323,14 @@ fn two_routes_cannot_share_an_address() {
     assert_eq!(
         second("tcp: 8443", "tcp: 8443"),
         Err(vec![
-            "31: route \"again\" uses port 8443, which route \"site\" already uses".into()
+            "32: route \"again\" uses port 8443, which route \"site\" already uses".into()
         ])
     );
     let name = "https: shop.example.com";
     assert_eq!(
         second(name, name),
         Err(vec![
-            "31: route \"again\" uses shop.example.com, which route \"site\" already uses".into()
+            "32: route \"again\" uses shop.example.com, which route \"site\" already uses".into()
         ])
     );
     // Close to a reserved name is not reserved.
@@ -335,7 +345,7 @@ fn too_many_routes_are_refused_without_checking_each() {
     };
     assert_eq!(
         problems(&routes(4000)),
-        ["30: a stack can have at most 256 routes"]
+        ["31: a stack can have at most 256 routes"]
     );
     // One less than too many, so each is checked.
     assert_eq!(problems(&routes(256)).len(), 255);
@@ -402,13 +412,13 @@ fn a_value_that_can_be_secret_is_never_repeated() {
 fn yaml_that_hides_what_a_file_says_is_refused() {
     let cases = [
         ("stack: shop", "stack: &name shop", "1: YAML anchors"),
-        ("memory: 1GiB", "memory: !!str 1GiB", "23: YAML tags"),
+        ("memory: 1GiB", "memory: !!str 1GiB", "24: YAML tags"),
         (
             "stack: shop",
             "stack: shop\nstack: other",
             "2: the name here is written twice, first on line 1",
         ),
-        ("routes:", "---\nroutes:", "30: a file describes one stack"),
+        ("routes:", "---\nroutes:", "31: a file describes one stack"),
     ];
     for (from, to, expected) in cases {
         let found = problems(&shop().replacen(from, to, 1));

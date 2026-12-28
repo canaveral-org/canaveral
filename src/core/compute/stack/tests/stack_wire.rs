@@ -30,6 +30,7 @@ services:
         args: []
         environment: {{ LOG_LEVEL: info, EMPTY: "" }}
         ports: {{ http: 8080, admin: 9090 }}
+        clients: [admin]
         health: {{ port: http, successes: 1 }}
         restart: on-failure
         volumes: {{ uploads: /data }}
@@ -274,6 +275,7 @@ fn a_stopped_service_is_started_only_with_consent() {
         images: true,
         volumes: true,
         environment: true,
+        clients: true,
         internet: false,
         secrets: false,
     };
@@ -409,13 +411,64 @@ fn a_cluster_says_what_it_can_do_in_its_contract() {
     let current = json!({"components": {"schemas": {
         "RegistryImageRef": {},
         "PermanentContainer": {"properties": {"environment": {}}},
+        "PermanentServicePort": {"properties": {"clients": {}}},
         "VolumeSpec": {"properties": {"name": {}}},
         "VolumeResource": {"properties": {"managedBy": {}}},
     }}});
     let all = Support::of(&current);
-    assert!(all.images && all.environment && all.volumes);
+    assert!(all.images && all.environment && all.volumes && all.clients);
     let older =
         Support::of(&json!({"components": {"schemas": {"VolumeSpec": {"properties": {}}}}}));
-    assert!(!older.images && !older.environment && !older.volumes);
+    assert!(!older.images && !older.environment && !older.volumes && !older.clients);
     assert!(!all.internet && !all.secrets);
+}
+
+/// A port that somebody opened by hand is a change that the plan names, not a
+/// reason to replace the whole service.
+#[test]
+fn a_port_that_is_open_to_clients_is_one_setting() {
+    let ports = |service: &Value| {
+        let config = &service["spec"]["workload"]["config"];
+        config["containers"][1]["ports"].clone()
+    };
+    let (volume, mut service, route) = stored();
+    assert_eq!(
+        ports(&service),
+        json!([
+            {"name": "admin", "port": 9090, "clients": true}, {"name": "http", "port": 8080},
+        ])
+    );
+    let containers = &mut service["spec"]["workload"]["config"]["containers"];
+    containers[1]["ports"] = json!([
+        {"name": "admin", "port": 9090, "clients": false},
+        {"name": "http", "port": 8080, "clients": true},
+    ]);
+    service["drift"] = json!({"kind": "direct"});
+    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let support = Support {
+        images: true,
+        volumes: true,
+        environment: true,
+        clients: true,
+        internet: false,
+        secrets: false,
+    };
+    let plan = plan(&shop(), PROJECT, &live, support, &Choices::default());
+    let step = &plan.steps[0];
+    assert!(step.replaces.is_none() && !step.stops && step.lost_volumes.is_empty());
+    let changes: Vec<_> = step
+        .changes
+        .iter()
+        .map(|change| {
+            let setting = change.setting.as_str();
+            (setting, change.from.as_deref(), change.to.as_deref())
+        })
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            ("containers.web.clients.admin", None, Some("open")),
+            ("containers.web.clients.http", Some("open"), None),
+        ]
+    );
 }
