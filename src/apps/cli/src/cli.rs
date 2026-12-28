@@ -13,6 +13,7 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -505,8 +506,13 @@ pub enum Failure {
         name: String,
         ids: Vec<Uuid>,
     },
-    /// `--wait` ended before the change was finished. Says where it stands.
-    Unsettled(String),
+    /// `--wait` ended before the change to this service was finished. Says
+    /// where it stands, and what ended it if that was not the time.
+    Unsettled {
+        id: Uuid,
+        message: String,
+        cause: Option<Box<Failure>>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
@@ -516,8 +522,8 @@ pub enum Failure {
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
-    /// The API answered a mutation with 408 or a 5xx, so the change may have
-    /// been applied.
+    /// The API answered a mutation with 408 or a 5xx, or its answer was lost, so
+    /// the change may have been applied.
     Uncertain {
         operation_id: Option<Uuid>,
         /// The start of the machine that the change was for. A repeat must name
@@ -594,7 +600,7 @@ impl Failure {
                 cause: Some(cause), ..
             } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
-            Self::Unsettled(_) => 10,
+            Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal)
@@ -630,7 +636,12 @@ impl Failure {
             Self::SharedName { ids, .. } => {
                 json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
-            Self::Unsettled(_) => json!({"code": "wait_ended", "title": self.to_string()}),
+            Self::Unsettled { id, cause, .. } => json!({
+                "code": "wait_ended",
+                "title": self.to_string(),
+                "resourceId": id,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
@@ -727,7 +738,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Guide(message) | Self::Unsettled(message) => out.write_str(message),
+            Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
                 "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
@@ -906,16 +917,33 @@ fn refusal(error: &Error) -> Option<Refusal> {
     })
 }
 
+/// Whether the address refused the connection, so the request never left.
+fn nothing_listens(error: &Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        let io = error.downcast_ref::<std::io::Error>();
+        if io.is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused) {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         if let Some(problem) = error.certificate_problem() {
             return Self::Certificate(problem);
         }
         if let Error::UncertainMutation(uncertain) = &error {
-            if matches!(
-                uncertain.reason,
-                UncertainReason::Server | UncertainReason::Timeout
-            ) {
+            let lost = uncertain.reason == UncertainReason::Transport
+                && !nothing_listens(&uncertain.cause);
+            if lost
+                || matches!(
+                    uncertain.reason,
+                    UncertainReason::Server | UncertainReason::Timeout
+                )
+            {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),

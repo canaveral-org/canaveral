@@ -22,7 +22,8 @@ pub(super) struct Wait {
     #[arg(long)]
     pub wait: bool,
     /// Stop waiting after this many seconds. The change itself stays.
-    #[arg(long, requires = "wait", value_name = "SECONDS", default_value_t = 300)]
+    #[arg(long, requires = "wait", value_name = "SECONDS", default_value_t = 300,
+        value_parser = clap::value_parser!(u64).range(1..=604_800))]
     pub timeout: u64,
 }
 
@@ -60,20 +61,27 @@ impl Wait {
                 .await
             {
                 Ok(service) => {
-                    validate_resource(&service, "service")?;
-                    if reached(&service, goal) {
+                    if validate_resource(&service, "service").is_err() {
+                        let cause = "this version can't read the answer of the cluster";
+                        return Err(lost_sight(id, crate::local(cause)));
+                    }
+                    let seen = without_drift(&service);
+                    if reached(&seen, goal) {
                         return Ok(Some(service));
                     }
-                    progress(&service)
+                    progress(&seen)
                 }
                 Err(Failure::Api(refusal)) if refusal.status == 404 => {
                     return match goal {
                         Goal::Gone => Ok(None),
-                        Goal::Settled { .. } => Err(Failure::Unsettled(
-                            "The change was made, but someone deleted the service while this \
-                             command waited for it."
-                                .into(),
-                        )),
+                        Goal::Settled { .. } => Err(Failure::Unsettled {
+                            id,
+                            message: format!(
+                                "The change was made, but someone deleted the service {id} while \
+                                 this command waited for it."
+                            ),
+                            cause: None,
+                        }),
                     };
                 }
                 // The change was made, so a control that restarts is no reason
@@ -82,7 +90,7 @@ impl Wait {
                 Err(Failure::Api(refusal)) if refusal.status == 429 || refusal.status >= 500 => {
                     "the cluster can't answer now, trying again".into()
                 }
-                Err(failure) => return Err(failure),
+                Err(failure) => return Err(lost_sight(id, failure)),
             };
             if now != said {
                 if aloud {
@@ -91,15 +99,42 @@ impl Wait {
                 said = now;
             }
             if Instant::now() + PAUSE > end {
-                return Err(Failure::Unsettled(format!(
-                    "The change was made, but it is not finished after {} seconds: {said}. \
-                     Canaveral goes on with it. Look again with: canaveral service show {id}",
-                    self.timeout
-                )));
+                return Err(Failure::Unsettled {
+                    id,
+                    message: format!(
+                        "The change was made, but it is not finished after {} seconds: {said}. \
+                         Canaveral goes on with it. Look again with: canaveral service show {id}",
+                        self.timeout
+                    ),
+                    cause: None,
+                });
             }
             sleep(PAUSE).await;
         }
     }
+}
+
+/// The wait can't go on, but the change was made: a refusal alone would read as
+/// if it was not.
+pub(super) fn lost_sight(id: Uuid, cause: Failure) -> Failure {
+    Failure::Unsettled {
+        id,
+        message: format!(
+            "The change was made, but this command can't see if it is finished: {cause}. Look \
+             again with: canaveral service show {id}"
+        ),
+        cause: Some(Box::new(cause)),
+    }
+}
+
+/// A service that a person changed beside its stack keeps that condition until
+/// the stack is applied again. It says nothing about the copies.
+fn without_drift(service: &Value) -> Value {
+    let mut service = service.clone();
+    if let Some(conditions) = service["conditions"].as_array_mut() {
+        conditions.retain(|condition| condition["type"] != "management_drift");
+    }
+    service
 }
 
 fn reached(service: &Value, goal: Goal) -> bool {
@@ -190,10 +225,62 @@ mod tests {
         let text = failure.to_string();
         assert!(text.contains("The change was made") && text.contains("0 of 1 ready, starting"));
 
-        // Losing access ends it at once.
+        // Losing access ends it at once, and so does an answer that cannot be
+        // read. Neither may look as if nothing was changed.
         fake.reply("getService", FakeResponse::problem(401, "unauthenticated"));
         let failure = wait(60).until(&api, id, id, id, goal).await.unwrap_err();
-        assert_eq!(failure.exit_code(), 3);
+        assert_eq!(failure.json()["cause"]["code"], "unauthenticated");
+        let before = fake.requests().len();
+        answer(json!({"id": id}));
+        let unread = wait(60).until(&api, id, id, id, goal).await.unwrap_err();
+        assert_eq!(fake.requests().len(), before + 1);
+        for failure in [failure, unread] {
+            assert_eq!(failure.exit_code(), 10);
+            assert_eq!(failure.json()["resourceId"], json!(id));
+            let text = failure.to_string();
+            assert!(text.contains("The change was made") && text.contains(&id.to_string()));
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_change_beside_the_stack_does_not_hold_up_the_wait() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = crate::cli::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        let drifted = |ready| {
+            let mut service = service(2, ready, false);
+            service["managedBy"] = json!({"kind": "stack", "id": id});
+            service["drift"] = json!({"kind": "direct"});
+            service["conditions"] =
+                json!([{"type": "management_drift", "reason": "manager_changed"}]);
+            service
+        };
+        for ready in [false, true] {
+            fake.reply("getService", FakeResponse::new(200, drifted(ready)));
+        }
+        let goal = Goal::Settled { version: 2 };
+        let shown = wait(60).until(&api, id, id, id, goal).await.unwrap();
+        assert_eq!(shown, Some(drifted(true)));
+        assert_eq!(fake.requests().len(), 2);
+    }
+
+    #[test]
+    fn a_timeout_is_a_week_at_most() {
+        use clap::Parser;
+        for (seconds, taken) in [
+            ("1", true),
+            ("604800", true),
+            ("0", false),
+            ("604801", false),
+            ("18446744073709551615", false),
+        ] {
+            let id = Uuid::from_u128(1).to_string();
+            let words = ["canaveral", "service", "delete", &id, "--wait", "--timeout"];
+            let words = words.into_iter().chain([seconds]);
+            let parsed = crate::cli::Args::try_parse_from(words);
+            assert_eq!(parsed.is_ok(), taken, "{seconds}");
+        }
     }
 
     #[tokio::test(start_paused = true)]

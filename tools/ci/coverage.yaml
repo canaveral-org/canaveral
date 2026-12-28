@@ -65,6 +65,9 @@ coverage:
           - canaveral-bin::cli::reference::tests::a_looked_up_version_is_named_for_the_repeat
           - canaveral-bin::cli::wait::tests::waiting_ends_when_the_asked_version_is_ready_or_says_what_is_missing
           - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
+          - canaveral-bin::cli::wait::tests::a_change_beside_the_stack_does_not_hold_up_the_wait
+          - canaveral-bin::cli::wait::tests::a_timeout_is_a_week_at_most
+          - client_binary::a_change_says_whether_it_may_have_been_made
   - capabilities:
       - feature:cli-status-overview
     checks:

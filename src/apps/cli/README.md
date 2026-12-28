@@ -152,7 +152,7 @@ viewers may already have lost the rights it lists.
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
-| 10 | `--wait` ended before the change was finished. The change itself stays |
+| 10 | `--wait` ended before the change was finished, or could not see it. The change itself stays |
 
 `environment run` exits with the code of its command, or 124 when the command
 ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the

@@ -2,7 +2,7 @@ use super::{
     reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
-    wait::{Goal, Wait},
+    wait::{lost_sight, Goal, Wait},
     Api, Failure,
 };
 use canaveral_sdk::{
@@ -648,8 +648,9 @@ impl Command {
         if let (true, Some(id)) = (wait.wait, changed) {
             let goal = match gone {
                 true => Goal::Gone,
-                false => Goal::Settled {
-                    version: response["version"].as_u64().ok_or(Failure::Network)?,
+                false => match response["version"].as_u64() {
+                    Some(version) => Goal::Settled { version },
+                    None => return Err(lost_sight(id, Failure::Network)),
                 },
             };
             response = match wait.until(api, org, project, id, goal).await? {
