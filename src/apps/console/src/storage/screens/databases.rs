@@ -246,23 +246,38 @@ impl DatabasesScreen {
             .collect();
         let reload = reload_databases(organisation, project);
         let version = database.version;
-        let change = Change::new(
+        let folder = databases::folder(&database);
+        let intro = if folder.is_some() {
+            words::CONNECT_FOLDER_INTRO
+        } else {
+            words::CONNECT_INTRO
+        };
+        let fields = folder.map(|folder| field("database-folder", words::FOLDER, folder));
+        let present = databases::present_folder(&database).map(str::to_owned);
+        let mut change = Change::new(
             words::CONNECT_TITLE,
-            words::CONNECT_INTRO,
-            Vec::new(),
+            intro,
+            fields.into_iter().collect(),
             words::CONNECT,
             Box::new(move |values, cx| {
-                let service = databases::binding(values.choices[0], &services, current)?;
+                let folder = values.text.first();
+                let folder = folder
+                    .map(|text| databases::folder_entry(text))
+                    .transpose()?;
+                let moves = folder != present;
+                let service = databases::binding(values.choices[0], &services, current, moves)?;
                 let reload = reload.clone();
                 api::bind_database(
                     (organisation, project, id),
                     version,
                     Some(service),
+                    folder,
                     move |cx| reload(cx),
                     cx,
                 )
             }),
         );
+        change.describe = errors::describe_database_connection;
         let form = Form {
             choices: vec![ChoiceSpec {
                 id: "database-service",
@@ -289,9 +304,14 @@ impl DatabasesScreen {
         }
         let reload = reload_databases(organisation, project);
         let version = database.version;
+        let intro = if databases::folder(&database).is_some() {
+            words::DISCONNECT_FOLDER_INTRO
+        } else {
+            words::DISCONNECT_INTRO
+        };
         let change = Change::new(
             words::DISCONNECT_TITLE,
-            words::DISCONNECT_INTRO,
+            intro,
             Vec::new(),
             words::DISCONNECT,
             Box::new(move |_, cx| {
@@ -299,6 +319,7 @@ impl DatabasesScreen {
                 api::bind_database(
                     (organisation, project, id),
                     version,
+                    None,
                     None,
                     move |cx| reload(cx),
                     cx,

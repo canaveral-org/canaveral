@@ -525,6 +525,36 @@ pub const DATABASE_NAME_DIFFERS: Wording = w(
     "Type its name exactly as it is shown, or close the dialog to keep it.",
 );
 
+/// The deletion of a database that a copy of its last service still holds.
+pub const DATABASE_IN_USE: Wording = w(
+    "The service that had this database is still stopping.",
+    "Wait until it has started again without the database, then try again.",
+);
+
+/// A SQLite database for a service that runs more than one copy.
+pub const SERVICE_HAS_COPIES: Wording = w(
+    "This service runs more than one copy, and only one can use a SQLite database.",
+    "Set the service to one copy first, or choose another service.",
+);
+
+/// A folder for a SQLite database that another volume of the service has.
+pub const FOLDER_TAKEN: Wording = w(
+    "The service already keeps other files in that folder.",
+    "Enter another folder.",
+);
+
+/// A folder for a SQLite database that the contract does not take.
+pub const FOLDER_INVALID: Wording = w(
+    "The folder must be one name after a slash, in lowercase letters, digits and hyphens, and not a folder of the system.",
+    "Enter a folder such as /data.",
+);
+
+/// No machine can both run the service and hold its SQLite database.
+pub const DATABASE_NO_MACHINE: Wording = w(
+    "No machine can run this service and hold the database.",
+    "The data stays on one machine. Choose a service that can run there, or free disk space.",
+);
+
 /// The deletion of a database that a service is connected to.
 pub const DATABASE_CONNECTED: Wording = w(
     "A service is still connected to this database.",
@@ -612,6 +642,19 @@ pub fn describe_project_access_change(error: &Error) -> Wording {
 pub fn describe_database_deletion(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::ParentNotEmpty) => DATABASE_CONNECTED,
+        Some(ErrorCode::VolumeWriterBusy) => DATABASE_IN_USE,
+        _ => describe_change(error),
+    }
+}
+
+/// The text for a failed connection of a database to a service. Only a SQLite
+/// database, which is a folder of the service, has these refusals.
+pub fn describe_database_connection(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::VolumeWriterBusy) => SERVICE_HAS_COPIES,
+        Some(ErrorCode::AlreadyExists) => FOLDER_TAKEN,
+        Some(ErrorCode::InvalidRequest) => FOLDER_INVALID,
+        Some(ErrorCode::NoEligibleNode) => DATABASE_NO_MACHINE,
         _ => describe_change(error),
     }
 }

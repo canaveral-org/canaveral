@@ -115,6 +115,32 @@ pub fn deleting(database: &DatabaseResource) -> bool {
         .runtime
         .as_ref()
         .is_some_and(|runtime| runtime.state == DatabaseRuntimeState::Deleting)
+        || database.data.as_ref().is_some_and(|data| data.deleting)
+}
+
+/// The folder that the connect form of a SQLite database starts with, or
+/// nothing for a database with a server.
+pub fn folder(database: &DatabaseResource) -> Option<String> {
+    (database.spec.engine == DatabaseEngine::Sqlite)
+        .then(|| present_folder(database).unwrap_or("/data").to_owned())
+}
+
+/// The folder that the connected service has now.
+pub fn present_folder(database: &DatabaseResource) -> Option<&str> {
+    database.status.as_ref()?.path.as_deref()
+}
+
+/// A folder as the contract asks: one name right below the root. The control
+/// plane refuses the folders of the system.
+pub fn folder_entry(text: &str) -> Result<String, Wording> {
+    let text = text.trim();
+    let name = text.strip_prefix('/').unwrap_or_default();
+    let valid = name.len() <= 63
+        && name.starts_with(|first: char| first.is_ascii_lowercase())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-');
+    valid.then(|| text.to_owned()).ok_or(errors::FOLDER_INVALID)
 }
 
 /// The confirmation of a deletion: the name of the database, typed out.
@@ -126,17 +152,18 @@ pub fn confirmed(typed: &str, name: &str) -> Result<(), Wording> {
 
 /// The service chosen in the connect form, from the services it offered. A
 /// choice of the service the database is already connected to changes
-/// nothing, and is refused before sending.
+/// nothing unless its folder `moves`, and is refused before sending.
 pub fn binding(
     choice: Option<usize>,
     services: &[ServiceName],
     current: Option<Id>,
+    moves: bool,
 ) -> Result<Id, Wording> {
     let id = choice
         .and_then(|index| services.get(index))
         .map(|service| service.id)
         .ok_or(errors::SERVICE_MISSING)?;
-    if current == Some(id) {
+    if current == Some(id) && !moves {
         return Err(errors::ALREADY_CONNECTED);
     }
     Ok(id)
@@ -218,14 +245,25 @@ mod tests {
                 volumes: Vec::new(),
             },
         ];
+        let binding = |choice, services: &[_], current| binding(choice, services, current, false);
         assert_eq!(binding(Some(1), &services, None), Ok(worker));
         assert_eq!(binding(Some(1), &services, Some(api)), Ok(worker));
         assert_eq!(
             binding(Some(0), &services, Some(api)),
             Err(errors::ALREADY_CONNECTED)
         );
+        assert_eq!(super::binding(Some(0), &services, Some(api), true), Ok(api));
         assert_eq!(binding(None, &services, None), Err(errors::SERVICE_MISSING));
         assert_eq!(binding(Some(0), &[], None), Err(errors::SERVICE_MISSING));
+    }
+
+    #[test]
+    fn a_folder_is_one_name_below_the_root() {
+        assert_eq!(folder_entry(" /my-data2 "), Ok("/my-data2".into()));
+        let long = format!("/{}", "a".repeat(64));
+        for text in ["", "/", "data", "/Data", "/2", "/data/", "/data/db", &long] {
+            assert_eq!(folder_entry(text), Err(errors::FOLDER_INVALID), "{text}");
+        }
     }
 
     #[test]

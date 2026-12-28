@@ -35,19 +35,22 @@ pub fn create_database(
             name: entry.name.clone(),
             // The control plane chooses the size and the node.
             server: None,
+            file: None,
         },
     );
     Ok(send(call, false, reload, cx))
 }
 
 /// Saves which service a database is meant for: `bindDatabase` on `version`,
-/// with `service` or, for `None`, an explicit null that disconnects it. A
+/// with `service` or, for `None`, an explicit null that disconnects it. The
+/// service gets a SQLite database in `folder`. A
 /// version that changed meanwhile reads the list again, as a done change
 /// does.
 pub fn bind_database(
     (organisation, project, database): (Id, Id, Id),
     version: u64,
     service: Option<Id>,
+    folder: Option<String>,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
 ) -> Result<MutationId, Wording> {
@@ -58,6 +61,8 @@ pub fn bind_database(
         version,
         DatabaseBinding {
             service_id: service,
+            path: folder,
+            container: None,
         },
     );
     Ok(send(call, true, reload, cx))

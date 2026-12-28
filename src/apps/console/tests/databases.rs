@@ -615,19 +615,51 @@ async fn a_database_is_created_from_the_form(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_database_is_connected_to_a_chosen_service(cx: &mut TestAppContext) {
+async fn a_service_gets_a_sqlite_database_in_the_folder_typed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, format!("connect-{CACHE}"));
-    let _connect = dialog(cx, &shell);
+    let connect = dialog(cx, &shell);
     let tree = spoken(cx, window);
-    for expected in [words::CONNECT_INTRO, "Example API", "Example Worker"] {
+    for expected in [
+        words::CONNECT_FOLDER_INTRO,
+        words::FOLDER,
+        "Example API",
+        "Example Worker",
+    ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     click(cx, window, format!("service-{WORKER}"));
+    let folder = cx.update(|cx| connect.read(cx).fields()[0].clone());
+    // A folder that the contract does not take is refused before sending.
+    retype(cx, window, &folder, "files");
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &connect),
+        Stage::Editing(Some(errors::FOLDER_INVALID))
+    );
+    assert_eq!(count(&fixture, "bindDatabase"), 0);
+
+    // A service with more copies is told what to change.
+    retype(cx, window, &folder, "/files");
+    fixture.api.reply(
+        "bindDatabase",
+        FakeResponse::problem(409, "volume_writer_busy"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &connect),
+        Stage::Editing(Some(errors::SERVICE_HAS_COPIES))
+    );
+
     let mut connected = common::cache();
     connected["serviceId"] = json!(WORKER);
     connected["version"] = json!(5);
+    connected["spec"]["file"] = json!({ "sizeBytes": 1 << 30 });
+    connected["data"] = json!({
+        "nodeId": "1a000000-0000-4000-8000-0000000000d1", "deleting": false,
+    });
+    connected["status"] = json!({ "phase": "ready", "path": "/files" });
     fixture
         .api
         .reply("bindDatabase", FakeResponse::new(200, connected.clone()));
@@ -643,15 +675,65 @@ async fn a_database_is_connected_to_a_chosen_service(cx: &mut TestAppContext) {
         "{}",
         sent.path
     );
-    assert_eq!(sent.body, json!({ "serviceId": WORKER }));
+    assert_eq!(sent.body, json!({ "serviceId": WORKER, "path": "/files" }));
     assert_eq!(sent.expected_version, Some(4));
     assert!(!dialog_open(cx, window));
     let tree = spoken(cx, window);
     assert!(
-        tree.contains("cache, SQLite, Connected to Example Worker"),
+        tree.contains("cache, SQLite, 1 GB, Ready in /files, Connected to Example Worker"),
         "{tree}"
     );
     assert!(tree.contains("Disconnect cache"), "{tree}");
+
+    // Its form starts with what is there now, and sending that changes nothing.
+    click(cx, window, format!("connect-{CACHE}"));
+    let again = dialog(cx, &shell);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &again),
+        Stage::Editing(Some(errors::ALREADY_CONNECTED))
+    );
+    assert_eq!(count(&fixture, "bindDatabase"), 2);
+    click(cx, window, "cancel");
+    click(cx, window, format!("disconnect-{CACHE}"));
+    assert!(spoken(cx, window).contains(words::DISCONNECT_FOLDER_INTRO));
+}
+
+#[gpui_kit::test]
+async fn a_sqlite_database_is_deleted_once_its_last_service_let_go(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut free = common::cache();
+    free["spec"]["file"] = json!({ "sizeBytes": 1 << 30 });
+    free["data"] = json!({
+        "nodeId": "1a000000-0000-4000-8000-0000000000d1", "deleting": false,
+    });
+    free["status"] = json!({ "phase": "ready" });
+    let (window, shell) = on_database(cx, &fixture, free.clone()).await;
+    click(cx, window, format!("delete-{CACHE}"));
+    let delete = dialog(cx, &shell);
+    let name = cx.update(|cx| delete.read(cx).fields()[0].clone());
+    retype(cx, window, &name, "cache");
+    fixture.api.reply(
+        "deleteDatabase",
+        FakeResponse::problem(409, "volume_writer_busy"),
+    );
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &delete),
+        Stage::Editing(Some(errors::DATABASE_IN_USE))
+    );
+    free["data"]["deleting"] = json!(true);
+    free["status"]["phase"] = json!("deleting");
+    fixture
+        .api
+        .reply("deleteDatabase", FakeResponse::new(200, free.clone()));
+    answer_reload(&fixture, only(&free));
+    click(cx, window, "submit");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("SQLite, 1 GB, Being deleted,"), "{tree}");
+    for button in ["Connect cache", "Delete cache"] {
+        assert!(!tree.contains(button), "offers {button}: {tree}");
+    }
 }
 
 #[gpui_kit::test]

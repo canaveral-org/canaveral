@@ -6,7 +6,12 @@ use canaveral_sdk::types::{
     DatabaseEngine, DatabaseResource, DatabaseStatusPhase, Id, PlacementBlockReason,
 };
 
-use crate::model::{databases::ServiceName, look::Tone, text::permanent::block_reason};
+use crate::model::{
+    databases::{self, ServiceName},
+    format,
+    look::Tone,
+    text::permanent::block_reason,
+};
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
@@ -20,7 +25,7 @@ pub const NO_SERVICE: &str = "This project has no service to connect a database 
 
 pub const NEW: &str = "New database";
 /// Said before a database is created.
-pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. It starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
+pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. A SQLite database is a folder of 1 GB for one service, which it gets when you connect it. Either starts without a connection; connect it to a service once it is created. A project that holds a database cannot be deleted.";
 pub const DATABASE_NAME: &str = "Name: lowercase letters, digits and hyphens";
 pub const ENGINE: &str = "Engine";
 pub const CREATE: &str = "Create";
@@ -30,11 +35,15 @@ pub const CHANGE_SERVICE: &str = "Change service";
 pub const CONNECT_TITLE: &str = "Connect to a service";
 pub const CONNECT_INTRO: &str = "This saves which service the database is meant for, on the version shown. It does not hand anything to the service by itself.";
 pub const SERVICE: &str = "Service";
+pub const CONNECT_FOLDER_INTRO: &str = "The service gets a folder for the database file and starts again with it. Only one copy of the service can run while it has the database.";
+pub const FOLDER: &str = "Folder in the service, such as /data";
 
 pub const DISCONNECT: &str = "Disconnect";
 pub const DISCONNECT_TITLE: &str = "Disconnect the service";
 pub const DISCONNECT_INTRO: &str =
     "This saves that the database is meant for no service. The database and its data stay.";
+pub const DISCONNECT_FOLDER_INTRO: &str =
+    "The service starts again without the folder of the database. The database and its data stay.";
 
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start the database";
@@ -100,14 +109,14 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
     }
 }
 
-/// What the server of a database does now, or nothing for one without a
-/// server.
+/// What a database does now, or nothing for one that was only declared.
 pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
     let status = database.status.as_ref()?;
     let (tone, phase) = match &status.phase {
         DatabaseStatusPhase::Declared => return None,
         DatabaseStatusPhase::Starting => (Tone::Busy, "Starting"),
         DatabaseStatusPhase::Running => (Tone::Active, "Running"),
+        DatabaseStatusPhase::Ready => (Tone::Active, "Ready"),
         DatabaseStatusPhase::NotReady => (Tone::Warning, "Not ready"),
         DatabaseStatusPhase::Stopping => (Tone::Busy, "Stopping"),
         DatabaseStatusPhase::Stopped => (Tone::Idle, "Stopped"),
@@ -116,9 +125,10 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
             return Some((Tone::Idle, format!("Other state ({other})")))
         }
     };
-    let phase = match &status.address {
-        Some(address) => format!("{phase} at {address}"),
-        None => phase.into(),
+    let phase = match (&status.address, databases::present_folder(database)) {
+        (Some(address), _) => format!("{phase} at {address}"),
+        (None, Some(folder)) => format!("{phase} in {folder}"),
+        (None, None) => phase.into(),
     };
     let words = match &status.reason {
         Some(reason) => format!("{phase} ({})", self::reason(reason)),
@@ -147,19 +157,40 @@ pub fn service(
 
 /// Why a database does not run, in words where the Console has them.
 fn reason(reason: &str) -> String {
+    let known = match reason {
+        "host_unreachable" => "its machine is gone",
+        "volume_not_ready" => "its machine cannot be reached",
+        "stale_copy" => "its machine no longer has the current data",
+        "data_discarded" => "its only copy was given up",
+        "engine_refused" => "its machine could not use the disk",
+        "detach_unconfirmed" => "a service may still be using it",
+        _ => "",
+    };
+    if !known.is_empty() {
+        return known.into();
+    }
     match PlacementBlockReason::from(reason) {
         PlacementBlockReason::Unknown(other) => other.replace('_', " "),
         known => block_reason(&known),
     }
 }
 
-/// The engine of a database, with the version of its server.
+/// The engine of a database, with the version of its server or the size of
+/// its folder.
 pub fn version(database: &DatabaseResource) -> String {
     let engine = engine(&database.spec.engine);
     match &database.runtime {
         Some(runtime) => format!("{engine} {}", runtime.engine_version),
-        None => engine,
+        None => match &database.spec.file {
+            Some(file) => format!("{engine}, {}", size(file.size_bytes)),
+            None => engine,
+        },
     }
+}
+
+/// A size such as "1 GB" or "512 MB".
+fn size(bytes: u64) -> String {
+    format::bytes(bytes).replace(".0 ", " ").replace("iB", "B")
 }
 
 /// What the row of a database shows below its name.
@@ -187,7 +218,8 @@ pub fn action_name(action: &str, database: &DatabaseResource) -> String {
 mod tests {
     use super::*;
     use canaveral_sdk::types::{
-        DatabaseRuntime, DatabaseRuntimeState, DatabaseSpec, DatabaseStatus, ProjectScope,
+        DatabaseFile, DatabaseRuntime, DatabaseRuntimeState, DatabaseSpec, DatabaseStatus,
+        ProjectScope,
     };
 
     const SERVICE_ID: &str = "2c000000-0000-4000-8000-000000000001";
@@ -205,11 +237,41 @@ mod tests {
                 engine: DatabaseEngine::Postgresql,
                 name: "orders".into(),
                 server: None,
+                file: None,
             },
             version: 4,
             runtime: None,
+            data: None,
             status: None,
         }
+    }
+
+    #[test]
+    fn a_sqlite_database_says_its_size_and_its_folder() {
+        let mut database = database(None);
+        database.spec.engine = DatabaseEngine::Sqlite;
+        database.spec.file = Some(DatabaseFile {
+            size_bytes: 512 << 20,
+        });
+        assert_eq!(row_detail(&database, None), "SQLite, 512 MB, Not connected");
+        database.status = Some(DatabaseStatus {
+            phase: DatabaseStatusPhase::Ready,
+            address: None,
+            path: Some("/files".into()),
+            reason: None,
+        });
+        assert_eq!(
+            server(&database),
+            Some((Tone::Active, "Ready in /files".into()))
+        );
+        let status = database.status.as_mut().unwrap();
+        status.phase = DatabaseStatusPhase::NotReady;
+        status.path = None;
+        status.reason = Some("data_discarded".into());
+        assert_eq!(
+            server(&database).unwrap().1,
+            "Not ready (its only copy was given up)"
+        );
     }
 
     #[test]
@@ -219,6 +281,7 @@ mod tests {
             database.status = Some(DatabaseStatus {
                 phase,
                 address: address.map(str::to_owned),
+                path: None,
                 reason: None,
             });
             row_detail(&database, None)
@@ -249,6 +312,7 @@ mod tests {
             database.status = Some(DatabaseStatus {
                 phase,
                 address: None,
+                path: None,
                 reason: Some(reason.into()),
             });
             row_detail(&database, None)
