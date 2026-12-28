@@ -30,6 +30,7 @@ pub const MIN_WORKSPACE_BYTES: u64 = 16 * 1024 * 1024;
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 const LAUNCH_ARGUMENT: &str = "canaveral.launch=";
+const SANDBOX_ARGUMENT: &str = "canaveral.sandbox=";
 /// ARM64 `COMMAND_LINE_SIZE` is 2048, which includes the launcher's suffix
 /// (a space, [`LAUNCH_ARGUMENT`] and a UUID) and the trailing NUL.
 const MAX_COMMAND_LINE: usize = 2048 - 1 - LAUNCH_ARGUMENT.len() - 36 - 1;
@@ -43,17 +44,43 @@ pub fn launch_serial(boot_attempt: Uuid) -> String {
 /// The boot attempt on a kernel command line. Exactly one canonical,
 /// non-nil UUID is required.
 pub fn boot_attempt(command_line: &str) -> Result<Uuid> {
+    argument(command_line, LAUNCH_ARGUMENT)?.ok_or_else(|| "a launch nonce is required".into())
+}
+
+/// The kernel command line of a sandbox: a guest whose one disk is a private,
+/// disposable copy of its image. It has no launch medium, because its
+/// hypervisor cannot give a disk a serial. The kernel starts the agent as PID 1
+/// and a kernel panic ends the machine.
+pub fn sandbox_command_line(target: Uuid) -> String {
+    format!(
+        "console=ttyS0 quiet reboot=k panic=1 root=/dev/vda rootfstype=ext4 rw \
+         init={AGENT_PATH} {SANDBOX_ARGUMENT}{target}"
+    )
+}
+
+/// The target a sandbox's agent answers for, or `None` for a guest that
+/// boots from a launch medium. A command line that names both is refused.
+pub fn sandbox_target(command_line: &str) -> Result<Option<Uuid>> {
+    let target = argument(command_line, SANDBOX_ARGUMENT)?;
+    if target.is_some() && command_line.contains(LAUNCH_ARGUMENT) {
+        return Err("a sandbox has no launch medium".into());
+    }
+    Ok(target)
+}
+
+/// At most one canonical, non-nil UUID after `prefix`.
+fn argument(command_line: &str, prefix: &str) -> Result<Option<Uuid>> {
     let mut values = command_line
         .split_whitespace()
-        .filter_map(|token| token.strip_prefix(LAUNCH_ARGUMENT));
-    let (Some(value), None) = (values.next(), values.next()) else {
-        return Err("exactly one launch nonce required".into());
+        .filter_map(|token| token.strip_prefix(prefix));
+    let Some(value) = values.next() else {
+        return Ok(None);
     };
     let id = Uuid::parse_str(value)?;
-    if id.is_nil() || id.to_string() != value {
-        return Err("canonical nonnil launch nonce required".into());
+    if values.next().is_some() || id.is_nil() || id.to_string() != value {
+        return Err("exactly one canonical nonnil boot identity required".into());
     }
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// Require the root arguments the bootstrap mounts by, unambiguously: the
@@ -492,6 +519,24 @@ mod tests {
             .replace("\"version\":3,\"target\"", "\"version\":2,\"lease\"");
         assert_ne!(legacy.as_bytes(), LAUNCH);
         assert!(Launch::parse(legacy.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn a_sandbox_names_one_target_and_no_launch_medium() {
+        let id = Uuid::from_u128(0x123);
+        let line = sandbox_command_line(id);
+        assert_eq!(sandbox_target(&format!("{line}\n")).unwrap(), Some(id));
+        assert!(line.contains(&format!(" init={AGENT_PATH} ")));
+        assert_eq!(sandbox_target("ro quiet").unwrap(), None);
+        for bad in [
+            format!("{line} canaveral.sandbox={id}"),
+            format!("{line} canaveral.launch={id}"),
+            format!("rw canaveral.sandbox={}", Uuid::nil()),
+            format!("rw canaveral.sandbox={}", id.simple()),
+        ] {
+            assert!(sandbox_target(&bad).is_err(), "{bad}");
+        }
+        assert!(boot_attempt(&line).is_err());
     }
 
     #[test]
