@@ -201,16 +201,16 @@ volume that it has now. A new route is reachable once you publish it, and
 
 A container that has `ports: { http: 8080, admin: 9090 }` and `clients: [admin]`
 opens the port `admin` to `canaveral connect`: every member of the project can
-reach it from their own computer, and so can a key with `client:connect`, but
-not a viewer. Every other port stays closed to them.
+reach it from their own computer, and so can a key with `client:connect`. Every
+other port stays closed to them.
 
 `stack export NAME` writes the file for an app that already runs. Apply it with
 `--adopt KIND/NAME` for everything that no stack manages yet.
 
 A file has the names of secrets and never their values. Store each value first,
 with `canaveral secret create NAME`. The container reads it from
-`/run/secrets/NAME`. After `canaveral secret replace`, stop the service and start
-it to give it the new value. A project admin can do all this. A key needs
+`/run/secrets/NAME`. After `canaveral secret replace`, run
+`canaveral service restart SERVICE` to give the service the new value. A project admin can do all this. A key needs
 `secret:use` and `secret:write` for a file that names secrets, because
 only those with `secret:write` may see which secrets there are.
 
