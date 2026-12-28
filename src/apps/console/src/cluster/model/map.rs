@@ -507,6 +507,12 @@ fn last_state(vm: &VmResource) -> Option<&PermanentReplicaState> {
     newest.map(|report| &report.state)
 }
 
+/// Whether its machine said something about `vm` as it has to be now.
+fn is_current(vm: &VmResource) -> bool {
+    let mut reports = vm.observed.iter();
+    reports.any(|report| report.generation == vm.generation)
+}
+
 /// Whether `vm` has to be off.
 fn is_off(vm: &VmResource) -> bool {
     vm.spec.workload.config.stopped == Some(true)
@@ -522,6 +528,8 @@ fn vm_tone(vm: &VmResource) -> Tone {
         _ if vm.state == PermanentState::Deleting || is_off(vm) => Tone::Busy,
         Some(PermanentReplicaState::Stopped) => Tone::Danger,
         _ if uncertain => Tone::Warning,
+        // The version before an edit says nothing about this one.
+        Some(PermanentReplicaState::Ready) if !is_current(vm) => Tone::Busy,
         Some(PermanentReplicaState::Ready) => Tone::Active,
         Some(PermanentReplicaState::Starting | PermanentReplicaState::NotReady) => Tone::Busy,
         Some(PermanentReplicaState::Uncertain) => Tone::Warning,
@@ -760,7 +768,7 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             continue;
         }
         homes.insert(vm.id, node.into_iter().collect());
-        let tile = Tile {
+        let mut tile = Tile {
             app: vm.id,
             kind: Kind::Vm,
             name: Some(vm.spec.name.clone()),
@@ -791,7 +799,11 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
         };
         match (node, reason) {
             (Some(node), _) => placed.entry(node).or_default().push(tile),
-            (None, Some(reason)) => map.waiting.push(Waiting { tile, reason }),
+            (None, Some(reason)) => {
+                // Its last report is from the machine that it had before.
+                tile.tone = Tone::Warning;
+                map.waiting.push(Waiting { tile, reason });
+            }
             // An earlier version does not say which machine has it.
             (None, None) => map.elsewhere.push(tile),
         }
@@ -1405,19 +1417,20 @@ pub(crate) mod tests {
         let on_two = json!({ "state": "placed", "nodeId": TWO });
         let map = draw(&nodes, Some(&with(on_two.clone(), |_| {})), 1);
         assert!(map.elsewhere.is_empty() && map.waiting.is_empty());
-        assert!(map.machines[0].tiles.is_empty());
-        let [tile] = &map.machines[1].tiles[..] else {
-            panic!("{:?}", map.machines[1].tiles);
+        // "Two" runs the cluster, so it comes first.
+        assert!(map.machines[1].tiles.is_empty());
+        let [tile] = &map.machines[0].tiles[..] else {
+            panic!("{:?}", map.machines[0].tiles);
         };
         assert_eq!((tile.kind, tile.tone), (Kind::Vm, Tone::Active));
         // Without a disk it can start on another machine, and with one not.
-        let leaving = map.machines[1].leaving();
+        let leaving = map.machines[0].leaving();
         assert_eq!((leaving.restarts.len(), leaving.stops.len()), (1, 0));
         let disk = |vm: &mut Value| {
             vm["spec"]["workload"]["config"]["volumes"] = json!([{ "id": TWO }]);
         };
         let map = draw(&nodes, Some(&with(on_two, disk)), 1);
-        let leaving = map.machines[1].leaving();
+        let leaving = map.machines[0].leaving();
         assert_eq!((leaving.restarts.len(), leaving.stops.len()), (0, 1));
 
         // A new one has no machine yet, and one that is off needs none.
@@ -1425,9 +1438,18 @@ pub(crate) mod tests {
         let new = |vm: &mut Value| vm["observed"] = json!([]);
         let map = draw(&nodes, Some(&with(pending.clone(), new)), 1);
         assert_eq!(map.waiting[0].reason, Reason::Choosing);
-        // After an edit it can still be where it was.
-        let map = draw(&nodes, Some(&with(pending.clone(), |_| {})), 1);
-        assert_eq!((map.waiting.len(), map.elsewhere.len()), (0, 1));
+        // After an edit it can still be where it was, and is not itself yet.
+        let edited = |vm: &mut Value| vm["generation"] = json!(2);
+        let map = draw(&nodes, Some(&with(pending.clone(), edited)), 1);
+        assert_eq!((map.waiting.len(), map.elsewhere[0].tone), (0, Tone::Busy));
+        // It lost its machine, which said last that it was well.
+        let lost = |vm: &mut Value| {
+            vm["conditions"] = json!([
+                { "type": "placement_blocked", "reason": "insufficient_budget" }
+            ]);
+        };
+        let map = draw(&nodes, Some(&with(pending.clone(), lost)), 1);
+        assert_eq!(map.waiting[0].tile.tone, Tone::Warning);
         let off = |vm: &mut Value| {
             vm["spec"]["workload"]["config"]["stopped"] = json!(true);
             vm.as_object_mut().unwrap().remove("replicaSteps");

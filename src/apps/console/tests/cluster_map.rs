@@ -57,9 +57,8 @@ async fn the_map_says_how_full_each_machine_is_and_what_runs_there(cx: &mut Test
             words::NO_ROOM_SET,
             "orders data, 10 GB, healthy",
             "render, 2 copies. No machine has enough room left.",
-            // The API does not say where a virtual machine is.
-            // It may be on the one that is away.
-            "Example Builder, virtual machine, state not known",
+            // A virtual machine is on its machine too.
+            "Runs Example Builder, virtual machine, healthy; api, has a problem",
             "1 machine is away · 1 app needs attention · 1 app waits for a machine",
         ],
     );
