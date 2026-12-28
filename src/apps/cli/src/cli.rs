@@ -2,11 +2,10 @@ use crate::local;
 use canaveral_sdk::{
     generate_credential, setup_account_id,
     stored::{
-        read_ca_certificate, read_credential, Profile, ProfileName, ProfileStore, SessionStore,
-        StoreError,
+        read_ca_certificate, read_credential, ProfileName, ProfileStore, SessionStore, StoreError,
     },
-    ApiOrigin, Body, Call, CanaveralClient, ClientOptions, ConfigError, CredentialKind,
-    Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
+    ApiOrigin, Body, Call, CanaveralClient, CertificateProblem, ClientOptions, ConfigError,
+    CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{json, Value};
@@ -26,6 +25,8 @@ mod ephemeral;
 mod ingress_client;
 #[path = "cluster/installation.rs"]
 mod installation;
+#[path = "access/link.rs"]
+mod link;
 #[path = "mcp/mod.rs"]
 mod mcp;
 #[path = "storage/model.rs"]
@@ -41,6 +42,8 @@ mod resources;
 mod service_image;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
+#[path = "cluster/usage.rs"]
+mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -76,7 +79,7 @@ pub struct Args {
         long,
         global = true,
         env = "CANAVERAL_CORE_CA_CERT",
-        help = "Trust this PEM CA for HTTPS"
+        help = "Trust this PEM CA for HTTPS [default: the profile's CA, or public authorities]"
     )]
     ca_cert: Option<PathBuf>,
     #[arg(
@@ -164,6 +167,11 @@ enum Operation {
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Connect to a cluster with a link, or make a link for someone else.
+    Cluster {
+        #[command(subcommand)]
+        command: link::Cluster,
+    },
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
     ///
@@ -225,6 +233,11 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    #[command(
+        about = "Show what machines and services really use, now and in the last hour",
+        args_conflicts_with_subcommands = true
+    )]
+    Usage(usage::Usage),
     Permanent {
         #[arg(long)]
         organisation: Uuid,
@@ -343,6 +356,8 @@ pub enum Failure {
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     Network,
+    /// The server's certificate was refused, so nothing was sent.
+    Certificate(CertificateProblem),
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
     Uncertain {
@@ -357,7 +372,7 @@ impl Failure {
         match self {
             Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
-            Self::Network | Self::ControlLeader(_) => 7,
+            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -388,6 +403,9 @@ impl Failure {
                 json!({"code": "control_leader_required", "leader": address})
             }
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Certificate(_) => {
+                json!({"code": "certificate_refused", "title": self.to_string()})
+            }
             Self::Uncertain {
                 operation_id,
                 status,
@@ -428,6 +446,21 @@ impl fmt::Display for Failure {
             Self::Local(message) => out.write_str(message),
             Self::Image(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
+            Self::Certificate(problem) => out.write_str(match problem {
+                CertificateProblem::Untrusted => {
+                    "the server's certificate is not the one that this cluster should have, so \
+                     nothing was sent. If the cluster got a new certificate, ask its admin for a \
+                     new connection link"
+                }
+                CertificateProblem::OtherAddress => {
+                    "the server's certificate is for another address, so nothing was sent. Use an \
+                     address that the certificate names"
+                }
+                CertificateProblem::OutOfDate => {
+                    "the server's certificate has expired or is not valid yet, so nothing was sent. \
+                     Check this computer's clock, then ask the cluster's admin to renew it"
+                }
+            }),
             Self::Uncertain {
                 operation_id,
                 status,
@@ -457,7 +490,6 @@ impl From<ConfigError> for Failure {
             ConfigError::InvalidOrigin => {
                 "API address must be an HTTPS origin or a loopback HTTP origin"
             }
-            ConfigError::CaCertificateRequired => "HTTPS requires --ca-cert",
             ConfigError::InvalidCaCertificate => "invalid HTTPS CA certificate",
             ConfigError::Unavailable => return Self::Network,
         })
@@ -485,6 +517,16 @@ impl From<StoreError> for Failure {
             }
             StoreError::UnreadableProfile => "could not read user-only profile",
             StoreError::UnwritableProfile => "could not write user-only profile",
+            StoreError::InvalidClusterName => "a cluster's name is 1 to 64 visible characters",
+            StoreError::ClusterNameTaken => {
+                "another saved cluster has this name. Make sure that this one is not a copy, then \
+                 give it a name of your own with --name"
+            }
+            StoreError::ClusterChanged => {
+                "this cluster is already saved with another address or certificate. If you did not \
+                 expect that, ask its admin first. Then repeat the command with --replace and sign \
+                 in again"
+            }
         })
     }
 }
@@ -510,6 +552,9 @@ fn refusal(error: &Error) -> Option<Refusal> {
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
+        if let Some(problem) = error.certificate_problem() {
+            return Self::Certificate(problem);
+        }
         if let Error::UncertainMutation(uncertain) = &error {
             if matches!(
                 uncertain.reason,
@@ -551,11 +596,11 @@ fn connect(
 ) -> Result<CanaveralClient, Failure> {
     let mut options = ClientOptions::new(ApiOrigin::new(url)?, Credentials::anonymous());
     if options.origin.is_https() {
-        options.ca_certificate = Some(match (ca_cert, saved) {
-            (Some(path), _) => read_ca_certificate(path)?,
-            (None, Some(pem)) => pem,
-            (None, None) => return Err(ConfigError::CaCertificateRequired.into()),
-        });
+        // Without either the cluster has a certificate of a public authority.
+        options.ca_certificate = match ca_cert {
+            Some(path) => Some(read_ca_certificate(path)?),
+            None => saved,
+        };
     }
     adjust(&mut options);
     Ok(CanaveralClient::new(options)?)
@@ -572,6 +617,35 @@ struct Signing {
     profiles: ProfileStore,
     name: ProfileName,
     ca_certificate: Option<Vec<u8>>,
+}
+
+impl Signing {
+    /// Only a named profile supplies its address, so a person who names none
+    /// keeps the default of earlier versions. An address that the default
+    /// profile signed in to keeps the certificate that it trusted there: its
+    /// session must not go to whoever else has a certificate for that name.
+    fn open(
+        profiles: ProfileStore,
+        name: ProfileName,
+        named: bool,
+        api: Option<Url>,
+    ) -> Result<(Option<Url>, Self), Failure> {
+        let saved = match &api {
+            _ if named => profiles.get(&name)?,
+            Some(api) if api.scheme() == "https" => {
+                let origin = ApiOrigin::new(api.clone())?;
+                profiles.get(&name)?.filter(|saved| saved.origin == origin)
+            }
+            _ => None,
+        };
+        let url = api.or_else(|| saved.as_ref()?.origin.to_string().parse().ok());
+        let signing = Self {
+            ca_certificate: saved.and_then(|profile| profile.ca_certificate),
+            profiles,
+            name,
+        };
+        Ok((url, signing))
+    }
 }
 
 impl Api {
@@ -651,6 +725,12 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             return result.map(Some);
         }
     }
+    if let Operation::Cluster {
+        command: link::Cluster::Connect(connect),
+    } = args.command
+    {
+        return connect.run().await.map(Some);
+    }
     let (store, url, signing) = match (args.session_file, args.profile) {
         (Some(file), _) => (SessionStore::new(file), args.api, None),
         (None, named) => {
@@ -659,20 +739,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 Some(name) => ProfileName::new(name)?,
                 None => ProfileName::default_profile(),
             };
-            // Only a named profile supplies its origin and certificate, so a
-            // person who names none keeps the defaults of earlier versions.
-            let saved = match named {
-                Some(_) => profiles.get(&name)?,
-                None => None,
-            };
-            let url = args
-                .api
-                .or_else(|| saved.as_ref()?.origin.to_string().parse().ok());
-            let signing = Signing {
-                ca_certificate: saved.and_then(|profile| profile.ca_certificate),
-                profiles,
-                name,
-            };
+            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
             (signing.profiles.session(&signing.name), url, Some(signing))
         }
     };
@@ -771,14 +838,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                     (None, true) => signing.ca_certificate.clone(),
                     (_, false) => None,
                 };
-                signing.profiles.save(&Profile {
-                    name: signing.name.clone(),
-                    origin: client.origin().clone(),
-                    account: Some(account_id),
+                signing.profiles.signed_in(
+                    &signing.name,
+                    client.origin(),
+                    account_id,
                     ca_certificate,
-                })?;
+                    token,
+                )?;
+            } else {
+                api.store.save(client.origin(), token)?;
             }
-            api.store.save(client.origin(), token)?;
             result.get("session").cloned().ok_or(Failure::Network)?
         }
         Operation::Logout => {
@@ -818,6 +887,18 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             upgrade_preview::run(&api, organisation).await?
         }
         Operation::Openapi => api.send(client.get_open_api()).await?,
+        Operation::Cluster {
+            command: link::Cluster::Link(link),
+        } => {
+            let trusted = match (&args.ca_cert, &signing) {
+                (Some(path), _) => Some(read_ca_certificate(path)?),
+                (None, Some(signing)) => signing.ca_certificate.clone(),
+                (None, None) => None,
+            };
+            link.run(&api, trusted, signing.as_ref(), CanaveralClient::new)
+                .await?
+        }
+        Operation::Cluster { .. } => unreachable!(),
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
             let nodes = api.send(client.list_nodes(ListOptions::default())).await?;
@@ -847,6 +928,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => command.run(&api, organisation, project).await?,
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
             organisation,
             project,
@@ -930,6 +1012,38 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
 mod outcome_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[test]
+    fn an_address_keeps_the_certificate_of_its_sign_in_without_the_option() {
+        let directory = tempfile::tempdir().unwrap();
+        let profiles = ProfileStore::new(directory.path().join("profiles"));
+        let ca = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_vec();
+        let home = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
+        for name in ["default", "lab"] {
+            let profile = canaveral_sdk::stored::Profile {
+                ca_certificate: Some(ca.clone()),
+                ..canaveral_sdk::stored::Profile::new(ProfileName::new(name).unwrap(), home.clone())
+            };
+            profiles.save(&profile).unwrap();
+        }
+        let open = |named: Option<&str>, api: Option<&str>| {
+            let name = ProfileName::new(named.unwrap_or("default")).unwrap();
+            let api = api.map(|api| api.parse().unwrap());
+            let (url, signing) =
+                Signing::open(profiles.clone(), name, named.is_some(), api).unwrap();
+            (url.map(|url| url.to_string()), signing.ca_certificate)
+        };
+        let address = Some("https://canaveral.example/".to_owned());
+        assert_eq!(
+            open(None, Some("https://canaveral.example")),
+            (address.clone(), Some(ca.clone()))
+        );
+        assert_eq!(open(Some("lab"), None), (address, Some(ca)));
+        // Another address is another cluster, and none is the local default.
+        let elsewhere = Some("https://other.example/".to_owned());
+        assert_eq!(open(None, elsewhere.as_deref()), (elsewhere.clone(), None));
+        assert_eq!(open(None, None), (None, None));
+    }
 
     #[tokio::test]
     async fn a_mutation_answered_with_a_server_error_has_an_unknown_outcome() {

@@ -4399,6 +4399,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::ServiceInputs,
         ),
+        (
+            serde_json::json!({"service_stop": {"command": bare}}),
+            None,
+            CommandRules::ServiceStop,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4421,7 +4426,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceInputs, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceStop, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4430,6 +4435,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
+        serde_json::json!({"service_stop": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -6764,6 +6770,9 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
             old.committed_trust_evidence(fork).await,
             Err(MembershipError::EvidenceUnavailable)
         );
+        // Cut off, it still holds the last committed roster as applied.
+        let applied = old.applied_control_snapshot().await.unwrap().unwrap();
+        assert_eq!(applied.membership, revision);
         fork
     });
     assert_eq!(result, Err(MembershipError::Unavailable));
@@ -6781,6 +6790,46 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
     );
     assert_eq!(old.view().await.unwrap().committed.revision, Some(revision));
     assert!(!old.gate_faulted());
+
+    // The new leader commits the same change in place of the fork. Every node
+    // then has one checkpoint to sign for it, and still none for the fork.
+    let mut current = revision;
+    let joint = loop {
+        match group
+            .node(leader)
+            .apply_membership(intent.operation_id, current)
+            .await
+        {
+            Err(MembershipError::CheckpointRequired(position)) => {
+                let view = group.node(leader).view().await.unwrap();
+                current = view.committed.revision.unwrap();
+                if position == log_position(current) {
+                    break position;
+                }
+                archive_test_checkpoint(group.node(leader), position)
+                    .await
+                    .unwrap();
+            }
+            other => panic!("the joint membership needs a checkpoint: {other:?}"),
+        }
+    };
+    assert_ne!(joint, fork);
+    let mut checkpoints = Vec::new();
+    for index in 0..3 {
+        group.applied(index, joint.index).await;
+        let node = group.node(index);
+        let evidence = node.committed_trust_evidence(joint).await.unwrap();
+        checkpoints.push(
+            evidence
+                .checkpoint_bytes(evidence.predecessor_digest())
+                .unwrap(),
+        );
+        assert_eq!(
+            node.committed_trust_evidence(fork).await,
+            Err(MembershipError::EvidenceUnavailable)
+        );
+    }
+    assert!(checkpoints.iter().all(|bytes| bytes == &checkpoints[0]));
     group.close().await;
 }
 
