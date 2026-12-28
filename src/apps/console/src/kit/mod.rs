@@ -58,7 +58,7 @@ pub use cards::{
     person, quiet, quiet_name, side_panel, side_panel_of, small_cards, spoken, technical,
     uneven_cards,
 };
-pub use charts::{copies, count, joined, meter, ring, sparkline};
+pub use charts::{copies, count, counted, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
 pub use menu::{more, pick, pick_field, Pick};

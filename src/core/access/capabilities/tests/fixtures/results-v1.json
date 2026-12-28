@@ -114,5 +114,48 @@
   },
   "SnapshotId": {
     "snapshot": "s"
+  },
+  "AppLogPage": {
+    "entries": [
+      {
+        "at": "2026-01-02 03:04:05.678",
+        "level": "Default",
+        "text": "Started"
+      }
+    ],
+    "cursor": "1",
+    "skipped": 0
+  },
+  "AppCrashPage": {
+    "entries": [
+      {
+        "crash": "1",
+        "app": "example.app",
+        "at": "2026-01-02 03:04:05.67 +0000"
+      }
+    ],
+    "cursor": null,
+    "skipped": 0
+  },
+  "DeviceControls": {
+    "buttons": [
+      "lock"
+    ],
+    "settings": [
+      "rotation"
+    ],
+    "permissions": [
+      "camera"
+    ]
+  },
+  "RecordingId": {
+    "recording": 1
+  },
+  "RecordingReady": {
+    "recording": 1,
+    "manifest": {
+      "bytes": 40000,
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
   }
 }
