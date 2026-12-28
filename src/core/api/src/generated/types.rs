@@ -3678,8 +3678,6 @@ pub enum DeviceButton {
     Home,
     #[serde(rename = "lock")]
     Lock,
-    #[serde(rename = "side")]
-    Side,
     #[serde(rename = "siri")]
     Siri,
     #[serde(rename = "volume_up")]
@@ -3689,14 +3687,13 @@ pub enum DeviceButton {
 }
 
 impl DeviceButton {
-    pub const ALL: &'static [Self] = &[Self::Home, Self::Lock, Self::Side, Self::Siri, Self::VolumeUp, Self::VolumeDown];
+    pub const ALL: &'static [Self] = &[Self::Home, Self::Lock, Self::Siri, Self::VolumeUp, Self::VolumeDown];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Home => "home",
             Self::Lock => "lock",
-            Self::Side => "side",
             Self::Siri => "siri",
             Self::VolumeUp => "volume_up",
             Self::VolumeDown => "volume_down",

@@ -2579,7 +2579,6 @@ string_enum! {
     DeviceButton {
         Home => "home",
         Lock => "lock",
-        Side => "side",
         Siri => "siri",
         VolumeUp => "volume_up",
         VolumeDown => "volume_down",

@@ -1,0 +1,154 @@
+//! What an app left behind when it did not do what a test expected: its log and the
+//! reports about its crashes.
+
+use super::*;
+use crate::traces::{self, Crash};
+use canaveral_capability::{
+    AppCrash, AppCrashRead, AppLog, AppLogLine, ByteRange, Bytes, CHUNK_BYTES,
+};
+
+/// How far back a log is read. The log of a whole system fills quickly.
+const PAST: &str = "10m";
+/// A longer line is cut.
+const LINE_BYTES: usize = 4096;
+
+/// A line as the simulator's `log` writes it.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Logged {
+    timestamp: String,
+    message_type: Option<String>,
+    event_message: Option<String>,
+}
+
+impl SimulatorControl {
+    /// The newest lines, or those after a cursor, which is the time of the last one read.
+    pub(super) async fn log(&self, request: &Request) -> Result<Page<AppLogLine>> {
+        let args: AppLog = request.args()?;
+        let bundle = self.installed(&args.app).await?.bundle_id;
+        let folder = ["get_app_container", &self.udid, &bundle, "app"].map(str::to_owned);
+        let folder = self.tools.simctl(folder.into()).await?;
+        // The container has a name of its own, so this means no other app.
+        let mut parts = folder.rsplit('/').take(2).collect::<Vec<_>>();
+        parts.reverse();
+        let folder = parts.join("/");
+        if folder.contains(['"', '\\']) {
+            return Err(Error::Io);
+        }
+        let mut arguments = vec!["show".to_owned(), "--style".into(), "ndjson".into()];
+        match &args.cursor {
+            Some(cursor) => arguments.extend(["--start".into(), second(cursor)?]),
+            None => arguments.extend(["--last".into(), PAST.into()]),
+        }
+        arguments.extend([
+            "--info".into(),
+            "--predicate".into(),
+            format!("processImagePath CONTAINS \"/{folder}/\""),
+        ]);
+        let output: Vec<w::LogOutput> = self
+            .companion
+            .call("log", async move |sender| {
+                sender.send(&w::ReadLog { arguments }).await
+            })
+            .await?;
+        let output: Vec<u8> = output.into_iter().flat_map(|part| part.output).collect();
+        let lines = String::from_utf8_lossy(&output);
+        let lines = lines
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Logged>(line).ok())
+            .filter(|line| {
+                args.cursor
+                    .as_ref()
+                    .is_none_or(|last| line.timestamp > *last)
+            })
+            .map(|line| AppLogLine {
+                at: line.timestamp,
+                level: line.message_type.unwrap_or_default(),
+                text: cut(line.event_message.unwrap_or_default()),
+            });
+        newest(lines.collect(), args.cursor, args.limit)
+    }
+
+    async fn reports(&self) -> Result<Vec<Crash>> {
+        let home = self
+            .tools
+            .home
+            .clone()
+            .ok_or(Error::CapabilityUnsupported)?;
+        let udid = self.udid.clone();
+        tokio::task::spawn_blocking(move || traces::crashes(&home, &udid))
+            .await
+            .map_err(|_| Error::Io)?
+            .map_err(|_| Error::Io)
+    }
+
+    /// The crashes in this simulator, the newest first.
+    pub(super) async fn crashes(&self, request: &Request) -> Result<Page<AppCrash>> {
+        let args: AppList = request.args()?;
+        let crashes = self.reports().await?.into_iter().map(|found| found.crash);
+        page(crashes.collect(), args.cursor.as_deref(), args.limit)
+    }
+
+    pub(super) async fn crash(&self, request: &Request) -> Result<ByteRange> {
+        let args: AppCrashRead = request.args()?;
+        let reports = self.reports().await?;
+        let found = reports
+            .into_iter()
+            .find(|report| report.crash.crash == args.crash)
+            .ok_or(Error::NotFound)?;
+        let report = found.report().into_bytes();
+        let start = usize::try_from(args.offset).map_err(|_| Error::InvalidRequest)?;
+        let rest = report.get(start..).ok_or(Error::InvalidRequest)?;
+        let count = rest.len().min(args.limit as usize).min(CHUNK_BYTES);
+        Ok(ByteRange {
+            offset: args.offset,
+            data: Bytes::new(rest[..count].to_vec())?,
+            eof: count == rest.len(),
+        })
+    }
+}
+
+/// `log` takes whole seconds. The lines before the cursor in that second are dropped after.
+fn second(cursor: &str) -> Result<String> {
+    // 2026-01-02 03:04:05.678901+0100
+    let bytes = cursor.as_bytes();
+    let plain = |byte: &u8| byte.is_ascii_digit() || b" :.+-".contains(byte);
+    if !(19..=40).contains(&bytes.len()) || !bytes.iter().all(plain) {
+        return Err(Error::CursorExpired);
+    }
+    let zone = cursor[19..].find(['+', '-']).map(|at| &cursor[19 + at..]);
+    Ok(format!("{}{}", &cursor[..19], zone.unwrap_or_default()))
+}
+
+fn cut(mut text: String) -> String {
+    if text.len() > LINE_BYTES {
+        let end = (0..=LINE_BYTES)
+            .rev()
+            .find(|&end| text.is_char_boundary(end));
+        text.truncate(end.unwrap_or_default());
+    }
+    text
+}
+
+/// As many of the last lines as fit, and how many before them do not.
+fn newest(lines: Vec<AppLogLine>, before: Option<String>, limit: u32) -> Result<Page<AppLogLine>> {
+    let limits = Limits::default();
+    let most = limit.clamp(1, limits.list_entries) as usize;
+    let (total, mut bytes, mut first) = (lines.len(), 0, lines.len());
+    while first > 0 && total - first < most {
+        bytes += serde_json::to_vec(&lines[first - 1])
+            .map_err(|_| Error::Io)?
+            .len()
+            + 1;
+        if bytes > limits.list_bytes as usize {
+            break;
+        }
+        first -= 1;
+    }
+    let entries: Vec<_> = lines.into_iter().skip(first).collect();
+    Ok(Page {
+        cursor: entries.last().map(|line| line.at.clone()).or(before),
+        entries,
+        skipped: u32::try_from(first).unwrap_or(u32::MAX),
+    })
+}

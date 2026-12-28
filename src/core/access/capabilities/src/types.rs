@@ -116,7 +116,7 @@ macro_rules! names {
 }
 
 names! {
-    DeviceButton { Home, Lock, Side, Siri, VolumeUp, VolumeDown }
+    DeviceButton { Home, Lock, Siri, VolumeUp, VolumeDown }
     DeviceOrientation { Portrait, PortraitUpsideDown, LandscapeLeft, LandscapeRight }
     DeviceTheme { Light, Dark }
     DevicePermission { Camera, Contacts, Location, Microphone, Notifications, Photos }

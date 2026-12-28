@@ -234,7 +234,7 @@ const RESULT_RULES: Rules = &[
     ("RecordingReady", &[("recording", AtLeast(1))]),
 ];
 
-const BUTTONS: &[&str] = &["home", "lock", "side", "siri", "volume_up", "volume_down"];
+const BUTTONS: &[&str] = &["home", "lock", "siri", "volume_up", "volume_down"];
 const ORIENTATIONS: &[&str] = &[
     "portrait",
     "portrait_upside_down",
@@ -969,7 +969,7 @@ fn enums_and_bounds_match_the_api() {
         DeadlineExceeded, Io);
     let kinds = known!(FileKind: File, Directory, Other);
     let states = known!(ProcessState: Running, Exited, Cancelled, TimedOut, Failed);
-    let buttons = known!(DeviceButton: Home, Lock, Side, Siri, VolumeUp, VolumeDown);
+    let buttons = known!(DeviceButton: Home, Lock, Siri, VolumeUp, VolumeDown);
     let settings = known!(DeviceSettingKind: Rotation, Appearance, Language, Location, Permission);
     let permissions = known!(DevicePermission: Camera, Contacts, Location, Microphone,
         Notifications, Photos);

@@ -3150,7 +3150,6 @@
         "enum": [
           "home",
           "lock",
-          "side",
           "siri",
           "volume_up",
           "volume_down"

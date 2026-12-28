@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use uuid::Uuid;
 
+mod device;
+mod diagnose;
+mod record;
+pub(crate) use device::Tools;
+
 /// The largest app a borrower can bring, as one file.
 const APP_BYTES: u64 = 2 << 30;
 const UPLOADS: usize = 2;
@@ -37,6 +42,7 @@ const OPERATIONS: &[Operation] = &[
     Operation::DisplayOpen,
     Operation::DisplayFrames,
     Operation::DisplayClose,
+    Operation::DisplayRecord,
     Operation::InputPointer,
     Operation::InputKeys,
     Operation::InputText,
@@ -49,6 +55,15 @@ const OPERATIONS: &[Operation] = &[
     Operation::AppsLaunch,
     Operation::AppsTerminate,
     Operation::AppsList,
+    Operation::AppsRemove,
+    Operation::AppsOpen,
+    Operation::AppsNotify,
+    Operation::AppsLog,
+    Operation::AppsCrashes,
+    Operation::AppsCrash,
+    Operation::DeviceControls,
+    Operation::DevicePress,
+    Operation::DeviceSet,
 ];
 
 /// A PNG of the whole screen.
@@ -79,7 +94,11 @@ struct Incoming {
 
 pub struct SimulatorControl {
     companion: Companion,
+    udid: String,
+    tools: Tools,
     uploads: PathBuf,
+    recordings: PathBuf,
+    film: tokio::sync::Mutex<Option<record::Film>>,
     incoming: Arc<Mutex<BTreeMap<Transfer, Incoming>>>,
     held: Mutex<BTreeMap<Uuid, Held>>,
     /// The screen's size in pixels and the pixels for each point.
@@ -101,10 +120,14 @@ impl From<Fault> for Error {
 }
 
 impl SimulatorControl {
-    pub(crate) fn new(target: SimulatorTarget) -> Self {
+    pub(crate) fn new(target: SimulatorTarget, tools: Tools) -> Self {
         Self {
             // In the lease's own directory, which goes with the lease.
             uploads: target.companion.with_file_name("uploads"),
+            recordings: target.companion.with_file_name("recordings"),
+            udid: target.udid,
+            tools,
+            film: tokio::sync::Mutex::default(),
             companion: Companion {
                 socket: target.companion,
             },
@@ -145,6 +168,16 @@ impl SimulatorControl {
             AppsLaunch => reply(self.launch(request).await),
             AppsTerminate => reply(self.terminate(request).await),
             AppsList => reply(self.list(request).await),
+            AppsRemove => reply(self.uninstall(request).await),
+            AppsOpen => reply(self.open(request).await),
+            AppsNotify => reply(self.notify(request).await),
+            AppsLog => reply(self.log(request).await),
+            AppsCrashes => reply(self.crashes(request).await),
+            AppsCrash => reply(self.crash(request).await),
+            DeviceControls => reply(Ok(self.controls())),
+            DevicePress => reply(self.press(request).await),
+            DeviceSet => reply(self.set(request).await),
+            DisplayRecord => reply(self.record(request).await),
             _ => Reply::Error(Error::CapabilityUnsupported),
         }
     }
@@ -439,11 +472,26 @@ impl SimulatorControl {
         Ok(apps.apps)
     }
 
+    async fn installed(&self, bundle: &str) -> Result<w::App> {
+        let mut apps = self.apps().await?.into_iter();
+        apps.find(|app| app.bundle_id == bundle)
+            .ok_or(Error::NotFound)
+    }
+
     async fn known(&self, request: &Request) -> Result<String> {
         let args: AppId = request.args()?;
-        let apps = self.apps().await?;
-        let known = apps.iter().any(|app| app.bundle_id == args.app);
-        known.then_some(args.app).ok_or(Error::NotFound)
+        Ok(self.installed(&args.app).await?.bundle_id)
+    }
+
+    async fn uninstall(&self, request: &Request) -> Result<Empty> {
+        let args: AppId = request.args()?;
+        let app = self.installed(&args.app).await?;
+        // iOS keeps its own apps.
+        if app.install_type.eq_ignore_ascii_case("system") {
+            return Err(Error::PermissionDenied);
+        }
+        let bundle = w::Bundle { id: app.bundle_id };
+        self.told("uninstall", &bundle).await
     }
 
     async fn launch(&self, request: &Request) -> Result<Empty> {

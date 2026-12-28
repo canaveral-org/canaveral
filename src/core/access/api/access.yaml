@@ -940,7 +940,7 @@ components:
         limit: {type: integer, minimum: 1, maximum: 4294967295, description: 'Maximum bytes to return, up to the advertised chunk_bytes.'}
     DeviceButton:
       type: string
-      enum: [home, lock, side, siri, volume_up, volume_down]
+      enum: [home, lock, siri, volume_up, volume_down]
     DevicePermission:
       type: string
       enum: [camera, contacts, location, microphone, notifications, photos]

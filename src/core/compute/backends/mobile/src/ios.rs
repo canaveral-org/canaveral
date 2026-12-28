@@ -6,7 +6,7 @@
 //! operator's explicit opt-in per image, and why it is for trusted code only.
 use crate::android::{no_grant, removed, text_output, PENDING, WORKING};
 use crate::assignment::{offered, Desired, Device, Ended, Offer, Phase, Report};
-use crate::control::SimulatorControl;
+use crate::control::{SimulatorControl, Tools};
 use crate::error::refuse;
 use crate::host::{
     ClockSample, Command, CommandRunner, Host, Platform, SupervisorState, SupervisorStatus,
@@ -39,6 +39,8 @@ const COMPANION_SOCKET_BYTES: usize = 100;
 const SETTLE_SECONDS: f64 = 5.0;
 const SETTLE_SAMPLES: u64 = 3;
 const COMMAND: Duration = Duration::from_secs(60);
+/// A borrower waits for these.
+const CONTROL: Duration = Duration::from_secs(20);
 const BOOT_STATUS: Duration = Duration::from_secs(20);
 const MEMORY_STATUS: Duration = Duration::from_secs(5);
 
@@ -297,14 +299,17 @@ impl IosDriver {
         env
     }
 
-    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
-        let command = Command {
+    fn command(&self, argv: Vec<String>, timeout: Duration) -> Command {
+        Command {
             argv,
             env: self.environment(),
             input: Vec::new(),
             timeout,
-        };
-        text_output(self.commands.run(&command))
+        }
+    }
+
+    fn run(&self, argv: Vec<String>, timeout: Duration) -> Result<String> {
+        text_output(self.commands.run(&self.command(argv, timeout)))
     }
 
     /// `set` is absent only for the host-wide runtime and device type listings.
@@ -1152,7 +1157,35 @@ impl IosDriver {
     /// What the lease's borrower does with a ready simulator, in the terms of
     /// [`Self::target`]. Ask [`Self::lent`] before every use.
     pub fn control(&self, machine: &Machine) -> Result<SimulatorControl> {
-        self.target(machine).map(SimulatorControl::new)
+        let target = self.target(machine)?;
+        let mut argv = self.simctl_tool();
+        argv.extend(["--set".into(), target.device_set.to_string_lossy().into()]);
+        let tools = Tools {
+            commands: Arc::clone(&self.commands),
+            simctl: self.command(argv, CONTROL),
+            home: self.config.environment.get("HOME").map(PathBuf::from),
+            home_button: self.has_home_button(&machine.device)?,
+        };
+        Ok(SimulatorControl::new(target, tools))
+    }
+
+    /// Xcode describes each device type in a bundle. 2 is a device without the button.
+    fn has_home_button(&self, device: &IosDevice) -> Result<bool> {
+        let types = self.listed("devicetypes")?;
+        let mut own = types
+            .iter()
+            .filter(|kind| kind["identifier"] == *device.device_type);
+        let bundle = own.next().and_then(|kind| kind["bundlePath"].as_str());
+        let bundle = bundle.ok_or_else(|| {
+            MobileError::new(Code::CommandUnknown, "Xcode does not describe this device.")
+        })?;
+        let file = Path::new(bundle).join("Contents/Resources/capabilities.plist");
+        let argv = ["/usr/bin/plutil", "-extract", "capabilities.HomeButtonType"]
+            .into_iter()
+            .chain(["raw", "-o", "-"])
+            .map(str::to_owned)
+            .chain([file.to_string_lossy().into()]);
+        Ok(self.run(argv.collect(), CONTROL)? != "2")
     }
 
     /// Whether the lease still has its simulator. Unlike [`Self::target`] this does not

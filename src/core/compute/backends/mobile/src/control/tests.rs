@@ -1,6 +1,8 @@
 //! The borrower's requests against a stand-in for the companion that speaks its protocol.
 
 use super::*;
+use crate::{Command, CommandOutput, CommandRunner, RunFailure};
+use canaveral_capability::{AppCrash, AppLogLine, ByteRange, Manifest};
 use hyper::body::{Bytes, Frame};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -19,6 +21,7 @@ const SCREEN: w::Size = w::Size {
 };
 const VIEW: (u32, u32) = (1280, 1024);
 const CHANNEL: Uuid = Uuid::from_u128(7);
+const UDID: &str = "0A1B2C3D-0000-4000-8000-00000000000A";
 
 enum Answer {
     Messages(Vec<Vec<u8>>),
@@ -45,8 +48,26 @@ impl hyper::body::Body for Parts {
 type Calls = Arc<Mutex<Vec<(String, Vec<Vec<u8>>)>>>;
 type Answers = Arc<Mutex<BTreeMap<&'static str, Answer>>>;
 
+/// Answers `simctl` and remembers what it was asked.
+#[derive(Default)]
+struct Simctl {
+    asked: Mutex<Vec<String>>,
+    says: Mutex<String>,
+}
+
+impl CommandRunner for Simctl {
+    fn run(&self, command: &Command) -> std::result::Result<CommandOutput, RunFailure> {
+        lock(&self.asked).push(command.argv.join(" "));
+        Ok(CommandOutput {
+            status: Some(0),
+            stdout: lock(&self.says).clone().into(),
+        })
+    }
+}
+
 struct Fake {
     control: SimulatorControl,
+    simctl: Arc<Simctl>,
     calls: Calls,
     answers: Answers,
     folder: tempfile::TempDir,
@@ -100,6 +121,14 @@ impl Fake {
                         let method = path.strip_prefix("/idb.CompanionService/").unwrap();
                         let body = http_body_util::BodyExt::collect(request.into_body()).await?;
                         let sent = messages(&body.to_bytes());
+                        // It has its file once it was told to stop.
+                        if method == "record" && sent.len() == 2 {
+                            let start = w::Record::decode(&*sent[0]).unwrap().control;
+                            let Some(w::record::Control::Start(start)) = start else {
+                                panic!("{start:?}");
+                            };
+                            std::fs::write(start.file_path, vec![7; 40_000]).unwrap();
+                        }
                         lock(&seen).push((method.to_owned(), sent));
                         let parts = Parts(parts(lock(&scripted).get(method)));
                         Ok::<_, hyper::Error>(hyper::Response::new(parts))
@@ -111,13 +140,26 @@ impl Fake {
                 );
             }
         });
-        let control = SimulatorControl::new(SimulatorTarget {
-            udid: "synthetic".into(),
+        let simctl = Arc::new(Simctl::default());
+        let tools = Tools {
+            commands: Arc::clone(&simctl) as _,
+            simctl: Command {
+                argv: vec!["simctl".into(), "--set".into(), "own".into()],
+                env: BTreeMap::new(),
+                input: Vec::new(),
+                timeout: std::time::Duration::from_secs(1),
+            },
+            home: Some(folder.path().into()),
+            home_button: false,
+        };
+        let target = SimulatorTarget {
+            udid: UDID.into(),
             device_set: folder.path().into(),
             companion: socket,
-        });
+        };
         let fake = Self {
-            control,
+            control: SimulatorControl::new(target, tools),
+            simctl,
             calls,
             answers,
             folder,
@@ -185,6 +227,7 @@ fn told(event: &w::Event) -> String {
             let direction = ["down", "up"][press.direction as usize];
             match press.action.as_ref().unwrap().kind.as_ref().unwrap() {
                 w::action::Kind::Key(key) => format!("key {} {direction}", key.usage),
+                w::action::Kind::Button(button) => format!("button {} {direction}", button.button),
                 w::action::Kind::Touch(touch) => {
                     let point = touch.point.unwrap();
                     format!("touch {:.0},{:.0} {direction}", point.x, point.y)
@@ -547,7 +590,13 @@ async fn a_companion_that_cannot_or_is_gone_gives_a_clear_answer() {
     assert_eq!(apps().await, Err(Error::Io));
     // Everything it says it can do has an answer other than that it cannot.
     for operation in SimulatorControl::advertisement().operations {
-        if operation.capability() != canaveral_capability::Capability::Display {
+        let views = [
+            Operation::DisplayOpen,
+            Operation::DisplayFrames,
+            Operation::DisplayClose,
+            Operation::DeviceControls,
+        ];
+        if !views.contains(&operation) {
             let request = Request::new(operation, None, json!({})).unwrap();
             let answer = fake.control.call(CHANNEL, &request, VIEW);
             assert_eq!(
@@ -557,4 +606,316 @@ async fn a_companion_that_cannot_or_is_gone_gives_a_clear_answer() {
             );
         }
     }
+}
+
+fn hello() -> w::Apps {
+    let app = |id: &str, kind: &str| w::App {
+        bundle_id: id.into(),
+        name: "Hello".into(),
+        install_type: kind.into(),
+    };
+    w::Apps {
+        apps: vec![
+            app("studio.example.hello", "user"),
+            app("com.apple.Maps", "system"),
+        ],
+    }
+}
+
+#[tokio::test]
+async fn a_device_has_only_the_buttons_that_it_names() {
+    use Operation::{DeviceControls, DevicePress};
+    let mut fake = Fake::new();
+    let named = fake.call(DeviceControls, 0, json!({})).await.unwrap();
+    assert_eq!(
+        named["buttons"],
+        json!(["lock", "siri", "volume_up", "volume_down"])
+    );
+    let home = json!({"button": "home", "hold_ms": 0});
+    let missing = fake.call(DevicePress, 1, home.clone()).await;
+    assert_eq!(missing, Err(Error::CapabilityUnsupported));
+    assert_eq!(fake.events(), [""; 0]);
+
+    fake.control.tools.home_button = true;
+    let named = fake.call(DeviceControls, 0, json!({})).await.unwrap();
+    assert_eq!(named["buttons"][0], "home");
+    fake.call(DevicePress, 1, home).await.unwrap();
+    assert_eq!(fake.events(), ["button 1 down", "wait 0.05", "button 1 up"]);
+    let siri = json!({"button": "siri", "hold_ms": 1500});
+    fake.call(DevicePress, 2, siri).await.unwrap();
+    assert_eq!(fake.events(), ["button 4 down", "wait 1.5", "button 4 up"]);
+    let long = json!({"button": "lock", "hold_ms": 60_000});
+    assert_eq!(
+        fake.call(DevicePress, 3, long).await,
+        Err(Error::LimitExceeded)
+    );
+}
+
+#[tokio::test]
+async fn a_test_sets_the_device_up() {
+    use Operation::DeviceSet;
+    let fake = Fake::new();
+    fake.answer("list_apps", &[hello()]);
+    fake.control.picture(VIEW.0, VIEW.1).await.unwrap();
+    let turn = json!({"setting": "rotation", "value": "landscape_left"});
+    fake.call(DeviceSet, 1, turn).await.unwrap();
+    let turned: Vec<Vec<w::Rotate>> = fake.sent("set_orientation");
+    assert_eq!(turned[0][0].orientation, 2);
+    // A touch measures the screen again before it lands.
+    assert_eq!(*lock(&fake.control.screen), None);
+
+    let dark = json!({"setting": "appearance", "value": "dark"});
+    fake.call(DeviceSet, 2, dark).await.unwrap();
+    let asked = std::mem::take(&mut *lock(&fake.simctl.asked));
+    assert_eq!(
+        asked,
+        [format!("simctl --set own ui {UDID} appearance dark")]
+    );
+
+    let dutch = json!({"setting": "language", "language": "nl", "region": "NL"});
+    fake.call(DeviceSet, 3, dutch).await.unwrap();
+    let settings: Vec<Vec<w::Setting>> = fake.sent("setting");
+    let settings: Vec<_> = settings
+        .iter()
+        .map(|sent| sent[0].text.as_ref().unwrap())
+        .map(|text| (&*text.name, &*text.kind, &*text.value))
+        .collect();
+    let expected = [
+        ("AppleLanguages", "array", "nl-NL"),
+        ("AppleLocale", "string", "nl_NL"),
+    ];
+    assert_eq!(settings, expected);
+    for (language, region) in [("nl NL", "NL"), ("nl", "nl"), ("", "NL"), ("-nl", "NL")] {
+        let wrong = json!({"setting": "language", "language": language, "region": region});
+        assert_eq!(
+            fake.call(DeviceSet, 4, wrong).await,
+            Err(Error::InvalidRequest)
+        );
+    }
+
+    let place = json!({"setting": "location", "latitude": 52.5, "longitude": -4.75});
+    fake.call(DeviceSet, 5, place).await.unwrap();
+    let places: Vec<Vec<w::Locate>> = fake.sent("set_location");
+    let place = places[0][0].location.unwrap();
+    assert_eq!((place.latitude, place.longitude), (52.5, -4.75));
+
+    for (allowed, method) in [(true, "approve"), (false, "revoke")] {
+        let permit = |app: &str| {
+            json!({"setting": "permission", "app": app, "permission": "camera",
+            "allowed": allowed})
+        };
+        let permitted = fake.call(DeviceSet, 6, permit("studio.example.hello"));
+        permitted.await.unwrap();
+        let sent: Vec<Vec<w::Permit>> = fake.sent(method);
+        assert_eq!(sent[0][0].permissions, [1]);
+        let absent = fake
+            .call(DeviceSet, 7, permit("studio.example.absent"))
+            .await;
+        assert_eq!(absent, Err(Error::NotFound));
+    }
+}
+
+#[tokio::test]
+async fn links_messages_and_removals_reach_only_what_is_there() {
+    use Operation::{AppsNotify, AppsOpen, AppsRemove};
+    let fake = Fake::new();
+    fake.answer("list_apps", &[hello()]);
+    let link = |link: &str| json!({"link": link});
+    fake.call(AppsOpen, 1, link("hello://start?a=1"))
+        .await
+        .unwrap();
+    let opened: Vec<Vec<w::Link>> = fake.sent("open_url");
+    assert_eq!(opened[0][0].url, "hello://start?a=1");
+    for wrong in ["", "start", "://start", "1a:b", "he llo:b", "hello:a\nb"] {
+        let refused = fake.call(AppsOpen, 2, link(wrong)).await;
+        assert_eq!(refused, Err(Error::InvalidRequest), "{wrong}");
+    }
+    lock(&fake.answers).insert("open_url", Answer::Status(13));
+    let unknown = fake.call(AppsOpen, 3, link("nobody://")).await;
+    assert_eq!(unknown, Err(Error::NotFound));
+
+    let message = |app: &str, payload: &str| json!({"app": app, "payload": payload});
+    let own = "studio.example.hello";
+    let hi = r#"{"aps":{"alert":"Hi"}}"#;
+    fake.call(AppsNotify, 4, message(own, hi)).await.unwrap();
+    let sent: Vec<Vec<w::Notification>> = fake.sent("send_notification");
+    assert_eq!((&*sent[0][0].bundle_id, &*sent[0][0].json), (own, hi));
+    for (app, payload, error) in [
+        (own, "Hi", Error::InvalidRequest),
+        (own, r#"{"alert":"Hi"}"#, Error::InvalidRequest),
+        ("studio.example.absent", hi, Error::NotFound),
+    ] {
+        let refused = fake.call(AppsNotify, 5, message(app, payload)).await;
+        assert_eq!(refused, Err(error), "{payload}");
+    }
+
+    let app = |app: &str| json!({"app": app});
+    fake.call(AppsRemove, 6, app(own)).await.unwrap();
+    let removed: Vec<Vec<w::Bundle>> = fake.sent("uninstall");
+    assert_eq!(removed[0][0].id, own);
+    let kept = fake.call(AppsRemove, 7, app("com.apple.Maps")).await;
+    assert_eq!(kept, Err(Error::PermissionDenied));
+    assert_eq!(fake.sent::<w::Bundle>("uninstall").len(), 0);
+}
+
+#[tokio::test]
+async fn a_log_goes_on_where_it_was_read_last() {
+    let fake = Fake::new();
+    fake.answer("list_apps", &[hello()]);
+    *lock(&fake.simctl.says) = "/private/tmp/x/Bundle/Application/0F/Hello.app\n".into();
+    let line = |second: u32, text: &str| {
+        let line = json!({"timestamp": format!("2026-01-02 03:04:{second:02}.000001+0100"),
+            "messageType": "Default", "eventMessage": text, "processImagePath": "/x"});
+        format!("{line}\n")
+    };
+    let show = |lines: &[String]| {
+        // The parts of an answer end anywhere.
+        let output = lines.concat().into_bytes();
+        let (one, two) = output.split_at(output.len() / 2);
+        let parts = [one, two].map(|part| w::LogOutput {
+            output: part.to_vec(),
+        });
+        fake.answer("log", &parts);
+    };
+    show(&[
+        line(5, "one"),
+        line(6, "two"),
+        line(7, "three"),
+        "{\"count\":3,\"finished\":1}\n".into(),
+    ]);
+    let read = |cursor: Value| {
+        let args = json!({"app": "studio.example.hello", "cursor": cursor, "limit": 2});
+        fake.call(Operation::AppsLog, 0, args)
+    };
+    let first: Page<AppLogLine> = serde_json::from_value(read(Value::Null).await.unwrap()).unwrap();
+    let texts: Vec<_> = first.entries.iter().map(|line| &*line.text).collect();
+    assert_eq!((texts, first.skipped), (vec!["two", "three"], 1));
+    let asked: Vec<Vec<w::ReadLog>> = fake.sent("log");
+    let asked = asked[0][0].arguments.join(" ");
+    assert!(asked.contains("--last 10m"));
+    assert!(
+        asked.ends_with(r#"processImagePath CONTAINS "/0F/Hello.app/""#),
+        "{asked}"
+    );
+
+    show(&[line(7, "three"), line(8, "four")]);
+    let next: Page<AppLogLine> =
+        serde_json::from_value(read(json!(first.cursor)).await.unwrap()).unwrap();
+    let texts: Vec<_> = next.entries.iter().map(|line| &*line.text).collect();
+    assert_eq!((texts, next.skipped), (vec!["four"], 0));
+    let asked: Vec<Vec<w::ReadLog>> = fake.sent("log");
+    let start = asked[0][0]
+        .arguments
+        .iter()
+        .position(|part| part == "--start");
+    assert_eq!(
+        asked[0][0].arguments[start.unwrap() + 1],
+        "2026-01-02 03:04:07+0100"
+    );
+    // Nothing new keeps the place.
+    show(&[]);
+    let last = read(json!(next.cursor)).await.unwrap();
+    assert_eq!(
+        (&last["entries"], &last["cursor"]),
+        (&json!([]), &json!(next.cursor))
+    );
+    for wrong in ["yesterday", "2026-01-02 03:04:07 --archive /x", ""] {
+        assert_eq!(read(json!(wrong)).await, Err(Error::CursorExpired));
+    }
+}
+
+#[tokio::test]
+async fn a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac() {
+    let fake = Fake::new();
+    let folder = fake.folder.path().join("Library/Logs/DiagnosticReports");
+    std::fs::create_dir_all(&folder).unwrap();
+    let write = |incident: &str, udid: &str, at: &str| {
+        let body = json!({"incident": incident, "procName": "Hello", "captureTime": at,
+            "bundleInfo": {"CFBundleIdentifier": "studio.example.hello"},
+            "coalitionName": format!("com.apple.CoreSimulator.SimDevice.{udid}"),
+            "modelCode": "SECRET", "crashReporterKey": "SECRET", "userID": 501,
+            "osVersion": {"train": "SECRET"}, "procPath": "/Users/SECRET/Hello.app/Hello",
+            "exception": {"signal": "SIGTRAP"}, "faultingThread": 0,
+            "threads": [{"frames": [{"imageOffset": 4, "imageIndex": 0}]}],
+            "usedImages": [{"name": "Hello", "path": "/Users/SECRET/Hello", "base": 1,
+                "size": 2, "uuid": "u", "arch": "arm64"}]});
+        std::fs::write(
+            folder.join(format!("{incident}.ips")),
+            format!("{{}}\n{body}"),
+        )
+        .unwrap();
+    };
+    write("first", UDID, "2026-01-02 03:04:05.0000 +0100");
+    write("second", UDID, "2026-01-02 03:05:05.0000 +0100");
+    write(
+        "other",
+        &Uuid::new_v4().to_string(),
+        "2026-01-02 03:06:05.0000 +0100",
+    );
+    let list = json!({"limit": 10});
+    let list = fake.call(Operation::AppsCrashes, 0, list).await.unwrap();
+    let list: Page<AppCrash> = serde_json::from_value(list).unwrap();
+    let names: Vec<_> = list.entries.iter().map(|crash| &*crash.crash).collect();
+    assert_eq!(names, ["second", "first"]);
+    assert_eq!(list.entries[0].app, "studio.example.hello");
+
+    let mut report = Vec::new();
+    loop {
+        let read = json!({"crash": "first", "offset": report.len(), "limit": 100});
+        let part = fake.call(Operation::AppsCrash, 0, read).await.unwrap();
+        let part: ByteRange = serde_json::from_value(part).unwrap();
+        report.extend(part.data.into_vec());
+        if part.eof {
+            break;
+        }
+    }
+    let report = String::from_utf8(report).unwrap();
+    assert!(!report.contains("SECRET"), "{report}");
+    let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(report["exception"]["signal"], "SIGTRAP");
+    assert_eq!(report["usedImages"][0]["name"], "Hello");
+    let other = json!({"crash": "other", "offset": 0, "limit": 100});
+    let other = fake.call(Operation::AppsCrash, 0, other).await;
+    assert_eq!(other, Err(Error::NotFound));
+}
+
+#[tokio::test]
+async fn a_recording_is_read_after_it_was_stopped() {
+    let fake = Fake::new();
+    let record = |number, step: Value| fake.call(Operation::DisplayRecord, number, step);
+    let start = json!({"step": "start"});
+    assert_eq!(
+        record(1, start.clone()).await.unwrap(),
+        json!({"recording": 1})
+    );
+    assert_eq!(record(2, start.clone()).await, Err(Error::Conflict));
+    let read = |recording: u64, offset: u64| {
+        json!({"step": "read", "recording": recording, "offset": offset,
+        "limit": 32_768})
+    };
+    assert_eq!(record(0, read(1, 0)).await, Err(Error::Conflict));
+    let stop = |recording: u64| json!({"step": "stop", "recording": recording});
+    assert_eq!(record(3, stop(2)).await, Err(Error::NotFound));
+    let ready = record(4, stop(1)).await.unwrap();
+    let whole = Manifest::of(&[7; 40_000]);
+    assert_eq!(ready["manifest"], serde_json::to_value(whole).unwrap());
+    assert_eq!(record(5, stop(1)).await.unwrap(), ready);
+    let mut bytes = 0;
+    for (offset, count, eof) in [(0, 32_768, false), (32_768, 7_232, true)] {
+        let part: ByteRange =
+            serde_json::from_value(record(0, read(1, offset)).await.unwrap()).unwrap();
+        assert_eq!((part.data.as_slice().len(), part.eof), (count, eof));
+        bytes += count;
+    }
+    assert_eq!(bytes, 40_000);
+
+    // The next one takes its place, and one that cannot start says so.
+    let folder = fake.folder.path().join("recordings");
+    assert_eq!(
+        record(6, start.clone()).await.unwrap(),
+        json!({"recording": 2})
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
+    record(7, stop(2)).await.unwrap();
+    assert_eq!(record(0, read(1, 0)).await, Err(Error::NotFound));
 }
