@@ -21,6 +21,18 @@ const SCAN_PAUSE: Duration = Duration::from_secs(2);
 /// consumer 14 s, so that keeps 7 s of slack. One request per step keeps
 /// the loop within 20 of a node's 32 placement requests per five seconds.
 const SCAN_STEP: Duration = Duration::from_millis(250);
+/// The wait between scans while this host replaces a container: it ended, or
+/// the host does not know yet whether it runs.
+/// Its next steps come from control one by one: hand back the old permit,
+/// release a volume, start the new one. Within a scan `SCAN_STEP` still holds,
+/// so the loop stays within the same 20 requests per five seconds. Beside a
+/// volume that changes hands it needs 14 of them, a poll and a report per scan.
+const REPLACING_PAUSE: Duration = Duration::from_millis(750);
+/// The scans at that pace after a container ended: ten seconds of them. It is
+/// also the most the host has in hand for all its containers together, and
+/// each ordinary pause gives one back. A host that cannot finish, or whose
+/// containers keep ending, is back at `SCAN_PAUSE` after that.
+const REPLACING_SCANS: u32 = 14;
 /// The requests lost for want of a connection for which the member still
 /// retries and catches up at the scan step. Refused and reset connections
 /// fail at once, and these then span the 14 s a running sample leaves a
@@ -349,6 +361,10 @@ pub(super) struct Member {
     /// ran without losing one. Past `CATCH_UP_REQUESTS` neither retries nor
     /// scans are hurried.
     lost: u32,
+    /// Scans still to do at `REPLACING_PAUSE` since a container last ended.
+    replacing: u32,
+    /// How many of those this host may do at all; see `REPLACING_SCANS`.
+    allowance: u32,
 }
 
 impl Member {
@@ -397,6 +413,8 @@ impl Member {
             unreached: false,
             catch_up: false,
             lost: 0,
+            replacing: 0,
+            allowance: REPLACING_SCANS,
         })
     }
 
@@ -405,7 +423,8 @@ impl Member {
     /// work to observe while polls are withheld, or a scan to catch up after
     /// a lost connection), or after a pending report or a poll with work
     /// executing that failed for want of a connection; otherwise and after
-    /// any other failure a full pause. A sustained loss of connections ends
+    /// any other failure a full pause. After a container ended the pauses are
+    /// short for a while (`REPLACING_SCANS`). A sustained loss of connections ends
     /// the catching up and the retries (`CATCH_UP_REQUESTS`).
     pub(super) fn next_pause(&self, passed: bool) -> Duration {
         let report = matches!(self.journal.active, Some(Stage::Report { .. }));
@@ -418,6 +437,8 @@ impl Member {
         let retry = hurry && self.unreached && (report || !self.executing.is_empty());
         if (passed && mid_scan) || (!passed && retry) {
             SCAN_STEP
+        } else if passed && self.replacing > 0 {
+            REPLACING_PAUSE
         } else {
             SCAN_PAUSE
         }
@@ -604,6 +625,12 @@ impl Member {
             // without a loss restores the fast retry.
             if !std::mem::take(&mut self.catch_up) {
                 self.lost = 0;
+            }
+            if self.replacing > 0 {
+                self.replacing -= 1;
+                self.allowance = self.allowance.saturating_sub(1);
+            } else {
+                self.allowance = REPLACING_SCANS.min(self.allowance + 1);
             }
             let scanned = std::mem::take(&mut self.scanned);
             if std::mem::take(&mut self.scan_complete) {
@@ -858,6 +885,14 @@ impl Member {
                     "control acknowledged the first running report"
                 );
             }
+        }
+        // Unknown comes before the end when the executor restarts, and before
+        // the first running report of a new container.
+        if matches!(
+            progress.result,
+            RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Unknown
+        ) {
+            self.replacing = self.allowance;
         }
         if matches!(
             progress.result,
@@ -1600,6 +1635,89 @@ mod tests {
             .expect("new work blocked behind retired stage");
             assert_eq!(executor.starts.load(Ordering::SeqCst), 1);
             assert_eq!(member.observation_file(old.work).exists(), executing);
+        }
+    }
+
+    /// Containers that end right after they start, with a new permit ready each
+    /// time: the first replacements are quick, and then the host is back at its
+    /// ordinary pace. Afterwards a quiet host polls exactly as before.
+    #[tokio::test]
+    async fn replacements_are_quick_at_first_and_never_speed_up_the_host_for_long() {
+        let directory = tempfile::tempdir().unwrap();
+        let subject = subject();
+        let executor = FakeExecutor::new(RemoteResult::Exited {
+            container: 0,
+            exit_status: 1,
+        });
+        let mut member = Member::open(directory.path(), subject).unwrap();
+        let (probe, mut probes) = mesh::probe_channel();
+        let _grants = tokio::spawn(async move {
+            while let Some((_, reply)) = probes.recv().await {
+                let _ = reply.send(Some(mesh::placement_test_grant(15_000)));
+            }
+        });
+        let clock = Cell::new(Duration::ZERO);
+        let failing = Cell::new(true);
+        let permit = Cell::new(8);
+        let progressed = Cell::new(None);
+        let requests = RefCell::new(Vec::new());
+        let polls = RefCell::new(Vec::new());
+        let mut exchange = |request, _: mesh::Probe| {
+            requests.borrow_mut().push(clock.get());
+            ready(match request {
+                Request::Poll { nonce, .. } => {
+                    polls.borrow_mut().push(clock.get());
+                    let mut next = dispatch();
+                    next.work.permit.id = permit.get();
+                    next.progress = progressed.get();
+                    Ok(Reply::Dispatch {
+                        nonce,
+                        controller: control(),
+                        recipient: subject,
+                        epoch: EPOCH,
+                        revision: 10,
+                        dispatch: failing.get().then(|| Box::new(next)),
+                        next_after: None,
+                    })
+                }
+                Request::Report { nonce, progress } => {
+                    progressed.set(Some(progress));
+                    if matches!(progress.result, RemoteResult::Exited { .. }) {
+                        permit.set(permit.get() + 1);
+                        progressed.set(None);
+                    }
+                    Ok(Reply::Reported {
+                        nonce,
+                        recipient: subject,
+                        progress,
+                    })
+                }
+                _ => panic!("member loop sent an executor request"),
+            })
+        };
+        while clock.get() < Duration::from_secs(180) {
+            failing.set(clock.get() < Duration::from_secs(120));
+            let passed = member
+                .pass(&probe, Some(&executor), &mut exchange)
+                .await
+                .is_ok();
+            assert!(passed);
+            clock.set(clock.get() + member.next_pause(passed));
+        }
+        let within = |times: &[Duration], from: u64, to: u64| {
+            let window = Duration::from_secs(from)..Duration::from_secs(to);
+            times.iter().filter(|at| window.contains(*at)).count()
+        };
+        let polls = polls.into_inner();
+        assert!(within(&polls, 0, 10) >= 8, "{}", within(&polls, 0, 10));
+        // Without the short pauses a minute of these takes 26 scans. The
+        // allowance adds at most one quick scan to each ordinary one.
+        let sustained = within(&polls, 60, 120);
+        assert!(sustained <= 40, "{sustained}");
+        // At rest: one poll every two seconds.
+        assert_eq!(within(&polls, 150, 180), 15);
+        for start in 0..175 {
+            assert!(within(&requests.borrow(), start, start + 5) <= 20 + 1);
         }
     }
 

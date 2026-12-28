@@ -2311,6 +2311,9 @@ async fn placement_reply(
                     || {
                         if let Some(signal) = services.signal {
                             signal.notify();
+                            // A released or attached volume lets its
+                            // service go on.
+                            signal.notify_placement();
                         }
                     },
                 )

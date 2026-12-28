@@ -47,7 +47,15 @@ impl Sweep {
             self.disk = self.job.take().unwrap().join().ok().flatten();
         }
         let now = std::time::Instant::now();
-        if stopping || !self.idle() || self.next.is_some_and(|next| now < next) {
+        if stopping || !self.idle() {
+            return Ok(());
+        }
+        let early = host.container_ended.swap(false, Ordering::Relaxed)
+            && self
+                .disk
+                .get_or_insert_with(|| MemberDisk::new(root.clone()))
+                .hurry();
+        if !early && self.next.is_some_and(|next| now < next) {
             return Ok(());
         }
         self.next = Some(now + Duration::from_secs(1));

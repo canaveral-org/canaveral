@@ -21,6 +21,7 @@ use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::Served;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -247,6 +248,8 @@ struct Host {
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    /// Set when an execution was cleaned up, until the volume worker saw it.
+    container_ended: Arc<AtomicBool>,
     output: Arc<super::output::HostOutput>,
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
@@ -730,6 +733,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            container_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
@@ -2342,6 +2346,7 @@ impl Host {
         }
         cut.done = true;
         save(cut_file, cut, true)?;
+        self.container_ended.store(true, Ordering::Relaxed);
         Ok(())
     }
     fn recover_attachment(
