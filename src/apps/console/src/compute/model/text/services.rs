@@ -551,3 +551,78 @@ pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str,
     ]);
     details
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+
+    const ID: &str = "4d000000-0000-4000-8000-000000000001";
+
+    /// A service with one copy for each of `copies`, which its node reports so.
+    fn service(state: &str, copies: &[&str]) -> ServiceResource {
+        let steps: Vec<_> = (0..copies.len())
+            .map(|replica| {
+                json!({ "replica": replica,
+                "remotePlacement": { "state": "placed", "nodeId": ID } })
+            })
+            .collect();
+        let observed: Vec<Value> = copies
+            .iter()
+            .enumerate()
+            .map(|(replica, state)| {
+                json!({ "replica": replica, "generation": 2, "state": state, "exits": 0,
+                        "restarts": 0, "permitId": 2, "sequence": 1, "stopEvidence": null })
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "id": ID, "version": 3, "generation": 2, "state": state,
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "observed": observed, "replicaSteps": steps,
+            "project": { "organisationId": ID, "projectId": ID },
+            "spec": { "name": "web", "schemaVersion": 1, "workload": {
+                "kind": "service",
+                "config": { "architecture": "x86_64", "replicas": copies.len(),
+                            "containers": [] },
+            } },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_card_says_how_a_service_does_by_its_worst_copy() {
+        let says = |state, copies: &[&str]| {
+            let (tone, words, squares) = standing(&service(state, copies));
+            // A square for each copy that is wanted.
+            let wanted = if state == "deleting" { 0 } else { copies.len() };
+            assert_eq!(squares.len(), wanted);
+            (tone, words)
+        };
+        assert_eq!(
+            says("desired", &["ready"]),
+            (Tone::Active, "Healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "ready"]),
+            (Tone::Active, "2 of 2 healthy".into())
+        );
+        // The number says it already.
+        assert_eq!(
+            says("desired", &["ready", "not_ready"]),
+            (Tone::Warning, "1 of 2 healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["not_ready"]),
+            (Tone::Warning, NOT_YET.into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "starting", "not_ready"]),
+            (Tone::Warning, "1 of 3 healthy".into())
+        );
+        assert_eq!(
+            says("deleting", &["ready"]),
+            (Tone::Busy, "Being removed".into())
+        );
+    }
+}

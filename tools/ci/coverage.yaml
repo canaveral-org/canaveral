@@ -8122,6 +8122,7 @@ coverage:
           - services::a_copy_that_its_node_lost_is_not_shown_as_healthy
           - services::a_service_says_which_volumes_it_uses
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
+          - canaveral_console::model::text::services::tests::a_card_says_how_a_service_does_by_its_worst_copy
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
           - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent

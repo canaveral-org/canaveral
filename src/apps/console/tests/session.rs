@@ -126,6 +126,16 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     }
     let notice = common::notice(cx, window);
     assert_eq!(notice, None, "nothing needs attention");
+
+    // An organisation opens from here.
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture.answer_owner_reads();
+    common::click(cx, window, format!("open-{}", common::LAB));
+    let route = cx.update(|cx| shell.read(cx).route());
+    assert_eq!(route, Route::Organisation(common::LAB.parse().unwrap()));
 }
 
 #[gpui_kit::test]
