@@ -271,9 +271,6 @@ impl Answers {
         };
         let answered = match status {
             200..=299 => "ok".to_owned(),
-            // An added caller comes after the contract's own callers and acts
-            // on what they changed, so it can meet a conflict.
-            409 | 412 if added(actor) => "ok".to_owned(),
             status => status.to_string(),
         };
         if answered != expected {
@@ -373,6 +370,80 @@ fn every_operation_has_an_answer_for_every_caller() {
         rows, rules,
         "http/access_table.rs needs one row for each rule"
     );
+}
+
+/// `deleteProject` in the table is about an empty project, in which the people
+/// of this one have no role. Here they have, and still only the owner may.
+#[tokio::test]
+async fn only_the_owner_deletes_a_project_in_use() {
+    let mut f = Fixture::build().await;
+    add_callers(&mut f).await;
+    let server = f.serve().await;
+    let answers = Answers::new();
+    let mut differences = Vec::new();
+    for (_, actor) in CALLERS {
+        // Editing a project is the owner's too, and is about this project.
+        let expected = answers.expected["editProject"][actor];
+        if expected == "ok" {
+            continue;
+        }
+        let status = server
+            .send(
+                Method::DELETE,
+                &f.project_path(),
+                f.auth(actor),
+                None,
+                Some(1),
+            )
+            .await
+            .status;
+        if status.to_string() != expected {
+            differences.push(format!("{actor} got {status}, not {expected}"));
+        }
+    }
+    assert!(differences.is_empty(), "{differences:#?}");
+    server
+        .send(
+            Method::GET,
+            &f.project_path(),
+            f.auth("organisation_owner"),
+            None,
+            None,
+        )
+        .await
+        .assert_status(200);
+    server.stop().await;
+}
+
+/// The table sends `redeemSetup` with a credential that nobody issued. Here it
+/// is a valid one, and the caller's own credential has to be a person's.
+#[tokio::test]
+async fn only_people_accept_an_invitation() {
+    let mut f = Fixture::build().await;
+    add_callers(&mut f).await;
+    let owner = session_actor(f.auth("organisation_owner"));
+    let token = seat(&f.s, owner, f.org, 1480, time() + 1800, time()).await;
+    let server = f.serve().await;
+    let accept = |actor| {
+        let body = Some(json!({"token": token}));
+        server.send(Method::PUT, "/auth/setup", f.auth(actor), body, None)
+    };
+    let answers = Answers::new();
+    let mut differences = Vec::new();
+    for (_, actor) in CALLERS {
+        if answers.expected["redeemSetup"][actor] == "ok" {
+            continue;
+        }
+        let status = accept(*actor).await.status;
+        if !matches!(status, 401 | 403) {
+            differences.push(format!("{actor} got {status}"));
+        }
+    }
+    assert!(differences.is_empty(), "{differences:#?}");
+    // The invitation was valid all the time.
+    let accepted = accept("foreign_organisation_owner").await.status;
+    assert!(accepted < 300, "{accepted}");
+    server.stop().await;
 }
 
 /// The lease belongs to the project admin. Another person of the project gets

@@ -1485,6 +1485,7 @@ fn ephemeral_request_id(actor: &str) -> Uuid {
         "member" => 931,
         "project_key" => 932,
         "multi_org_member" => 933,
+        "ephemeral_key" => 934,
         _ => 930,
     })
 }
@@ -1496,6 +1497,7 @@ fn ephemeral_generation(actor: &str) -> u64 {
         "member" => 2,
         "project_key" => 3,
         "multi_org_member" => 4,
+        "ephemeral_key" => 5,
         _ => 1,
     }
 }
@@ -1567,7 +1569,13 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         .strip_prefix("Bearer ")
         .unwrap();
     let owner = Actor::Session(verifier(CredentialKind::Session, token));
-    for role in ["project_admin", "member", "project_key", "multi_org_member"] {
+    for role in [
+        "project_admin",
+        "member",
+        "project_key",
+        "multi_org_member",
+        "ephemeral_key",
+    ] {
         proposal(
             &f.s,
             owner,
@@ -2782,9 +2790,6 @@ async fn tenant_matrix() {
                         .await
                 };
                 answers.check(operation, policy, actor, reply.status);
-                if access_table::added(actor) && is_allowed(actor) {
-                    continue;
-                }
                 assert_eq!(
                     reply.status < 300,
                     is_allowed(actor),
