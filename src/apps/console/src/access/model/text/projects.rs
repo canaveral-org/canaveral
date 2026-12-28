@@ -44,11 +44,11 @@ pub const CHANGE_ROLE: &str = "Change role";
 pub const ROLE_INTRO: &str = "The role applies at once, and in this project only.";
 /// What someone with the role chosen can do.
 pub const ADMIN_ALLOWS: &str = "As an admin they can build in this project, read its logs, and manage its people and keys, including who may publish addresses. They can also use its apps and borrow environments.";
-pub const MEMBER_ALLOWS: &str = "As a member they can use this project's apps and borrow environments within its limits. They cannot build, read its logs, or manage its people and keys.";
+pub const MEMBER_ALLOWS: &str = "As a member they can use this project's apps, borrow environments within its limits, and see what runs in it. They cannot build, read its logs, or manage its people and keys. Project keys keep working until someone revokes them.";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove access";
 pub const REMOVE_INTRO: &str =
-    "They can no longer use this project. They stay a member of the organisation.";
+    "They can no longer use this project. They stay a member of the organisation. Project keys keep working until someone revokes them.";
 pub const REMOVE_SUBMIT: &str = "Remove access";
 
 pub const KEYS_SECTION: &str = "Keys";
