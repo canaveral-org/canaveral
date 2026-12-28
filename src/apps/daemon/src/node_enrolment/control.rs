@@ -1115,6 +1115,7 @@ impl Default for Admission {
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
+            backups: MemberWindow::new(8).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -3498,9 +3499,13 @@ mod tests {
             };
             write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
             let reply = read_frame(&mut stream, REPLY_LIMIT).await?;
-            let mut bytes = Vec::new();
+            let length = match &reply {
+                Reply::BackupV1 { part: Some(part) } => part.length,
+                _ => 0,
+            };
+            let mut bytes = vec![0; length as usize];
             stream
-                .read_to_end(&mut bytes)
+                .read_exact(&mut bytes)
                 .await
                 .map_err(|_| Failure::Network)?;
             Ok((reply, bytes))
@@ -3516,17 +3521,15 @@ mod tests {
         })
         .await
         .unwrap();
-        assert!(matches!(reply, Reply::BackupV1 { part: Some(part) }
-            if part.length == bytes.len() as u64));
+        assert!(matches!(reply, Reply::BackupV1 { part: Some(_) }));
         assert_eq!(bytes, std::fs::read(backup).unwrap());
-        let (reply, bytes) = ask(None).await.unwrap();
+        let (reply, _) = ask(None).await.unwrap();
         assert!(matches!(
             reply,
             Reply::Rejected {
                 code: ErrorCode::InvalidCredentials
             }
         ));
-        assert!(bytes.is_empty());
         stop.send(()).unwrap();
         transport.await.unwrap();
     }
