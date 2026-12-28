@@ -429,6 +429,8 @@ async fn first_release_snapshot_is_byte_stable() {
         b"CNVSNP60",
         b"CNVSNP61",
         b"CNVSNP62",
+        b"CNVSNP63",
+        b"CNVSNP64",
         b"CNVSNP42",
         b"CNVSNP41",
         b"CNVSNP40",
