@@ -98,7 +98,7 @@ pub fn serve() -> io::Result<()> {
                 .status()
                 .is_ok_and(|status| status.success())
         },
-        read: |program, arguments| {
+        read: |program: &'static str, arguments: &[&str]| {
             let output = Command::new(Path::new("/usr/bin").join(program))
                 .args(arguments)
                 .env_clear()
@@ -757,7 +757,7 @@ mod tests {
                 started.borrow_mut().push(unit);
                 true
             },
-            read: |program, arguments: &[&str]| {
+            read: |program: &'static str, arguments: &[&str]| {
                 assert_eq!((program, arguments[0]), ("systemctl", "show"));
                 let name = arguments.last().unwrap();
                 Ok(format!(
@@ -797,7 +797,7 @@ mod tests {
         let boundary = Boundary {
             root: root.path(),
             start: |_| panic!("looking starts nothing"),
-            read: |program, arguments: &[&str]| {
+            read: |program: &'static str, arguments: &[&str]| {
                 ran.borrow_mut()
                     .push(format!("{program} {}", arguments.join(" ")));
                 Ok("{}".into())

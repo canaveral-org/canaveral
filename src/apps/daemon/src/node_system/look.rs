@@ -22,7 +22,7 @@ const MOST: usize = 256;
 /// The services in the output of `systemctl show`, one block of NAME=VALUE for
 /// each. Those that did their work and ended are left out, except when they
 /// can be restarted.
-pub fn services(output: &str, restartable: impl Fn(&str) -> bool) -> Vec<Service> {
+pub(super) fn services(output: &str, restartable: impl Fn(&str) -> bool) -> Vec<Service> {
     let mut services = Vec::new();
     for block in output.split("\n\n") {
         let value = |name: &str| {
@@ -60,7 +60,7 @@ pub fn services(output: &str, restartable: impl Fn(&str) -> bool) -> Vec<Service
 
 /// The lines in the JSON output of `journalctl`. The newest stay when they are
 /// too long together.
-pub fn log(output: &str) -> Log {
+pub(super) fn log(output: &str) -> Log {
     let mut lines = Vec::new();
     let mut bytes = 0;
     for line in output.lines().rev().take(LOG_LINES.into()) {
@@ -152,7 +152,7 @@ fn ip(bytes: &[u8]) -> Option<String> {
 }
 
 /// The network ports in the JSON output of `networkctl`.
-pub fn networks(output: &str) -> Vec<Network> {
+pub(super) fn networks(output: &str) -> Vec<Network> {
     let links = serde_json::from_str::<Links>(output).map_or_else(|_| Vec::new(), |l| l.interfaces);
     links
         .into_iter()
@@ -198,7 +198,7 @@ pub fn networks(output: &str) -> Vec<Network> {
 
 /// What the kernel says about the machine. `space` is the size and the free
 /// room of the disk that the machine keeps everything on.
-pub fn hardware(root: &Path, networks: Vec<Network>, space: (u64, u64)) -> Hardware {
+pub(super) fn hardware(root: &Path, networks: Vec<Network>, space: (u64, u64)) -> Hardware {
     let read = |name: &str| -> io::Result<String> {
         let mut text = String::new();
         fs::File::open(root.join(name))?
