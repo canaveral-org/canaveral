@@ -9,9 +9,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use canaveral_sdk::types::{
-    CanvasPlace, Id, Node, PermanentRouteConfigListener, Project, ProjectMember,
-};
+use canaveral_sdk::types::{CanvasPlace, Id, Node, Project, ProjectMember};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
     Entity, Focusable as _, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
@@ -19,10 +17,10 @@ use gpui_kit::{
 };
 
 use super::{
-    details::{self, Address, Joined},
+    details::{self, Joined},
     map::{Answers, Map, Thing},
     places::Places,
-    provider::ProjectBlocks,
+    provider::{ProjectBlocks, COPY},
     text as words,
 };
 use crate::{
@@ -165,6 +163,15 @@ impl ProjectCanvas {
             self.name = None;
         }
         cx.notify();
+    }
+
+    /// Whether this person may look into the project, once that is known.
+    pub fn is_open(&self, cx: &App) -> Option<bool> {
+        let (project, things) = (self.project.read(cx), self.things.read(cx));
+        if project.refused() || things.refused() {
+            return Some(false);
+        }
+        (project.state().has_answered() && things.state().has_answered()).then_some(true)
     }
 
     pub fn things(&self) -> &Entity<Live<ProjectThings>> {
@@ -479,6 +486,13 @@ impl ProjectCanvas {
                 self.save_soon(cx);
                 cx.notify();
             }
+            CanvasEvent::BlockCommand { name, block } if *name == COPY => {
+                let thing = drawn.blocks.thing(*block);
+                let map = self.map();
+                if let Some(address) = thing.and_then(|thing| map.addresses.get(&thing)) {
+                    kit::copy(&address.copied, cx);
+                }
+            }
             // Nothing on this canvas may be changed yet: its blocks refuse it.
             CanvasEvent::Selected
             | CanvasEvent::Drafted(_)
@@ -721,27 +735,6 @@ impl ProjectCanvas {
         drawn.blocks.thing(block)
     }
 
-    /// The address of a route, to copy.
-    fn address(&self, thing: Thing) -> Option<AnyElement> {
-        let Thing::Route(id) = thing else {
-            return None;
-        };
-        let (things, _) = self.known.as_ref()?;
-        let route = things.routes.iter().find(|route| route.id == id)?;
-        let address = match &route.spec.workload.config.listener {
-            PermanentRouteConfigListener::Https(https) => {
-                let shown = format!("https://{}", https.hostname);
-                let copied = shown.clone();
-                Address { shown, copied }
-            }
-            PermanentRouteConfigListener::Tcp(tcp) => Address {
-                shown: words::tcp_port(tcp.port),
-                copied: tcp.port.to_string(),
-            },
-        };
-        Some(details::address(address))
-    }
-
     /// The panel of a service. It stays as long as the service is selected,
     /// with what was opened in it.
     fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
@@ -811,9 +804,10 @@ impl ProjectCanvas {
             .collect();
         let about = words::about(thing, shown.detail.as_deref());
         let open = self.open(thing, &shown.label);
+        let address = map.addresses.get(&thing);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            self.address(thing),
+            address.map(details::address),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),
