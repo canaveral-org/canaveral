@@ -121,7 +121,10 @@ impl ServiceWriters {
                 let mut runtime = runtime.lock().map_err(|_| HELD)?;
                 unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
                 if let Some(writer) = &mut lapsed.writer {
-                    writer.holder.let_go().map_err(|_| HELD)?;
+                    writer
+                        .holder
+                        .let_go()
+                        .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
                 }
                 slots.remove(&key);
             }
@@ -135,8 +138,15 @@ impl ServiceWriters {
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        slot.apply_writer(driver, job, action, before_release)
-            .map_err(|reason| self.hold(job.object.id, reason))?;
+        if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
+            // The next sweep attaches once the disk lock is free.
+            if !releasing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+                if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
+                    reason = VolumeHold::Fault(fault);
+                }
+            }
+            return Err(self.hold(job.object.id, reason));
+        }
         self.free(job.object.id);
         Ok(receipt)
     }

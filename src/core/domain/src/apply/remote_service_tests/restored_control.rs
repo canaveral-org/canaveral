@@ -1,8 +1,8 @@
 //! A control node restored from a backup starts past the one it replaces.
 
 use super::*;
+use crate::container::{plan_visit, VisitAction, VisitPlacement};
 use crate::persistence::supersede_predecessor;
-use canaveral_domain_container::{plan_visit, VisitAction, VisitPlacement};
 
 const MARGIN: u64 = 1 << 40;
 
@@ -91,12 +91,20 @@ fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermi
                 generation,
                 node,
             },
-            other => panic!("the controller stops at {other:?}"),
+            other => panic!("the controller stops at {other:?}: {view:?}"),
         };
         match remote(tx, CONTROL, action.clone()) {
             Applied::PermanentPermit(permit) => return Some(permit),
             Applied::Rejected(code) => panic!("{action:?}: {code:?}"),
             _ => {}
+        }
+        // The host confirms the network that a release emptied.
+        let project = object.collection.project().unwrap();
+        let emptied = committed_project_network(tx, project)
+            .unwrap()
+            .and_then(|network| network.slices().find(|slice| slice.empty));
+        if let Some(slice) = emptied {
+            confirm_network_cleanup(tx, object, slice.node);
         }
     }
     None

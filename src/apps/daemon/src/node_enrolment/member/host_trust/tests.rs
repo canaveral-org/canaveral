@@ -248,7 +248,7 @@ async fn only_the_daemon_accounts_own_private_file_is_read() {
     let node = Node::enrolled().await;
     let state = node.directory.path();
     assert!(Pin::accept(state, own() + 1).is_err());
-    let file = state.join(FILE);
+    let file = state.join(MEMBER_FILE);
     let kept = state.join("kept.json");
     std::fs::rename(&file, &kept).unwrap();
     std::os::unix::fs::symlink(&kept, &file).unwrap();

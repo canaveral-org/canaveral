@@ -12475,6 +12475,7 @@ coverage:
         tests: [canaveral_volume::local::tests::committed_floors_refuse_a_consistent_restore]
   - capabilities:
       - feature:local-volume-fresh-attach-epoch
+      - volume-operation:attach_after_lapsed_writer
     checks:
       - job: core/storage-local
         tests:
@@ -16729,6 +16730,7 @@ coverage:
       - job: core/host-executor-native
         tests:
           - canaverald::storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor
+          - canaverald::storage_host::local::service::linux::native::a_restored_control_node_takes_over_a_volume_that_is_still_mounted
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_service_waits_for_its_unavailable_volume_host_even_with_an_eligible_peer

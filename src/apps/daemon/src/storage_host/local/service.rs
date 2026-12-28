@@ -401,20 +401,15 @@ pub(super) mod tests {
         panic!("nothing holds the disk")
     }
 
-    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
-        use crate::storage_host::VolumeDriver;
-        let (node, work, attach, mut floor) = fixture();
-        let object = canaveral_domain::volume_object(
-            work.object.collection.project().unwrap(),
-            Uuid::from_u128(6),
-        );
-        floor.volume_id = volume_engine_id(object);
-        let (directory, engine, writer) =
-            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
-        drop(engine);
-        let mut copy = VolumeCopy {
+    /// The copy as control has it after it sent `attach`.
+    pub(super) fn attached_copy(
+        work: PermanentWork,
+        attach: VolumeDispatch,
+        floor: VolumeEngineFloor,
+    ) -> VolumeCopy {
+        VolumeCopy {
             id: floor.copy_id,
-            node,
+            node: work.node(),
             reserved_bytes: 4096,
             engine_generation: floor.generation,
             engine_consumer: attach.engine_consumer,
@@ -435,7 +430,21 @@ pub(super) mod tests {
                 .unwrap(),
             ),
             dispatch: None,
-        };
+        }
+    }
+
+    fn restarted_writer() -> (tempfile::TempDir, LocalVolumeDriver, WriterJob, Attachment) {
+        use crate::storage_host::VolumeDriver;
+        let (node, work, attach, mut floor) = fixture();
+        let object = canaveral_domain::volume_object(
+            work.object.collection.project().unwrap(),
+            Uuid::from_u128(6),
+        );
+        floor.volume_id = volume_engine_id(object);
+        let (directory, engine, writer) =
+            attached_disk(attach_request(node, work, attach, floor).unwrap(), floor);
+        drop(engine);
+        let mut copy = attached_copy(work, attach, floor);
         copy.dispatch = Some(VolumeDispatch {
             operation_id: 3,
             operation: VolumeOperation::Detach,

@@ -143,8 +143,9 @@ certificate or keys change. Each backup is one file in `backups/` under the
 state directory, encrypted for the installation's recovery key. **Set
 `backup_dir` to a folder on another disk or machine**, or a lost disk takes
 the backups with it. The Linux service may write only to its own directories,
-so add `ReadWritePaths=FOLDER` with `systemctl edit canaveral-core`. Both keep the newest four and the last of each day for
-a week. `status --local` shows the last backup and any problem.
+so add `ReadWritePaths=FOLDER` with `systemctl edit canaveral-core`. Both
+folders keep the newest four backups and the last of each day for a week.
+`status --local` shows the last backup and any problem.
 
 Backups cover a cluster with one control node. They hold services, settings,
 accounts and certificates, not the data in volumes.
@@ -169,8 +170,8 @@ If the lost node's configuration set `acme_wrapping_key_file`, move the file
 that the restore names as `wrappingKeyFile` there before step 4.
 
 Other machines reconnect by themselves. Upgrade one that runs an older release:
-until then, a service with a volume can stay down there. **Everything changed after the backup
-is lost.** A machine that joined after it must join again, and one removed
+until then, a service with a volume can stay down there. **Everything changed
+after the backup is lost.** A machine that joined after it must join again, and one removed
 after it is back in the list. Volumes on the lost machine itself are gone.
 
 ## Upgrade

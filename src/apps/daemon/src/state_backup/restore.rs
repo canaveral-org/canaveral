@@ -17,7 +17,7 @@ use canaveral_store::{
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
-    io::{self, BufRead, BufReader, Read},
+    io::{self, BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -70,7 +70,8 @@ impl Restore {
         }
         let replaced = replaceable(&state).await?;
         let request = header.request;
-        eprintln!(
+        let _ = writeln!(
+            io::stderr(),
             "To unlock this backup, run this on the machine that has the recovery key\n\
              {}:\n\n  canaveral backup unlock --key-file FILE {}\n\n\
              Then paste the unlock code here:",
