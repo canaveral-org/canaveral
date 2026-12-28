@@ -169,6 +169,7 @@ use openraft::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     future::Future,
     io,
     net::SocketAddr,
@@ -820,31 +821,41 @@ impl Replication {
             .now()
             .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind, successor) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, finishers) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
-                let staying = effective.get_joint_config().last();
-                // Only a managed change waits here for its caller. The leader
-                // of another one finishes the change itself.
-                let departs = control::trusted(effective)
-                    && committed.log_id() == effective.log_id()
-                    && staying.is_some_and(|voters| !voters.contains(&local.node_id));
+                // A voter that joins or leaves answers no client until the
+                // change is final. Only a managed change waits here for its
+                // caller. The leader of another one finishes the change itself.
+                let waits = control::trusted(effective) && !admission::voter(local, effective);
+                let finishers = if waits {
+                    voters_of_every_set(effective)
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = state
                     .vote_ref()
                     .is_committed()
                     .then(|| *state.vote_ref().leader_id().node_id());
                 let is_leader = state.server_state.is_leader();
-                // A departing voter gives those that stay the first chance.
-                let patience = if departs {
-                    2 * election_age
-                } else {
+                // It gives those that can finish the change the first chance.
+                let patience = if finishers.is_empty() {
                     election_age
+                } else {
+                    2 * election_age
                 };
                 let campaign = local_voter && !is_leader && silence >= patience;
-                let successor = staying
-                    .filter(|_| departs)
-                    .and_then(|voters| voters.first());
+                // Its first entry has committed too, so another voter that
+                // holds the whole log can win without this node.
+                let led = state.cluster_committed().is_some_and(|id| {
+                    *id.committed_leader_id() == state.vote_ref().leader_id().to_committed()
+                });
+                let finishers = if led && committed.log_id() == effective.log_id() {
+                    finishers
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = leader.filter(|id| *id != local.node_id).map(|id| {
                     effective
                         .get_node(&id)
@@ -859,7 +870,7 @@ impl Replication {
                     *committed.log_id(),
                     is_leader && local_voter,
                     behind_seed(seed, committed),
-                    successor.copied(),
+                    finishers,
                 )
             })
             .await
@@ -890,13 +901,15 @@ impl Replication {
 
         if is_leader {
             self.allow_local(&[]).await?;
-            // From the joint step on, a leader that leaves the voters answers
-            // no client, also not the one that has to finish the change, and
-            // its heartbeats would keep every other voter from taking over.
-            // Once that step has committed, it stops both heartbeats and
-            // writes, so that another voter campaigns. The transport carries
-            // no transfer message.
-            match successor {
+            // During a change, a leader that is not a voter of both lists
+            // answers no client, also not the one that has to finish the
+            // change, and its heartbeats would keep every other voter from
+            // taking over. Once the joint step has committed, it stops both
+            // heartbeats and writes, so that another voter campaigns. The
+            // transport carries no transfer message. While none of those that
+            // can finish the change answers, it keeps leading: it can still
+            // renew leases, and nobody else could do more.
+            match finishers.into_iter().find(|id| self.answers(*id)) {
                 Some(successor) => node.trigger().transfer_leader(successor).await,
                 None => node.trigger().heartbeat().await,
             }
@@ -1007,6 +1020,15 @@ impl Replication {
                 applied,
             },
         );
+    }
+
+    /// Whether `peer` answered this node within the shortest election wait.
+    fn answers(&self, peer: Uuid) -> bool {
+        let now = self.clock().now();
+        let contacts = self.contacts.lock().unwrap();
+        contacts
+            .get(&peer)
+            .is_some_and(|contact| now.saturating_duration_since(contact.at) < ELECTION_MIN)
     }
 
     pub(crate) fn gate(&self, request: GateRequest<'_>) -> io::Result<()> {
@@ -2371,6 +2393,17 @@ fn consensus_voter(peer: PeerIdentity, state: &openraft::RaftState<Types>) -> bo
 /// them. Once it reaches the checkpoint, its own configuration governs.
 fn behind_seed(seed: Option<Revision>, committed: &crate::raft::Membership) -> bool {
     seed.is_some_and(|seed| committed.log_id().is_none_or(|id| id.index < seed.index))
+}
+
+/// The voters that `admission::voter` accepts, so those that can finish a
+/// change.
+fn voters_of_every_set(membership: &crate::raft::Membership) -> BTreeSet<Uuid> {
+    let mut sets = membership.get_joint_config().iter();
+    let mut voters = sets.next().cloned().unwrap_or_default();
+    for set in sets {
+        voters.retain(|id| set.contains(id));
+    }
+    voters
 }
 
 fn voter_authority(peer: PeerIdentity, state: &openraft::RaftState<Types>) -> bool {
