@@ -26,7 +26,8 @@ fn earlier_binary_negotiates(offered: &[u8]) -> bool {
 
 #[test]
 fn the_formats_change_together_at_the_old_reader_gate() {
-    assert_eq!(SCHEMA_VERSION, before_gate::SCHEMA_VERSION + 1);
+    // Schema 62 is kept for a change that is not on this branch yet.
+    assert_eq!(SCHEMA_VERSION, before_gate::SCHEMA_VERSION + 2);
     assert_ne!(SNAPSHOT_FORMAT, before_gate::SNAPSHOT_FORMAT);
     assert_eq!(SNAPSHOT_FORMAT.len(), before_gate::SNAPSHOT_FORMAT.len());
     for offered in [ALPN, VM_DISPATCH_ALPN] {

@@ -640,7 +640,10 @@ impl Worker {
         };
         let (subject, _) = identity.member()?.local_identity()?;
         let queue = Queue::open(self.queue, subject)?;
-        super::publish_features(&queue.root)?;
+        // A daemon with an account of its own reads them beside the socket.
+        if daemon.is_none() {
+            super::publish_features(&queue.root)?;
+        }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
             if record.subject != subject || record.fenced.len() > fence_floor::MAX_FENCED {

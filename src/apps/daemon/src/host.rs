@@ -257,34 +257,74 @@ impl NodeIdentity {
 
 pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, ErrorCode> {
     let path = directory.to_owned();
-    let queue = probes
-        .then(|| std::env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE"))
-        .flatten();
     tokio::task::spawn_blocking(move || NodeInventory {
-        features: queue.map_or_else(Default::default, |queue| {
-            executor_features(Path::new(&queue))
-        }),
+        features: probes
+            .then(configured_executor_features)
+            .unwrap_or_default(),
         ..probe(&path, probes)
     })
     .await
     .map_err(|_| ErrorCode::Internal)
 }
 
-/// The file in its queue where a host executor names the spec features it
-/// carries out. The executor is a process of its own and can be older than
-/// this daemon, which reports for it. An older one writes no such file.
+/// The file where a host executor names the spec features it carries out,
+/// in the queue it shares with its daemon or beside its socket. The executor
+/// is a process of its own and can be older than this daemon, which reports
+/// for it. An older one writes no such file.
 pub const EXECUTOR_FEATURES_FILE: &str = "executor-features.json";
+
+/// The features of the executor this daemon hands containers to.
+fn configured_executor_features() -> BTreeSet<String> {
+    let set = |name| std::env::var_os(name);
+    match (
+        set("CANAVERAL_HOST_EXECUTOR_QUEUE"),
+        set("CANAVERAL_HOST_EXECUTOR_SOCKET"),
+    ) {
+        (Some(queue), None) => executor_features(Path::new(&queue)),
+        (None, Some(socket)) => executor_features_beside(Path::new(&socket), 0),
+        // With both set, this daemon has no executor.
+        _ => BTreeSet::new(),
+    }
+}
 
 /// The features the executor of this queue has, and none if that is unknown.
 fn executor_features(queue: &Path) -> BTreeSet<String> {
-    let read = || -> std::io::Result<BTreeSet<String>> {
-        let mut text = String::new();
-        std::fs::File::open(queue.join(EXECUTOR_FEATURES_FILE))?
-            .take(8 * 1024)
-            .read_to_string(&mut text)?;
-        Ok(serde_json::from_str(&text)?)
+    known(std::fs::File::open(queue.join(EXECUTOR_FEATURES_FILE)).and_then(named_features))
+}
+
+/// The features the executor on this socket has, and none if that is unknown.
+/// Both files must belong to the `executor` account. The executor gives the
+/// file its socket's time, so the file of a newer executor says nothing about
+/// an older one that opened the socket after it.
+pub fn executor_features_beside(socket: &Path, executor: u32) -> BTreeSet<String> {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    let read = || {
+        let opened = std::fs::symlink_metadata(socket)?;
+        let file = std::fs::File::open(socket.with_file_name(EXECUTOR_FEATURES_FILE))?;
+        let published = file.metadata()?;
+        if !opened.file_type().is_socket()
+            || [&opened, &published]
+                .iter()
+                .any(|file| file.uid() != executor)
+        {
+            return Err(std::io::ErrorKind::PermissionDenied.into());
+        }
+        if opened.modified()? != published.modified()? {
+            return Ok(BTreeSet::new());
+        }
+        named_features(file)
     };
-    read().unwrap_or_else(|error| {
+    known(read())
+}
+
+fn named_features(file: std::fs::File) -> std::io::Result<BTreeSet<String>> {
+    let mut text = String::new();
+    file.take(8 * 1024).read_to_string(&mut text)?;
+    Ok(serde_json::from_str(&text)?)
+}
+
+fn known(features: std::io::Result<BTreeSet<String>>) -> BTreeSet<String> {
+    features.unwrap_or_else(|error| {
         if error.kind() != std::io::ErrorKind::NotFound {
             tracing::warn!(%error, "the host executor's features are unreadable");
         }
