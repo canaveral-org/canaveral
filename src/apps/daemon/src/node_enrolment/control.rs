@@ -239,6 +239,39 @@ async fn propose(
     }
 }
 
+/// The refusal or the committed outcome of a command, without proposing it.
+/// `None` is new work that its caller may ask for.
+async fn settled(
+    store: &impl Store,
+    actor: Actor,
+    mutation: &Mutation,
+    operation: Option<&Operation>,
+) -> Result<Option<Applied>, Failure> {
+    let at = now();
+    let command = CommandV2 {
+        actor,
+        at,
+        operation: operation.cloned(),
+        if_match: None,
+        mutation: mutation.clone(),
+    };
+    let view = store
+        .read(Query {
+            actor,
+            at,
+            kind: QueryKind::Replay(Box::new(command)),
+        })
+        .await
+        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        .map_err(Failure::Api)?;
+    match view.value {
+        View::Replay(None) => Ok(None),
+        View::Replay(Some(Outcome::V1(Applied::Rejected(code)))) => Err(Failure::Api(code)),
+        View::Replay(Some(Outcome::V1(outcome))) => Ok(Some(outcome)),
+        _ => Err(Failure::Api(ErrorCode::Internal)),
+    }
+}
+
 async fn control_identity(
     store: &SqliteStore,
     directory: &Path,
@@ -2956,17 +2989,17 @@ async fn enrol(
         endpoints: vec![],
     };
     let material = serde_json::to_vec(&mutation).map_err(|_| crypto_error())?;
-    let outcome = propose(
-        store,
-        signal,
-        Actor::Join(verifier),
-        mutation,
-        Some(Operation {
-            id: operation_id,
-            fingerprint: Fingerprint::of(&material),
-        }),
-    )
-    .await?;
+    let actor = Actor::Join(verifier);
+    let operation = Some(Operation {
+        id: operation_id,
+        fingerprint: Fingerprint::of(&material),
+    });
+    // A proposal is written to the log of each control node, also one that
+    // apply then refuses. Settle the token and a retry with a read first.
+    let outcome = match settled(store, actor, &mutation, operation.as_ref()).await? {
+        Some(outcome) => outcome,
+        None => propose(store, signal, actor, mutation, operation).await?,
+    };
     let Applied::Resource(Resource::Node(record)) = outcome else {
         return Err(crypto_error());
     };
@@ -4104,6 +4137,9 @@ mod tests {
         Registry,
         LocalVolume,
         VolumeWriter,
+        /// The host takes no new volumes while it finishes these.
+        ClosedVolumeWriter,
+        ClosedVolumeRemoval,
     }
 
     #[tokio::test]
@@ -4116,10 +4152,23 @@ mod tests {
         remote_placement_fixture(PlacementCase::VolumeWriter).await;
     }
 
+    #[tokio::test]
+    async fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeWriter).await;
+    }
+
+    #[tokio::test]
+    async fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
+    }
+
     async fn remote_placement_fixture(case: PlacementCase) {
         let volume_test = matches!(
             case,
-            PlacementCase::LocalVolume | PlacementCase::VolumeWriter
+            PlacementCase::LocalVolume
+                | PlacementCase::VolumeWriter
+                | PlacementCase::ClosedVolumeWriter
+                | PlacementCase::ClosedVolumeRemoval
         );
         let registry_test = matches!(case, PlacementCase::Registry);
         use crate::node_enrolment::member::{contact_placement, MemberState};
@@ -4424,7 +4473,7 @@ mod tests {
                 member::volume_exchange(state, key, tenant, action).await
             };
             // Pin to the second of two eligible hosts, regardless of ranking.
-            volume_fixture::run(
+            let (disks, pin) = volume_fixture::run(
                 &store,
                 operator,
                 controller,
@@ -4433,7 +4482,20 @@ mod tests {
                 &rpc,
             )
             .await;
-            if matches!(case, PlacementCase::VolumeWriter) {
+            if matches!(case, PlacementCase::ClosedVolumeRemoval) {
+                volume_fixture::removal(
+                    &store,
+                    operator,
+                    controller,
+                    second.subject.actor(),
+                    (object, pin),
+                    disks.path(),
+                    &rpc,
+                )
+                .await;
+            }
+            let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
+            if closed || matches!(case, PlacementCase::VolumeWriter) {
                 let ready = async || {
                     let (key, state) = &peers[1];
                     let placement::Reply::Dispatch { dispatch, .. } =
@@ -4450,7 +4512,7 @@ mod tests {
                     operator,
                     controller,
                     second.subject.actor(),
-                    object,
+                    (object, closed),
                     rpc,
                     ready,
                 )
@@ -5967,6 +6029,7 @@ mod tests {
             code: ErrorCode::InvalidCredentials,
         })
         .unwrap();
+        let written = store.health().await.unwrap().last_applied;
         for credential in [&unknown, &expired, &revoked] {
             let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
             let invalid = request(connection.get_ref().1, &original_key, node_id, credential);
@@ -5987,6 +6050,11 @@ mod tests {
                 "bad credentials did not receive the common refusal"
             );
         }
+        assert_eq!(
+            store.health().await.unwrap().last_applied,
+            written,
+            "a refused join was written to the log"
+        );
         let mut incorrect = connect(&[endpoint], &trusted, None).await.unwrap();
         let wrong_id = request(incorrect.get_ref().1, &original_key, Uuid::new_v4(), &token);
         let err = exchange(&mut incorrect, &wrong_id).await.err();

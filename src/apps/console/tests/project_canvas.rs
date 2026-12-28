@@ -377,6 +377,11 @@ async fn someone_removed_from_the_project_sees_nothing_of_it(cx: &mut TestAppCon
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    // A list that is gone could also mean an older installation. It is not one.
+    let contract = common::contract(common::known(""));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
     fixture.answer_me();
     fixture.answer_projects();
     wait(cx);

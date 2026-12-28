@@ -8,25 +8,9 @@ use canaveral_console::{
     model::{route::Route, text::compatibility},
 };
 use canaveral_sdk::testing::FakeResponse;
-use common::{open, operations, settle, spoken, visit, Fixture};
+use common::{contract, known, open, operations, settle, spoken, visit, Fixture};
 use gpui_kit::TestAppContext;
-use serde_json::{json, Map, Value};
-
-/// The contract of an installation with these operations.
-fn contract(operations: impl IntoIterator<Item = String>) -> Value {
-    let paths: Map<_, _> = operations
-        .into_iter()
-        .map(|id| (format!("/{id}"), json!({ "get": { "operationId": id } })))
-        .collect();
-    json!({ "openapi": "3.1.0", "paths": paths })
-}
-
-/// Every operation of this Console but `without`.
-fn known(without: &str) -> impl Iterator<Item = String> + '_ {
-    canaveral_sdk::routes()
-        .map(|route| route.operation_id.to_owned())
-        .filter(move |operation| operation != without)
-}
+use serde_json::json;
 
 #[gpui_kit::test]
 async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppContext) {
