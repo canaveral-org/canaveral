@@ -5504,9 +5504,11 @@ coverage:
       - job: core/lease-proofs
         tests:
           - lease-model::proofs/CommittedClockInterval/none/pass
+          - lease-model::proofs/CommittedClockCarry/none/pass
       - job: core/lease-mutations
         tests:
           - lease-model::mutations/CommittedClockInterval/one-cap-margin/PerInterval
+          - lease-model::mutations/CommittedClockCarry/whole-seconds-margin/PerInterval
       - job: core/lease-witnesses
         tests:
           - lease-model::witnesses/CommittedClockCapFive/none/NoTightMargin/NoTightMargin
