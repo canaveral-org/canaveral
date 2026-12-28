@@ -7,7 +7,7 @@ use canaveral_vm::{InstanceHandle, SupervisorToken, VmState};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -15,6 +15,7 @@ use std::{
 
 mod driver;
 mod ingress;
+mod internet;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
@@ -686,14 +687,21 @@ impl Worker {
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
+        let routed = settings.routed_network.is_some();
         let network_config = network::LinuxConfig {
             ip: settings.ip.network()?,
             nsenter: settings.nsenter.network()?,
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
-            uplink: None,
+            // Named in the rules of a project only once a workload of it asks
+            // for the internet, and none can ask yet.
+            uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: Vec::new(),
+            upstream: network::PUBLIC_RESOLVERS
+                .into_iter()
+                .filter(|_| routed)
+                .map(|resolver| SocketAddrV4::new(resolver, 53))
+                .collect(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -800,6 +808,7 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
+        let mut internet = internet::keep(self)?;
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
@@ -871,6 +880,9 @@ impl Host {
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
+            }
+            if let Some(internet) = &mut internet {
+                internet.check();
             }
             std::thread::sleep(Duration::from_millis(20));
         }

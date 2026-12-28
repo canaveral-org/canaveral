@@ -1212,6 +1212,7 @@ fn project_prefix_projection_is_versioned_and_binds_the_exact_incarnation() {
 /// while no worker answers.
 #[test]
 fn internet_link_needs_a_worker_that_admits_it() {
+    let own = rustix::process::geteuid().as_raw();
     let runtime = tempfile::tempdir().unwrap();
     let state = tempfile::tempdir().unwrap();
     let time = Cell::new(Duration::from_secs(100));
@@ -1245,7 +1246,7 @@ fn internet_link_needs_a_worker_that_admits_it() {
             true,
         )
         .unwrap();
-        internet_link_at(runtime.path(), state.path(), &clock)
+        internet_link_at(runtime.path(), state.path(), own, &clock)
     };
     let nodes = BTreeSet::from(["192.0.2.3".parse().unwrap()]);
     for (field, condition, expected) in [
@@ -1266,7 +1267,7 @@ fn internet_link_needs_a_worker_that_admits_it() {
     }
     time.set(Duration::from_secs(101));
     assert_eq!(
-        internet_link_at(runtime.path(), state.path(), &clock),
+        internet_link_at(runtime.path(), state.path(), own, &clock),
         InternetLink::Unknown,
         "a stale report says nothing"
     );

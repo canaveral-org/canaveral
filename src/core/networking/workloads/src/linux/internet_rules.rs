@@ -11,7 +11,7 @@ use std::net::Ipv4Addr;
 
 /// The end of the link in the mesh namespace, beside the project bridges.
 /// The mesh gate admits it by this name.
-pub(crate) const LINK: &str = "cvl-wan";
+pub const LINK: &str = "cvl-wan";
 /// The end of the link in the host's namespace.
 pub(crate) const HOST_LINK: &str = "cvl-wan-host";
 /// The nftables table in each namespace.

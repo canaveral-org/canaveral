@@ -1,6 +1,8 @@
 use super::routed::{attach, connect_transit, controller, host, LINK, TRANSIT};
 use super::*;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// A home: this fixture's namespace is the machine, `card0` its network
 /// card, and `ROUTER` both the home router and everything behind it.
@@ -277,6 +279,70 @@ fn link_index() -> String {
 
 /// Public names over the link, for `ask` and not for `beside` in the same
 /// project. `close` closes the link at the end.
+/// A routing or firewall change on the machine triggers the check by itself,
+/// and the check's own work does not trigger it for ever.
+fn changes_trigger_the_check(path: &mut InternetPath, resolvers: &[Ipv4Addr], denied: &[Ipv4Addr]) {
+    let changes = InternetChanges::listen().unwrap();
+    let (checks, stop) = (Mutex::new(Vec::new()), AtomicBool::new(false));
+    let mut slowest = Duration::ZERO;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                if changes.wait(Duration::from_millis(100)).unwrap() {
+                    let result = path.open(resolvers, denied);
+                    checks.lock().unwrap().push((Instant::now(), result.ok()));
+                }
+            }
+        });
+        let mut after = |wanted: Internet, change: &dyn Fn()| {
+            let start = Instant::now();
+            change();
+            let end = loop {
+                let last = checks.lock().unwrap().last().copied();
+                match last {
+                    Some((end, Some(result))) if end > start && result == wanted => break end,
+                    _ => std::thread::sleep(Duration::from_millis(1)),
+                }
+                if start.elapsed() > Duration::from_secs(5) {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("no check came to {wanted:?}, the last was {last:?}");
+                }
+            };
+            slowest = slowest.max(end - start);
+        };
+        let vpn_rule = |action: &str, priority: &[&str]| {
+            let rule = ["not", "fwmark", "51820", "table", "51820"];
+            ip(&[&["-4", "rule", action], &rule[..], priority].concat());
+        };
+        for _ in 0..5 {
+            let vpn = Internet::Closed(InternetBlock::UnsupportedLink);
+            after(vpn, &|| {
+                ip(&["route", "replace", "default", "dev", "vpn0"]);
+            });
+            after(Internet::Open, &|| default_route("192.168.7.1", CARD));
+            // Where the kernel puts it, and before the link's own rules.
+            for priority in [&[][..], &["priority", "100"]] {
+                after(vpn, &|| vpn_rule("add", priority));
+                after(Internet::Open, &|| vpn_rule("del", priority));
+            }
+            after(Internet::Closed(InternetBlock::Firewall), &|| {
+                super::nft(&["add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }"]);
+            });
+            after(Internet::Open, &|| {
+                super::nft(&["delete", "table", "inet", "strict"]);
+            });
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let settled = checks.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(500));
+        let quiet = checks.lock().unwrap().len() == settled;
+        stop.store(true, Ordering::Relaxed);
+        assert!(quiet, "the check triggers itself");
+    });
+    println!("native packet proof: 40 routing and firewall changes were each checked by themselves, the slowest within {} ms", slowest.as_millis());
+    assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+}
+
 fn public_names(
     resolver: &DnsServer,
     router: &Guest,
@@ -1149,6 +1215,8 @@ pub(super) fn run() {
     drop(flood);
     super::nft(&["delete", "table", "inet", "left"]);
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
+
+    changes_trigger_the_check(&mut path, &resolvers, &denied);
 
     // Closing affects only the workload that asked. The mesh side refuses by
     // itself, also when the link comes up again.

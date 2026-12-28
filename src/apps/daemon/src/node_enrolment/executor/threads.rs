@@ -115,6 +115,17 @@ pub(super) const MESH_PREFIXES: Poller = Poller {
     unavailable_condition: "host_executor_mesh_prefix_thread_unavailable",
 };
 
+/// The internet link of a routed host. Each poll waits for a change of the
+/// machine by itself, and a check runs a few dozen commands.
+pub(super) const INTERNET_LINK: Poller = Poller {
+    name: "host-internet-link",
+    period: Duration::from_millis(1),
+    gap: Duration::from_secs(20),
+    gap_condition: "host_executor_internet_link_poll_gap",
+    restarted_condition: "host_executor_internet_link_thread_restarted",
+    unavailable_condition: "host_executor_internet_link_thread_unavailable",
+};
+
 /// How long a read of the mesh prefixes may be used: four periods, so a
 /// stalled or ended refresh thread stops remote answers within a second.
 pub(super) const MESH_PREFIX_FRESHNESS: Duration = Duration::from_secs(1);

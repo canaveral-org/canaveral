@@ -969,22 +969,28 @@ pub(super) enum InternetLink {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn internet_link(runtime: &Path, state: &Path) -> InternetLink {
+pub(super) fn internet_link(runtime: &Path, state: &Path, daemon: u32) -> InternetLink {
     canaveral_mesh::linux::LinuxClock::open().map_or(InternetLink::Unknown, |clock| {
-        internet_link_at(runtime, state, &clock)
+        internet_link_at(runtime, state, daemon, &clock)
     })
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn internet_link_at(runtime: &Path, state: &Path, clock: &impl ContinuousClock) -> InternetLink {
-    let Some(status) = fresh_report(runtime, state, clock).map(|report| report.status) else {
+fn internet_link_at(
+    runtime: &Path,
+    state: &Path,
+    daemon: u32,
+    clock: &impl ContinuousClock,
+) -> InternetLink {
+    let Some(status) = fresh_report(runtime, state, daemon, clock).map(|report| report.status)
+    else {
         return InternetLink::Unknown;
     };
     match status.internet_link {
         None => InternetLink::Unknown,
         Some(false) => InternetLink::Refused,
-        Some(true) => InternetLink::Admitted(
-            (status.condition == Condition::MeshEnforced).then(|| {
+        Some(true) => {
+            InternetLink::Admitted((status.condition == Condition::MeshEnforced).then(|| {
                 status
                     .peers
                     .iter()
@@ -993,8 +999,8 @@ fn internet_link_at(runtime: &Path, state: &Path, clock: &impl ContinuousClock) 
                         IpAddr::V6(_) => None,
                     })
                     .collect()
-            }),
-        ),
+            }))
+        }
     }
 }
 

@@ -1,9 +1,11 @@
 mod ingress;
 mod internet;
+mod internet_changes;
 mod routed;
 mod upstream;
 
 pub use internet::{Internet, InternetPath, InternetTools};
+pub use internet_changes::InternetChanges;
 
 use crate::dns_tcp::Answer;
 use crate::forwarder::Pending;
@@ -62,6 +64,19 @@ impl Tool {
         let tool = Self { path, sha256 };
         tool.verify()?;
         Ok(tool)
+    }
+
+    /// A tool that belongs to the distribution and changes with its updates,
+    /// so no receipt names it. `None` when the machine does not have it.
+    pub fn installed(name: &str) -> Result<Option<Self>, Error> {
+        let path = match Path::new("/usr/sbin").join(name).canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut hash = Sha256::new();
+        std::io::copy(&mut File::open(&path)?, &mut hash)?;
+        Self::new(path, hash.finalize().into()).map(Some)
     }
 
     fn verify(&self) -> Result<(), Error> {
