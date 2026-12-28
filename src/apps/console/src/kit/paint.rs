@@ -5,9 +5,12 @@ use gpui_kit::{
     Hsla, Pixels, Point, Window,
 };
 
+use super::system::is_lined;
+
 /// The part of a ring or a meter that is not filled.
 pub fn track(cx: &App) -> Hsla {
-    cx.theme().foreground.opacity(0.09)
+    let share = if is_lined(cx) { 0.3 } else { 0.09 };
+    cx.theme().foreground.opacity(share)
 }
 
 fn around(center: Point<Pixels>, radius: f32) -> Bounds<Pixels> {

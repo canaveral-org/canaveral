@@ -129,7 +129,7 @@ pub(super) fn choice<V: 'static>(
         .border_2()
         .border_color(edge)
         .bg(hue(kit::palette(cx).canvas))
-        .when(!one.on, |card| card.opacity(0.6))
+        .when(!one.on, |card| card.opacity(kit::system::faded(0.6, cx)))
         .child(
             div()
                 .flex()

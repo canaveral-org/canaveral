@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::model::facts::Tone;
 use crate::{
     kit,
-    model::palette::{Appearance, Palette, Rgb},
+    model::palette::{Appearance, Contrast, Rgb},
 };
 
 /// The colours of the appearance in use.
@@ -34,27 +34,27 @@ pub struct Colors {
 
 pub fn colors(cx: &App) -> Colors {
     let appearance = kit::theme::shown(cx);
-    let palette = Palette::of(appearance);
+    let palette = kit::palette(cx);
     let of = |Rgb(value)| Hsla::from(rgb(value));
-    let [card, active, service, volume, address] = match appearance {
-        Appearance::Light => [0xf0eeea, 0x1c6d3c, 0x2b5fb0, 0x7447b8, 0x57534d],
-        Appearance::Dark => [0x252321, 0x6fcf97, 0x7fb0f5, 0xc29bf2, 0xd6d2cb],
-    }
-    .map(|value| of(Rgb(value)));
+    let card = match (appearance, kit::system::contrast(cx)) {
+        (_, Contrast::More) => palette.raised,
+        (Appearance::Light, _) => Rgb(0xf0eeea),
+        (Appearance::Dark, _) => Rgb(0x252321),
+    };
     Colors {
         canvas: of(palette.canvas),
         grouped: of(palette.grouped),
-        card,
+        card: of(card),
         tile: of(palette.selected),
         ink: of(palette.ink),
         quiet: of(palette.quiet),
         edge: of(palette.edge),
-        active,
+        active: of(palette.good),
         warning: of(palette.warning),
         danger: of(palette.danger),
-        service,
-        volume,
-        address,
+        service: of(palette.service),
+        volume: of(palette.volume),
+        address: of(palette.address),
     }
 }
 
@@ -196,15 +196,15 @@ pub fn copies(tones: impl Iterator<Item = Tone>, kind: Kind, cx: &App) -> impl I
 }
 
 /// A card among others. It grows with the room there is, from `narrowest`.
-pub fn card(id: impl Into<ElementId>, narrowest: f32, ground: Hsla) -> Stateful<Div> {
-    surface(id, ground)
+pub fn card(id: impl Into<ElementId>, narrowest: f32, ground: Hsla, cx: &App) -> Stateful<Div> {
+    surface(id, ground, cx)
         .flex_grow(1.)
         .flex_shrink(1.)
         .flex_basis(kit::points(narrowest))
 }
 
 /// A card as wide as its place, and as high as what is on it.
-pub fn surface(id: impl Into<ElementId>, ground: Hsla) -> Stateful<Div> {
+pub fn surface(id: impl Into<ElementId>, ground: Hsla, cx: &App) -> Stateful<Div> {
     div()
         .id(id)
         .min_w_0()
@@ -214,6 +214,9 @@ pub fn surface(id: impl Into<ElementId>, ground: Hsla) -> Stateful<Div> {
         .p(kit::points(16.))
         .rounded(px(16.))
         .bg(ground)
+        .when(kit::system::is_lined(cx), |card| {
+            card.border_1().border_color(colors(cx).edge)
+        })
 }
 
 /// Cards beside each other, as many as fit.
