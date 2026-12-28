@@ -91,6 +91,18 @@ impl FakeService {
             Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
         }
     }
+
+    /// What `getServiceMetrics` answers.
+    fn used(self) -> serde_json::Value {
+        match self {
+            Self::Mixed => fixture::full_use(),
+            Self::Healthy => fixture::healthy_use(),
+            Self::Starting => fixture::first_use(),
+            Self::Broken => fixture::ended_use(),
+            // One that is stopped has no copies, so the API names none.
+            Self::Waiting | Self::Stopping | Self::Stopped => fixture::no_use(),
+        }
+    }
 }
 
 /// What to draw.
@@ -189,7 +201,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         // who owns Example Lab, so its screen and its projects have data as
         // well.
         FakeSession::SignedIn if snapshot.machines.is_some() => {
-            fixture.answer_cluster(snapshot.machines.unwrap_or(1));
+            let count = snapshot.machines.unwrap_or(1);
+            if let Route::Node(id) = snapshot.route {
+                // The panel asks before the map does.
+                fixture.answer_machine(count, &id.to_string());
+            }
+            fixture.answer_cluster(count);
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
@@ -220,6 +237,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+            fixture.api.reply(
+                "getServiceMetrics",
+                FakeResponse::new(200, snapshot.service.used()),
+            );
             if matches!(snapshot.route, Route::NewService(..)) {
                 // One machine of each kind that the image is for.
                 let mut nodes = fixture::nodes();
