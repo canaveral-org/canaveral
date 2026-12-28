@@ -511,7 +511,7 @@ impl ProjectCanvas {
     }
 
     /// The address of a route, to copy.
-    fn address(&self, thing: Thing, cx: &App) -> Option<AnyElement> {
+    fn address(&self, thing: Thing) -> Option<AnyElement> {
         let Thing::Route(id) = thing else {
             return None;
         };
@@ -528,7 +528,7 @@ impl ProjectCanvas {
                 copied: tcp.port.to_string(),
             },
         };
-        Some(details::address(address, cx))
+        Some(details::address(address))
     }
 
     /// The panel of a service. It stays as long as the service is selected,
@@ -602,7 +602,7 @@ impl ProjectCanvas {
         let open = self.open(thing, &shown.label);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            self.address(thing, cx),
+            self.address(thing),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

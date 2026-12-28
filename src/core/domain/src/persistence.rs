@@ -217,6 +217,30 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::Database(_))) => {
             return Err("invalid database row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                id,
+            })),
+            Record::Resource(Resource::Model(model)),
+        ) if *id == model.id && model.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Model(_))) => {
+            return Err("invalid model row in snapshot");
+        }
         (RecordKey::DatabaseName(_, name), Record::DatabaseName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {
@@ -235,6 +259,10 @@ pub fn check_snapshot_row(
         ) if !id.is_nil() && *count > 0 => {}
         (RecordKey::DatabaseService(_), _) | (_, Record::DatabaseServiceCount(_)) => {
             return Err("invalid database binding row in snapshot");
+        }
+        (RecordKey::ProjectCanvas(_), Record::ProjectCanvas(canvas)) if canvas.valid() => {}
+        (RecordKey::ProjectCanvas(_), _) | (_, Record::ProjectCanvas(_)) => {
+            return Err("invalid project canvas row in snapshot");
         }
         (RecordKey::MeshFences, Record::MeshFences(fences)) if fences.valid() => {}
         (RecordKey::MeshFences, _) | (_, Record::MeshFences(_)) => {

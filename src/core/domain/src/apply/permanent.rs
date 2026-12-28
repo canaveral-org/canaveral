@@ -900,6 +900,31 @@ fn run_key(work: PermanentWork) -> RecordKey {
     )))
 }
 
+/// What `node` may forget, read from one committed state. A service permit is
+/// committed together with its run row, and every dispatch, launch grant and
+/// report of it needs that row or its cleanup row. Neither comes back for the
+/// same permit once it is gone, and a number is never issued twice.
+pub(super) fn settled_permits(reader: &impl Reader, node: NodeActor) -> Decision<View> {
+    let through = execution_revision(reader, RecordKey::PermanentPermitSequence)?;
+    let rows = reader.objects(
+        Collection::PermanentRuns { node },
+        None,
+        crate::MAX_OPEN_PERMITS + 1,
+    )?;
+    if rows.len() > crate::MAX_OPEN_PERMITS {
+        return Err(ErrorCode::Unavailable.into());
+    }
+    let open = rows
+        .into_iter()
+        .map(|(_, record)| match record {
+            Record::PermanentWork(work) => Ok(work),
+            Record::PermanentCleanupRun { run, .. } => Ok(run.work),
+            _ => Err(StoreError::Corrupt),
+        })
+        .collect::<StorageResult<_>>()?;
+    Ok(View::SettledPermits { through, open })
+}
+
 pub(super) fn prune_node_cleanup(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -2729,6 +2754,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Before schema 66, so was a route's HTTP redirect choice.
+            if !rules.route_redirects()
+                && matches!(
+                    &spec.workload,
+                    PermanentConfig::Route(RouteSpec {
+                        listener: RouteListener::Https {
+                            redirect_http: Some(_),
+                            ..
+                        },
+                        ..
+                    })
+                )
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
@@ -3356,6 +3396,17 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             || !ids.insert(permit.id)
         {
             return fail(format!("{object:?} slot {replica} holds {permit:?}"));
+        }
+        // What `settled_permits` tells a host rests on this: while a permit a
+        // host works on is current, that host has a run row for it.
+        let remote = container::progress(&OwnerView::reader(tx), *object, *replica)
+            .map_err(|error| format!("{object:?} slot {replica} progress: {error:?}"))?
+            .map(|progress| progress.work)
+            .filter(|work| work.permit.id == permit.id);
+        if let Some(work) = remote {
+            if !rows.contains_key(&run_key(work)) && matches!(obsolete_node(tx, work), Ok(false)) {
+                return fail(format!("current remote permit {work:?} has no run row"));
+            }
         }
     }
     for (id, through) in fences {
