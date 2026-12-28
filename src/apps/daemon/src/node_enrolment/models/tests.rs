@@ -165,7 +165,7 @@ async fn a_machine_downloads_reports_and_deletes_what_operators_say() {
     worker.round(&link).await.unwrap();
     assert_eq!(fixture.model(id).await, None);
     assert!(!path.exists());
-    assert_eq!(worker.shelf.list().unwrap(), []);
+    assert!(worker.shelf.list().unwrap().is_empty());
 }
 
 #[tokio::test]
