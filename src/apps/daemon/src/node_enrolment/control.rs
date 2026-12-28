@@ -550,6 +550,7 @@ pub(crate) struct Listener {
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
+    pub(crate) lines: Arc<canaverald::capability_lines::CarriedTargets>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -581,6 +582,7 @@ impl Listener {
             output: Arc::default(),
             metrics: Arc::default(),
             microvms: Arc::default(),
+            lines: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -898,6 +900,7 @@ pub(crate) async fn listen(
                 let output = Arc::clone(&listener.output);
                 let metrics = Arc::clone(&listener.metrics);
                 let microvms = Arc::clone(&listener.microvms);
+                let lines = Arc::clone(&listener.lines);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -908,7 +911,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1377,6 +1380,7 @@ struct Services<'a> {
     output: &'a canaverald::container_output::Relay,
     metrics: &'a canaverald::metrics::Hub,
     microvms: &'a canaverald::ephemeral_scheduler::Offers,
+    lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
     wrapping_key_file: &'a Path,
 }
 
@@ -1621,6 +1625,30 @@ async fn connection(
         )
         .await;
     }
+    if let Request::SimulatorLineV1 { lease, offer } = request {
+        let node = match peer {
+            Some(chain) => current_node(services, captured, &chain).await,
+            None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        };
+        let carrier = node.and_then(|node| {
+            let carried = services.lines.carry(node.actor(), lease, offer);
+            carried.map_err(Failure::Api)
+        });
+        let carrier = match carrier {
+            Ok(carrier) => carrier,
+            Err(error) => {
+                let code = match error {
+                    Failure::Api(code) => code,
+                    _ => ErrorCode::Unavailable,
+                };
+                return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+            }
+        };
+        write_frame(&mut stream, &Reply::SimulatorLineV1, REPLY_LIMIT).await?;
+        // It outlives the time that one request may take.
+        tokio::spawn(super::simulators::line::serve(stream, carrier));
+        return Ok(());
+    }
     if matches!(
         request,
         Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
@@ -1820,13 +1848,12 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its poll for leases.
-async fn lease_reply(
+/// Authenticate a node against current trust, in the time its requests may take.
+async fn current_node(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
-    request: Request,
-) -> Result<Reply, Failure> {
+) -> Result<SubjectId, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
     Admission::node_request(&services.limits.microvms, accepted.node_id)?;
@@ -1839,6 +1866,17 @@ async fn lease_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
+    Ok(subject)
+}
+
+/// Answer a node's poll for its leases.
+async fn lease_reply(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    request: Request,
+) -> Result<Reply, Failure> {
+    let subject = current_node(services, captured, chain).await?;
     let (store, signal, offers) = (services.store, services.signal, services.microvms);
     let (controller, node) = (services.ca.node, subject.actor());
     Ok(match request {

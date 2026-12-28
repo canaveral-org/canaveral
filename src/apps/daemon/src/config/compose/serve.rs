@@ -15,8 +15,9 @@ use crate::{
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
-    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
+    capability_lines::CarriedConnector, control_features::OrdinaryRenewal,
+    initialise_durable_with_loss_policy, serve_ports, ApiPorts, Bootstrap, BoundListener,
+    CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use std::{
     fs::File,
@@ -763,6 +764,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
+        let lines = Arc::clone(&enrolment.lines);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -840,10 +842,12 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // No production TargetConnector exists yet, so capability
-                    // calls are refused. The gap is named here, in the
-                    // composition root, until one is bound.
-                    capabilities: CapabilityPorts::Refusing,
+                    // Borrowed simulators are the only targets yet. Their
+                    // workers connect to this node.
+                    capabilities: CapabilityPorts::Local {
+                        node: bootstrap.node.actor(),
+                        connector: Arc::new(CarriedConnector(lines)),
+                    },
                 };
                 serve_ports(listener, ports, signals.wait())
                     .await

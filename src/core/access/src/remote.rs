@@ -781,6 +781,10 @@ impl RoutingHop {
 }
 
 impl CapabilityHop for RoutingHop {
+    fn check_reach(&self, target: LeaseTarget) -> super::CapabilityResult<()> {
+        self.local.check_reach(target)
+    }
+
     fn advertisement(&self, caller: TargetGrant) -> CapabilityFuture<'_, TargetAdvertisement> {
         Box::pin(async move {
             if self

@@ -23,6 +23,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, oneshot, watch};
 
 mod authority;
+mod carried;
 mod dispatch;
 mod grant;
 mod session;
@@ -33,6 +34,7 @@ pub use authority::fake::{EmptyState, FakeTargetAuthority};
 pub(crate) use authority::CommittedTargetAuthority;
 pub use authority::{check_local, monitor};
 pub use authority::{ClockProgress, CommittedState, LocalCluster, TargetAuthority, TargetCheck};
+pub use carried::{Answer, Ask, CarriedConnector, CarriedTargets, Carrier, Job};
 pub use grant::{TargetGrant, TargetKey};
 use session::{AdvertisementAdmission, LifecycleCall, Sessions};
 // The test modules below reach these through `use super::*`, as they did
@@ -93,6 +95,11 @@ pub struct AgentConnection {
 pub trait TargetConnector: Send + Sync {
     fn connect(&self, target: LeaseTarget) -> CapabilityFuture<'_, AgentConnection>;
 
+    /// Whether this node can call a target that another node holds.
+    fn reaches(&self, _target: LeaseTarget) -> bool {
+        false
+    }
+
     /// The live private agent attachment for a platform-managed execution.
     /// The supervisor must provide an execution-private staging parent on
     /// the workspace filesystem before exposing this attachment.
@@ -149,6 +156,9 @@ pub struct TargetAdvertisement {
 /// The control-to-host seam. Both calls carry a lease proof and the exact host incarnation.
 /// Each exchange carries one bounded request and at most one bounded reply.
 pub trait CapabilityHop: Send + Sync {
+    /// Whether this node can call the target itself: its own, or one whose node connects
+    /// to this one.
+    fn check_reach(&self, target: LeaseTarget) -> CapabilityResult<()>;
     fn open_network(
         &self,
         caller: TargetGrant,
@@ -244,6 +254,13 @@ impl LocalCapabilityHop {
 }
 
 impl CapabilityHop for LocalCapabilityHop {
+    fn check_reach(&self, target: LeaseTarget) -> CapabilityResult<()> {
+        match check_local(self.node, target) {
+            Err(ErrorCode::CapabilityRemote) if self.connector.reaches(target) => Ok(()),
+            checked => checked,
+        }
+    }
+
     fn open_network(
         &self,
         caller: TargetGrant,

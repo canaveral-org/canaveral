@@ -9,9 +9,20 @@ rust-version.workspace = true
 description = "Lease logic for Android emulators and iOS simulators"
 
 [dependencies]
+canaveral-capability = { path = "../../../access/capabilities" }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http2"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
-rustix = { version = "1.1", features = ["fs"] }
+prost = "=0.14.4"
+rustix = { version = "1.1", features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
 uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+hyper = { version = "1", features = ["server"] }
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }

@@ -289,6 +289,11 @@ enum Request {
     SimulatorsV1 {
         poll: simulators::Poll,
     },
+    /// Holds this connection open for what the borrower of one simulator asks.
+    SimulatorLineV1 {
+        lease: Uuid,
+        offer: canaveral_capability::Advertisement,
+    },
 }
 
 impl Request {
@@ -306,7 +311,8 @@ impl Request {
             | Self::OutputPollV1 { .. }
             | Self::MetricsV1 { .. }
             | Self::MicroVmV1 { .. }
-            | Self::SimulatorsV1 { .. } => Err(crypto_error()),
+            | Self::SimulatorsV1 { .. }
+            | Self::SimulatorLineV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -389,6 +395,7 @@ enum Reply {
     SimulatorsV1 {
         leases: microvm::Leases,
     },
+    SimulatorLineV1,
 }
 
 #[derive(Serialize, Deserialize)]

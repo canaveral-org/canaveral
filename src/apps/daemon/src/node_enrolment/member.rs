@@ -1810,6 +1810,7 @@ pub(super) async fn exchange(
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
             | Reply::SimulatorsV1 { .. }
+            | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }

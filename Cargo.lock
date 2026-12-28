@@ -519,6 +519,7 @@ dependencies = [
  "canaveral-sdk",
  "clap",
  "ed25519-dalek",
+ "flate2",
  "futures-util",
  "getrandom 0.4.3",
  "rpassword",
@@ -526,6 +527,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tar",
  "tempfile",
  "tokio",
  "uuid",
@@ -770,11 +772,18 @@ dependencies = [
 name = "canaveral-mobile"
 version = "0.10.0"
 dependencies = [
+ "canaveral-capability",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
+ "prost",
  "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
+ "tokio",
  "uuid",
 ]
 
