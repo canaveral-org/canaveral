@@ -9,13 +9,24 @@ use uuid::Uuid;
 pub const MAX_EPHEMERAL_LIFETIME: u32 = 86_400;
 pub const PREEMPTION_NOTICE_SECONDS: Timestamp = 15;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EphemeralKind {
     LinuxSandbox,
     Desktop,
     MobileDevice,
     BrowserSession,
+}
+
+impl EphemeralKind {
+    /// The role of the nodes that run it.
+    pub fn role(self) -> HostRole {
+        match self {
+            Self::LinuxSandbox | Self::Desktop => HostRole::Vm,
+            Self::MobileDevice => HostRole::MobileDevice,
+            Self::BrowserSession => HostRole::Browser,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -55,11 +66,7 @@ impl EphemeralSpec {
     pub fn placement(&self, project: ProjectScope) -> PlacementRequest {
         PlacementRequest {
             architecture: self.architecture.clone(),
-            role: match self.kind {
-                EphemeralKind::LinuxSandbox | EphemeralKind::Desktop => HostRole::Vm,
-                EphemeralKind::MobileDevice => HostRole::MobileDevice,
-                EphemeralKind::BrowserSession => HostRole::Browser,
-            },
+            role: self.kind.role(),
             bucket: crate::Bucket::Ephemeral,
             resources: self.resources,
             organisation_id: Some(project.organisation_id),
@@ -310,11 +317,24 @@ pub struct EphemeralRequest {
     pub lease: Option<EphemeralLease>,
 }
 
-/// An image a node keeps for one project.
+/// The least that a request for an iOS simulator may ask for. A simulator has
+/// no limit of its own on its host, so a smaller claim would let more of them
+/// start than the host holds.
+pub const SIMULATOR_RESOURCES: Resources = Resources {
+    cpu_millicores: 2000,
+    memory_bytes: 3 << 30,
+    disk_bytes: 8 << 30,
+    gpu_memory_bytes: 0,
+};
+
+/// An image a node keeps, or the device it can start.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralImage {
-    pub project: ProjectScope,
+    /// The only project that may use it, or `None` for every project that may
+    /// use the node.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectScope>,
     pub name: String,
     pub architecture: String,
 }
@@ -326,7 +346,10 @@ pub struct EphemeralOffer {
     pub node: NodeActor,
     pub kind: EphemeralKind,
     pub workload_kind: WorkloadKind,
-    /// The largest environment the node starts.
+    /// The network access that every environment on this node has.
+    pub access: BTreeSet<NetworkAccess>,
+    /// The largest environment the node starts now. Without memory it starts
+    /// none, and requests for its images wait.
     pub largest: Resources,
     pub images: BTreeSet<EphemeralImage>,
 }
@@ -335,25 +358,72 @@ impl EphemeralOffer {
     pub fn covers(&self, project: ProjectScope, spec: &EphemeralSpec) -> bool {
         let resources = spec.resources;
         let whole = |amount: u64, unit: u64| amount != 0 && amount.is_multiple_of(unit);
-        // A microVM gets whole processors, whole mebibytes and whole sectors.
-        let shaped = self.kind != EphemeralKind::LinuxSandbox
-            || (whole(resources.cpu_millicores, 1000)
-                && whole(resources.memory_bytes, 1 << 20)
-                && whole(resources.disk_bytes, 512));
+        let shaped = match (self.kind, self.workload_kind) {
+            // A microVM gets whole processors, whole mebibytes and whole sectors.
+            (EphemeralKind::LinuxSandbox, _) => {
+                whole(resources.cpu_millicores, 1000)
+                    && whole(resources.memory_bytes, 1 << 20)
+                    && whole(resources.disk_bytes, 512)
+            }
+            _ => self.minimum().shortage(resources).is_none(),
+        };
         shaped
             && spec.kind == self.kind
             && spec.workload_kind == self.workload_kind
             && spec.image_source == ImageSource::Installation
-            && spec.access.is_empty()
+            && spec.access == self.access
             && resources.cpu_millicores <= self.largest.cpu_millicores
             && resources.memory_bytes <= self.largest.memory_bytes
             && resources.disk_bytes <= self.largest.disk_bytes
             && resources.gpu_memory_bytes <= self.largest.gpu_memory_bytes
-            && self.images.contains(&EphemeralImage {
-                project,
-                name: spec.image.clone(),
-                architecture: spec.architecture.clone(),
-            })
+            && self
+                .images_for(project)
+                .any(|image| image.name == spec.image && image.architecture == spec.architecture)
+    }
+
+    /// The least that a request for one of its images may ask for.
+    pub fn minimum(&self) -> Resources {
+        match self.workload_kind {
+            WorkloadKind::IosSimulator => SIMULATOR_RESOURCES,
+            _ => Resources {
+                cpu_millicores: 1000,
+                memory_bytes: 1 << 20,
+                disk_bytes: 512,
+                gpu_memory_bytes: 0,
+            },
+        }
+    }
+
+    /// The images that a request of this project may name.
+    pub fn images_for(&self, project: ProjectScope) -> impl Iterator<Item = &EphemeralImage> {
+        self.images
+            .iter()
+            .filter(move |image| image.project.is_none_or(|only| only == project))
+    }
+}
+
+/// What a project can ask for now, without the nodes that offer it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EphemeralChoice {
+    pub kind: EphemeralKind,
+    pub workload_kind: WorkloadKind,
+    pub image: String,
+    pub architecture: String,
+    pub access: BTreeSet<NetworkAccess>,
+    pub minimum: Resources,
+}
+
+impl EphemeralChoice {
+    /// What tells one choice from another.
+    pub fn key(&self) -> impl Ord + '_ {
+        (
+            self.kind,
+            self.workload_kind,
+            &self.image,
+            &self.architecture,
+            &self.access,
+        )
     }
 }
 
