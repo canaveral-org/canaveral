@@ -40,6 +40,8 @@ const SILENT: u16 = 1;
 #[derive(Default)]
 struct Loopback {
     unanswered: Arc<AtomicUsize>,
+    /// How long every other port takes to accept.
+    slow: Arc<AtomicU64>,
 }
 
 impl Connector for Loopback {
@@ -52,7 +54,11 @@ impl Connector for Loopback {
             self.unanswered.fetch_add(1, Ordering::Relaxed);
             return Box::pin(std::future::pending());
         }
-        Box::pin(TcpStream::connect((backend.address, backend.port)))
+        let slow = Duration::from_millis(self.slow.load(Ordering::Relaxed));
+        Box::pin(async move {
+            tokio::time::sleep(slow).await;
+            TcpStream::connect((backend.address, backend.port)).await
+        })
     }
 }
 
@@ -181,6 +187,7 @@ struct Fixture {
     projection: IngressProjection,
     bound: Arc<Mutex<Option<SocketAddr>>>,
     unanswered: Arc<AtomicUsize>,
+    slow: Arc<AtomicU64>,
     ca: rcgen::CertifiedIssuer<'static, rcgen::KeyPair>,
 }
 
@@ -263,6 +270,7 @@ impl Fixture {
         let address = Arc::clone(&bound);
         let connector = Loopback::default();
         let unanswered = Arc::clone(&connector.unanswered);
+        let slow = Arc::clone(&connector.slow);
         let engine = Engine::spawn_configured(
             node,
             clock.clone(),
@@ -286,6 +294,7 @@ impl Fixture {
             projection,
             bound,
             unanswered,
+            slow,
             ca,
         };
         fixture.deliver(&fixture.issue(APP));
@@ -609,6 +618,10 @@ async fn https_waits_only_once_for_a_replica_that_is_silent() {
     };
     assert_eq!(ask(&fixture).await, 1);
     assert_eq!(ask(&fixture).await, 1);
+    // A slow replica is not given up for the silent one.
+    fixture.slow.store(700, Ordering::Relaxed);
+    assert_eq!(ask(&fixture).await, 1);
+    fixture.slow.store(0, Ordering::Relaxed);
     // Later it gets another chance, for a machine that is back.
     let later = Duration::from_secs(10).as_nanos() as u64;
     fixture.clock.0.fetch_add(later, Ordering::Relaxed);

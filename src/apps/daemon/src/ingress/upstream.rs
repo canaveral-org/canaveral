@@ -11,8 +11,8 @@ use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// Replicas tried for one request before it is refused.
 const DIAL_ATTEMPTS: usize = 3;
-/// How long a replica may take to accept while another one is left to try. A
-/// machine that lost its power answers nothing at all.
+/// How long a replica may take to accept while a better one, or one as good, is
+/// left to try. A machine that lost its power answers nothing at all.
 const NEXT_DIAL: Duration = Duration::from_millis(500);
 /// A replica that did not accept comes last for this long. By then its host
 /// has reported it again, or control no longer names it.
@@ -46,11 +46,13 @@ impl Rotation {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Put the replicas that did not accept lately last.
-    fn sort(&self, now: u64, replicas: &mut [StreamKey]) {
+    /// Put the replicas that did not accept lately last. Returns how many come
+    /// before them.
+    fn sort(&self, now: u64, replicas: &mut [StreamKey]) -> usize {
         let mut missed = self.missed();
         missed.retain(|_, at| now.saturating_sub(*at) < nanos(PASSED_OVER));
         replicas.sort_by_key(|key| missed.contains_key(&key.backend.permit));
+        replicas.partition_point(|key| !missed.contains_key(&key.backend.permit))
     }
 }
 
@@ -95,13 +97,13 @@ impl Upstream {
         let start = self.rotation.next.fetch_add(1, Ordering::Relaxed);
         let until = tokio::time::Instant::now() + LATE_REFRESH;
         let mut updates = self.policy.clone();
-        let (policy, ready) = loop {
+        let (policy, ready, good) = loop {
             let policy = updates.borrow_and_update().clone();
-            let (policy, ready) = policy
+            let (policy, (ready, good)) = policy
                 .and_then(|policy| self.ready(&policy, start).map(|ready| (policy, ready)))
                 .ok_or(DialError::NoReadyReplica)?;
             if !ready.is_empty() {
-                break (policy, ready);
+                break (policy, ready, good);
             }
             match tokio::time::timeout_at(until, updates.changed()).await {
                 Ok(Ok(())) => {}
@@ -111,7 +113,8 @@ impl Upstream {
         let publication = &policy.publications[&self.listener.route];
         let last = ready.len() - 1;
         for (at, key) in ready.into_iter().enumerate() {
-            let limit = if at == last {
+            // A slow replica is not given up for one that was silent just now.
+            let limit = if at == last || at + 1 == good {
                 CONNECT_TIMEOUT
             } else {
                 NEXT_DIAL
@@ -134,8 +137,9 @@ impl Upstream {
     }
 
     /// The replicas that admit a connection now, beginning at `start`. `None`
-    /// means that the controller names no replica at all.
-    fn ready(&self, policy: &Policy, start: usize) -> Option<Vec<StreamKey>> {
+    /// means that the controller names no replica at all. The number says how many
+    /// come before the ones that did not accept lately.
+    fn ready(&self, policy: &Policy, start: usize) -> Option<(Vec<StreamKey>, usize)> {
         let publication = policy
             .publications
             .get(&self.listener.route)
@@ -154,11 +158,12 @@ impl Upstream {
                     && policy.gate_live(clock, key.route, key.backend.permit, true)
             })
             .collect();
+        let mut good = ready.len();
         if let Some((_, now)) = clock.sample() {
-            self.rotation.sort(now, &mut ready);
+            good = self.rotation.sort(now, &mut ready);
         }
         ready.truncate(DIAL_ATTEMPTS);
-        Some(ready)
+        Some((ready, good))
     }
 
     pub fn activity(&self) -> Activity {
