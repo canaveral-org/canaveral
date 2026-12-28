@@ -28,6 +28,8 @@ pub enum Moment {
     Fits,
     /// A line is drawn to a port that refuses.
     Refused,
+    /// The menu of a block is open, and a line is about to be removed.
+    Menu,
 }
 
 impl Moment {
@@ -39,6 +41,7 @@ impl Moment {
             "drag" => Self::Drag,
             "fits" => Self::Fits,
             "refused" => Self::Refused,
+            "menu" => Self::Menu,
             _ => return None,
         })
     }
@@ -99,6 +102,22 @@ pub fn render(
             }
             Moment::Fits => drag(on(3, 240., 28., cx), on(4, -16., 60., cx), window, cx),
             Moment::Refused => drag(on(3, 240., 28., cx), on(4, 3., 25., cx), window, cx),
+            Moment::Menu => {
+                view.update(cx, |view, cx| {
+                    view.update(cx, |canvas| {
+                        let line = canvas.visible_connections().next().unwrap().0;
+                        canvas.draft_removal(line).unwrap();
+                    });
+                });
+                let down = MouseDownEvent {
+                    button: MouseButton::Right,
+                    position: on(2, 130., 40., cx),
+                    modifiers: Modifiers::none(),
+                    click_count: 1,
+                    first_mouse: false,
+                };
+                window.dispatch_event(PlatformInput::MouseDown(down), cx);
+            }
         }
         window.render_frame(cx);
     })?;
