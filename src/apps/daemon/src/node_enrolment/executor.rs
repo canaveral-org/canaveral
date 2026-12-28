@@ -29,7 +29,7 @@ pub(super) fn socket_fixture(socket: PathBuf) -> Box<dyn placement::Executor> {
     ))
 }
 #[cfg(any(target_os = "linux", test))]
-use std::{future::Future, pin::Pin};
+use std::{collections::BTreeSet, future::Future, pin::Pin};
 
 #[cfg(any(target_os = "linux", test))]
 /// Durable handoff between the enrolment daemon and the separate supervisor.
@@ -52,6 +52,20 @@ pub(super) struct Intent {
     installation: Uuid,
     pub(super) generation: Uuid,
     dispatch: RemoteDispatch,
+    /// The spec features this work needs. An executor from before this field
+    /// refuses the whole intent, where it would drop a setting it cannot read.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    requires: BTreeSet<String>,
+}
+
+/// Tells the daemon beside this executor which spec features it carries out.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
+    save(
+        &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
+        &SERVICE_FEATURES,
+        true,
+    )
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -285,7 +299,15 @@ impl Queue {
         if self.intent(dispatch)?.is_some() {
             return Ok(());
         }
+        let PermanentConfig::Service(service) = &dispatch.spec.workload else {
+            return Err(local("host_executor_wrong_work"));
+        };
         let intent = Intent {
+            requires: service
+                .required_features()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
             installation: self.subject.installation_id,
             generation: Uuid::new_v4(),
             dispatch: RemoteDispatch {
@@ -367,6 +389,10 @@ impl Queue {
             match load::<Intent>(&path) {
                 Ok(Some(intent))
                     if self.path(intent.dispatch.work, "intent") == path
+                        && intent
+                            .requires
+                            .iter()
+                            .all(|feature| SERVICE_FEATURES.contains(&feature.as_str()))
                         && self
                             .intent(&intent.dispatch)
                             .is_ok_and(|saved| saved.as_ref() == Some(&intent)) =>
@@ -1894,6 +1920,77 @@ pub(super) mod tests {
         assert_eq!(reopened.observe(&retiring).await, RemoteResult::Unknown);
     }
 
+    /// A daemon and an executor of two versions share this queue. An earlier
+    /// executor refuses an intent that says it needs more, where it would
+    /// launch the service without its variables.
+    #[test]
+    fn an_intent_names_the_features_an_earlier_executor_lacks() {
+        // The intent as executors read it before the features existed.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        struct EarlierIntent {
+            installation: Uuid,
+            generation: Uuid,
+            dispatch: serde_json::Value,
+        }
+        let (subject, mut dispatch) = fixture();
+        let directory = private_scratch();
+        let queue =
+            Queue::open_with_clock(directory.path().join("private"), subject, None).unwrap();
+        let read =
+            |dispatch: &RemoteDispatch| std::fs::read(queue.path(dispatch.work, "intent")).unwrap();
+        queue.enqueue(&dispatch).unwrap();
+        serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).unwrap();
+
+        dispatch.work.permit.id += 1;
+        let PermanentConfig::Service(service) = &mut dispatch.spec.workload else {
+            unreachable!()
+        };
+        service.containers.push(ServiceContainer {
+            name: "web".into(),
+            image: ImageRef {
+                id: Uuid::from_u128(9),
+            }
+            .into(),
+            resources: Resources::default(),
+            ports: vec![],
+            health_check: None,
+            restart_policy: RestartPolicy::Never,
+            volumes: vec![],
+            secrets: vec![],
+            command: None,
+            args: None,
+            environment: Some(vec![EnvironmentVariable {
+                name: "GREETING".into(),
+                value: "hello".into(),
+            }]),
+        });
+        queue.enqueue(&dispatch).unwrap();
+        assert!(serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).is_err());
+        assert_eq!(queue.queued_intents().unwrap().len(), 2);
+
+        // This version in turn leaves work alone that needs a later one.
+        let mut later: serde_json::Value = serde_json::from_slice(&read(&dispatch)).unwrap();
+        assert_eq!(
+            later["requires"],
+            serde_json::json!([SERVICE_ENVIRONMENT_FEATURE])
+        );
+        later["requires"] = serde_json::json!(["later"]);
+        save(&queue.path(dispatch.work, "intent"), &later, true).unwrap();
+        assert_eq!(queue.queued_intents().unwrap().len(), 1);
+
+        publish_features(&queue.root).unwrap();
+        let published: BTreeSet<String> = serde_json::from_slice(
+            &std::fs::read(queue.root.join(canaverald::EXECUTOR_FEATURES_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(&dispatch.spec.workload,
+            PermanentConfig::Service(service) if service.supported_by(&published)));
+        // The features file is no work.
+        assert_eq!(queue.queued_intents().unwrap().len(), 1);
+    }
+
     #[tokio::test]
     async fn executor_observes_exact_durable_work_without_launching() {
         let (subject, mut dispatch) = fixture();
@@ -2002,7 +2099,8 @@ pub(super) mod tests {
             name: "client".into(),
             image: ImageRef {
                 id: Uuid::from_u128(5),
-            },
+            }
+            .into(),
             resources: Resources::default(),
             ports: Vec::new(),
             health_check: None,
@@ -2011,6 +2109,7 @@ pub(super) mod tests {
             secrets: Vec::new(),
             command: Some(vec!["/bin/sh".into()]),
             args: None,
+            environment: None,
         });
         assert!(queue.intent(&substituted).is_err());
     }
