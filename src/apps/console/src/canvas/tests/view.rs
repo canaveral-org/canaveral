@@ -13,17 +13,26 @@ use crate::kit;
 
 const FAR: BlockId = BlockId(9);
 
-struct Stage {
-    view: Entity<CanvasView>,
-    counter: Rc<counter::CounterState>,
-    readout: Rc<readout::ReadoutState>,
+pub(super) struct Stage {
+    pub(super) view: Entity<CanvasView>,
+    pub(super) counter: Rc<counter::CounterState>,
+    pub(super) readout: Rc<readout::ReadoutState>,
 }
 
 /// A counter left of a readout, and another counter below it. Returns what
 /// the view told its host, which GPUI delivers after the test is done.
-fn stage(
+pub(super) fn stage(
     cx: &mut TestAppContext,
     test: impl FnOnce(&Stage, &mut Window, &mut App),
+) -> Vec<CanvasEvent> {
+    stage_twice(cx, test, |_, _, _| {})
+}
+
+/// The second part starts once GPUI has delivered the events of the first.
+pub(super) fn stage_twice(
+    cx: &mut TestAppContext,
+    first: impl FnOnce(&Stage, &mut Window, &mut App),
+    second: impl FnOnce(&Stage, &mut Window, &mut App),
 ) -> Vec<CanvasEvent> {
     let mut registry = Registry::default();
     let counter = counter::register(&mut registry);
@@ -43,6 +52,11 @@ fn stage(
     let events = Rc::new(RefCell::new(Vec::new()));
     let window = cx.add_window(|window, cx| CanvasView::new(canvas, window, cx));
     let view = window.root(cx).unwrap();
+    let stage = Stage {
+        view: view.clone(),
+        counter,
+        readout,
+    };
     cx.update_window(window.into(), |_, window, cx| {
         let seen = events.clone();
         cx.subscribe(&view, move |_, event: &CanvasEvent, _| {
@@ -51,33 +65,30 @@ fn stage(
         .detach();
         window.focus(&view.focus_handle(cx), cx);
         window.render_frame(cx);
-        let stage = Stage {
-            view,
-            counter,
-            readout,
-        };
-        test(&stage, window, cx);
+        first(&stage, window, cx);
     })
     .unwrap();
+    cx.update_window(window.into(), |_, window, cx| second(&stage, window, cx))
+        .unwrap();
     events.take()
 }
 
 impl Stage {
     /// A place on a block, from its top left corner.
-    fn on(&self, id: BlockId, x: f32, y: f32, cx: &App) -> Point<Pixels> {
+    pub(super) fn on(&self, id: BlockId, x: f32, y: f32, cx: &App) -> Point<Pixels> {
         let bounds = self.view.read(cx).block_bounds(id).unwrap();
         bounds.origin + point(px(x), px(y))
     }
 
-    fn refresh(&self, cx: &mut App) {
+    pub(super) fn refresh(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| view.refresh(cx));
     }
 
-    fn selection(&self, cx: &App) -> Vec<BlockId> {
+    pub(super) fn selection(&self, cx: &App) -> Vec<BlockId> {
         self.view.read(cx).selection().collect()
     }
 
-    fn position(&self, id: BlockId, cx: &App) -> (f32, f32) {
+    pub(super) fn position(&self, id: BlockId, cx: &App) -> (f32, f32) {
         let position = self.view.read(cx).canvas().block_position(id).unwrap();
         (position.x, position.y)
     }
@@ -89,13 +100,13 @@ impl Stage {
             .map(|(refusal, _)| refusal.reason.clone())
     }
 
-    fn notice(&self, cx: &App) -> Option<String> {
+    pub(super) fn notice(&self, cx: &App) -> Option<String> {
         let notice = &self.view.read(cx).notice;
         notice.as_ref().map(|refusal| refusal.reason.clone())
     }
 
     /// Whether the ports of the readout fit the line that is being drawn.
-    fn fits(&self, cx: &App) -> Vec<bool> {
+    pub(super) fn fits(&self, cx: &App) -> Vec<bool> {
         let view = self.view.read(cx);
         let Gesture::Connect(connect) = &view.gesture else {
             return Vec::new();
@@ -105,11 +116,11 @@ impl Stage {
             .into()
     }
 
-    fn drafts(&self, cx: &App) -> Vec<ConnectionId> {
+    pub(super) fn drafts(&self, cx: &App) -> Vec<ConnectionId> {
         let lines = &self.view.read(cx).scene.lines;
         let drafts = lines
             .iter()
-            .filter(|line| line.state == ConnectionState::Draft);
+            .filter(|line| line.removal.is_none() && line.drawn == ConnectionState::Draft);
         drafts.map(|line| line.id).collect()
     }
 }
@@ -149,12 +160,32 @@ fn release(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     window.render_frame(cx);
 }
 
-fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
+pub(super) fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window, cx: &mut App) {
     press(at, modifiers, window, cx);
     release(at, window, cx);
 }
 
-fn keys(keys: &[&str], window: &mut Window, cx: &mut App) {
+pub(super) fn right_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let event = MouseDownEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+        first_mouse: false,
+    };
+    window.dispatch_event(PlatformInput::MouseDown(event), cx);
+    window.render_frame(cx);
+    let event = MouseUpEvent {
+        button: MouseButton::Right,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 1,
+    };
+    window.dispatch_event(PlatformInput::MouseUp(event), cx);
+    window.render_frame(cx);
+}
+
+pub(super) fn keys(keys: &[&str], window: &mut Window, cx: &mut App) {
     for key in keys {
         window.press(key, cx);
         window.render_frame(cx);
