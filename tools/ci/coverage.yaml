@@ -16577,6 +16577,12 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::control::tests::a_cleanup_offer_and_its_start_offer_land_in_one_pass
   - capabilities:
+      - feature:room-goes-to-the-highest-level-first
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
+  - capabilities:
       - feature:a-policy-suppressed-remote-slot-releases-its-reservation
     checks:
       - job: core/foundation-store
