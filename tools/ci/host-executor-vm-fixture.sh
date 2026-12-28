@@ -45,7 +45,7 @@ settings=(
 cases=node_enrolment::control::renewal_tests::host_executor_native
 # The case itself has no way out, so the image is fetched before it.
 sudo -n env "${settings[@]}" "$test_bin" --exact "$cases::machine::the_system_image_is_on_this_host" --ignored --nocapture
-namespace=org-00000000000000000000000000000004
+namespace=org-00000000000000000000000000000005
 sudo -n env "${settings[@]}" unshare --net -- sh -ec '
   ip link set lo up
   sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.rp_filter=0

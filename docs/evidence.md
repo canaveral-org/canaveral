@@ -68,7 +68,7 @@ check. Each job has one owning family.
 | `ingress` | Ingress (published TCP ports) | `feature:ingress-` | |
 | `hostname` | Hostnames and ACME certificates | `feature:hostname-`, `feature:ingress-acme-`, `feature:ingress-certificate-`, `feature:committed-leaf-` | |
 | `container` | Containers, services and registry | `container-effect:`, `container-error:`, `container-lifecycle:`, `container-limit:`, `container-operation:`, `container-outcome:`, `container-readiness:`, `container-refusal:`, `registry-error:`, `registry-limit:`, `registry-operation:`, `feature:container-`, `feature:containerd-`, `feature:registry-`, `feature:service-`, `feature:remote-service-`, `feature:host-executor-` | `core/container`, `core/container-native`, `core/host-executor-native` |
-| `vm-qemu` | VM driver contract and QEMU | `feature:vm-`, `feature:vm-linux-` | `core/vm-driver`, `core/vm-linux` |
+| `vm-qemu` | VM driver contract and QEMU | `feature:vm-`, `feature:vm-linux-`, `feature:linux-vm-` | `core/vm-driver`, `core/vm-linux`, `core/host-executor-vm` |
 | `firecracker` | Firecracker sandboxes | `feature:firecracker-`, `feature:linux-microvm-` | `core/vm-firecracker`, `core/microvm-native` |
 | `windows` | Windows guests | `feature:vm-windows-`, `feature:permanent-windows-` | |
 | `apple` | Apple VMs | `apple-message:`, `apple-refusal:`, `apple-state:`, `feature:vm-apple-`, `feature:apple-`, `feature:swift-`, `feature:permanent-macos-` | `core/apple-helper`, `core/swift-package`, `core/apple-native` |
