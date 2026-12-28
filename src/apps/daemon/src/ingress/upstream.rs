@@ -2,14 +2,21 @@
 //! with every admitted socket and has no other means to dial.
 
 use super::*;
+use canaveral_domain::Version;
 use std::{
-    sync::atomic::AtomicUsize,
+    sync::{atomic::AtomicUsize, Mutex},
     task::{ready, Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 /// Replicas tried for one request before it is refused.
 const DIAL_ATTEMPTS: usize = 3;
+/// How long a replica may take to accept while a better one, or one as good, is
+/// left to try. A machine that lost its power answers nothing at all.
+const NEXT_DIAL: Duration = Duration::from_millis(500);
+/// A replica that did not accept comes last for this long. By then its host
+/// has reported it again, or control no longer names it.
+const PASSED_OVER: Duration = Duration::from_secs(10);
 /// A refresh that is a moment late leaves the replicas without an admission
 /// window. A request waits this long for the next one.
 const LATE_REFRESH: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 3 });
@@ -20,8 +27,33 @@ pub struct Upstream {
     pub(super) clock: Arc<dyn Clock>,
     pub(super) connector: Arc<dyn Connector>,
     pub(super) policy: watch::Receiver<Option<Arc<Policy>>>,
-    /// Shared by every connection of the hostname, so requests rotate.
-    pub(super) next: Arc<AtomicUsize>,
+    pub(super) rotation: Arc<Rotation>,
+}
+
+/// Which replica comes next. Every connection of the hostname shares it, so
+/// requests rotate and only the first ones wait for a replica that is gone.
+#[derive(Default)]
+pub(super) struct Rotation {
+    next: AtomicUsize,
+    /// When a replica did not accept, by its permit.
+    missed: Mutex<BTreeMap<Version, u64>>,
+}
+
+impl Rotation {
+    fn missed(&self) -> std::sync::MutexGuard<'_, BTreeMap<Version, u64>> {
+        self.missed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Put the replicas that did not accept lately last. Returns how many come
+    /// before them.
+    fn sort(&self, now: u64, replicas: &mut [StreamKey]) -> usize {
+        let mut missed = self.missed();
+        missed.retain(|_, at| now.saturating_sub(*at) < nanos(PASSED_OVER));
+        replicas.sort_by_key(|key| missed.contains_key(&key.backend.permit));
+        replicas.partition_point(|key| !missed.contains_key(&key.backend.permit))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,16 +94,16 @@ impl Lease {
 impl Upstream {
     /// Dial the next ready replica from the hostname's own source address.
     pub async fn connect(&self) -> Result<(TcpStream, Lease), DialError> {
-        let start = self.next.fetch_add(1, Ordering::Relaxed);
+        let start = self.rotation.next.fetch_add(1, Ordering::Relaxed);
         let until = tokio::time::Instant::now() + LATE_REFRESH;
         let mut updates = self.policy.clone();
-        let (policy, ready) = loop {
+        let (policy, ready, good) = loop {
             let policy = updates.borrow_and_update().clone();
-            let (policy, ready) = policy
+            let (policy, (ready, good)) = policy
                 .and_then(|policy| self.ready(&policy, start).map(|ready| (policy, ready)))
                 .ok_or(DialError::NoReadyReplica)?;
             if !ready.is_empty() {
-                break (policy, ready);
+                break (policy, ready, good);
             }
             match tokio::time::timeout_at(until, updates.changed()).await {
                 Ok(Ok(())) => {}
@@ -79,8 +111,17 @@ impl Upstream {
             }
         };
         let publication = &policy.publications[&self.listener.route];
-        for key in ready {
-            if let Ok(stream) = dial(self.connector.as_ref(), publication, key.backend).await {
+        let last = ready.len() - 1;
+        for (at, key) in ready.into_iter().enumerate() {
+            // A slow replica is not given up for one that was silent just now.
+            let limit = if at == last || at + 1 == good {
+                CONNECT_TIMEOUT
+            } else {
+                NEXT_DIAL
+            };
+            let dialled = dial(self.connector.as_ref(), publication, key.backend);
+            if let Ok(Ok(stream)) = tokio::time::timeout(limit, dialled).await {
+                self.rotation.missed().remove(&key.backend.permit);
                 let lease = Lease {
                     key,
                     clock: Arc::clone(&self.clock),
@@ -88,13 +129,17 @@ impl Upstream {
                 };
                 return Ok((stream, lease));
             }
+            if let Some((_, now)) = self.clock.sample() {
+                self.rotation.missed().insert(key.backend.permit, now);
+            }
         }
         Err(DialError::Unreachable)
     }
 
     /// The replicas that admit a connection now, beginning at `start`. `None`
-    /// means that the controller names no replica at all.
-    fn ready(&self, policy: &Policy, start: usize) -> Option<Vec<StreamKey>> {
+    /// means that the controller names no replica at all. The number says how many
+    /// come before the ones that did not accept lately.
+    fn ready(&self, policy: &Policy, start: usize) -> Option<(Vec<StreamKey>, usize)> {
         let publication = policy
             .publications
             .get(&self.listener.route)
@@ -102,7 +147,7 @@ impl Upstream {
             .filter(|publication| !publication.backends.is_empty())?;
         let count = publication.backends.len();
         let clock = self.clock.as_ref();
-        let ready = (0..count)
+        let mut ready: Vec<_> = (0..count)
             .map(|offset| StreamKey {
                 route: publication.route,
                 generation: publication.generation,
@@ -112,8 +157,13 @@ impl Upstream {
                 policy.permits(clock, *key)
                     && policy.gate_live(clock, key.route, key.backend.permit, true)
             })
-            .take(DIAL_ATTEMPTS);
-        Some(ready.collect())
+            .collect();
+        let mut good = ready.len();
+        if let Some((_, now)) = clock.sample() {
+            good = self.rotation.sort(now, &mut ready);
+        }
+        ready.truncate(DIAL_ATTEMPTS);
+        Some((ready, good))
     }
 
     pub fn activity(&self) -> Activity {
