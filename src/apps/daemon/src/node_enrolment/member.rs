@@ -192,6 +192,32 @@ impl MemberState {
         state
     }
 
+    /// This member once for each voter, with only that voter's addresses, in
+    /// the order it contacts them.
+    fn for_each_voter(&self) -> Vec<Self> {
+        let voter = |address: &SocketAddr| {
+            let known = &self.checkpoint.as_ref()?.endpoints;
+            known
+                .iter()
+                .find_map(|(voter, addresses)| addresses.contains(address).then_some(*voter))
+        };
+        let mut voters: Vec<(Option<Uuid>, Self)> = Vec::new();
+        for address in &self.endpoints {
+            let id = voter(address);
+            if let Some((_, target)) = voters.iter_mut().find(|(known, _)| *known == id) {
+                target.endpoints.push(*address);
+            } else {
+                let endpoints = vec![*address];
+                let target = Self {
+                    endpoints,
+                    ..self.clone()
+                };
+                voters.push((id, target));
+            }
+        }
+        voters.into_iter().map(|(_, target)| target).collect()
+    }
+
     /// Moves a running execution to the control voters this member verified
     /// last, see [`HostRenewalTrust::follow`]. `None` when it already has
     /// them.
@@ -829,13 +855,44 @@ async fn any_voter<T, F>(
 where
     F: std::future::Future<Output = Result<T, Failure>>,
 {
+    first_voter(endpoints, Duration::MAX, |endpoint| ask(*endpoint)).await
+}
+
+/// How long a voter may take to answer a read before the next one is asked as
+/// well. A name in a container waits for that read.
+const NEXT_VOTER: Duration = Duration::from_millis(300);
+/// An early report waits this long after the last one. Control refuses two
+/// within five seconds, by the clock of whichever voter receives them.
+const REPORT_SPACING: Duration = Duration::from_secs(6);
+
+/// Like [`any_voter`], but also asks the next voter once one takes longer than
+/// `patience`, and takes the first answer.
+async fn first_voter<'a, V, T, F>(
+    voters: &'a [V],
+    patience: Duration,
+    mut ask: impl FnMut(&'a V) -> F,
+) -> Result<T, Failure>
+where
+    F: std::future::Future<Output = Result<T, Failure>>,
+{
+    use futures_util::{stream::FuturesUnordered, StreamExt};
+
+    let mut waiting = voters.iter();
+    let mut asked = FuturesUnordered::new();
     let mut failure = None;
-    for &endpoint in endpoints {
-        match ask(endpoint).await {
-            Err(Failure::Api(code)) if code != ErrorCode::Unavailable => {
-                return Err(Failure::Api(code));
+    loop {
+        asked.extend(waiting.next().map(&mut ask));
+        let patience = if waiting.len() == 0 {
+            Duration::MAX
+        } else {
+            patience
+        };
+        match tokio::time::timeout(patience, asked.next()).await {
+            Err(_) => {}
+            Ok(None) => {
+                return Err(failure.unwrap_or_else(|| local(CONTROL_ENDPOINT_UNREACHABLE)));
             }
-            Err(error) => {
+            Ok(Some(Err(error))) if !matches!(error, Failure::Api(code) if code != ErrorCode::Unavailable) => {
                 if failure
                     .as_ref()
                     .is_none_or(|kept| tells(&error) >= tells(kept))
@@ -843,10 +900,9 @@ where
                     failure = Some(error);
                 }
             }
-            answer => return answer,
+            Ok(Some(answer)) => return answer,
         }
     }
-    Err(failure.unwrap_or_else(|| local(CONTROL_ENDPOINT_UNREACHABLE)))
 }
 
 async fn reanchor(
@@ -1037,6 +1093,8 @@ pub(crate) async fn run_member(
     let key = key_from_base64(&state.private_key)?;
     let subject = state.local_identity()?.0;
     let (observed, latest) = tokio::sync::watch::channel(state.clone());
+    let (cut_off, report_soon) = tokio::sync::watch::channel(());
+    let cut_off = &cut_off;
     let mesh_latest = latest.clone();
     let vm_latest = latest.clone();
     let vm_probe = mesh.probe.clone();
@@ -1052,14 +1110,15 @@ pub(crate) async fn run_member(
     let key = &key;
     tokio::select! {
         _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
+        _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
-            async move { contact_mesh(&state?, key, request).await }
+            async move { noticed(cut_off, true, contact_mesh(&state?, key, request).await) }
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
-            async move { contact_placement(&state?, key, request, probe).await }
+            let any_voter = voter_read(&request);
+            async move { noticed(cut_off, any_voter, contact_placement(&state?, key, request, probe).await) }
         }) => Ok(()),
         _ = async {
             #[cfg(target_os = "linux")]
@@ -1094,19 +1153,20 @@ pub(super) async fn contact_mesh(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
+    let voters = state.for_each_voter();
     let exchange = async |message| {
-        let mut stream = connect(
-            &state.endpoints,
-            &state.authorities,
-            Some((key, certificate)),
-        )
-        .await?;
-        write_frame(&mut stream, &message, REQUEST_LIMIT).await?;
-        match read_frame(&mut stream, mesh::REPLY_BYTES).await? {
-            Reply::MeshV1 { plan } => Ok(plan),
-            Reply::Rejected { code } => Err(Failure::Api(code)),
-            _ => Err(crypto_error()),
-        }
+        let message = &message;
+        first_voter(&voters, NEXT_VOTER, |voter| async move {
+            let identity = Some((key, certificate));
+            let mut stream = connect(&voter.endpoints, &voter.authorities, identity).await?;
+            write_frame(&mut stream, message, REQUEST_LIMIT).await?;
+            match read_frame(&mut stream, mesh::REPLY_BYTES).await? {
+                Reply::MeshV1 { plan } => Ok(plan),
+                Reply::Rejected { code } => Err(Failure::Api(code)),
+                _ => Err(crypto_error()),
+            }
+        })
+        .await
     };
     match exchange(Request::MeshV2 {
         request: request.clone(),
@@ -1118,20 +1178,89 @@ pub(super) async fn contact_mesh(
     }
 }
 
+/// Asks for an early report when no voter would answer this host. Only a
+/// request that `any_voter` can answer shows that. The others fail all the
+/// time beside several voters, and would use the early report up.
+fn noticed<T>(
+    cut_off: &tokio::sync::watch::Sender<()>,
+    any_voter: bool,
+    result: Result<T, Failure>,
+) -> Result<T, Failure> {
+    let cut = matches!(
+        result,
+        Err(Failure::Network
+            | Failure::Local(CONTROL_ENDPOINT_UNREACHABLE | CONTROL_TLS_INCOMPLETE)
+            | Failure::Api(ErrorCode::Unavailable | ErrorCode::InvalidCredentials))
+    );
+    if any_voter && cut {
+        cut_off.send_replace(());
+    }
+    result
+}
+
+/// When a host reports: every interval, and early when it is cut off.
+///
+/// The report tells it who controls the cluster now, and gives it a new
+/// certificate when the voter that issued the last one left. One early report
+/// for each interval is enough for that, also in a long outage. The next
+/// ordinary one then waits a whole interval.
+struct ReportTurns {
+    interval: tokio::time::Interval,
+    soon: tokio::sync::watch::Receiver<()>,
+    early_from: tokio::time::Instant,
+}
+
+impl ReportTurns {
+    fn new(soon: tokio::sync::watch::Receiver<()>) -> Self {
+        let mut interval = tokio::time::interval(REPORT_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Self {
+            interval,
+            soon,
+            early_from: tokio::time::Instant::now(),
+        }
+    }
+
+    async fn next(&mut self) {
+        let Self {
+            interval,
+            soon,
+            early_from,
+        } = self;
+        // The caller comes back when the last report has ended.
+        let from = (*early_from).max(tokio::time::Instant::now() + REPORT_SPACING);
+        let early = async {
+            tokio::time::sleep_until(from).await;
+            if soon.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = early => {
+                interval.reset();
+                *early_from = tokio::time::Instant::now() + REPORT_INTERVAL;
+            }
+            _ = interval.tick() => {}
+        }
+        self.soon.mark_unchanged();
+    }
+}
+
 async fn report_inventory(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
     observed: tokio::sync::watch::Sender<MemberState>,
+    soon: tokio::sync::watch::Receiver<()>,
 ) {
-    let mut interval = tokio::time::interval(REPORT_INTERVAL);
-    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut turns = ReportTurns::new(soon);
     let mut failed = false;
     let mut connected = false;
     let mut refused = false;
     loop {
-        interval.tick().await;
+        turns.next().await;
         let result = contact(state, directory, key, renew_before).await;
         let success = result.is_ok();
         match result {
@@ -1919,6 +2048,7 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::MicroVmV1 { .. }
+            | Reply::MicroVmAgentV1 {}
             | Reply::OutputOfferV1 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
@@ -2000,6 +2130,18 @@ fn fixture_vm_request(request: &placement::Request) -> bool {
         placement::Request::ReportVmStop { .. } | placement::Request::AbandonVmStart { .. } => true,
         _ => false,
     }
+}
+
+/// Reads for a host's containers. Each voter asks a quorum before it answers
+/// one, so the host may ask any of them, also while the voters change.
+fn voter_read(request: &placement::Request) -> bool {
+    matches!(
+        request,
+        placement::Request::FenceFloor { .. }
+            | placement::Request::NetworkSync { change: None, .. }
+            | placement::Request::ProjectEndpoints { .. }
+            | placement::Request::ProjectEndpointsV2 { .. }
+    )
 }
 
 pub(super) fn placement_server(
@@ -2336,6 +2478,12 @@ pub(super) async fn contact_placement(
             {
                 exchange_vm_placement(state, key, request, probe).await
             }
+            read if voter_read(read) => {
+                first_voter(&state.for_each_voter(), NEXT_VOTER, |voter| {
+                    exchange_placement(voter, key, read.clone(), probe.clone())
+                })
+                .await
+            }
             _ => exchange_placement(state, key, request, probe).await,
         };
     };
@@ -2464,7 +2612,9 @@ async fn exchange_placement(
             _ => None,
         };
         let vm = cluster_vm_request(&request) || fixture_vm_request(&request);
-        let verify_voter = if vm {
+        let verify_voter = if voter_read(&request) {
+            pinned_voter
+        } else if vm {
             placement_voter
         } else {
             placement_server
@@ -3077,6 +3227,155 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_is_cut_off_reports_early_once_in_each_interval() {
+        let (cut_off, soon) = tokio::sync::watch::channel(());
+        let refused = |code| noticed::<()>(&cut_off, true, Err(Failure::Api(code))).unwrap_err();
+        let start = tokio::time::Instant::now();
+        let mut turns = ReportTurns::new(soon);
+        // Control would refuse a second report right after the first one.
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        assert_eq!(start.elapsed(), Duration::ZERO);
+        refused(ErrorCode::NotFound);
+        noticed(&cut_off, true, Ok(())).unwrap();
+        turns.next().await;
+        assert_eq!(start.elapsed(), REPORT_INTERVAL);
+        refused(ErrorCode::Unavailable);
+        turns.next().await;
+        // Control refuses two reports within five seconds.
+        let early = REPORT_INTERVAL + Duration::from_secs(6);
+        assert_eq!(start.elapsed(), early);
+
+        // Still cut off: the next one waits a whole interval.
+        for reports in 1..=2 {
+            refused(ErrorCode::InvalidCredentials);
+            turns.next().await;
+            assert_eq!(start.elapsed(), early + REPORT_INTERVAL * reports);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_that_only_one_voter_takes_does_not_use_up_the_early_report() {
+        let (cut_off, soon) = tokio::sync::watch::channel(());
+        let ask = |request: placement::Request| {
+            let refused = Err(Failure::Api(ErrorCode::Unavailable));
+            noticed::<()>(&cut_off, voter_read(&request), refused).unwrap_err();
+        };
+        let nonce = Uuid::from_u128(1);
+        let start = tokio::time::Instant::now();
+        let mut turns = ReportTurns::new(soon);
+        turns.next().await;
+        // A healthy host beside several voters asks for work all the time.
+        let mut polls = tokio::time::interval(Duration::from_secs(2));
+        for reports in 1..=2 {
+            let next = turns.next();
+            tokio::pin!(next);
+            loop {
+                tokio::select! {
+                    biased;
+                    () = &mut next => break,
+                    _ = polls.tick() => ask(placement::Request::Poll { nonce, after: None }),
+                }
+            }
+            assert_eq!(start.elapsed(), REPORT_INTERVAL * reports);
+        }
+        // Then the voter that enrolled it leaves.
+        ask(placement::Request::FenceFloor {
+            nonce,
+            executions: vec![],
+        });
+        turns.next().await;
+        assert_eq!(
+            start.elapsed(),
+            REPORT_INTERVAL * 2 + Duration::from_secs(6)
+        );
+    }
+
+    #[test]
+    fn a_host_is_cut_off_when_no_voter_would_answer() {
+        let (cut_off, mut soon) = tokio::sync::watch::channel(());
+        let mut counts = |failure| {
+            noticed::<()>(&cut_off, true, Err(failure)).unwrap_err();
+            let counts = soon.has_changed().unwrap();
+            soon.mark_unchanged();
+            counts
+        };
+        assert!(counts(Failure::Network));
+        assert!(counts(Failure::Api(ErrorCode::Unavailable)));
+        assert!(counts(Failure::Api(ErrorCode::InvalidCredentials)));
+        // A read of the mesh names the connection.
+        assert!(counts(local(CONTROL_ENDPOINT_UNREACHABLE)));
+        assert!(counts(local(CONTROL_TLS_INCOMPLETE)));
+        assert!(!counts(Failure::Api(ErrorCode::NotFound)));
+        assert!(!counts(local("unexpected mesh reply")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_takes_the_first_voter_that_can_answer() {
+        let start = tokio::time::Instant::now();
+        let asked = std::cell::RefCell::new(Vec::new());
+        // The first never answers and the second has no quorum.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| {
+            asked.borrow_mut().push(voter);
+            async move {
+                match voter {
+                    1 => std::future::pending().await,
+                    2 => Err(Failure::Api(ErrorCode::Unavailable)),
+                    _ => Ok(voter),
+                }
+            }
+        })
+        .await;
+        assert_eq!((answer.unwrap(), asked.take()), (3, vec![1, 2, 3]));
+        assert_eq!(start.elapsed(), NEXT_VOTER);
+
+        // A slow voter still counts when it answers first.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| async move {
+            tokio::time::sleep(NEXT_VOTER * voter + NEXT_VOTER / 2).await;
+            Ok(voter)
+        })
+        .await;
+        assert_eq!(answer.unwrap(), 1);
+
+        // A refusal is an answer, and a healthy voter is the only one asked.
+        let answer = first_voter(&[1, 2, 3], NEXT_VOTER, |&voter| {
+            asked.borrow_mut().push(voter);
+            std::future::ready(Err::<(), _>(Failure::Api(ErrorCode::NotFound)))
+        })
+        .await;
+        assert!(matches!(answer, Err(Failure::Api(ErrorCode::NotFound))));
+        assert_eq!(asked.take(), [1]);
+    }
+
+    #[tokio::test]
+    async fn a_member_knows_which_addresses_belong_to_one_voter() {
+        let fixture = crate::node_enrolment::control::renewal_tests::heartbeat_tls().await;
+        let addresses = [1, 2, 3, 4].map(|port| SocketAddr::from(([192, 0, 2, 1], port)));
+        let contacted = addresses[..3].to_vec();
+        let mut state =
+            MemberState::vm_pair_fixture(fixture.issued, &fixture.checkpoint, contacted.clone());
+        state.checkpoint.as_mut().unwrap().endpoints = [
+            (Uuid::from_u128(1), vec![addresses[0], addresses[2]]),
+            (Uuid::from_u128(2), vec![addresses[1], addresses[3]]),
+        ]
+        .into();
+        let voters = |state: &MemberState| {
+            let voters = state.for_each_voter();
+            voters
+                .into_iter()
+                .map(|voter| voter.endpoints)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            voters(&state),
+            [vec![addresses[0], addresses[2]], vec![addresses[1]]]
+        );
+        // Without a checkpoint they all belong to the only voter it knows.
+        state.checkpoint = None;
+        assert_eq!(voters(&state), [contacted]);
     }
 
     #[tokio::test(start_paused = true)]
