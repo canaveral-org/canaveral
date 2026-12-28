@@ -36,7 +36,7 @@ struct Api {
     services: Arc<Mutex<Vec<Value>>>,
     /// Refuses connections with this status and code.
     refusal: Arc<Mutex<Option<(u16, &'static str)>>>,
-    /// The bearer credential and port name of each connection.
+    /// The Authorization header and port name of each connection.
     seen: Arc<Mutex<Vec<(String, String)>>>,
 }
 
@@ -75,8 +75,8 @@ async fn connect(
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let bearer = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
-    api.seen.lock().unwrap().push((bearer, path.3));
+    let authorization = headers[header::AUTHORIZATION].to_str().unwrap().to_owned();
+    api.seen.lock().unwrap().push((authorization, path.3));
     if let Some((status, code)) = *api.refusal.lock().unwrap() {
         return problem(status, code);
     }
@@ -191,7 +191,7 @@ impl Fixture {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
-        (path, format!("Bearer {}", key.expose()))
+        (path, format!("ProjectKey {}", key.expose()))
     }
 }
 
@@ -279,7 +279,7 @@ async fn connect_says_which_service_or_port_it_needs() {
 #[tokio::test(flavor = "multi_thread")]
 async fn connect_works_with_a_key_that_may_only_connect() {
     let fixture = Fixture::start(Vec::new()).await;
-    let (file, bearer) = fixture.key_file();
+    let (file, authorization) = fixture.key_file();
     let file = file.to_str().unwrap();
     // No copy runs yet, which does not end the command.
     fixture.refuse(Some((503, "client_no_healthy_copy")));
@@ -309,5 +309,5 @@ async fn connect_works_with_a_key_that_may_only_connect() {
     let seen = fixture.api.seen.lock().unwrap();
     assert!(seen
         .iter()
-        .all(|(used, port)| *used == bearer && port == "http"));
+        .all(|(used, port)| *used == authorization && port == "http"));
 }
