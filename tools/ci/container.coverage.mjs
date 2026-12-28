@@ -28,6 +28,15 @@ export const rustRuns = [
   },
   {
     job: 'core/container-native',
+    command: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked -- --after-reboot',
+    inventoryCommand: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked',
+    targets: ['containerd_native'],
+    customTargets: ['containerd_native'],
+    requiredSetup: { containerd_native: ['CNV_CONTAINER_FIXTURE'] },
+    platformJob: true,
+  },
+  {
+    job: 'core/container-native',
     command: 'cargo test -p canaveral-container --lib --locked resolver_lookup_keeps_absolute_symlinks_under_task_root',
     targets: ['canaveral_container'],
     platformJob: true,
@@ -48,6 +57,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
