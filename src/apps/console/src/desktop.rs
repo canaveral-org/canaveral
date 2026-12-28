@@ -15,17 +15,19 @@ pub const APP_ID: &str = "com.canaveral.console";
 /// that sent it.
 const NOTICE: Duration = Duration::from_secs(20);
 
-/// Until the application runs, GPUI panics when it cannot reach the desktop,
-/// such as when `DISPLAY` names no server. This says so plainly instead. Call
-/// the answer once it runs, for the usual report of a panic.
+/// Until the application runs, GPUI panics on Linux when it cannot reach the
+/// desktop, such as when `DISPLAY` names no server. This says so plainly
+/// instead. Call the answer once it runs, for the usual report of a panic.
 pub(crate) fn explain_failed_start() -> impl FnOnce() {
-    let usual = panic::take_hook();
-    panic::set_hook(Box::new(|panic| {
-        let cause = panic.payload_as_str().unwrap_or_default();
-        eprintln!("{}\n{cause}", text::NO_DESKTOP);
-        process::exit(1);
-    }));
-    move || panic::set_hook(usual)
+    let usual = cfg!(target_os = "linux").then(|| {
+        let usual = panic::take_hook();
+        panic::set_hook(Box::new(|panic| {
+            eprintln!("{}\n{panic}", text::NO_DESKTOP);
+            process::exit(1);
+        }));
+        usual
+    });
+    move || usual.into_iter().for_each(panic::set_hook)
 }
 
 /// Whether there is a desktop to open a window on. Without one, GPUI runs on
