@@ -10,6 +10,10 @@ const RESOURCES: Resources = Resources {
     gpu_memory_bytes: 0,
 };
 
+/// Of the hosts here and of what they run. Control refuses a report that names
+/// another one, and the daemon's own report names the machine's.
+const ARCHITECTURE: &str = std::env::consts::ARCH;
+
 /// The service that [`offer_service`] creates and the image it resolves.
 pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, ServiceImages) {
     let image = ImageRef {
@@ -19,7 +23,7 @@ pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, 
         schema_version: 1,
         name: name.into(),
         workload: PermanentConfig::Service(ServiceSpec {
-            architecture: "aarch64".into(),
+            architecture: ARCHITECTURE.into(),
             replicas: 1,
             containers: vec![ServiceContainer {
                 name: "fixture".into(),
@@ -137,7 +141,7 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     NodeInventory {
         features: Default::default(),
         platform: HostPlatform::Linux,
-        architecture: "aarch64".into(),
+        architecture: ARCHITECTURE.into(),
         logical_cpus: 2,
         memory_bytes: 1 << 30,
         gpu_memory_bytes: None,
@@ -778,7 +782,7 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
             schema_version: 1,
             name: "build-box".into(),
             workload: PermanentConfig::Vm(VmSpec {
-                architecture: "aarch64".into(),
+                architecture: ARCHITECTURE.into(),
                 resources: RESOURCES,
                 boot: VmBoot::Linux {
                     image: ImageRef {

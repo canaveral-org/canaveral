@@ -870,9 +870,12 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         assert_eq!(container.due(), due);
     }
 
-    container
-        .report_volumes(&stores[new], issued.subject.node_id)
-        .await;
+    // The fixture is a Linux host, and the daemon reports the real platform.
+    if cfg!(target_os = "linux") {
+        container
+            .report_volumes(&stores[new], issued.subject.node_id)
+            .await;
+    }
 
     // It outlives its first lease and ends with its last one.
     container.advance_to(first_due.max(container.elapsed) + 1);
