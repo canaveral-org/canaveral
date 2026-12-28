@@ -216,9 +216,9 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
         CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
-        // This goes by itself, unlike the other reasons.
+        // It never ends for an image that is gone or private.
         CopyState::Blocked(PlacementBlockReason::ImagesUnresolved) => {
-            (2, Tone::Busy, "Looking up its image")
+            (5, Tone::Warning, "Looking up its image")
         }
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);
