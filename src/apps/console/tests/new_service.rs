@@ -227,7 +227,7 @@ async fn a_service_is_created_from_an_image_and_watched(cx: &mut TestAppContext)
     assert!(sent(&fixture, "createService").is_empty());
     // Closed, the part says so too.
     click_far(cx, window, "variables");
-    let closed = format!("Environment variables: 2 variables. {wrong}");
+    let closed = format!("Environment variables: 1 variable. {wrong}");
     expect(&spoken(cx, window), &[&closed]);
     click_far(cx, window, "variables");
 
@@ -395,13 +395,35 @@ async fn a_size_of_ones_own_and_a_port_that_was_only_typed_are_sent(cx: &mut Tes
     fill(cx, window, &screen, 1, "lots");
     let wrong = &errors::CPUS_INVALID.what;
     expect(&spoken(cx, window), &[wrong]);
+
+    // Something else that is wrong is said on its own card as well.
+    click_far(cx, window, "variables");
+    click_far(cx, window, "add-variable");
+    expect(&spoken(cx, window), &["Environment variables: None"]);
+    let row = cx.update(|cx| screen.read(cx).variables()[0].map(Clone::clone));
+    retype(cx, window, &row[0], "A B");
+    let size = format!("Size: 1 copy, lots CPU, 4 GB. {wrong}");
+    let name = &errors::variable_name("A B").what;
+    let variables = format!("Environment variables: 1 variable. {name}");
+    expect(&spoken(cx, window), &[&size, &variables]);
+    retype(cx, window, &row[0], "");
+    click_far(cx, window, "size");
     fill(cx, window, &screen, 1, "0.5");
 
     click_far(cx, window, "ports");
     click_far(cx, window, "add-port");
     let refused = &errors::PORT_NOT_ADDED.what;
     expect(&spoken(cx, window), &[refused]);
+    assert!(!spoken(cx, window).contains(words::CHECK_FIELD));
     fill(cx, window, &screen, 3, "3000");
+    // It counts from here on, so the card says it and offers to check it.
+    let tree = spoken(cx, window);
+    expect(&tree, &["Ports: http 3000", words::CHECK_FIELD]);
+    assert!(!tree.contains(refused.as_ref()), "{tree}");
+    click_far(cx, window, "ports");
+    let tree = spoken(cx, window);
+    expect(&tree, &["Ports: http 3000"]);
+    assert!(!tree.contains(words::NO_PORTS), "{tree}");
     fixture.api.reply("createService", made());
     answer_new_service(&fixture);
     click_far(cx, window, "create");
@@ -413,6 +435,8 @@ async fn a_size_of_ones_own_and_a_port_that_was_only_typed_are_sent(cx: &mut Tes
         container["ports"],
         json!([{ "name": "http", "port": 3000 }])
     );
+    assert_eq!(container["healthCheck"]["port"], "http");
+    assert_eq!(container.get("environment"), None);
 }
 
 #[gpui_kit::test]
@@ -474,7 +498,7 @@ async fn what_no_machine_can_take_cannot_be_chosen(cx: &mut TestAppContext) {
     fixture.api.reply("listOrganisations", organisations);
     let (window, _, screen) = on_form_of(cx, &fixture).await;
     let mut machines = common::machines(1);
-    machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(1000);
+    machines["items"][0]["cluster"]["budgets"]["permanent"]["cpuMillicores"] = json!(1100);
     let machines = FakeResponse::new(200, machines);
     fixture.api.reply("listNodes", machines);
     let versions = [("aarch64", false), ("x86_64", true)]
@@ -495,9 +519,10 @@ async fn what_no_machine_can_take_cannot_be_chosen(cx: &mut TestAppContext) {
         ],
     );
 
-    // One's own size is held against the machines as well.
+    // One's own size is held against the machines as well. A copy takes a
+    // little more there than its own size.
     click_far(cx, window, "own");
-    fill(cx, window, &screen, 1, "1.5");
+    fill(cx, window, &screen, 1, "1.001");
     let wrong = &errors::NO_MACHINE_FITS.what;
     expect(&spoken(cx, window), &[wrong]);
     click(cx, window, "create");

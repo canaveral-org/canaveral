@@ -3,8 +3,8 @@
 //! the contract.
 
 use canaveral_sdk::types::{
-    EnvironmentVariable, HostRoleV1, ImageLookup, ImagePlatform, ImageProblem, ImageProblemCode,
-    Node, NodeState, RegistryImageRef,
+    EnvironmentVariable, HostRoleV1, Id, ImageLookup, ImagePlatform, ImageProblem,
+    ImageProblemCode, Node, NodeInventoryPlatform, NodeState, NodeTenancy, RegistryImageRef,
 };
 
 use super::{
@@ -35,7 +35,7 @@ pub struct Start {
 }
 
 /// The parts of the form, in the order in which they are checked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Part {
     Name,
     Size,
@@ -74,20 +74,30 @@ impl Size {
     }
 }
 
-/// The machines of one kind that can take a service.
+/// What a copy takes of a machine besides its own size, in thousandths of a
+/// CPU and in bytes, where it runs in a small virtual machine: on a Mac, and on
+/// a machine that several organisations share. The server counts the same.
+const AROUND: (u64, u64) = (100, 128 << 20);
+
+/// The machines of one kind that can take a service of an organisation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Machines {
     pub count: usize,
-    /// What each has set aside for services, in thousandths of a CPU and in
-    /// bytes. One where nothing was set aside is not here.
-    rooms: Vec<(u64, u64)>,
+    /// What each has set aside for services, and the largest copy that fits
+    /// in it, in thousandths of a CPU and in bytes. One where nothing was set
+    /// aside is not here.
+    rooms: Vec<[(u64, u64); 2]>,
 }
 
 impl Machines {
-    pub fn of(nodes: &[Node], architecture: &str) -> Self {
+    pub fn of(nodes: &[Node], architecture: &str, organisation: Id) -> Self {
         let takes = |node: &&Node| {
             let (cluster, placement) = (&node.cluster, &node.cluster.placement);
-            node.inventory.architecture == architecture
+            let ours = match &cluster.tenancy {
+                NodeTenancy::Shared(_) => true,
+                NodeTenancy::Dedicated(one) => one.organisation_id == organisation,
+            };
+            ours && node.inventory.architecture == architecture
                 && cluster.state == NodeState::Active
                 && cluster.roles.host.contains(&HostRoleV1::Container)
                 && !placement.draining
@@ -96,17 +106,27 @@ impl Machines {
         let nodes: Vec<_> = nodes.iter().filter(takes).collect();
         let rooms = nodes.iter().map(|node| {
             let room = &node.cluster.budgets.permanent;
-            (room.cpu_millicores, room.memory_bytes)
+            let room = (room.cpu_millicores, room.memory_bytes);
+            let around = match (&node.inventory.platform, &node.cluster.tenancy) {
+                (NodeInventoryPlatform::Linux, NodeTenancy::Dedicated(_)) => (0, 0),
+                _ => AROUND,
+            };
+            let copy = (
+                room.0.saturating_sub(around.0),
+                room.1.saturating_sub(around.1),
+            );
+            [room, copy]
         });
+        let rooms = rooms.filter(|[(cpu, memory), _]| cpu.min(memory) > &0);
         Self {
             count: nodes.len(),
-            rooms: rooms.filter(|(cpu, memory)| cpu.min(memory) > &0).collect(),
+            rooms: rooms.collect(),
         }
     }
 
     /// The room of the largest machine: the one with the most memory.
     pub fn largest(&self) -> Option<(u64, u64)> {
-        let rooms = self.rooms.iter().copied();
+        let rooms = self.rooms.iter().map(|[room, _]| *room);
         rooms.max_by_key(|(cpu, memory)| (*memory, *cpu))
     }
 
@@ -114,7 +134,7 @@ impl Machines {
     /// It does as far as anyone knows when nothing is known of a machine.
     pub fn fit(&self, (cpu, memory): (u64, u64)) -> bool {
         let mut rooms = self.rooms.iter();
-        self.rooms.is_empty() || rooms.any(|room| cpu <= room.0 && memory <= room.1)
+        self.rooms.is_empty() || rooms.any(|[_, copy]| cpu <= copy.0 && memory <= copy.1)
     }
 }
 
@@ -387,25 +407,47 @@ fn variables(rows: &[(String, String)]) -> Result<Vec<EnvironmentVariable>, Word
     Ok(variables)
 }
 
-/// Checks the form for `platform` of the image that was found. What cannot be
-/// sent is said with the part of the form that it is in.
+/// The CPUs and the memory that a person typed for each copy.
+pub fn size(cpu: &str, memory: &str) -> Result<(u64, u64), Wording> {
+    let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID)?;
+    Ok((cpu, memory_bytes(memory).ok_or(errors::MEMORY_INVALID)?))
+}
+
+/// Checks the form for `platform` of the image that was found. Everything that
+/// cannot be sent is said with the part of the form that it is in.
 pub fn service(
     form: &ServiceForm<'_>,
     found: &ImageLookup,
     platform: &ImagePlatform,
-) -> Result<ServiceEntry, (Part, Wording)> {
+) -> Result<ServiceEntry, Vec<(Part, Wording)>> {
     let name = form.name.trim();
-    if !label(name) {
-        return Err((Part::Name, errors::SERVICE_NAME_INVALID));
-    }
-    let cpu_millicores = millicores(form.cpu).ok_or((Part::Size, errors::CPUS_INVALID))?;
-    let memory_bytes = memory_bytes(form.memory).ok_or((Part::Size, errors::MEMORY_INVALID))?;
-    let command = command(form.command).map_err(|wording| (Part::Command, wording))?;
+    let named = match label(name) {
+        true => Ok(name),
+        false => Err(errors::SERVICE_NAME_INVALID),
+    };
     let starts = |one: &ImageProblem| one.blocking && one.code == ImageProblemCode::StartCommand;
-    if command.is_none() && platform.problems.iter().any(starts) {
-        return Err((Part::Command, errors::COMMAND_MISSING));
-    }
-    let variables = variables(form.variables).map_err(|wording| (Part::Variables, wording))?;
+    let command = match command(form.command) {
+        Ok(None) if platform.problems.iter().any(starts) => Err(errors::COMMAND_MISSING),
+        command => command,
+    };
+    let size = size(form.cpu, form.memory);
+    let variables = variables(form.variables);
+    let (name, (cpu_millicores, memory_bytes), command, variables) =
+        match (named, size, command, variables) {
+            (Ok(name), Ok(size), Ok(command), Ok(variables)) => (name, size, command, variables),
+            (name, size, command, variables) => {
+                let wrong = [
+                    (Part::Name, name.err()),
+                    (Part::Size, size.err()),
+                    (Part::Command, command.err()),
+                    (Part::Variables, variables.err()),
+                ];
+                let wrong = wrong.into_iter();
+                return Err(wrong
+                    .filter_map(|(part, wording)| Some((part, wording?)))
+                    .collect());
+            }
+        };
     let first = form.ports.first().filter(|_| form.check);
     let check = first.map(|(port, _)| CheckEntry::usual(port));
     Ok(ServiceEntry {
@@ -427,6 +469,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    const OURS: &str = "0000000b-0000-4000-8000-000000000001";
 
     fn found(repository: &str, platforms: Value) -> ImageLookup {
         serde_json::from_value(json!({
@@ -524,18 +568,41 @@ mod tests {
             full,
             other,
         ]);
-        let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
-        let machines = Machines::of(&nodes, "x86_64");
+        let of = |nodes: Value| {
+            let nodes: Vec<Node> = serde_json::from_value(nodes).unwrap();
+            Machines::of(&nodes, "x86_64", OURS.parse().unwrap())
+        };
+        let machines = of(nodes);
         assert_eq!(machines.count, 3);
         assert_eq!(machines.largest(), Some((1_000, 8 << 30)));
-        // Both amounts have to fit on the same machine.
-        assert!(machines.fit((8_000, 2 << 30)));
-        assert!(machines.fit((1_000, 8 << 30)));
+        // Both amounts have to fit on the same machine, with what a copy takes
+        // there besides its own size.
+        let around = |cpu: u64, memory: u64| (cpu - 100, memory - (128 << 20));
+        assert!(machines.fit(around(8_000, 2 << 30)));
+        assert!(machines.fit(around(1_000, 8 << 30)));
+        assert!(!machines.fit((8_000, 1 << 30)));
+        assert!(!machines.fit((1_000, 2 << 30)));
         assert!(!machines.fit((2_000, 4 << 30)));
         // Nothing is known of a machine without a budget, nor of none.
-        let unknown = Machines::of(&nodes[2..3], "x86_64");
+        let unknown = of(json!([node("x86_64", 0, 0)]));
         assert_eq!((unknown.count, unknown.largest()), (1, None));
         assert!(unknown.fit((2_000, 4 << 30)) && Machines::default().fit((1, 1)));
+
+        // One of another organisation takes none of ours. One of our own runs
+        // a copy as it is, unless it is a Mac.
+        let dedicated = |organisation: &str, platform: &str| {
+            let mut node = node("x86_64", 2_000, 4 << 30);
+            node["cluster"]["tenancy"] =
+                json!({ "kind": "dedicated", "organisationId": organisation });
+            node["inventory"]["platform"] = json!(platform);
+            of(json!([node]))
+        };
+        let theirs = dedicated("0000000b-0000-4000-8000-000000000002", "linux");
+        assert_eq!((theirs.count, theirs.largest()), (0, None));
+        assert!(dedicated(OURS, "linux").fit((2_000, 4 << 30)));
+        let mac = dedicated(OURS, "macos");
+        assert_eq!(mac.largest(), Some((2_000, 4 << 30)));
+        assert!(mac.fit((1_900, 3 << 30)) && !mac.fit((2_000, 3 << 30)));
     }
 
     #[test]
@@ -591,21 +658,32 @@ mod tests {
         for name in ["", "My web", "-web", "web_1"] {
             assert_eq!(
                 read(&form(name, &[], "", &[])),
-                Err((Part::Name, errors::SERVICE_NAME_INVALID))
+                Err(vec![(Part::Name, errors::SERVICE_NAME_INVALID)])
             );
         }
         let mut wrong = form("web", &[], "", &[]);
         wrong.memory = "0";
-        assert_eq!(read(&wrong), Err((Part::Size, errors::MEMORY_INVALID)));
+        assert_eq!(
+            read(&wrong),
+            Err(vec![(Part::Size, errors::MEMORY_INVALID)])
+        );
         let variables = [("A B".to_owned(), String::new())];
         assert_eq!(
             read(&form("web", &[], "", &variables)),
-            Err((Part::Variables, errors::variable_name("A B")))
+            Err(vec![(Part::Variables, errors::variable_name("A B"))])
+        );
+        // One thing that is wrong does not hide another.
+        let mut wrong = form("", &[], "app", &variables);
+        wrong.cpu = "0";
+        let parts = read(&wrong).unwrap_err().into_iter().map(|(part, _)| part);
+        assert_eq!(
+            parts.collect::<Vec<_>>(),
+            [Part::Name, Part::Size, Part::Command, Part::Variables]
         );
         for cpu in ["", "0", "0.0001", "1.", ".5", "-1", "1,5"] {
             let mut wrong = form("web", &[], "", &[]);
             wrong.cpu = cpu;
-            let refused = Err((Part::Size, errors::CPUS_INVALID));
+            let refused = Err(vec![(Part::Size, errors::CPUS_INVALID)]);
             assert_eq!(read(&wrong), refused, "{cpu}");
         }
         assert_eq!(millicores("1.5"), Some(1500));
@@ -702,7 +780,7 @@ mod tests {
         assert!(blocking(bare_platform).is_empty());
         assert_eq!(
             service(&form("a", &[], "", &[]), &bare, bare_platform),
-            Err((Part::Command, errors::COMMAND_MISSING))
+            Err(vec![(Part::Command, errors::COMMAND_MISSING)])
         );
         assert!(service(&form("a", &[], "/bin/app", &[]), &bare, bare_platform).is_ok());
         for (code, blocks, count) in [("later_code", true, 1), ("runs_as_root", false, 0)] {

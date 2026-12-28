@@ -321,7 +321,12 @@ impl NewServiceScreen {
     /// The machines of the kind that `platform` is for, if they are known.
     fn machines(&self, platform: &ImagePlatform, cx: &App) -> Option<Machines> {
         let nodes = self.machines.as_ref()?.nodes.read(cx).state().loaded()?;
-        Some(Machines::of(nodes, platform.architecture.as_str()))
+        let organisation = self.project.0;
+        Some(Machines::of(
+            nodes,
+            platform.architecture.as_str(),
+            organisation,
+        ))
     }
 
     /// The machines that the service would be on.
@@ -381,6 +386,13 @@ impl NewServiceScreen {
         typed.then(|| form::port(&name, &number, &self.ports))
     }
 
+    /// The ports that the service gets. One that was typed and not added yet is
+    /// meant as well.
+    fn all_ports(&self, cx: &App) -> Vec<Port> {
+        let typed = self.typed_port(cx).and_then(Result::ok);
+        self.ports.iter().cloned().chain(typed).collect()
+    }
+
     fn add_port(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing() {
             return;
@@ -427,11 +439,11 @@ impl NewServiceScreen {
         matches!(&self.image, Image::Found { asked, .. } if self.field.value(cx).trim() != asked)
     }
 
-    /// The service as the form describes it, or what is in the way and in
-    /// which part.
-    fn entry(&self, cx: &App) -> Result<ServiceEntry, (Option<Part>, Wording)> {
+    /// The service as the form describes it, or all that is in the way and in
+    /// which part, from the top of the form.
+    fn entry(&self, cx: &App) -> Result<ServiceEntry, Vec<(Option<Part>, Wording)>> {
         if self.renamed(cx) {
-            return Err((None, errors::IMAGE_RENAMED));
+            return Err(vec![(None, errors::IMAGE_RENAMED)]);
         }
         let Some((found, platform)) = self.chosen() else {
             let wording = match &self.image {
@@ -439,15 +451,10 @@ impl NewServiceScreen {
                 _ if self.field.value(cx).trim().is_empty() => errors::IMAGE_MISSING,
                 _ => errors::IMAGE_NOT_LOOKED_UP,
             };
-            return Err((None, wording));
+            return Err(vec![(None, wording)]);
         };
         if !form::blocking(platform).is_empty() {
-            return Err((None, errors::IMAGE_BLOCKED));
-        }
-        let mut ports = self.ports.clone();
-        // One that was typed and not added yet is meant as well.
-        if let Some(port) = self.typed_port(cx) {
-            ports.push(port.map_err(|wording| (Some(Part::Ports), wording))?);
+            return Err(vec![(None, errors::IMAGE_BLOCKED)]);
         }
         let variables: Vec<_> = self
             .variables
@@ -460,22 +467,33 @@ impl NewServiceScreen {
             copies: self.copies,
             cpu: &cpu,
             memory: &memory,
-            ports: &ports,
+            ports: &self.all_ports(cx),
             check: self.check,
             command: &self.command.value(cx),
             variables: &variables,
         };
-        let entry = form::service(&form, found, platform)
-            .map_err(|(part, wording)| (Some(part), wording))?;
-        let size = (entry.cpu_millicores, entry.memory_bytes);
-        match self.chosen_machines(cx).fit(size) {
-            true => Ok(entry),
-            false => Err((Some(Part::Size), errors::NO_MACHINE_FITS)),
+        let mut wrong = Vec::new();
+        if form::size(&cpu, &memory).is_ok_and(|size| !self.chosen_machines(cx).fit(size)) {
+            wrong.push((Part::Size, errors::NO_MACHINE_FITS));
         }
+        if let Some(Err(wording)) = self.typed_port(cx) {
+            wrong.push((Part::Ports, wording));
+        }
+        match form::service(&form, found, platform) {
+            Ok(entry) if wrong.is_empty() => return Ok(entry),
+            Ok(_) => {}
+            Err(more) => wrong.extend(more),
+        }
+        wrong.sort_by_key(|(part, _)| *part);
+        let wrong = wrong.into_iter();
+        Err(wrong.map(|(part, wording)| (Some(part), wording)).collect())
     }
 
     fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
-        let entry = self.entry(cx).map_err(|(_, wording)| wording)?;
+        let entry = self.entry(cx).map_err(|wrong| {
+            let first = wrong.into_iter().next();
+            first.map_or(errors::IMAGE_MISSING, |(_, wording)| wording)
+        })?;
         let (organisation, project) = self.project;
         let reload = permanent::reload_list(Kind::Service, organisation, project);
         api::create_service(self.project, &entry, move |cx| reload(cx), cx)

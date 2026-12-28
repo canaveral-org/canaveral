@@ -6,7 +6,7 @@ use canaveral_sdk::types::{ImageLookup, ImagePlatform, ImageProblemCode};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, rgb, svg, AnyElement, App, Context, FontWeight, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Toggled, Window,
 };
 
 use super::{form, Image, NewServiceScreen, Stage};
@@ -180,6 +180,13 @@ impl NewServiceScreen {
                 .id(one.id)
                 .test_support()
                 .aria_label(one.said)
+                // It can be the one in use, from when it still fitted.
+                .when_some(chosen, |card, chosen| {
+                    card.aria_toggled(match chosen {
+                        true => Toggled::True,
+                        false => Toggled::False,
+                    })
+                })
                 .role(match chosen {
                     Some(_) => Role::RadioButton,
                     None => Role::Group,
@@ -234,7 +241,7 @@ impl NewServiceScreen {
     /// there is one.
     fn verdict(&self, platform: &ImagePlatform, cx: &Context<Self>) -> AnyElement {
         let command = !self.command.value(cx).trim().is_empty();
-        let check = self.check && !self.ports.is_empty();
+        let check = self.check && !self.all_ports(cx).is_empty();
         let (verdict, left) = form::verdict(platform, command, check);
         let (tone, word) = words::verdict(verdict);
         let why = words::why(verdict, &left);
@@ -257,7 +264,7 @@ impl NewServiceScreen {
                 |this, window, cx| {
                     this.open = Some(Part::Ports);
                     this.check = true;
-                    if this.ports.is_empty() {
+                    if this.all_ports(cx).is_empty() {
                         this.port_number.focus(window, cx);
                     }
                     cx.notify();
@@ -386,10 +393,9 @@ impl NewServiceScreen {
         let open = self.open == Some(part);
         let palette = kit::palette(cx);
         let colors = kit::colors(cx);
-        let wrong = match self.entry(cx) {
-            Err((Some(at), wording)) if at == part => Some(wording),
-            _ => None,
-        };
+        let wrong = self.entry(cx).err().into_iter().flatten();
+        let mut wrong = wrong.filter(|(at, _)| *at == Some(part));
+        let wrong = wrong.next().map(|(_, wording)| wording);
         // An open part says it below its fields.
         let shown = match &wrong {
             Some(wording) if !open => {
@@ -560,7 +566,7 @@ impl NewServiceScreen {
         let fields = [&self.port_number, &self.port_name];
         let fields = fields.map(|field| field.render(cx).into_any_element());
         let screen = cx.entity().downgrade();
-        let check = (!self.ports.is_empty()).then(|| {
+        let check = (!self.all_ports(cx).is_empty()).then(|| {
             kit::check(
                 "service-check",
                 words::CHECK_FIELD,
@@ -574,7 +580,9 @@ impl NewServiceScreen {
             )
             .into_any_element()
         });
-        let refused = self.port_problem.as_ref();
+        // What is typed now may be right, and is what counts.
+        let right = matches!(self.typed_port(cx), Some(Ok(_)));
+        let refused = self.port_problem.as_ref().filter(|_| !right);
         let refused = refused.map(|wording| problem("port-problem", Tone::Danger, wording, cx));
         let parts = [list, Some(beside(fields)), Some(add), refused, check];
         parts.into_iter().flatten().collect()
@@ -638,7 +646,7 @@ impl NewServiceScreen {
     fn settings(&self, platform: &ImagePlatform, cx: &Context<Self>) -> AnyElement {
         let [cpu, memory] = self.amounts(cx);
         let size = words::size(self.copies, &cpu, &memory);
-        let ports: Vec<_> = self.ports.iter().map(words::port).collect();
+        let ports: Vec<_> = self.all_ports(cx).iter().map(words::port).collect();
         let ports = match ports.is_empty() {
             true => words::NO_PORTS.into(),
             false => ports.join(", "),
@@ -647,7 +655,11 @@ impl NewServiceScreen {
             "" => words::command_default(platform),
             command => command.into(),
         };
-        let variables = words::variables(self.variables.len());
+        // A row with nothing in it is left out.
+        let filled = self.variables.iter().filter(|one| {
+            !(one.name.value(cx).trim().is_empty() && one.value.value(cx).is_empty())
+        });
+        let variables = words::variables(filled.count());
         div()
             .flex()
             .flex_col()
@@ -804,9 +816,10 @@ impl NewServiceScreen {
     /// The buttons, and above them what is missing or what went wrong.
     fn footer(&self, cx: &Context<Self>) -> AnyElement {
         let missing = match self.editing() {
-            true => self.entry(cx).err().map(|(_, wording)| wording.what),
+            true => self.entry(cx).err().into_iter().flatten().next(),
             false => None,
         };
+        let missing = missing.map(|(_, wording)| wording.what);
         let said = match &self.stage {
             Stage::Editing(Some(wording)) | Stage::Uncertain(wording) => {
                 Some(problem("problem", Tone::Danger, wording, cx))
