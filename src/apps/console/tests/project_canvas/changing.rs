@@ -1,18 +1,22 @@
 //! Lines between services and volumes: drawn or taken away on the canvas,
 //! reviewed, and applied. Everything goes through the keyboard.
 
-use std::thread;
+use std::{fs, thread};
 
 use canaveral_console::canvas::ConnectionState;
 use canaveral_sdk::testing::FakeRequest;
 
-use super::*;
+use super::{
+    common::{ADA, GRACE},
+    *,
+};
 
 /// A service called api, a volume that nothing uses, and their canvas.
 struct Drawing {
     fixture: Fixture,
     shop: Shop,
     window: AnyWindowHandle,
+    shell: Entity<Shell>,
     screen: Entity<ProjectCanvas>,
     volume: String,
 }
@@ -48,12 +52,13 @@ impl Drawing {
         shop.service("api", 1);
         let volume = shop.free_volume();
         prepare(&mut shop, &volume);
-        let (window, _, screen) = open_canvas(cx, &fixture, &shop, admin()).await;
+        let (window, shell, screen) = open_canvas(cx, &fixture, &shop, admin()).await;
         spoken(cx, window);
         Self {
             fixture,
             shop,
             window,
+            shell,
             screen,
             volume,
         }
@@ -81,6 +86,23 @@ impl Drawing {
     fn draw(&self, cx: &mut TestAppContext) {
         self.at_volume(cx);
         press(cx, self.window, &["c", "left", "enter"]);
+    }
+
+    /// Opens another project, whose canvas takes the place of this one, and
+    /// comes back to a new canvas.
+    fn open_again(&mut self, cx: &mut TestAppContext) {
+        let old = self.screen.entity_id();
+        let other = Route::ProjectCanvas(parsed(LAB), parsed(&id(0x9b, 2)));
+        for route in [other, canvas_route()] {
+            answer_again(&self.fixture, &self.shop);
+            visit(cx, self.window, &self.shell, route);
+        }
+        self.screen = cx.update(|cx| {
+            let screens = self.shell.read(cx).screens();
+            let screen = screens.project_canvas(parsed(LAB), parsed(PROJECT));
+            screen.expect("the project is on screen").clone()
+        });
+        assert_ne!(self.screen.entity_id(), old);
     }
 
     fn says(&self, cx: &mut TestAppContext) -> String {
@@ -154,6 +176,66 @@ async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_draft_waits_until_the_project_opens_again(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    // Only the window of the app keeps anything.
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    assert!(drawing.says(cx).contains(WAITS));
+
+    drawing.open_again(cx);
+    let tree = drawing.says(cx);
+    assert!(tree.contains(WAITS), "{tree}");
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    click(cx, window, "review");
+    assert!(drawing.says(cx).contains("in /data."));
+    click(cx, window, "not-yet");
+
+    // Someone made that line meanwhile.
+    let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
+    drawing.shop.attach(0, volumes);
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
+    assert_eq!(drawing.lines(cx), [ConnectionState::Real]);
+
+    drawing.at_volume(cx);
+    press(cx, window, &["l", "delete"]);
+    drawing.open_again(cx);
+    assert!(drawing.says(cx).contains(WAITS));
+    // Taken back, it does not come back.
+    click(cx, window, "take-back");
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
+}
+
+/// Two people can use one profile, one after the other.
+#[gpui_kit::test]
+async fn what_someone_else_drew_waits_for_them_alone(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    cx.update(|cx| {
+        Session::global(cx).update(cx, |session, _| session.follow_places());
+    });
+    let service = drawing.shop.services[0]["id"].as_str().unwrap();
+    let draft = format!("attach {service} {} /data main\n", drawing.volume);
+    let profile = drawing.fixture.folder().join("profiles/default");
+    let file = |account| profile.join(format!("console-drafts-{account}-{PROJECT}"));
+    fs::write(file(GRACE), &draft).unwrap();
+    drawing.open_again(cx);
+    assert!(!drawing.says(cx).contains(WAITS));
+
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    assert_eq!(fs::read_to_string(file(ADA)).unwrap(), draft);
+    click(cx, drawing.window, "take-back");
+    assert!(!file(ADA).exists());
+    assert_eq!(fs::read_to_string(file(GRACE)).unwrap(), draft);
+}
+
+#[gpui_kit::test]
 async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
     let mut drawing = Drawing::new(cx, |shop, volume| {
         shop.service("web", 1);
@@ -210,7 +292,7 @@ async fn a_refused_service_leaves_the_others_applied(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 async fn a_lost_answer_is_not_called_a_refusal(cx: &mut TestAppContext) {
-    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let drawing = Drawing::new(cx, |_, _| {}).await;
     let window = drawing.window;
     drawing.draw(cx);
     press(cx, window, &["enter"]);
@@ -225,12 +307,23 @@ async fn a_lost_answer_is_not_called_a_refusal(cx: &mut TestAppContext) {
     assert!(!tree.contains("did not change"), "{tree}");
     assert!(tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+}
 
-    // It was made after all, which the next reading shows.
+#[gpui_kit::test]
+async fn a_change_with_a_lost_answer_shows_when_it_was_made(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |_, _| {}).await;
+    let window = drawing.window;
+    drawing.draw(cx);
+    press(cx, window, &["enter"]);
+    click(cx, window, "review");
+    // The cluster made it. Only a new reading of the project can tell.
     let volumes = json!([{ "id": drawing.volume, "destination": "/data" }]);
     drawing.shop.attach(0, volumes);
     drawing.shop.answer(&drawing.fixture);
-    reload(cx, &drawing.screen);
+    assert_eq!(drawing.lines(cx), [ConnectionState::Draft]);
+    drawing.fixture.api.disconnect("editService");
+    drawing.fixture.api.disconnect("editService");
+    click(cx, window, "apply");
     let tree = drawing.says(cx);
     assert!(!tree.contains("may have changed"), "{tree}");
     assert!(!tree.contains(WAITS), "{tree}");
@@ -391,6 +484,8 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
     click(cx, window, "review");
     let tree = drawing.says(cx);
     assert!(tree.contains("What is in the volume stays."), "{tree}");
+    let stray = "Then only an operator can give this one back.";
+    assert!(tree.contains(stray), "{tree}");
     let answer = drawing.fixture.api.reply_later("editService");
     let asked = drawing.send(cx, "apply");
     assert_eq!(asked.expected_version, Some(2));
@@ -411,12 +506,48 @@ async fn a_volume_on_another_machine_gets_no_line(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |shop, _| shop.keeps_on(0, NODE_ONE)).await;
     drawing.draw(cx);
     let tree = drawing.says(cx);
-    let why =
-        "api cannot have this volume. The service cannot run on the machine that has this volume.";
+    // Someone who does not see the machines is not told that it cannot.
+    let why = "api cannot have this volume. Only an operator can see whether";
     assert!(tree.contains(why), "{tree}");
     assert!(!tree.contains("finds the volume in this folder"), "{tree}");
     assert!(!tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), []);
+}
+
+#[gpui_kit::test]
+async fn an_operator_reads_that_a_machine_cannot_run_the_service(cx: &mut TestAppContext) {
+    let drawing = Drawing::of_operator(cx, |shop, _| {
+        shop.keeps_on(0, NODE_ONE);
+        shop.services[0]["spec"]["workload"]["config"]["architecture"] = json!("x86_64");
+    })
+    .await;
+    drawing.draw(cx);
+    let tree = drawing.says(cx);
+    let why =
+        "api cannot have this volume. The service cannot run on the machine that has this volume.";
+    assert!(tree.contains(why), "{tree}");
+    assert_eq!(drawing.lines(cx), []);
+}
+
+#[gpui_kit::test]
+async fn a_line_is_not_refused_for_what_is_wrong_with_another(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |shop, _| {
+        shop.free_volume();
+    })
+    .await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    // The machine of the first one has trouble with it.
+    drawing.shop.volumes[0]["observed"] = Value::Null;
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let other = drawing.shop.volumes[1]["id"].as_str().unwrap().to_owned();
+    drawing.at(cx, Thing::Volume(parsed(&other)));
+    press(cx, drawing.window, &["c", "left", "enter"]);
+    press(cx, drawing.window, &["enter"]);
+    let tree = drawing.says(cx);
+    assert!(tree.contains("2 changes are not applied yet."), "{tree}");
+    assert!(!tree.contains("cannot have this volume"), "{tree}");
 }
 
 #[gpui_kit::test]
