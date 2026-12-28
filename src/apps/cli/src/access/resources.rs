@@ -395,6 +395,9 @@ pub(super) enum Key {
         id: Option<Uuid>,
         #[arg(long)]
         project_read: bool,
+        /// Let it request and use ephemeral environments, such as simulators.
+        #[arg(long)]
+        ephemeral_use: bool,
         #[arg(long)]
         permanent_write: bool,
     },
@@ -417,12 +420,14 @@ impl Key {
                 name,
                 id,
                 project_read,
+                ephemeral_use,
                 permanent_write,
             } => {
                 let id = id.unwrap_or_else(Uuid::new_v4);
                 let token = token(CredentialKind::ProjectKey)?;
                 let actions = [
                     project_read.then_some(KeyAction::ProjectRead),
+                    ephemeral_use.then_some(KeyAction::EphemeralUse),
                     permanent_write.then_some(KeyAction::PermanentWrite),
                 ]
                 .into_iter()

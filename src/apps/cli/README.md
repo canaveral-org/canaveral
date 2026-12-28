@@ -73,6 +73,7 @@ an SSH port forward.
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
+| `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |

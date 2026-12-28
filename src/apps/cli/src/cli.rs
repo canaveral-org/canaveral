@@ -42,6 +42,8 @@ mod recovery_key;
 mod resources;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/simulator.rs"]
+mod simulator;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]
@@ -182,6 +184,15 @@ enum Operation {
         project: Uuid,
         #[command(subcommand)]
         command: ephemeral::Environment,
+    },
+    /// Borrow an iPhone or iPad simulator on a Mac, and give it back.
+    Simulator {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: simulator::Simulator,
     },
     /// Connect to a cluster with a link, or make a link for someone else.
     Cluster {
@@ -381,6 +392,8 @@ pub enum Failure {
     Local(&'static str),
     /// The image can't run as asked. Says what to do about it.
     Image(String),
+    /// No Mac lends the simulator. Says which ones there are.
+    Simulator(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -396,7 +409,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
+            Self::Local(_) | Self::Image(_) | Self::Simulator(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -470,7 +483,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Simulator(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -915,6 +928,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::Work { .. } => api.send(client.get_work_queue()).await?,
         Operation::Environment {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
+        Operation::Simulator {
             organisation,
             project,
             command,

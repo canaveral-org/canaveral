@@ -29,6 +29,7 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Area | Tools |
 | --- | --- |
 | Environments | `environment_request`, `environment_status`, `environment_wait`, `environment_renew`, `environment_release`, `environment_cancel`, `environment_list` |
+| Simulators | `simulator_list`, `simulator_borrow` |
 | Discovery | `capabilities_list` |
 | Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
