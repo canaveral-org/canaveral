@@ -58,6 +58,8 @@ pub mod service_size;
 pub mod services;
 #[path = "../compute/screens/sizing.rs"]
 pub mod sizing;
+#[path = "../access/screens/start.rs"]
+pub mod start;
 #[path = "../compute/screens/vm.rs"]
 pub mod vm;
 #[path = "../compute/screens/vms.rs"]
