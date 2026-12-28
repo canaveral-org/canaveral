@@ -150,8 +150,9 @@ impl ServicePanel {
                 if let LiveState::Loaded(used) = usage.state() {
                     this.used = Some(used.clone());
                     this.measures = true;
-                } else if usage.refused() {
-                    // What was read before is no longer theirs to see.
+                } else if usage.refused() || matches!(usage.state(), LiveState::Loading) {
+                    // What was read before is no longer theirs to see, or from
+                    // before the panel was off screen, which may be hours ago.
                     this.used = None;
                 }
                 cx.notify();

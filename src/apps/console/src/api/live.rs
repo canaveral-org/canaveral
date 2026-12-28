@@ -931,6 +931,7 @@ pub fn service_usage(
         Live::new(read, |_| false, cx)
             .described(errors::describe_service_use)
             .every(every)
+            .while_seen()
     })
 }
 
