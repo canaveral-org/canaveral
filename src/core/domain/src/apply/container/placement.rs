@@ -449,6 +449,7 @@ pub(in crate::apply) fn project_status(
     value: &mut PermanentResource,
 ) -> Decision<()> {
     permanent::strip_retired_conditions(value);
+    super::readiness::project_silence(reader, object, value)?;
     project_expected_holds(reader, object, value)?;
     value.replica_steps = replica_steps(reader, quota, holds, object, value)?;
     project_volume_wait(reader, object, value)?;
