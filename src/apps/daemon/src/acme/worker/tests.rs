@@ -1337,6 +1337,44 @@ async fn a_wrong_date_holds_the_certificate_and_says_so() {
 }
 
 #[tokio::test]
+async fn an_impossible_date_pauses_orders_but_not_withdrawals() {
+    let fixture = Fixture::start().await;
+    let authority = Authority::default();
+    let tick = async |time_of_day| {
+        let mut scheduler = fixture.scheduler().await;
+        scheduler.keep_date(time_of_day).await.unwrap();
+        tick_scheduler(&scheduler, &authority, &mut RouteRetries::default())
+            .await
+            .unwrap()
+    };
+    let too_early = EARLIEST_CERTIFICATE_DATE - 1;
+    tick(too_early).await;
+    assert!(fixture.order().await.1.is_none());
+
+    tick(EARLIEST_CERTIFICATE_DATE).await;
+    let begun = fixture.order().await.1.unwrap();
+    // The attempt stays as it is, and nobody asks the authority.
+    tick(too_early).await;
+    assert_eq!(fixture.order().await.1.unwrap(), begun);
+    assert_eq!(authority.0.lock().unwrap().creates, 0);
+
+    write(
+        &fixture.store,
+        fixture.owner,
+        Some(fixture.generation),
+        Mutation::WithdrawHostname {
+            route: fixture.route,
+        },
+    )
+    .await;
+    tick(too_early).await;
+    let (claim, order) = fixture.order().await;
+    assert_eq!(claim.state, HostnameState::Released);
+    assert!(order.is_none());
+    fixture.store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn worker_waits_for_the_same_renewal_certificate_to_become_valid() {
     let fixture = Fixture::start().await;
     let authority = Authority::default();

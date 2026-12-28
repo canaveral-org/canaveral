@@ -111,6 +111,7 @@ mod tests {
             "refresh_operator_setup"
             | "refresh_hostname_proof"
             | "authorize_hostname_serving"
+            | "set_certificate_clock"
             | "check_hostname_wrapping_key"
             | "update_hostname_acme_account"
             | "begin_hostname_order"
@@ -497,7 +498,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 111, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 112, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
