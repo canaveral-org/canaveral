@@ -21,7 +21,7 @@ use crate::canvas::{
 
 /// A connection to a port of a service.
 const TRAFFIC: PortType = PortType("traffic");
-/// A folder that a service keeps its data in.
+/// Where a service or a virtual machine keeps its data.
 const STORAGE: PortType = PortType("storage");
 
 const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
@@ -47,10 +47,12 @@ static SERVICE_PORTS: &[Port] = &[
     port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
     port(KEEPS, Side::Right, STORAGE, Direction::Output),
 ];
+static VM_PORTS: &[Port] = &[port(KEEPS, Side::Right, STORAGE, Direction::Output)];
 static VOLUME_PORTS: &[Port] = &[port(HOLDS, Side::Left, STORAGE, Direction::Input)];
 
 const ROUTE: &str = "public address";
 const SERVICE: &str = "service";
+const VM: &str = "virtual machine";
 const VOLUME: &str = "volume";
 
 const fn color(light: u32, dark: u32) -> BlockColor {
@@ -64,6 +66,7 @@ fn kind(thing: Thing) -> &'static str {
     match thing {
         Thing::Route(_) => ROUTE,
         Thing::Service(_) | Thing::New => SERVICE,
+        Thing::Vm(_) => VM,
         Thing::Volume(_) => VOLUME,
     }
 }
@@ -111,7 +114,7 @@ impl Provider for Things {
             Action::Look => Ok(()),
             Action::Open => match thing {
                 Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
-                Thing::Route(_) | Thing::Service(_) | Thing::New => Ok(()),
+                Thing::Route(_) | Thing::Service(_) | Thing::Vm(_) | Thing::New => Ok(()),
             },
             // Not possible on the canvas yet, so the menu leaves it out.
             Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
@@ -122,7 +125,9 @@ impl Provider for Things {
             // The API takes a line away only with a change of what it starts at.
             Action::Disconnect => Err(Refusal::new(match thing {
                 Thing::Route(_) => text::LINE_OF_ADDRESS,
-                Thing::Service(_) | Thing::Volume(_) | Thing::New => text::LINE_OF_SERVICE,
+                Thing::Service(_) | Thing::Vm(_) | Thing::Volume(_) | Thing::New => {
+                    text::LINE_OF_VOLUME
+                }
             })),
         })
     }
@@ -143,12 +148,18 @@ impl Provider for Things {
 }
 
 /// The kinds of blocks of a project.
-fn kinds() -> [BlockKind; 3] {
+fn kinds() -> [BlockKind; 4] {
     let route = BlockKind {
         name: ROUTE,
         icon: "icons/globe.svg",
         color: color(0x57534d, 0xd6d2cb),
         ports: ROUTE_PORTS,
+    };
+    let vm = BlockKind {
+        name: VM,
+        icon: "icons/monitor.svg",
+        color: color(0x0b6b6b, 0x67cbc9),
+        ports: VM_PORTS,
     };
     let volume = BlockKind {
         name: VOLUME,
@@ -156,7 +167,7 @@ fn kinds() -> [BlockKind; 3] {
         color: color(0x7447b8, 0xc29bf2),
         ports: VOLUME_PORTS,
     };
-    [route, service_kind(), volume]
+    [route, service_kind(), vm, volume]
 }
 
 /// Keeps a canvas the same as the project.

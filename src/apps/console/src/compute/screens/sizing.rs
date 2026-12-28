@@ -122,7 +122,7 @@ pub(super) fn choice<V: 'static>(
         .flex()
         .flex_col()
         .flex_1()
-        .flex_basis(px(one.width))
+        .flex_basis(kit::points(one.width))
         .gap_2()
         .p_3()
         .rounded(px(8.))
@@ -145,7 +145,7 @@ pub(super) fn choice<V: 'static>(
                         svg()
                             .path("icons/check.svg")
                             .flex_none()
-                            .size(px(14.))
+                            .size(kit::points(14.))
                             .text_color(kit::colors(cx).ink),
                     )
                 }),

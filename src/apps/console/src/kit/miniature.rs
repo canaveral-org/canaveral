@@ -41,7 +41,7 @@ pub fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
         .items_center()
         .justify_center()
         .w_full()
-        .h(px(160.))
+        .h(super::points(160.))
         .rounded(px(6.))
         .overflow_hidden()
         .bg(hsla(palette(cx).canvas));
