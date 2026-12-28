@@ -17,19 +17,19 @@ umask 077
 scratch=$(mktemp -d /var/lib/canaveral-restore.XXXXXXXX)
 tag=cvlr$$
 net=10.213.77
-cgroup=/sys/fs/cgroup/$tag # and the name of a worker
+cgroup=/sys/fs/cgroup/canaveral-$tag # and the name of a worker
 declare -A holder=()
 pids=()
 say() { printf '%6ds %s\n' "$SECONDS" "$*"; }
 cleanup() {
   local result=$? name
   if ((result != 0)); then
+    (diagnose) >&2 || true
     for log in "$scratch"/*.log; do
       printf '== %s\n' "${log##*/}" >&2
       grep -v '"level":"INFO"' "$log" | cut -c1-600 | tail -n 15 >&2 || true
     done
   fi
-  for pid in "${pids[@]}"; do kill -KILL "$pid" 2>/dev/null || true; done
   # Containers outlive their containerd.
   pkill -KILL -f "$scratch/tools/containerd-shim-runc-v2" || true
   for group in "$cgroup"-*; do
@@ -38,10 +38,13 @@ cleanup() {
     sleep 1
     find "$group" -depth -type d -exec rmdir {} \; 2>/dev/null || true
   done
+  # Everything on a machine, and with it the machine's mounts.
   for name in "${!holder[@]}"; do
+    ip netns pids "$tag-$name" | xargs -r kill -KILL 2>/dev/null || true
     kill -KILL "${holder[$name]}" 2>/dev/null || true
     ip netns del "$tag-$name" 2>/dev/null || true
   done
+  for pid in "${pids[@]}"; do kill -KILL "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
   ip link del "$tag" 2>/dev/null || true
   nft delete table ip "$tag" 2>/dev/null || true
@@ -104,6 +107,12 @@ on() {
   shift
   nsenter --target "${holder[$name]}" --net --mount -- "$@"
 }
+# The same for a program that stays, which then has the process of the caller.
+become() {
+  local name=$1
+  shift
+  exec nsenter --target "${holder[$name]}" --net --mount -- "$@"
+}
 # A machine that is gone: no power, and nobody has its address.
 unplug() { ip link set "$1$$" down; }
 plug() { ip link set "$1$$" up; }
@@ -125,7 +134,7 @@ export PATH="$scratch/tools:$PATH"
 control() { # MACHINE, more arguments
   local name=$1
   shift
-  on "$name" "$daemon" --output json serve --state-dir "$scratch/$name/state" --runtime-dir "$scratch/$name/run" \
+  become "$name" "$daemon" --output json serve --state-dir "$scratch/$name/state" --runtime-dir "$scratch/$name/run" \
     --host false --mesh-advertise 198.18.124.10:51820 --bind 127.0.0.1:18080 --replication-bind 127.0.0.1:18444 --enrolment-bind "$net.10:18443" \
     --ordinary-renewal true --backup-minutes 1 "$@" >>"$scratch/$name.log" 2>&1 &
   serving=$!
@@ -141,7 +150,7 @@ mesh() { # MACHINE ADDRESS NODE
     --host-link mesh-host --installation "$installation" --node "$3" --endpoint "198.18.124.$2" \
     --gateway 169.254.241.1 "${peers[@]}" >"$scratch/$name-mesh.log" 2>&1
   mkdir "$scratch/$name/adapter"
-  on "$name" ip netns exec mesh "$daemon" --output json mesh-worker --socket "$scratch/$name/run/mesh.sock" \
+  become "$name" ip netns exec mesh "$daemon" --output json mesh-worker --socket "$scratch/$name/run/mesh.sock" \
     --bpffs /run/mesh-bpffs --adapter-runtime "$scratch/$name/adapter" --inside g-in --outside g-out \
     --underlay mesh-lan >>"$scratch/$name-mesh.log" 2>&1 &
   pids+=("$!")
@@ -149,6 +158,14 @@ mesh() { # MACHINE ADDRESS NODE
 answers() { on "$1" curl -s -o /dev/null http://127.0.0.1:18080/api/v1/installation; }
 at=control
 cli() { on "$at" "$client" --output json --api http://127.0.0.1:18080 --session-file "$scratch/session.json" "$@"; }
+diagnose() {
+  local name
+  for name in "${!holder[@]}"; do
+    printf '== %s\n' "$name"
+    local_status "$name" | jq -c '{daemonRunning, mesh, backup}'
+  done
+  cli "${services[@]}" list | jq -c '.items[] | {name: .spec.name, generation, observed, conditions, replicaSteps}'
+}
 local_status() { on "$1" "$daemon" --output json status --local --state-dir "$scratch/$1/state" --runtime-dir "$scratch/$1/run"; }
 
 machine control 10
@@ -196,7 +213,7 @@ disabled_plugins = ["io.containerd.cri.v1.images", "io.containerd.cri.v1.runtime
 [grpc]
   address = "$host/sockets/containerd.sock"
 C
-  (umask 022; on "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1) &
+  (umask 022; become "$name" "$scratch/tools/containerd" --config "$dir/containerd.toml" >>"$scratch/$name-containerd.log" 2>&1) &
   pids+=("$!")
   wait_for 60 test -S "$host/sockets/containerd.sock"
   chmod 0600 "$host/sockets/containerd.sock"
@@ -210,7 +227,7 @@ C
      volumeRoot: ($h + "/volumes"), volumeMount: {root: ($h + "/mounts"), mkfs: $mkfs},
      range: {base: $base, prefix: 24, project_prefix: 28},
      ctr: $ctr, shim: $shim, runc: $runc, ip: $ip, nft: $nft, nsenter: $nsenter, conntrack: $conntrack}' >"$dir/executor.json"
-  on "$name" env CANAVERAL_HOST_EXECUTOR_QUEUE="$dir/queue" "$daemon" --output json serve --control false --host true \
+  become "$name" env CANAVERAL_HOST_EXECUTOR_QUEUE="$dir/queue" "$daemon" --output json serve --control false --host true \
     --mesh-advertise "198.18.124.1$2:51820" --state-dir "$dir/state" --runtime-dir "$dir/run" >>"$scratch/$name.log" 2>&1 &
   pids+=("$!")
   mesh "$name" "1$2" "${node[$name]}"
@@ -227,12 +244,15 @@ C
 }
 executor() {
   local dir=$scratch/$1
-  on "$1" "$daemon" --output json host-executor --state-dir "$dir/state" --queue "$dir/queue" --config "$dir/executor.json" \
+  become "$1" "$daemon" --output json host-executor --state-dir "$dir/state" --queue "$dir/queue" --config "$dir/executor.json" \
     >>"$scratch/$1-executor.log" 2>&1 &
   pids+=("$!")
 }
 worker w1 1
 worker w2 2
+# Containers are placed only where the mesh works.
+meshed() { local_status "$1" | jq -e '.mesh.gate == "open"' >/dev/null; }
+for name in control w1 w2; do wait_for 60 meshed "$name"; done
 say 'two workers joined'
 
 volume=10000000-0000-4000-8000-000000000003
