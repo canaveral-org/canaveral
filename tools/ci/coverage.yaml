@@ -14250,6 +14250,35 @@ coverage:
           - canaveral_domain::testing::tests::memory_store_conforms
           - canaveral_store::tests::domain_conformance
   - capabilities:
+      - api:listServiceVersions
+      - api:rollBackService
+      - cli:permanent versions
+      - cli:permanent rollback
+      - command:RollBackService
+      - query:ServiceVersions
+      - error:service_version_not_kept
+      - error:service_version_volume_missing
+      - feature:service-keeps-earlier-settings-and-images
+      - feature:service-rollback-keeps-copies-and-stop
+      - feature:service-rollback-names-what-does-not-come-back
+    checks:
+      - job: core/foundation
+        tests:
+          - http::permanent_cli_and_project_watch_use_the_same_resource_versions
+          - http::tenant_matrix
+          - canaveral-bin::cli::rollback::tests::rollback_takes_the_version_before_this_one_only_if_it_was_ready
+          - canaveral-bin::cli::rollback::tests::rollback_says_first_what_does_not_come_back
+          - canaveral-bin::cli::rollback::tests::a_complete_rollback_reads_nothing_first
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollback::a_bad_release_goes_back_to_the_settings_and_images_that_worked
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollback::copies_and_a_stop_are_no_part_of_a_version
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollback::a_version_that_cannot_come_back_changes_nothing
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollback::only_the_last_versions_are_kept_and_a_deletion_forgets_them
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollback::an_entry_from_before_versions_keeps_none
+          - canaveral_store::tests::old_readers::service_edits_from_before_versions_replay_without_one
+  - capabilities:
       - cli:permanent stop
       - cli:permanent start
       - state:PermanentConditionType.Stopping

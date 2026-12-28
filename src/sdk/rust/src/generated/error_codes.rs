@@ -294,6 +294,10 @@ pub enum ErrorCode {
     RoleHasReservations,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
+    /// `service_version_not_kept`
+    ServiceVersionNotKept,
+    /// `service_version_volume_missing`
+    ServiceVersionVolumeMissing,
     /// `shared_web_listener_in_use`
     SharedWebListenerInUse,
     /// `shared_web_listener_required`
@@ -487,6 +491,8 @@ impl ErrorCode {
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
         Self::ServiceClockUnavailable,
+        Self::ServiceVersionNotKept,
+        Self::ServiceVersionVolumeMissing,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
         Self::SshHostKeyChanged,
@@ -656,6 +662,8 @@ impl ErrorCode {
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
+            Self::ServiceVersionNotKept => "service_version_not_kept",
+            Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
             Self::SshHostKeyChanged => "ssh_host_key_changed",
@@ -828,6 +836,8 @@ impl From<&str> for ErrorCode {
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
+            "service_version_not_kept" => Self::ServiceVersionNotKept,
+            "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
             "ssh_host_key_changed" => Self::SshHostKeyChanged,

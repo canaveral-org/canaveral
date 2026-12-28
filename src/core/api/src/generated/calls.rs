@@ -2462,6 +2462,23 @@ impl Validate for ListRoutesParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListServiceVersionsParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for ListServiceVersionsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListServicesParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2803,6 +2820,61 @@ impl Validate for RevokeJoinTokenParams {
         Ok(())
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum RollBackServiceOkBody {
+    ServiceResource(ServiceResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for RollBackServiceOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<ServiceResource>(&value) {
+            if valid {
+                return Ok(Self::ServiceResource(variant));
+            }
+            fallback.get_or_insert(Self::ServiceResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of RollBackServiceOkBody"))
+    }
+}
+
+impl Validate for RollBackServiceOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::ServiceResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RollBackServiceParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for RollBackServiceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type RollBackServiceRequest = ServiceRollback;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -5971,6 +6043,52 @@ pub enum GetServiceMetricsResponse {
 }
 
 impl GetServiceMetricsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `rollBackService`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RollBackServiceResponse {
+    /// 200
+    Ok(RollBackServiceOkBody),
+}
+
+impl RollBackServiceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `listServiceVersions`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListServiceVersionsResponse {
+    /// 200
+    Ok(ServiceVersions),
+}
+
+impl ListServiceVersionsResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {

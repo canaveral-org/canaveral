@@ -34,7 +34,7 @@ fn walked(tx: &MemoryTransaction, object: Object) -> Vec<u16> {
 }
 
 /// Runs control's own planner over the service until it has nothing to do.
-fn drive(tx: &mut MemoryTransaction, object: Object) {
+pub(super) fn drive(tx: &mut MemoryTransaction, object: Object) {
     for _ in 0..40 {
         let before = tx.change_bounds().unwrap().1;
         if permanent::row(tx, object).is_err() {
@@ -103,7 +103,7 @@ fn drive(tx: &mut MemoryTransaction, object: Object) {
     panic!("control never settled");
 }
 
-fn edit(
+pub(super) fn edit(
     tx: &mut MemoryTransaction,
     owner: Actor,
     object: Object,
@@ -118,7 +118,12 @@ fn edit(
     )
 }
 
-fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn stop(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -128,7 +133,12 @@ fn stop(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> P
     ))
 }
 
-fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> PermanentResource {
+pub(super) fn start(
+    tx: &mut MemoryTransaction,
+    owner: Actor,
+    object: Object,
+    seq: u64,
+) -> PermanentResource {
     resource_reply(edit(
         tx,
         owner,
@@ -138,7 +148,7 @@ fn start(tx: &mut MemoryTransaction, owner: Actor, object: Object, seq: u64) -> 
     ))
 }
 
-fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
+pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentWork {
     PermanentWork {
         object,
         replica,
@@ -164,7 +174,7 @@ fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     view.permit == Some(work.permit) && view.runnable
 }
 
-fn report(
+pub(super) fn report(
     tx: &mut MemoryTransaction,
     work: PermanentWork,
     sequence: Version,
@@ -186,7 +196,7 @@ fn report(
 }
 
 /// Three running replicas: 0 and 2 on HOST, 1 on SECOND.
-fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
+pub(super) fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]) {
     let (mut tx, object, owner) = status_fixture(&[HOST, SECOND], 3);
     drive(&mut tx, object);
     let works = [0, 1, 2].map(|replica| work(&tx, object, replica));

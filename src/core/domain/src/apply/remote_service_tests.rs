@@ -403,6 +403,9 @@ mod volume_cleanup;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
+#[path = "remote_service_tests/rollback.rs"]
+mod rollback;
+
 struct ServiceWithVolume {
     tx: MemoryTransaction,
     owner: Actor,

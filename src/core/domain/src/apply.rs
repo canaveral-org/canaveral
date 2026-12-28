@@ -123,6 +123,7 @@ pub enum RecordKey {
     ProjectNetworkHost(Uuid),
     ProjectNetworkSequence,
     PinnedServiceImages(Object),
+    ServiceHistory(Object),
     RemoteProgress(Object, u16),
     CapacityLedger(Uuid),
     AssignmentNode(Uuid),
@@ -397,6 +398,7 @@ pub enum Record {
     ProjectNetwork(ProjectNetwork),
     ProjectNetworkHost(Vec<ProjectScope>),
     PinnedServiceImages(PinnedServiceImages),
+    ServiceHistory(ServiceHistory),
     RemoteProgress(RemoteProgress),
     CapacityLedger(CapacityLedger),
     AssignmentNode(Uuid),
@@ -850,10 +852,12 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also keeps the earlier settings of a service.
+    ServiceHistory,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::RouteRedirects;
+    pub const CURRENT: Self = Self::ServiceHistory;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -862,14 +866,18 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => true,
+            | Self::RouteRedirects
+            | Self::ServiceHistory => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => true,
+            Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -880,7 +888,7 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects => true,
+            Self::ServiceStop | Self::RouteRedirects | Self::ServiceHistory => true,
         }
     }
 
@@ -892,7 +900,20 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects => true,
+            Self::RouteRedirects | Self::ServiceHistory => true,
+        }
+    }
+
+    fn service_history(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceHistory => true,
         }
     }
 
@@ -900,9 +921,11 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => {
-                ProjectRules::AdminsBuild
-            }
+            Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1473,6 +1496,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
             container::placement::architectures(reader, identity, project)?,
         ),
+        QueryKind::ServiceVersions(object) => View::ServiceVersions(Box::new(
+            container::history::versions(reader, identity, object)?,
+        )),
         QueryKind::ServicePlacement {
             object,
             replica,

@@ -40,6 +40,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/rollback.rs"]
+mod rollback;
 #[path = "compute/service_image.rs"]
 mod service_image;
 #[path = "access/upgrade_preview.rs"]

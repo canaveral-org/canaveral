@@ -273,7 +273,7 @@ pub(crate) fn key_owner(key: &RecordKey) -> Owner {
         | K::VolumeConsumerStopped(_)
         | K::VolumeUsage(_)
         | K::VolumeOperationSequence(_) => Owner::Storage,
-        K::RemoteProgress(..) | K::ServiceHealth(_) => Owner::Container,
+        K::RemoteProgress(..) | K::ServiceHealth(_) | K::ServiceHistory(_) => Owner::Container,
         K::CapacityLedger(_)
         | K::AssignmentNode(_)
         | K::PermanentUsage(_)
@@ -452,6 +452,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         M::CreatePermanent { object, .. }
         | M::CreateClusterVm { object, .. }
         | M::EditPermanent { object, .. }
+        | M::RollBackService { object, .. }
         | M::DeletePermanent { object }
         | M::ManagePermanent { object, .. }
         | M::ReportPermanent { object, .. }

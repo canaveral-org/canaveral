@@ -1228,6 +1228,26 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     body: false,
 };
 
+/// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
+pub(crate) const ROLL_BACK_SERVICE: Route = Route {
+    operation_id: "rollBackService",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `listServiceVersions`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions`
+pub(crate) const LIST_SERVICE_VERSIONS: Route = Route {
+    operation_id: "listServiceVersions",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1572,6 +1592,8 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_SERVICE,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    ROLL_BACK_SERVICE,
+    LIST_SERVICE_VERSIONS,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

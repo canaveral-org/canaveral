@@ -99,6 +99,17 @@ pub(super) enum Command {
         #[arg(long)]
         version: Option<u64>,
     },
+    /// Show the earlier settings that a service can go back to.
+    Versions {
+        id: Uuid,
+    },
+    /// Give a service the settings and images it had before. The number of
+    /// copies stays, and so does the data in its volumes.
+    Rollback {
+        id: Uuid,
+        #[command(flatten)]
+        options: super::rollback::Options,
+    },
     /// Read the next matching watch event or checkpoint.
     Watch {
         #[arg(long, allow_hyphen_values = true)]
@@ -248,6 +259,16 @@ impl Command {
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Versions { .. } | Self::Rollback { .. } if !matches!(kind, Kind::Service) => {
+                return Err(crate::local("only services keep earlier versions"));
+            }
+            Self::Versions { id } => {
+                let versions = super::rollback::versions(api, org, project, id).await?;
+                return serde_json::to_value(versions).map_err(|_| Failure::Network);
+            }
+            Self::Rollback { id, options } => {
+                return super::rollback::run(api, org, project, id, options).await;
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };

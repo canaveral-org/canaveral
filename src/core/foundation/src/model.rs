@@ -265,6 +265,8 @@ errors! {
     PermanentReportAuthority => ("permanent_report_authority", 409, "Node has no current observation authority"),
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
+    ServiceVersionNotKept => ("service_version_not_kept", 409, "This version of the service is not kept"),
+    ServiceVersionVolumeMissing => ("service_version_volume_missing", 409, "A volume of this version no longer exists"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),

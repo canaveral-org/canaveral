@@ -2484,13 +2484,68 @@ pub(super) fn guard(reader: &impl Reader, identity: Identity, mutation: &Mutatio
     }
 }
 
+/// The settings that `patch` makes of `value`, under the rules of the entry.
+fn edited(
+    kind: PermanentKind,
+    value: &PermanentResource,
+    patch: &serde_json::Value,
+    rules: CommandRules,
+) -> Decision<PermanentSpec> {
+    if !patch.is_object() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
+    crate::permanent::merge_patch(&mut merged, patch);
+    // Before schema 62, `stopped` was an unknown write field. Replay
+    // that rejection even if its original receipt was lost.
+    if kind == PermanentKind::Service
+        && !rules.service_stop()
+        && merged.pointer("/workload/config/stopped").is_some()
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let spec = PermanentSpec::decode_write(merged)?;
+    // Likewise for a volume destination before schema 59.
+    if !rules.service_volume_destinations()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.containers.iter().flat_map(|member| &member.volumes)
+                .any(|volume| volume.destination.is_some()))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Likewise for a registry image or a variable before schema 61.
+    if !rules.service_inputs()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if !service.required_features().is_empty())
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    // Before schema 66, so was a route's HTTP redirect choice.
+    if !rules.route_redirects()
+        && matches!(
+            &spec.workload,
+            PermanentConfig::Route(RouteSpec {
+                listener: RouteListener::Https {
+                    redirect_http: Some(_),
+                    ..
+                },
+                ..
+            })
+        )
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(spec)
+}
+
 pub(super) fn prepare(
     reader: &impl Reader,
     quota: &impl TenantQuota,
     identity: Identity,
     command: &CommandV2,
 ) -> Decision<Plan> {
-    prepare_under(reader, quota, identity, command, CommandRules::CURRENT)
+    let rules = CommandRules::CURRENT;
+    prepare_under(reader, quota, identity, command, rules, command.at)
 }
 
 pub(super) fn prepare_under(
@@ -2499,12 +2554,14 @@ pub(super) fn prepare_under(
     identity: Identity,
     command: &CommandV2,
     rules: CommandRules,
+    proposed_at: Timestamp,
 ) -> Decision<Plan> {
     use Mutation::*;
     let object = match command.mutation {
         CreatePermanent { object, .. }
         | CreateClusterVm { object, .. }
         | EditPermanent { object, .. }
+        | RollBackService { object, .. }
         | DeletePermanent { object }
         | ManagePermanent { object, .. }
         | PermitPermanentReport { object, .. }
@@ -2534,6 +2591,9 @@ pub(super) fn prepare_under(
             manager: PermanentManager::Stack { .. },
             ..
         } | EditPermanent {
+            manager: PermanentManager::Stack { .. },
+            ..
+        } | RollBackService {
             manager: PermanentManager::Stack { .. },
             ..
         }
@@ -2634,6 +2694,10 @@ pub(super) fn prepare_under(
         if spec.stopped() {
             project_retiring(&mut plan, reader, object, &mut value, None)?;
         }
+        if kind == PermanentKind::Service && rules.service_history() {
+            let change = container::history::change(reader, identity, proposed_at)?;
+            container::history::begin(&mut plan, object, change);
+        }
         publish(&mut plan, object, value)?;
         redact_write(&mut plan, identity);
         return Ok(plan);
@@ -2655,7 +2719,10 @@ pub(super) fn prepare_under(
     let previous_generation = value.generation;
     if matches!(
         command.mutation,
-        EditPermanent { .. } | DeletePermanent { .. } | ManagePermanent { .. }
+        EditPermanent { .. }
+            | RollBackService { .. }
+            | DeletePermanent { .. }
+            | ManagePermanent { .. }
     ) {
         let expected = command.if_match.ok_or(ErrorCode::PreconditionRequired)?;
         if expected != value.version {
@@ -2702,51 +2769,15 @@ pub(super) fn prepare_under(
             put_protection(&mut plan, object, Some(*class));
             value.generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
         }
-        EditPermanent { patch, manager, .. } => {
-            if !patch.is_object() {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            let mut merged = serde_json::to_value(&value.spec).map_err(|_| StoreError::Corrupt)?;
-            crate::permanent::merge_patch(&mut merged, patch);
-            // Before schema 62, `stopped` was an unknown write field. Replay
-            // that rejection even if its original receipt was lost.
-            if kind == PermanentKind::Service
-                && !rules.service_stop()
-                && merged.pointer("/workload/config/stopped").is_some()
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            let spec = PermanentSpec::decode_write(merged)?;
-            // Likewise for a volume destination before schema 59.
-            if !rules.service_volume_destinations()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if service.containers.iter().flat_map(|member| &member.volumes)
-                        .any(|volume| volume.destination.is_some()))
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Likewise for a registry image or a variable before schema 61.
-            if !rules.service_inputs()
-                && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
-            // Before schema 66, so was a route's HTTP redirect choice.
-            if !rules.route_redirects()
-                && matches!(
-                    &spec.workload,
-                    PermanentConfig::Route(RouteSpec {
-                        listener: RouteListener::Https {
-                            redirect_http: Some(_),
-                            ..
-                        },
-                        ..
-                    })
-                )
-            {
-                return Err(ErrorCode::InvalidRequest.into());
-            }
+        EditPermanent { manager, .. } | RollBackService { manager, .. } => {
+            let (spec, restored) = match &command.mutation {
+                EditPermanent { patch, .. } => (edited(kind, &value, patch, rules)?, None),
+                RollBackService { generation, .. } => {
+                    let version = container::history::restore(reader, object, &value, *generation)?;
+                    (version.spec, Some(version.images))
+                }
+                _ => return Err(StoreError::Corrupt.into()),
+            };
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
@@ -2759,11 +2790,20 @@ pub(super) fn prepare_under(
             if value.drift.is_some_and(|drifter| *manager != drifter) {
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
-            if value.spec != spec {
+            if value.spec != spec || restored.is_some() {
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
-                let count_only = value.spec.with_replica_count(next_count)
-                    == spec.with_replica_count(next_count);
+                // Going back always starts new copies: the images can differ
+                // where the settings do not.
+                let count_only = restored.is_none()
+                    && value.spec.with_replica_count(next_count)
+                        == spec.with_replica_count(next_count);
+                if kind == PermanentKind::Service && rules.service_history() {
+                    let change = (!count_only)
+                        .then(|| container::history::change(reader, identity, proposed_at))
+                        .transpose()?;
+                    container::history::record(&mut plan, reader, object, &value, change)?;
+                }
                 let stop = value.spec.stopped() || spec.stopped();
                 let span = replica_span(reader, object, &value)?;
                 let retiring = span > previous_count;
@@ -2821,13 +2861,16 @@ pub(super) fn prepare_under(
                         .conditions
                         .retain(|condition| !is_volume_condition(condition));
                     let generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
-                    if count_only {
-                        // The same images start again, also without a registry.
-                        if let Some(images) =
+                    // The same images start again, also without a registry.
+                    let images = match restored {
+                        Some(images) => images,
+                        None if count_only => {
                             storage::pinned_images(reader, object, value.generation)?
-                        {
-                            storage::pin_images(&mut plan, object, generation, images);
                         }
+                        None => None,
+                    };
+                    if let Some(images) = images {
+                        storage::pin_images(&mut plan, object, generation, images);
                     }
                     value.generation = generation;
                 }
@@ -3107,6 +3150,7 @@ pub(super) fn prepare_under(
             plan.put(reconcile_key(object), Record::Pruned);
             put_protection(&mut plan, object, None);
             storage::forget_images(&mut plan, object);
+            container::history::forget(&mut plan, object);
             plan.delete(object, value.version)?;
             return Ok(plan);
         }
@@ -3165,6 +3209,7 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     // Execution evidence: health records and the permits of tracked or
     // cleanup runs that may own them.
     let mut health = Vec::new();
+    let mut histories = Vec::new();
     let mut run_permits = BTreeSet::new();
     for (key, row) in rows {
         match (key, row) {
@@ -3172,6 +3217,12 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
                 spans.insert(*object, *span);
             }
             (RecordKey::ServiceReplicaSpan(_), row) => {
+                return fail(format!("{key:?} holds {row:?}"));
+            }
+            (RecordKey::ServiceHistory(object), Record::ServiceHistory(history)) => {
+                histories.push((*object, history));
+            }
+            (RecordKey::ServiceHistory(_), row) => {
                 return fail(format!("{key:?} holds {row:?}"));
             }
             (RecordKey::ServiceHealth(id), Record::ServiceHealth(_)) => health.push(*id),
@@ -3281,6 +3332,10 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     }
     if live != resources {
         return fail("the live list differs from the permanent resources".into());
+    }
+    for (object, history) in histories {
+        container::history::check_invariants(history, resources.get(&object))
+            .map_err(|error| format!("{object:?}: {error}"))?;
     }
     for (object, span) in &spans {
         if !resources.get(object).is_some_and(|value| {

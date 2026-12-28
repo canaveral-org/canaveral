@@ -2501,6 +2501,29 @@ pub fn register_list_routes<R: Registrar + ?Sized>(registrar: &mut R, handler: A
     registrar.add(operation(OperationId::ListRoutes), call);
 }
 
+/// `listServiceVersions`: GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions.
+pub trait ListServiceVersions: Send + Sync {
+    fn list_service_versions(&self, cx: &Context, params: ListServiceVersionsParams) -> impl Future<Output = Result<ListServiceVersionsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listServiceVersions`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_service_versions<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListServiceVersions + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_service_versions(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListServiceVersions), call);
+}
+
 /// `listServices`: GET /organisations/{organisationId}/projects/{projectId}/services.
 pub trait ListServices: Send + Sync {
     fn list_services(&self, cx: &Context, params: ListServicesParams) -> impl Future<Output = Result<ListServicesResponse, Problem>> + Send;
@@ -2999,6 +3022,33 @@ pub fn register_revoke_join_token<R: Registrar + ?Sized>(registrar: &mut R, hand
         })
     });
     registrar.add(operation(OperationId::RevokeJoinToken), call);
+}
+
+/// `rollBackService`: PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback.
+pub trait RollBackService: Send + Sync {
+    fn roll_back_service(&self, cx: &Context, params: RollBackServiceParams, body: RollBackServiceRequest) -> impl Future<Output = Result<RollBackServiceResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `rollBackService`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_roll_back_service<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RollBackService + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.roll_back_service(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RollBackService), call);
 }
 
 /// `rotateNodeIdentity`: PATCH /nodes/{nodeId}/identity.
@@ -3610,9 +3660,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 
 /// Every `container` operation the API registers: implement each trait and
 /// pass the handler to [`register_container`].
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + LookupImage + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServiceVersions + ListServices + LookupImage + ManageService + RollBackService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServices + LookupImage + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceMetrics + ListServiceVersions + ListServices + LookupImage + ManageService + RollBackService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3621,9 +3671,11 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_edit_service(registrar, Arc::clone(&handler));
     register_get_service(registrar, Arc::clone(&handler));
     register_get_service_metrics(registrar, Arc::clone(&handler));
+    register_list_service_versions(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
     register_lookup_image(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
+    register_roll_back_service(registrar, Arc::clone(&handler));
 }
 
 /// Every `environment` operation the API registers: implement each trait and

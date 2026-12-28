@@ -320,6 +320,12 @@ pub enum Mutation {
         patch: serde_json::Value,
         manager: PermanentManager,
     },
+    /// Gives a service the settings and images of an earlier generation.
+    RollBackService {
+        object: Object,
+        generation: Version,
+        manager: PermanentManager,
+    },
     DeletePermanent {
         object: Object,
     },

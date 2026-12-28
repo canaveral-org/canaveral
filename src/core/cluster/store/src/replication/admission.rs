@@ -219,6 +219,7 @@ mod tests {
             | "remove_operator"
             | "renew_ephemeral"
             | "revoke_join_token"
+            | "roll_back_service"
             | "rotate_recovery_key"
             | "set_ephemeral_ceiling"
             | "set_ephemeral_policy"
@@ -504,7 +505,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 117, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 118, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(

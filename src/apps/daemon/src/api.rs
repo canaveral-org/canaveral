@@ -187,6 +187,8 @@ enum Endpoint {
     PermanentManagement(PermanentKind),
     ServiceMetrics,
     ImageLookup,
+    ServiceVersions,
+    ServiceRollback,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -625,6 +627,10 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
+            Self::ServiceVersions | Self::ServiceRollback => Collection::Permanent {
+                project: ids.project()?,
+                resource_kind: PermanentKind::Service,
+            },
             Self::Database | Self::Databases => Collection::Databases {
                 project: ids.project()?,
             },
@@ -675,7 +681,9 @@ impl Endpoint {
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
             | Self::PermanentItem(_)
-            | Self::PermanentManagement(_) => ids.resource_id,
+            | Self::PermanentManagement(_)
+            | Self::ServiceVersions
+            | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -766,7 +774,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::ServiceRollback
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -839,7 +850,8 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
+            let created = expected == Method::PUT && !matches!(endpoint, Endpoint::ServiceRollback);
+            let status = if created {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -852,8 +864,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::ServiceRollback
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1599,9 +1613,11 @@ mod tests {
                     "editService",
                     "getService",
                     "getServiceMetrics",
+                    "listServiceVersions",
                     "listServices",
                     "lookupImage",
                     "manageService",
+                    "rollBackService",
                 ],
             ),
             (

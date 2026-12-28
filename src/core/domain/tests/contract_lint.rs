@@ -338,6 +338,7 @@ fn contract_lint() {
                         "manageVm"
                             | "manageService"
                             | "manageRoute"
+                            | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
                     ),

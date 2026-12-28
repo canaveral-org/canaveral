@@ -404,6 +404,17 @@ impl PermanentSpec {
         spec
     }
 
+    /// Takes the number of copies and the stop from `other`. Going back to
+    /// earlier settings changes neither.
+    pub(crate) fn keep_run_state(&mut self, other: &Self) {
+        if let (PermanentConfig::Service(service), PermanentConfig::Service(other)) =
+            (&mut self.workload, &other.workload)
+        {
+            service.replicas = other.replicas;
+            service.stopped = other.stopped;
+        }
+    }
+
     /// The charge of the service once it runs, also while it is stopped.
     fn declared_charge(&self) -> EphemeralCapacity {
         match &self.workload {

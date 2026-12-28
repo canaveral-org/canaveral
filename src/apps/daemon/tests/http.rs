@@ -1700,6 +1700,34 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
     .await;
 }
 
+/// An edited service for each actor that may go back.
+async fn seed_service_versions(f: &Fixture) {
+    let owner = session_actor(f.auth("project_admin"));
+    for actor in ["project_admin", "permanent_key"] {
+        let object = Object {
+            collection: Collection::Permanent {
+                project: f.project,
+                resource_kind: PermanentKind::Service,
+            },
+            id: volume_actor_id(actor),
+        };
+        if actor != "project_admin" {
+            let create = Mutation::CreatePermanent {
+                object,
+                spec: Box::new(permanent_spec(PermanentKind::Service)),
+                manager: PermanentManager::Direct,
+            };
+            proposal(&f.s, owner, create, None, time()).await;
+        }
+        let edit = Mutation::EditPermanent {
+            object,
+            patch: json!({"name": "later"}),
+            manager: PermanentManager::Direct,
+        };
+        proposal(&f.s, owner, edit, Some(1), time()).await;
+    }
+}
+
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
@@ -1820,6 +1848,10 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             let mut spec = permanent_spec(permanent_kind(template).unwrap());
             spec.name = "updated".into();
             Some(json!({"spec": spec}))
+        }
+        "rollBackService" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"generation": 1}))
         }
         "manageVm" | "manageService" | "manageRoute" => {
             Some(json!({"manager": {"kind": "stack", "id": id(996)}}))
@@ -1950,7 +1982,11 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
     Case {
         path,
         body,
-        version: operation.starts_with("manage").then_some(1),
+        version: match operation {
+            // The service was edited once, so it has a version to go back to.
+            "rollBackService" => Some(2),
+            _ => operation.starts_with("manage").then_some(1),
+        },
     }
 }
 
@@ -2452,6 +2488,9 @@ async fn tenant_matrix() {
             .await;
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
+        }
+        if name == "rollBackService" {
+            seed_service_versions(&f).await;
         }
         if template.starts_with("/models/") && name != "addModel" {
             for actor in ["operator", "operator_member"] {
@@ -5838,6 +5877,22 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 );
                 version = changed["version"].as_u64().unwrap();
             }
+            let args = call(&["versions", object]);
+            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+            let kept = cli(&server, &session, &args).await;
+            assert_eq!(kept["versions"].as_array().unwrap().len(), 1);
+            assert_eq!(kept["versions"][0]["generation"], 1);
+            assert_eq!(kept["versions"][0]["wasReady"], false);
+            assert_eq!(kept["versions"][0]["changedBy"]["kind"], "person");
+            assert!(kept["versions"][0]["changedAt"].is_u64());
+            let earlier = kept["versions"][0]["spec"]["name"].clone();
+            assert_ne!(earlier, "edited-fixture");
+            let args = call(&["rollback", object, "--to", "1", "--data-stays"]);
+            let args = args.iter().map(String::as_str).collect::<Vec<_>>();
+            let back = cli(&server, &session, &args).await;
+            assert_eq!(back["spec"]["name"], earlier);
+            assert_eq!(back["spec"]["workload"]["config"]["replicas"], 1);
+            version = back["version"].as_u64().unwrap();
             version
         } else {
             4
