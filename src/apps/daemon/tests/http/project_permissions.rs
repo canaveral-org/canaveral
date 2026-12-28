@@ -555,6 +555,11 @@ fn project_actions_match_the_role_table() {
                 (false, true)
             } else {
                 assert!(NEITHER.contains(&action), "{name}: {action} has no row");
+                assert_eq!(
+                    allowed("organisation_owner"),
+                    action == "manage_projects",
+                    "{name}: {action}"
+                );
                 (false, false)
             };
             assert_eq!(

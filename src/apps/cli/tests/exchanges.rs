@@ -321,6 +321,10 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
             "member",
             "is now a member of this project. They can use its apps",
         ),
+        (
+            "member",
+            "Project keys keep working until someone deletes them.",
+        ),
     ] {
         let mut edit = scope.to_vec();
         edit.extend(["update", &member, "--version", "1", role]);
@@ -334,7 +338,7 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
         assert!(quiet.status.success());
         assert!(quiet.stderr.is_empty());
     }
-    assert_eq!(api.requests().len(), 4);
+    assert_eq!(api.requests().len(), 6);
 
     let mut demote = scope.to_vec();
     demote.extend(["update", &member, "--version", "3", "member"]);
