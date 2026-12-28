@@ -357,6 +357,17 @@ struct Receipt {
     outcome: Outcome,
 }
 
+impl Receipt {
+    /// An earlier version stored this refusal of a stop or destroy, although
+    /// it had sent nothing. The same request may ask again.
+    fn stale_ownership_refusal(&self, request: Request, operation: &Operation) -> bool {
+        self.execution == request.execution
+            && &self.operation == operation
+            && matches!(operation, Operation::Mutate(Effect::Stop | Effect::Destroy))
+            && self.outcome == Outcome::Refused(Refusal::Ownership)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct State {
     organisation: Id,
@@ -902,6 +913,14 @@ impl Runtime {
         {
             return Ok(Some(Outcome::Refused(Refusal::OperationSealed)));
         }
+        if self
+            .state
+            .receipts
+            .get(&request.operation)
+            .is_some_and(|receipt| receipt.stale_ownership_refusal(request, operation))
+        {
+            self.state.receipts.remove(&request.operation);
+        }
         if let Some(receipt) = self.state.receipts.get(&request.operation) {
             return Ok(Some(
                 if receipt.execution == request.execution && &receipt.operation == operation {
@@ -1093,7 +1112,14 @@ impl Runtime {
             return Ok(Outcome::Held);
         };
         if probe.states.contains(&EngineMember::Foreign) {
-            return self.record(request, operation, Outcome::Refused(Refusal::Ownership));
+            let refused = Outcome::Refused(Refusal::Ownership);
+            // Nothing was sent, and another look can recognise the replica.
+            // A stored refusal would keep it from ever being stopped.
+            return if matches!(effect, Effect::Stop | Effect::Destroy) {
+                Ok(refused)
+            } else {
+                self.record(request, operation, refused)
+            };
         }
         if effect == Effect::Start && probe.directory_authority_lost {
             return Ok(Outcome::Held);
