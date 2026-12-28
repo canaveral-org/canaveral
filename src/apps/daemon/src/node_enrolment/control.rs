@@ -96,6 +96,29 @@ impl Cluster {
         Ok(())
     }
 
+    /// Checks the certificate of a host whose identity and key are known.
+    ///
+    /// A voter that leaves takes its authority along, and the hosts that it
+    /// enrolled show a certificate that nobody can check until their next
+    /// report replaces it. That is no refusal: a refused host closes its
+    /// private network, its ports and its names at once.
+    fn verify_host(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+    ) -> Result<(), Failure> {
+        let verified =
+            self.client_verifier()?
+                .verify_client_cert(leaf, intermediates, UnixTime::now());
+        match verified {
+            Ok(_) => Ok(()),
+            Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
+                Err(Failure::Api(ErrorCode::Unavailable))
+            }
+            Err(_) => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        }
+    }
+
     fn trust(&self) -> Trust {
         let material = JoinMaterial::from_nodes(self.installation_id, &self.nodes);
         let (endpoints, authorities) = self.checkpoint.as_ref().map_or(
@@ -550,7 +573,7 @@ pub(crate) struct Listener {
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
-    pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
+    pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -1021,6 +1044,8 @@ struct Admission {
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
+    /// Connections to agents, apart from the polls that announce them.
+    microvm_agents: std::sync::Mutex<MemberWindow>,
     models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
@@ -1158,6 +1183,7 @@ impl Default for Admission {
             metrics: MemberWindow::new(8).into(),
             // One poll each second, and up to four while a lease changes.
             microvms: MemberWindow::new(32).into(),
+            microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
@@ -1386,7 +1412,7 @@ struct Services<'a> {
     output: &'a canaverald::container_output::Relay,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
-    microvms: &'a canaverald::ephemeral_scheduler::Offers,
+    microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
 }
 
@@ -1678,6 +1704,18 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
     }
+    if let Request::MicroVmAgentV1 { ticket } = request {
+        let chain = peer.ok_or_else(crypto_error)?;
+        let budget = &services.limits.microvm_agents;
+        let node = microvm_node(services, captured, &chain, budget).await?;
+        let Some(waiting) = services.microvms.waiting(node, ticket) else {
+            let code = ErrorCode::NotFound;
+            return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+        };
+        write_frame(&mut stream, &Reply::MicroVmAgentV1 {}, REPLY_LIMIT).await?;
+        let _ = waiting.send(stream);
+        return Ok(());
+    }
     if matches!(request, Request::ClientPollV1) {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
@@ -1875,16 +1913,34 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-/// Authenticate a node against current trust and answer its microVM poll.
 async fn microvm_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
     poll: super::microvm::Poll,
 ) -> Result<super::microvm::Leases, Failure> {
+    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
+    super::microvm::answer(
+        services.store,
+        services.signal,
+        services.microvms,
+        services.ca.node,
+        node,
+        poll,
+    )
+    .await
+}
+
+/// Authenticate a node that runs microVMs against current trust.
+async fn microvm_node(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    budget: &std::sync::Mutex<MemberWindow>,
+) -> Result<NodeActor, Failure> {
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (accepted, _) = captured.authenticate(leaf)?;
-    Admission::node_request(&services.limits.microvms, accepted.node_id)?;
+    Admission::node_request(budget, accepted.node_id)?;
     let current = cluster_for(services.store, services.replicated).await?;
     let (subject, _) = current.authenticate(leaf)?;
     current
@@ -1894,15 +1950,7 @@ async fn microvm_reply(
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        subject.actor(),
-        poll,
-    )
-    .await
+    Ok(subject.actor())
 }
 
 async fn placement_reply(
@@ -1942,10 +1990,7 @@ async fn placement_reply(
         &services.limits.placement
     };
     Admission::node_request(window, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
@@ -2570,10 +2615,7 @@ async fn mesh_reply(
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, key) = current.authenticate(leaf)?;
     Admission::node_request(&services.limits.mesh, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
@@ -6507,6 +6549,8 @@ pub(super) mod tests {
         .await;
 
         let snapshot = Arc::new(cluster(&store).await.unwrap());
+        let host = leaf_der(&issued.certificate).unwrap();
+        snapshot.verify_host(&host, &[]).unwrap();
         let verifier = Verifier {
             webpki: snapshot.client_verifier().unwrap(),
             cluster: snapshot,
@@ -6557,6 +6601,12 @@ pub(super) mod tests {
             .unwrap()
             .cluster
             .control_ca = Some(other_ca);
+        // The authority of the certificate left. The host is still known.
+        rotated_bundle.authenticate(&presented).unwrap();
+        assert!(matches!(
+            rotated_bundle.verify_host(&presented, &[]),
+            Err(Failure::Api(ErrorCode::Unavailable))
+        ));
         let rotated_bundle = Arc::new(rotated_bundle);
         let trust = Verifier {
             webpki: rotated_bundle.client_verifier().unwrap(),
