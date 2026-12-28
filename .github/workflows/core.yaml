@@ -503,6 +503,17 @@ jobs:
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
         working-directory: src/apps/console
+      # Clippy links nothing, so only this shows that the libraries above are
+      # enough. The build output then goes, to leave room in the repository's
+      # cache store: this leg is quick with only its downloads cached.
+      - name: Link the Console on Linux
+        working-directory: src/apps/console
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          [[ $RUNNER_OS == Linux ]] || exit 0
+          cargo build --locked
+          rm -rf target
       - name: Install checksum-pinned cargo-deny
         env:
           DENY_TARGET: ${{ matrix.deny-target }}
