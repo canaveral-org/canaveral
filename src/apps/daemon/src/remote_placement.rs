@@ -983,6 +983,10 @@ pub(crate) async fn run(
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
+        // The other voters cannot place anything.
+        if replicated && store.leader_command_authority().await.is_err() {
+            continue;
+        }
         for _ in 0..64 {
             if !matches!(
                 reconciler

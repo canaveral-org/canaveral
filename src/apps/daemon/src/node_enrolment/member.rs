@@ -2004,36 +2004,41 @@ pub(super) async fn contact_ingress(
     };
 
     let anchor = state.checkpoint.as_ref().ok_or_else(crypto_error)?;
-    tokio::time::timeout(canaverald::ingress::MAX_SNAPSHOT_AGE, async {
-        let mut stream = connect(
-            &state.endpoints,
-            &state.authorities,
-            Some((key, certificate)),
-        )
-        .await?;
-        let serving = placement_server(
-            &stream,
-            state.installation_id,
-            &state.authorities,
-            Some(anchor),
-        )?;
-        match ingress::exchange(&mut stream, request).await? {
-            Reply::Rejected { code } => Err(Failure::Api(code)),
-            Reply::IngressV1 { reply }
-                if certificate_listener.map_or_else(
-                    || reply.matches(nonce, certificate.subject, serving, snapshot),
-                    |listener| {
-                        reply.matches_certificate(nonce, certificate.subject, serving, listener)
-                    },
-                ) =>
-            {
-                Ok(reply)
+    let voters = state.for_each_voter();
+    let exchange = first_voter(&voters, NEXT_VOTER, |voter| {
+        let request = request.clone();
+        async move {
+            let mut stream = connect(
+                &voter.endpoints,
+                &voter.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            let serving = pinned_voter(
+                &stream,
+                voter.installation_id,
+                &voter.authorities,
+                Some(anchor),
+            )?;
+            match ingress::exchange(&mut stream, request).await? {
+                Reply::Rejected { code } => Err(Failure::Api(code)),
+                Reply::IngressV1 { reply }
+                    if certificate_listener.map_or_else(
+                        || reply.matches(nonce, certificate.subject, serving, snapshot),
+                        |listener| {
+                            reply.matches_certificate(nonce, certificate.subject, serving, listener)
+                        },
+                    ) =>
+                {
+                    Ok(reply)
+                }
+                _ => Err(local("unexpected ingress reply or mismatched authority")),
             }
-            _ => Err(local("unexpected ingress reply or mismatched authority")),
         }
-    })
-    .await
-    .map_err(|_| local("ingress exchange timed out"))?
+    });
+    tokio::time::timeout(canaverald::ingress::MAX_SNAPSHOT_AGE, exchange)
+        .await
+        .map_err(|_| local("ingress exchange timed out"))?
 }
 
 /// Requests of the protected cluster VM lane. Each control applies the same
@@ -2061,33 +2066,7 @@ fn fixture_vm_request(request: &placement::Request) -> bool {
     }
 }
 
-/// Reads for a host's containers. Each voter asks a quorum before it answers
-/// one, so the host may ask any of them, also while the voters change.
-fn voter_read(request: &placement::Request) -> bool {
-    matches!(
-        request,
-        placement::Request::FenceFloor { .. }
-            | placement::Request::NetworkSync { change: None, .. }
-            | placement::Request::ProjectEndpoints { .. }
-            | placement::Request::ProjectEndpointsV2 { .. }
-    )
-}
-
-pub(super) fn placement_server(
-    stream: &Connection,
-    installation: Uuid,
-    authorities: &[PublicControlCa],
-    checkpoint: Option<&Checkpoint>,
-) -> Result<NodeActor, Failure> {
-    if checkpoint.is_some_and(
-        |checkpoint| !matches!(checkpoint.voter_sets.as_slice(), [sole] if sole.len() == 1),
-    ) {
-        return Err(Failure::Api(ErrorCode::Unavailable));
-    }
-    placement_voter(stream, installation, authorities, checkpoint)
-}
-
-fn placement_voter(
+pub(super) fn placement_voter(
     stream: &Connection,
     installation: Uuid,
     authorities: &[PublicControlCa],
@@ -2234,7 +2213,7 @@ pub(super) async fn poll_output(
         Some((&key, certificate)),
     )
     .await?;
-    placement_server(
+    pinned_voter(
         &stream,
         state.installation_id,
         &state.authorities,
@@ -2327,13 +2306,16 @@ pub(super) async fn contact_placement(
             {
                 exchange_vm_placement(state, key, request, probe).await
             }
-            read if voter_read(read) => {
+            // Only the leader changes what a host's containers may do, and a
+            // voter asks a quorum before it answers a read. Each of the others
+            // says that it is unavailable, so the host may ask any of them,
+            // also while the voters change.
+            _ => {
                 first_voter(&state.for_each_voter(), NEXT_VOTER, |voter| {
-                    exchange_placement(voter, key, read.clone(), probe.clone())
+                    exchange_placement(voter, key, request.clone(), probe.clone())
                 })
                 .await
             }
-            _ => exchange_placement(state, key, request, probe).await,
         };
     };
     let current = || {
@@ -2461,13 +2443,7 @@ async fn exchange_placement(
             _ => None,
         };
         let vm = cluster_vm_request(&request) || fixture_vm_request(&request);
-        let verify_voter = if voter_read(&request) {
-            pinned_voter
-        } else if vm {
-            placement_voter
-        } else {
-            placement_server
-        };
+        let verify_voter = if vm { placement_voter } else { pinned_voter };
         let serving = verify_voter(
             &stream,
             state.installation_id,

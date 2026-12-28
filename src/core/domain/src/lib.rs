@@ -104,10 +104,10 @@ pub use container::{
     RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
     RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
     ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
-    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
-    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS,
+    VisitAction, VisitPlacement, EXECUTOR_CONTROL_CHANGE_FEATURE, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{

@@ -278,7 +278,12 @@ impl Drop for FixtureProcess {
 }
 
 fn all_features() -> std::collections::BTreeSet<String> {
-    SERVICE_FEATURES.map(String::from).into()
+    let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
+    SERVICE_FEATURES
+        .iter()
+        .chain(&daemon)
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 fn restart_child(root: &Path, local: &Path) {

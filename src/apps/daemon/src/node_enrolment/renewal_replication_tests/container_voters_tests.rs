@@ -20,8 +20,8 @@ use crate::{
 };
 use canaveral_supervisor::{
     self as ss,
-    renewal::{LeaseDuration, LogId, RenewalGrant, Roster, VerifiedEnvelope},
-    BootClock,
+    renewal::{Execution, LeaseDuration, LogId, RenewalGrant, Roster, VerifiedEnvelope},
+    BootClock, ClockOrigin, Request as LeaseRequest,
 };
 use canaveral_vm::{
     testing::MemoryDriver, Architecture, Boot, BootDisk, Driver, Network, SupervisorToken, VmSpec,
@@ -204,6 +204,63 @@ impl Container<'_> {
         }
     }
 
+    /// Asks for the first lease of `work`, as the worker does for a container
+    /// that it was offered. Answers who granted it.
+    async fn start(&self, work: PermanentWork, host: SubjectId, step: &str) -> Uuid {
+        let member = self.executor.member().unwrap();
+        let roster = self.trust.configuration().roster;
+        let (spec, images) = fixture_service("api");
+        let (boot, now) = self.clock.sample().unwrap();
+        let claim = || first_placement::Claim {
+            nonce: Uuid::new_v4(),
+            work,
+            launch: container_launch_digest(&spec, &images),
+            heartbeat: Heartbeat {
+                execution: Execution {
+                    target: ss::Target {
+                        installation: host.installation_id,
+                        host: host.node_id,
+                        workload: permanent_assignment(work.object, work.replica),
+                    },
+                    placement: ss::Placement {
+                        epoch: EPOCH.get(),
+                        incarnation: host.incarnation,
+                        generation: work.generation(),
+                    },
+                    generation: Uuid::from_u128(100),
+                },
+                request: LeaseRequest {
+                    origin: ClockOrigin {
+                        boot,
+                        supervisor: 1,
+                    },
+                    challenge: 1,
+                    sent: now,
+                },
+                policy: roster.policy(LeaseDuration(LEASE_DURATION_NS)),
+                term_floor: roster.id.term,
+            },
+            retry: false,
+        };
+        let mut last = None;
+        let granted = tokio::time::timeout(PATIENCE, async {
+            loop {
+                let claim = Box::new(claim());
+                let request = placement::Request::Authorize { claim };
+                let (probe, _unused) = mesh::probe_channel();
+                match member::contact_placement(&member, self.key, request, probe).await {
+                    Ok(placement::Reply::Authority { grant }) => break grant,
+                    Ok(_) => panic!("{step}: another reply"),
+                    Err(error) => last = Some(error.to_string()),
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("seed {SEED}: no voter starts a container: {step}: {last:?}"));
+        granted.issuer().unwrap()
+    }
+
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
         let heartbeat = self.heartbeat();
@@ -338,39 +395,40 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
         time,
     )
     .await;
-    let work = offer_service(
-        &stores[0],
-        operator,
-        first.actor(),
-        &issued,
-        time,
-        Object {
+    // The second one starts later, under other voters.
+    let mut offered = Vec::new();
+    for (id, name) in [(96, "web"), (99, "api")] {
+        let service = Object {
             collection: Collection::Permanent {
                 project,
                 resource_kind: PermanentKind::Service,
             },
-            id: Uuid::from_u128(96),
-        },
-        "web",
-    )
-    .await;
-    submit_at(
-        &stores[0],
-        true,
-        first.actor(),
-        RemotePlacement::Report {
+            id: Uuid::from_u128(id),
+        };
+        let work = offer_service(
+            &stores[0],
+            operator,
+            first.actor(),
+            &issued,
+            time,
+            service,
+            name,
+        )
+        .await;
+        let accepted = RemotePlacement::Report {
             enrolment_key: public_key(&key),
             progress: RemoteProgress {
                 work,
                 sequence: 1,
                 result: RemoteResult::Accepted,
             },
-        },
-        None,
-        time,
-    )
-    .await
-    .unwrap();
+        };
+        submit_at(&stores[0], true, first.actor(), accepted, None, time)
+            .await
+            .unwrap();
+        offered.push(work);
+    }
+    let (work, later) = (offered[0], offered[1]);
 
     // Start the container under the only voter, as the worker does.
     let checkpoint = control_proof::current(&stores[0]).await.unwrap();
@@ -600,6 +658,11 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     assert_eq!(container.due(), due);
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
+    // The host still asks the cut-off voter first when that one led.
+    let granted = container
+        .start(later, issued.subject, "after a failover")
+        .await;
+    assert_eq!(granted, ids[new]);
 
     // Three voters become one. The cut-off voter, which the host asks first,
     // answers that it has no quorum. The other departing voter accepts
