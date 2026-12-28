@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 70 gates environments that pause at their end. An earlier reader does
+//! not know the field and would wipe their files at the deadline.
+//!
 //! Schema 69 gates paused environments. An earlier reader knows neither the
 //! commands nor the marks on a lease, and would run its programs to the end or
 //! give its place away.
@@ -43,13 +46,21 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 69;
+pub(crate) const SCHEMA_VERSION: u32 = 70;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP57";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/45";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/45-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_pause_at_end {
+    pub(crate) const SCHEMA_VERSION: u32 = 69;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP57";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/45";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/45-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_paused_environments {
