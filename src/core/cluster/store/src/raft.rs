@@ -1576,7 +1576,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
+    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
     },

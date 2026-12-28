@@ -178,6 +178,7 @@ enum Endpoint {
     Model,
     Databases,
     Database,
+    DatabaseRunning,
     Volumes,
     Volume,
     VolumeRecovery,
@@ -637,7 +638,7 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
-            Self::Database | Self::Databases => Collection::Databases {
+            Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
             Self::Volume
@@ -685,6 +686,7 @@ impl Endpoint {
     fn object(self, ids: &Ids) -> ApiResult<Object> {
         let id = match self {
             Self::Database
+            | Self::DatabaseRunning
             | Self::Volume
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
@@ -787,7 +789,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
+            | Endpoint::DatabaseRunning
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -870,11 +875,12 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status = if expected == Method::PUT {
-                StatusCode::CREATED
-            } else {
-                StatusCode::OK
-            };
+            let status =
+                if expected == Method::PUT && !matches!(endpoint, Endpoint::DatabaseRunning) {
+                    StatusCode::CREATED
+                } else {
+                    StatusCode::OK
+                };
             let mut response = (status, Json(json!({ "version": version }))).into_response();
             set_etag(&mut response, version);
             Ok(response)
@@ -883,8 +889,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::DatabaseRunning
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1603,6 +1611,7 @@ mod tests {
                     "createDatabase",
                     "createSecret",
                     "createVolume",
+                    "deleteDatabase",
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
@@ -1619,6 +1628,7 @@ mod tests {
                     "lookUpModel",
                     "removeModel",
                     "replaceSecret",
+                    "setDatabaseRunning",
                     "setModelNodes",
                 ],
             ),

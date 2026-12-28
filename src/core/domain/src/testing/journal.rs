@@ -159,6 +159,7 @@ fn service_spec() -> PermanentSpec {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: IMAGE }.into(),

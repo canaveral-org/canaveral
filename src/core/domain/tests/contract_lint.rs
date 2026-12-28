@@ -170,7 +170,8 @@ fn string_set(value: &Value) -> BTreeSet<&str> {
 /// Codes only internal protocols return. `node_not_active`, `node_fenced`
 /// and `no_role` are placement refusals too, but public routes also return
 /// them (`setNodePlacement` refuses a fenced or non-VM node), so they stay in
-/// the public `Problem409`.
+/// the public `Problem409`. So does `no_eligible_node`: `createDatabase` places
+/// the server.
 fn internal_problem(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::UntrustedCertificateIssuer => Some("EnrolmentProblem"),
@@ -180,7 +181,6 @@ fn internal_problem(code: ErrorCode) -> Option<&'static str> {
         | ErrorCode::PlatformMismatch
         | ErrorCode::MacosGuestLimit
         | ErrorCode::PreemptionRequired
-        | ErrorCode::NoEligibleNode
         | ErrorCode::NodeAffinityMismatch
         | ErrorCode::NodeExcluded
         | ErrorCode::NodeDraining
@@ -376,6 +376,7 @@ fn contract_lint() {
                             | "manageRoute"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setDatabaseRunning"
                     ),
                 "{id}"
             );
