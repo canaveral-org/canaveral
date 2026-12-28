@@ -1,4 +1,9 @@
-use super::{reference::Reference, resources::Page, Api, Failure};
+use super::{
+    reference::Reference,
+    render::{self, Cell, Listing, Tone},
+    resources::Page,
+    Api, Failure,
+};
 use canaveral_sdk::{
     types::{
         PermanentManager, PermanentManagerDirect, PermanentManagerStack, PlacementBlockReason,
@@ -9,10 +14,13 @@ use canaveral_sdk::{
     WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
+use futures_util::{stream, StreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicBool, Ordering::Relaxed},
     time::Duration,
 };
 use uuid::Uuid;
@@ -148,6 +156,216 @@ pub(super) fn list_call(
     )
 }
 
+static SERVICES: Listing = Listing {
+    columns: &[
+        ("NAME", |service| Cell::of(&service["spec"]["name"])),
+        ("READY", |service| {
+            let (ready, wanted) = copies(service);
+            let tone = match ready {
+                _ if wanted == 0 => Tone::Plain,
+                _ if ready == wanted => Tone::Good,
+                0 => Tone::Bad,
+                _ => Tone::Waiting,
+            };
+            Cell::toned(format!("{ready}/{wanted}"), tone)
+        }),
+        ("STATUS", status),
+        ("VERSION", |service| Cell::of(&service["version"])),
+        ("ID", |service| Cell::of(&service["id"])),
+    ],
+    empty: "No services in this project.",
+};
+
+static VMS: Listing = Listing {
+    columns: &[
+        ("NAME", |vm| Cell::of(&vm["spec"]["name"])),
+        ("STATUS", status),
+        ("VERSION", |vm| Cell::of(&vm["version"])),
+        ("ID", |vm| Cell::of(&vm["id"])),
+    ],
+    empty: "No VMs in this project.",
+};
+
+static ROUTES: Listing = Listing {
+    columns: &[
+        ("NAME", |route| Cell::of(&route["spec"]["name"])),
+        ("LISTENS ON", |route| {
+            let listener = &route["spec"]["workload"]["config"]["listener"];
+            Cell::new(match listener["hostname"].as_str() {
+                Some(name) => format!("https://{name}"),
+                None => format!("{} {}", render::words(&listener["kind"]), listener["port"]),
+            })
+        }),
+        ("STATUS", |route| {
+            let ingress = &route["ingressRoutes"][0];
+            match ingress["state"].as_str() {
+                Some("serving") => Cell::toned("serving", Tone::Good),
+                Some(_) => Cell::toned(render::words(&ingress["reason"]), Tone::Waiting),
+                None => status(route),
+            }
+        }),
+        ("VERSION", |route| Cell::of(&route["version"])),
+        ("ID", |route| Cell::of(&route["id"])),
+    ],
+    empty: "No routes in this project.",
+};
+
+/// The state of each copy that the resource still wants and that its current
+/// version reported. A copy whose node no longer confirms it is uncertain,
+/// although its last report may say that it was ready.
+fn reported(resource: &Value) -> BTreeMap<u64, &str> {
+    let order = |report: &Value| {
+        let number = |field: &str| report[field].as_u64().unwrap_or(0);
+        (number("generation"), number("permitId"), number("sequence"))
+    };
+    let mut newest = BTreeMap::<u64, &Value>::new();
+    for report in resource["observed"].as_array().into_iter().flatten() {
+        let Some(copy) = report["replica"].as_u64() else {
+            continue;
+        };
+        let seen = newest.entry(copy).or_insert(report);
+        if order(report) > order(seen) {
+            *seen = report;
+        }
+    }
+    let wanted = wanted(resource);
+    newest
+        .into_iter()
+        .filter(|(copy, report)| *copy < wanted && report["generation"] == resource["generation"])
+        .filter_map(|(copy, report)| {
+            if lost(resource, copy, report["permitId"].as_u64().unwrap_or(0)) {
+                return Some((copy, "uncertain"));
+            }
+            Some((copy, report["state"].as_str()?))
+        })
+        .collect()
+}
+
+/// Whether control lost track of this run of a copy. The API names the run
+/// only in the message of the condition: "Replica 1, permit 7".
+fn lost(resource: &Value, copy: u64, permit: u64) -> bool {
+    let conditions = resource["conditions"].as_array().into_iter().flatten();
+    conditions
+        .filter(|condition| condition["type"] == "host_uncertain")
+        .filter(|condition| {
+            condition["reason"].as_str().is_some_and(|reason| {
+                reason.starts_with("execution_") || reason == "exit_evidence_missing"
+            })
+        })
+        .filter_map(|condition| {
+            let message = condition["message"].as_str()?.strip_prefix("Replica ")?;
+            let (of, rest) = message.split_once(", permit ")?;
+            let run: u64 = rest.split(' ').next()?.parse().ok()?;
+            Some((of.parse::<u64>().ok()?, run))
+        })
+        .any(|(of, run)| of == copy && permit <= run)
+}
+
+/// None while the resource is stopped on request.
+fn wanted(resource: &Value) -> u64 {
+    if stopped(resource) {
+        return 0;
+    }
+    resource["spec"]["workload"]["config"]["replicas"]
+        .as_u64()
+        .unwrap_or(1)
+}
+
+fn stopped(resource: &Value) -> bool {
+    resource["spec"]["workload"]["config"]["stopped"] == true
+}
+
+/// How many copies of a service are ready, and how many it wants.
+fn copies(service: &Value) -> (u64, u64) {
+    let ready = reported(service)
+        .values()
+        .filter(|state| **state == "ready")
+        .count();
+    (ready as u64, wanted(service))
+}
+
+fn ready_cell() -> Cell {
+    Cell::toned("ready", Tone::Good)
+}
+
+/// What a resource does now, or why it does not run yet.
+fn status(resource: &Value) -> Cell {
+    if resource["state"] == "deleting" {
+        return Cell::toned("deleting", Tone::Waiting);
+    }
+    if resource[UNREAD] == true {
+        return Cell::toned("could not be read", Tone::Waiting);
+    }
+    let conditions = resource["conditions"].as_array();
+    if stopped(resource) {
+        let mut conditions = conditions.into_iter().flatten();
+        let ended = conditions.any(|condition| condition["type"] == "stopped");
+        return match ended {
+            true => Cell::new("stopped"),
+            false => Cell::toned("stopping", Tone::Waiting),
+        };
+    }
+    let blocked = conditions
+        .into_iter()
+        .flatten()
+        .find(|condition| condition["type"] == "placement_blocked");
+    if let Some(blocked) = blocked {
+        let why = why_blocked(blocked["reason"].as_str().unwrap_or("unknown"));
+        return Cell::toned(format!("waits: {why}"), Tone::Bad);
+    }
+    if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
+        return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
+    }
+    let reported = reported(resource);
+    let state = ["uncertain", "stopped", "not_ready", "starting"]
+        .into_iter()
+        .find(|state| reported.values().any(|reported| reported == state));
+    match state {
+        Some(state @ ("uncertain" | "stopped")) => {
+            Cell::toned(render::words(&json!(state)), Tone::Bad)
+        }
+        Some(state) => Cell::toned(render::words(&json!(state)), Tone::Waiting),
+        None if (reported.len() as u64) < wanted(resource) => {
+            Cell::toned("not reported yet", Tone::Waiting)
+        }
+        None => ready_cell(),
+    }
+}
+
+/// Why the installation cannot place a workload, in the words of the Console.
+fn why_blocked(reason: &str) -> String {
+    use PlacementBlockReason::*;
+    let text = match PlacementBlockReason::from(reason) {
+        NoEligibleHost => "no node can take it",
+        TenancyNotDedicated => "it needs a node of its own, and none is dedicated",
+        PlatformUnsupported => "no node runs its platform",
+        RoleMissing => "no node has the host role it needs",
+        HostOutdated => "the node runs an earlier version that cannot run it",
+        HostJoining => "the node is still joining",
+        HostRemoved => "the node was removed",
+        HostFenced => "the node is fenced",
+        HostDraining => "the node is draining",
+        HostNotEnrolled => "the node is not enrolled",
+        MeshAdmissionMissing => "the node is not admitted to the mesh",
+        ProjectNetworkPoolExhausted => "the project's network addresses are used up",
+        ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
+        ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
+        HostProjectNetworkLimit => "the node holds as many project networks as it may",
+        ProjectNetworkCleanupPending => {
+            "the project's network on the node is still being cleaned up"
+        }
+        VolumeHostMismatch => "its volumes are on another node",
+        CapacityHeld => "the capacity it needs is held",
+        ArchitectureMismatch => "no node has its architecture",
+        InsufficientBudget => "no node has enough of its budget free",
+        ImageSourceNotAllowed => "its image source is not allowed",
+        ImagesUnresolved => "its images are not resolved yet",
+        VolumeUnavailable => "a volume it needs is unavailable",
+        Unknown(other) => return other.replace('_', " "),
+    };
+    text.into()
+}
+
 pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
     use std::io::Read;
     let file =
@@ -163,6 +381,14 @@ pub(super) fn read_spec(path: &Path) -> Result<Value, Failure> {
 }
 
 impl Command {
+    pub(super) fn listing(&self, kind: Kind) -> Option<&'static Listing> {
+        matches!(self, Self::List(_)).then_some(match kind {
+            Kind::Vm => &VMS,
+            Kind::Service => &SERVICES,
+            Kind::Route => &ROUTES,
+        })
+    }
+
     pub(super) async fn run(
         mut self,
         api: &Api,
@@ -304,13 +530,69 @@ impl Command {
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let response = api.send(call).await.map_err(|failure| failure.of(named))?;
+        let mut response = api.send(call).await.map_err(|failure| failure.of(named))?;
         validate_response(&response, kind, list)?;
+        if list && api.person {
+            explain(api, &mut response, org, project, kind).await?;
+        }
         if matches!(kind, Kind::Service) {
             validate_output(&response)?;
         }
         Ok(response)
     }
+}
+
+/// Marks a row whose own read failed, so what the page says may be too little.
+const UNREAD: &str = "unread";
+
+/// Reads the resources of a page again that are not settled. A page carries
+/// stored records only, and just a single read says where a route is served
+/// or why nothing can be placed. The rows are for a person: a script gets the
+/// page as the API sent it. A read that fails costs its own row only, and the
+/// first one without an answer ends the reads that have not started, so that
+/// they do not all wait for the same silent server.
+async fn explain(
+    api: &Api,
+    page: &mut Value,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<(), Failure> {
+    let items = page["items"].as_array_mut().ok_or(Failure::Network)?;
+    let silent = &AtomicBool::new(false);
+    let read = std::mem::take(items)
+        .into_iter()
+        .map(|mut item| async move {
+            let settled = !matches!(kind, Kind::Route) && status(&item) == ready_cell();
+            let id = item["id"].as_str().and_then(|id| id.parse().ok());
+            let (false, Some(id)) = (settled, id) else {
+                return Some(item);
+            };
+            if silent.load(Relaxed) {
+                item[UNREAD] = json!(true);
+                return Some(item);
+            }
+            let client = &api.client;
+            let call = match kind {
+                Kind::Vm => client.get_vm(org, project, id).untyped(),
+                Kind::Service => client
+                    .get_service(org, project, id, GetServiceOptions { output: None })
+                    .untyped(),
+                Kind::Route => client.get_route(org, project, id).untyped(),
+            };
+            match api.send(call).await {
+                Ok(read) if validate_resource(&read, kind.name()).is_ok() => return Some(read),
+                // It was removed after the page was read.
+                Err(Failure::Api(refusal)) if refusal.status == 404 => return None,
+                Ok(_) | Err(Failure::Api(_)) => {}
+                Err(_) => silent.store(true, Relaxed),
+            }
+            item[UNREAD] = json!(true);
+            Some(item)
+        });
+    let read: Vec<_> = stream::iter(read).buffered(8).collect().await;
+    items.extend(read.into_iter().flatten());
+    Ok(())
 }
 
 /// The next change of this kind or checkpoint.
@@ -453,6 +735,164 @@ fn validate_response(value: &Value, kind: Kind, list: bool) -> Result<(), Failur
 mod tests {
     use super::*;
     use clap::Parser;
+
+    fn listed(observed: Value, conditions: Value) -> Value {
+        let mut service = response_fixture(json!({"kind":"service","config":{
+            "architecture":"aarch64","replicas":2,"containers":[{"name":"web",
+            "image":{"id":Uuid::from_u128(2)},"resources":zero_resources(),"ports":[],
+            "healthCheck":null,"restartPolicy":"on_failure","volumes":[],"secrets":[]}]}}));
+        service["generation"] = json!(2);
+        service["observed"] = observed;
+        service["conditions"] = conditions;
+        service
+    }
+
+    fn copy(replica: u64, generation: u64, permit: u64, state: &str) -> Value {
+        json!({"replica":replica,"generation":generation,"permitId":permit,"sequence":1,
+            "state":state,"exits":0,"restarts":0,"stopEvidence":null})
+    }
+
+    fn row(service: &Value) -> (String, Cell) {
+        let (ready, wanted) = copies(service);
+        (format!("{ready}/{wanted}"), status(service))
+    }
+
+    #[test]
+    fn service_rows_count_only_copies_that_are_known_to_be_ready() {
+        let ready = listed(
+            json!([
+                copy(0, 2, 3, "ready"),
+                copy(1, 2, 5, "ready"),
+                // An earlier run, and a copy that scaling removed.
+                copy(1, 2, 2, "stopped"),
+                copy(2, 2, 4, "stopped")
+            ]),
+            json!([]),
+        );
+        assert_eq!(row(&ready), ("2/2".into(), ready_cell()));
+        // The previous version of the service was ready. This one is not yet.
+        let edited = listed(
+            json!([copy(0, 1, 1, "ready"), copy(1, 1, 2, "ready")]),
+            json!([{"type":"readiness_pending","reason":"observation_pending"}]),
+        );
+        let waiting = |text: &str| Cell::toned(text, Tone::Waiting);
+        assert_eq!(row(&edited), ("0/2".into(), waiting("readiness pending")));
+        // A lost run keeps its last report. A later run of the copy counts.
+        let lost = |permit: u64| {
+            listed(
+                json!([copy(0, 2, 3, "ready"), copy(1, 2, 5, "ready")]),
+                json!([{"type":"host_uncertain","reason":"execution_supervision_lost",
+                    "message":format!("Replica 1, permit {permit}")}]),
+            )
+        };
+        assert_eq!(row(&lost(5)), ("1/2".into(), waiting("host uncertain")));
+        assert_eq!(row(&lost(4)).0, "2/2");
+        // Stopped on request: it wants no copies, and that is no fault.
+        let mut stopped = listed(json!([copy(0, 2, 3, "ready")]), json!([]));
+        stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
+        assert_eq!(row(&stopped), ("0/0".into(), waiting("stopping")));
+        stopped["conditions"] = json!([{"type":"stopped","reason":"stopped_on_request"}]);
+        assert_eq!(row(&stopped), ("0/0".into(), Cell::new("stopped")));
+    }
+
+    #[tokio::test]
+    async fn a_person_sees_why_a_service_waits_and_where_a_route_is_served() {
+        use canaveral_sdk::testing::{FakeApi, FakeResponse};
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        let page = |item: &Value| json!({"items":[item],"nextCursor":null,"watchCursor":"0"});
+        // Pages carry stored records, without what a single read derives.
+        let stored = listed(
+            json!([]),
+            json!([{"type":"readiness_pending","reason":"observation_pending"}]),
+        );
+        let mut read = stored.clone();
+        read["conditions"].as_array_mut().unwrap().push(json!(
+            {"type":"placement_blocked","reason":"insufficient_budget","message":"Replica 0"}));
+        let mut route = response_fixture(json!({"kind":"route","config":{
+            "listener":{"kind":"tcp","port":8080},
+            "backend":{"kind":"service","serviceId":id,"port":"web"},"audience":"mesh_only"}}));
+        route["conditions"] =
+            json!([{"type":"publication_pending","reason":"publication_pending"}]);
+        let mut served = route.clone();
+        served["ingressRoutes"] = json!([{"routeId":id,"port":8080,"claimGeneration":1,
+            "state":"serving","reason":"serving"}]);
+        let list = |api: &Api, kind| {
+            let api = api.clone();
+            async move {
+                let command = Command::List(Page::default());
+                command.run(&api, id, id, kind).await
+            }
+        };
+
+        // A script gets the page itself, and no other request is made.
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        let script = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(script, page(&stored));
+        assert_eq!(fake.requests().len(), 1);
+
+        api.person = true;
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        fake.reply("getService", FakeResponse::new(200, read));
+        let shown = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(
+            status(&shown["items"][0]),
+            Cell::toned("waits: no node has enough of its budget free", Tone::Bad)
+        );
+        fake.reply("listRoutes", FakeResponse::new(200, page(&route)));
+        fake.reply("getRoute", FakeResponse::new(200, served));
+        let shown = list(&api, Kind::Route).await.unwrap();
+        let (_, state) = ROUTES.columns[2];
+        assert_eq!(
+            state(&shown["items"][0]),
+            Cell::toned("serving", Tone::Good)
+        );
+        // One that was removed meanwhile is left out.
+        fake.reply("listRoutes", FakeResponse::new(200, page(&route)));
+        fake.reply("getRoute", FakeResponse::problem(404, "not_found"));
+        let shown = list(&api, Kind::Route).await.unwrap();
+        assert_eq!(shown["items"], json!([]));
+        // A read that fails, or that says what this version does not know,
+        // costs its own row only.
+        let mut strange = stored.clone();
+        strange["spec"]["workload"]["kind"] = json!("later");
+        let mut good = stored.clone();
+        good["conditions"] = json!([{"type":"placement_blocked","reason":"host_outdated"}]);
+        for bad in [
+            FakeResponse::problem(503, "unavailable"),
+            FakeResponse::new(200, strange),
+        ] {
+            let both = json!({"items":[stored, stored],"nextCursor":null,"watchCursor":"0"});
+            fake.reply("listServices", FakeResponse::new(200, both));
+            fake.reply("getService", bad);
+            fake.reply("getService", FakeResponse::new(200, good.clone()));
+            let shown = list(&api, Kind::Service).await.unwrap();
+            let states: Vec<_> = shown["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(status)
+                .collect();
+            let why = "waits: the node runs an earlier version that cannot run it";
+            assert_eq!(
+                states,
+                [
+                    Cell::toned("could not be read", Tone::Waiting),
+                    Cell::toned(why, Tone::Bad)
+                ]
+            );
+        }
+        // Without any answer the page is still shown.
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        fake.disconnect("getService");
+        let shown = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(
+            status(&shown["items"][0]),
+            Cell::toned("could not be read", Tone::Waiting)
+        );
+    }
 
     #[test]
     fn logs_command_escapes_untrusted_service_output() {
