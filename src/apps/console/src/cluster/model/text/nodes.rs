@@ -413,18 +413,19 @@ pub fn about(node: &Node) -> String {
 }
 
 pub const EMPTY: &str = "Empty this machine";
-pub const EMPTY_INTRO: &str = "Nothing new starts here. Apps move one by one and keep working. Without room on another machine they stay.";
-pub const MOVES: &str = "Moves to another machine";
-pub const STOPS: &str = "Stops until this machine is used again, because its data is here";
-pub const VMS_RESTART: &str =
-    "Virtual machines on it stop at once and start on another machine that has room.";
+pub const EMPTY_INTRO: &str =
+    "Nothing new starts here. An app moves once another machine has room for it.";
+pub const MOVES: &str = "Moves and keeps working";
+pub const STOPS: &str = "Stops, because its data is here";
+pub const VMS_RESTART: &str = "Virtual machines here stop at once and start on another machine.";
 pub const USE_AGAIN: &str = "Use this machine again";
-pub const USE_AGAIN_INTRO: &str =
-    "New work can come here again, and what stopped because its data is here starts.";
-/// The installation is not able to empty it now.
+pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts.";
+/// The installation did not say that it empties the machine. It never does
+/// while it can have protected virtual machines that not every control node can
+/// move.
 pub const EMPTY_UNAVAILABLE: Wording = Wording {
-    what: Cow::Borrowed("The installation cannot empty this machine now."),
-    then: Cow::Borrowed("Try again later. If it can have protected virtual machines, first update every machine that runs the cluster."),
+    what: Cow::Borrowed("The installation did not confirm this."),
+    then: Cow::Borrowed("Try again. If you use protected virtual machines, first update every machine that runs the cluster."),
 };
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove the machine";

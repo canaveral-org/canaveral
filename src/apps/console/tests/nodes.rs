@@ -305,6 +305,13 @@ async fn an_edit_on_an_old_version_says_so_and_reads_again(cx: &mut TestAppConte
     assert_eq!(operations(&fixture).len(), sent);
 }
 
+/// Lets a dialog close, or the SDK send a change once more.
+fn wait_for_answer(cx: &mut TestAppContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    settle(cx);
+}
+
 #[gpui_kit::test]
 async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -314,14 +321,28 @@ async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
     assert!(tree.contains(words::EMPTY_INTRO), "{tree}");
     assert!(tree.contains("Machine: Node One"), "{tree}");
 
-    // A refusal says why, and nothing changed.
-    let refused = FakeResponse::problem(503, "unavailable");
+    // A refusal says why.
+    let refused = FakeResponse::problem(409, "node_fenced");
     fixture.api.reply("setNodePlacement", refused);
     click(cx, window, "submit");
     assert_eq!(
         stage(cx, &shell),
-        Stage::Editing(Some(words::EMPTY_UNAVAILABLE))
+        Stage::Editing(Some(errors::code(&ErrorCode::NodeFenced)))
     );
+    // The SDK sends the same change once more before it gives up.
+    for _ in 0..2 {
+        let away = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("setNodePlacement", away);
+    }
+    click(cx, window, "submit");
+    wait_for_answer(cx);
+    assert_eq!(
+        stage(cx, &shell),
+        Stage::Uncertain(words::EMPTY_UNAVAILABLE)
+    );
+    click(cx, window, "cancel");
+    wait_for_answer(cx);
+    click(cx, window, "empty");
 
     // Each change is on the version that was read last.
     let steps = [(true, 5, "use-again"), (false, 6, "empty")];
@@ -341,8 +362,7 @@ async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
         assert_eq!(sent.path, format!("/nodes/{NODE_ONE}/placement"));
         assert_eq!(sent.expected_version, Some(version));
         assert_eq!(sent.body, json!({ "draining": draining }));
-        cx.executor()
-            .advance_clock(std::time::Duration::from_secs(1));
+        wait_for_answer(cx);
         assert!(!dialog_open(cx, window));
         let tree = spoken(cx, window);
         assert_eq!(tree.contains("Takes no new work"), draining, "{tree}");
