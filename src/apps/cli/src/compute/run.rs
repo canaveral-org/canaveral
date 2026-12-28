@@ -5,11 +5,17 @@ use canaveral_sdk::{Body, CapabilityCall, CapabilitySession, Credentials};
 use serde_json::{json, Value};
 use std::{
     cell::Cell,
-    future::Future,
     io::Write,
     time::{Duration, Instant},
 };
+use tokio::sync::mpsc;
 use uuid::Uuid;
+
+/// Print a line to standard error. `eprintln!` panics when nobody reads it
+/// any more, as after a closed terminal, and the microVM must still go.
+macro_rules! say {
+    ($($text:tt)*) => {{ let _ = writeln!(std::io::stderr(), $($text)*); }};
+}
 
 const POLL: Duration = Duration::from_millis(500);
 /// How long a node may take to start the microVM, out of the lease.
@@ -66,13 +72,14 @@ impl Run {
             .await
     }
 
-    /// `stop` gives the exit code of an interrupted run.
+    /// `stops` gives the exit code of an interrupted run. A second one ends
+    /// the wait for the removal too.
     async fn run_until(
         self,
         api: &Api,
         organisation: Uuid,
         project: Uuid,
-        stop: impl Future<Output = u8>,
+        mut stops: mpsc::Receiver<u8>,
     ) -> Result<(), Failure> {
         // Several changes make one run, so one ID cannot name them.
         if api.operation_id.is_some() {
@@ -87,8 +94,8 @@ impl Run {
         let taken = Cell::new(false);
         let ran = tokio::select! {
             biased;
-            code = stop => {
-                eprintln!("Interrupted. Removing the microVM");
+            Some(code) = stops.recv() => {
+                say!("Interrupted. Removing the microVM. Interrupt again to stop waiting");
                 Err(Failure::Command(code))
             }
             ran = async {
@@ -110,10 +117,14 @@ impl Run {
             _ => true,
         };
         if taken.get() || !ran.as_ref().is_err_and(refused) {
-            if let Err(failure) = request.give_back(taken.get()).await {
-                eprintln!(
-                    "Request {} was not confirmed gone ({failure}). See what became of it with: canaveral environment show {}",
-                    request.id, request.id
+            let given_back = tokio::select! {
+                given_back = request.give_back(taken.get()) => given_back,
+                Some(_) = stops.recv() => Err(crate::local("interrupted")),
+            };
+            if let Err(failure) = given_back {
+                say!(
+                    "Request {id} was not confirmed gone ({failure}). See what became of it with: canaveral environment --organisation {organisation} --project {project} show {id}",
+                    id = request.id
                 );
             }
         }
@@ -139,35 +150,39 @@ impl Run {
     }
 }
 
-/// Wait for a signal that ends the run. The code is the one a shell gives.
+/// The signals that end a run, each as the exit code that a shell gives.
 #[cfg(unix)]
-async fn interrupted() -> u8 {
+fn interrupted() -> mpsc::Receiver<u8> {
     use tokio::signal::unix::{signal, SignalKind};
+    let (send, stops) = mpsc::channel(1);
     let kinds = [
         SignalKind::interrupt(),
         SignalKind::terminate(),
         SignalKind::hangup(),
     ];
-    let mut signals = tokio::task::JoinSet::new();
     for kind in kinds {
         // The handler is there before the first change is sent.
         if let Ok(mut signal) = signal(kind) {
-            signals.spawn(async move {
-                signal.recv().await;
-                kind.as_raw_value() as u8 | 128
+            let send = send.clone();
+            tokio::spawn(async move {
+                while signal.recv().await.is_some() {
+                    let _ = send.send(kind.as_raw_value() as u8 | 128).await;
+                }
             });
         }
     }
-    match signals.join_next().await {
-        Some(Ok(code)) => code,
-        _ => std::future::pending().await,
-    }
+    stops
 }
 
 #[cfg(not(unix))]
-async fn interrupted() -> u8 {
-    let _ = tokio::signal::ctrl_c().await;
-    130
+fn interrupted() -> mpsc::Receiver<u8> {
+    let (send, stops) = mpsc::channel(1);
+    tokio::spawn(async move {
+        while tokio::signal::ctrl_c().await.is_ok() {
+            let _ = send.send(130).await;
+        }
+    });
+    stops
 }
 
 impl Request<'_> {
@@ -232,7 +247,7 @@ impl Request<'_> {
                     let reason = self.api.send(call).await?["reason"].take();
                     if told.as_ref() != Some(&reason) {
                         let why = reason.as_str().map(|reason| format!(" ({reason})"));
-                        eprintln!(
+                        say!(
                             "Waiting for a node that can start the image {} for {}{}",
                             run.image,
                             run.architecture,
@@ -242,7 +257,7 @@ impl Request<'_> {
                     }
                 }
                 state => {
-                    eprintln!(
+                    say!(
                         "Request {} ended as {} before the command started. Reason: {}",
                         self.id,
                         state.unwrap_or("unknown"),
@@ -365,7 +380,7 @@ async fn follow(session: &CapabilitySession, channel: Uuid, command: u64) -> Res
         let (stdout, stderr) = (&status.stdout, &status.stderr);
         // The machine keeps a bounded tail of the output.
         if stdout.offset > seen[0] || stderr.offset > seen[1] {
-            eprintln!("Some output came faster than it could be read and is missing here");
+            say!("Some output came faster than it could be read and is missing here");
         }
         seen = [stdout.end(), stderr.end()];
         let written = std::io::stdout()
@@ -381,11 +396,11 @@ async fn follow(session: &CapabilitySession, channel: Uuid, command: u64) -> Res
         // As a shell reports them.
         ("exited", None, Some(signal)) => u8::try_from(signal).map_or(1, |signal| signal | 128),
         ("timed_out", ..) => {
-            eprintln!("The command took too long and was stopped");
+            say!("The command took too long and was stopped");
             124
         }
         (state, ..) => {
-            eprintln!("The command did not finish: {state}");
+            say!("The command did not finish: {state}");
             1
         }
     })
@@ -396,9 +411,9 @@ mod tests {
     use super::*;
     use crate::cli::fake_api;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
-    use std::future::{pending, ready};
 
-    async fn run(fake: &FakeApi, stop: impl Future<Output = u8>) -> Result<(), Failure> {
+    /// A run that is interrupted after each of `stops`.
+    async fn run(fake: &FakeApi, stops: &[Duration]) -> Result<(), Failure> {
         let directory = tempfile::tempdir().unwrap();
         let api = fake_api(fake, directory.path());
         let run = Run {
@@ -410,7 +425,18 @@ mod tests {
             seconds: 5,
             command: vec!["true".into()],
         };
-        run.run_until(&api, Uuid::nil(), Uuid::nil(), stop).await
+        let (send, receive) = mpsc::channel(1);
+        let interrupt = async {
+            for stop in stops {
+                tokio::time::sleep(*stop).await;
+                send.send(130).await.unwrap();
+            }
+            std::future::pending::<()>().await
+        };
+        tokio::select! {
+            ran = run.run_until(&api, Uuid::nil(), Uuid::nil(), receive) => ran,
+            () = interrupt => unreachable!(),
+        }
     }
 
     fn reply(fake: &FakeApi, operation: &str, state: &str) {
@@ -432,7 +458,7 @@ mod tests {
         reply(&fake, "getEphemeral", "waiting");
         reply(&fake, "cancelEphemeral", "cancelled");
         reply(&fake, "getEphemeral", "cancelled");
-        let failure = run(&fake, pending()).await.unwrap_err();
+        let failure = run(&fake, &[]).await.unwrap_err();
         assert_eq!(failure.exit_code(), 7);
         assert!(!failure.to_string().contains("--operation-id"));
         let expected = [
@@ -449,7 +475,7 @@ mod tests {
     async fn a_refused_request_leaves_nothing_to_withdraw() {
         let fake = FakeApi::new();
         fake.reply("submitEphemeral", FakeResponse::problem(403, "forbidden"));
-        let failure = run(&fake, pending()).await.unwrap_err();
+        let failure = run(&fake, &[]).await.unwrap_err();
         assert_eq!(failure.exit_code(), 3);
         assert_eq!(sent(&fake), ["submitEphemeral"]);
     }
@@ -465,11 +491,7 @@ mod tests {
         reply(&fake, "getEphemeral", "released");
         reply(&fake, "getEphemeral", "destroyed");
         // Between the first and the second look at the request.
-        let stop = async {
-            tokio::time::sleep(POLL / 2).await;
-            ready(130).await
-        };
-        let failure = run(&fake, stop).await.unwrap_err();
+        let failure = run(&fake, &[POLL / 2]).await.unwrap_err();
         assert!(matches!(failure, Failure::Command(130)));
         let sent = sent(&fake);
         assert_eq!(
@@ -479,5 +501,23 @@ mod tests {
             1
         );
         assert_eq!(sent.len(), 7);
+    }
+
+    #[tokio::test]
+    async fn a_second_interrupt_stops_the_wait_for_the_removal() {
+        let fake = FakeApi::new();
+        reply(&fake, "submitEphemeral", "waiting");
+        reply(&fake, "getEphemeral", "admitted");
+        reply(&fake, "getEphemeral", "admitted");
+        reply(&fake, "releaseEphemeral", "released");
+        // The node never says that it removed the microVM.
+        for _ in 0..REMOVAL.as_millis() / POLL.as_millis() {
+            reply(&fake, "getEphemeral", "released");
+        }
+        let started = Instant::now();
+        let failure = run(&fake, &[POLL / 2, 2 * POLL]).await.unwrap_err();
+        assert!(matches!(failure, Failure::Command(130)));
+        assert!(started.elapsed() < REMOVAL / 2);
+        assert!(sent(&fake).contains(&"releaseEphemeral".to_owned()));
     }
 }
