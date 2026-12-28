@@ -1472,6 +1472,21 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
+    if let Request::Checkpoint { anchor } = request {
+        let reply = match peer {
+            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
+                Ok(proof) => Reply::Checkpoint { proof },
+                Err(Failure::Api(code)) => Reply::Rejected { code },
+                Err(_) => Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+            },
+            _ => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+    }
     // TLS can complete using applied credentials during a cut. Heartbeats
     // refresh trust inside their own request budget below.
     let refreshed;
@@ -1639,21 +1654,6 @@ async fn connection(
         };
         note_store_answer(services, MESH_PLAN, &reply, named).await;
         return write_frame(&mut stream, &reply, mesh::REPLY_BYTES).await;
-    }
-    if let Request::Checkpoint { anchor } = request {
-        let reply = match peer {
-            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
-                Ok(proof) => Reply::Checkpoint { proof },
-                Err(Failure::Api(code)) => Reply::Rejected { code },
-                Err(_) => Reply::Rejected {
-                    code: ErrorCode::Unavailable,
-                },
-            },
-            _ => Reply::Rejected {
-                code: ErrorCode::InvalidCredentials,
-            },
-        };
-        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::Heartbeat { envelope, attempt } = request {
         let (reply, cause) = match peer {
@@ -2844,12 +2844,28 @@ async fn renewal_reply(
     .await
 }
 
+/// The step after `anchor`, signed by this control when no quorum has archived
+/// signatures for it yet.
+///
+/// A committed step stays committed, so it needs no quorum read. A voter that
+/// a joint change removes cannot do one any more, while the change waits for
+/// the signatures of the voters it leaves. Only the answer that nothing
+/// follows `anchor` needs a quorum.
 async fn checkpoint_reply(
     services: Services<'_>,
     chain: &[CertificateDer<'_>],
     anchor: Position,
 ) -> Result<Option<Proof>, Failure> {
-    let current = cluster_for(services.store, true).await?;
+    let (current, fresh) = match cluster_for(services.store, true).await {
+        Ok(current) => (current, true),
+        Err(Failure::Api(ErrorCode::Unavailable)) => {
+            (applied_cluster(services.store).await?, false)
+        }
+        Err(error) => return Err(error),
+    };
+    if !current.authorities().contains(&services.ca.certificate) {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, _) = current.authenticate(leaf)?;
     services.limits.checkpoint(subject.node_id)?;
@@ -2857,11 +2873,18 @@ async fn checkpoint_reply(
         .client_verifier()?
         .verify_client_cert(leaf, intermediates, UnixTime::now())
         .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
-    let next = control_proof::successor(services.store, anchor)
-        .await
-        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+    let next = if fresh {
+        control_proof::successor(services.store, anchor).await
+    } else {
+        control_proof::applied_successor(services.store, anchor).await
+    }
+    .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
     let Some(mut proof) = next else {
-        return Ok(None);
+        return if fresh {
+            Ok(None)
+        } else {
+            Err(Failure::Api(ErrorCode::Unavailable))
+        };
     };
     if proof.signatures.is_empty() {
         let key = key_from_base64(&services.ca.private_key)?;

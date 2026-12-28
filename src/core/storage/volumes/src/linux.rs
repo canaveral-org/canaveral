@@ -1,5 +1,5 @@
 use crate::{disk::Root, Error};
-use linux_raw_sys::loop_device as loopdev;
+use linux_raw_sys::{ioctl, loop_device as loopdev};
 use rustix::fs::{self, Mode, OFlags};
 use std::{
     fs::File,
@@ -41,6 +41,27 @@ pub fn loop_device(disk: BorrowedFd<'_>) -> io::Result<File> {
         }
     }
     Err(io::Error::from_raw_os_error(libc::EBUSY))
+}
+
+/// Complete the filesystem mounted at `directory` on its disk and hold back
+/// every write to it. It stays that way until [`thaw`], also when this
+/// process ends.
+pub fn freeze(directory: BorrowedFd<'_>) -> io::Result<()> {
+    freeze_request(directory, ioctl::FIFREEZE)
+}
+
+/// Let writes continue. `InvalidInput` when they were not held back.
+pub fn thaw(directory: BorrowedFd<'_>) -> io::Result<()> {
+    freeze_request(directory, ioctl::FITHAW)
+}
+
+fn freeze_request(directory: BorrowedFd<'_>, request: u32) -> io::Result<()> {
+    // SAFETY: Neither request reads or writes its argument.
+    if unsafe { libc::ioctl(directory.as_raw_fd(), request as _, 0) } == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 /// The device and inode of the file behind a loop device.

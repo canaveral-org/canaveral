@@ -11,8 +11,7 @@ use canaveral_sdk::types::{Id, Node, NodeUsage};
 use gpui_kit::{
     canvas, div, prelude::FluentBuilder as _, px, AnyElement, Context, ElementId, Entity,
     FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
-    Window,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -185,27 +184,23 @@ impl MapView {
         let navigate = self.navigate.clone();
         let route = Route::Node(machine.id);
         let surface = if gone { outline(cx) } else { card(cx) };
-        surface
-            .id(ElementId::Name(format!("open-{}", machine.id).into()))
-            .test_support()
-            .role(Role::Button)
-            .aria_label(SharedString::from(words::machine_name(machine)))
-            .focusable()
-            .tab_index(0)
+        let id = ElementId::Name(format!("open-{}", machine.id).into());
+        let name = words::machine_name(machine);
+        let surface = surface
             .w(px(layout.card))
             .flex()
             .flex_col()
-            .cursor_pointer()
             .hover(|style| style.border_color(kit::colors(cx).strong))
-            .focus_visible(|style| style.border_color(kit::colors(cx).focus))
-            .on_click(move |_, window, cx| navigate(route, window, cx))
             .map(|this| {
                 if layout.dense {
                     this.p(px(10.)).gap(px(9.)).child(self.small(machine, cx))
                 } else {
                     this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
                 }
-            })
+            });
+        kit::pressable(id, name, surface, move |_, window, cx| {
+            navigate(route, window, cx);
+        })
     }
 
     /// The drawing, the name and how the machine is.
@@ -482,13 +477,7 @@ impl MapView {
     fn add_card(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
         let colors = kit::colors(cx);
         let add = self.add.clone();
-        outline(cx)
-            .id("add-machine")
-            .test_support()
-            .role(Role::Button)
-            .aria_label(words::ADD)
-            .focusable()
-            .tab_index(0)
+        let surface = outline(cx)
             .w(px(layout.card))
             .min_h(px(if layout.dense { 88. } else { 120. }))
             .flex()
@@ -497,11 +486,11 @@ impl MapView {
             .gap_1()
             .text_sm()
             .text_color(colors.quiet)
-            .cursor_pointer()
             .hover(|style| style.text_color(colors.ink).border_color(colors.strong))
-            .focus_visible(|style| style.border_color(colors.focus))
-            .on_click(move |_, window, cx| add(window, cx))
-            .child(format!("+ {}", words::ADD))
+            .child(format!("+ {}", words::ADD));
+        kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
+            add(window, cx);
+        })
     }
 
     /// Which colour is which app, where the cards have no room for names.
