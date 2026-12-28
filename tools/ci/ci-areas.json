@@ -130,6 +130,11 @@
     "console": [
       "src/apps/console/"
     ],
+    "console-app": [
+      "tools/build/console-app/",
+      "tools/release/console-app.mjs",
+      "tools/release/console-app.macos.test.mjs"
+    ],
     "sdk": [
       "tools/build/sdk-codegen/",
       "src/sdk/rust/",
@@ -254,7 +259,8 @@
     "sdk": {
       "packages": [
         "canaveral-sdk",
-        "canaveral-sdk-codegen"
+        "canaveral-sdk-codegen",
+        "canaveral-stack"
       ]
     },
     "mobile-native": {
@@ -358,6 +364,9 @@
       "sdk",
       "foundation"
     ],
+    "core/console-daemon": [
+      "foundation"
+    ],
     "core/sdk": [
       "sdk"
     ]
@@ -374,6 +383,7 @@
     "src/core/networking/domain/api/network.yaml",
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
+    "tools/release/console-app.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
@@ -597,6 +607,9 @@
       "lab",
       "release-cli",
       "foundation"
+    ],
+    "core/console-app": [
+      "console-app"
     ],
     "core/lease-proofs": [
       "lease-model"

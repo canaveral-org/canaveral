@@ -28,4 +28,7 @@ export function derive(add, rustMembers) {
   ]) {
     add(kind, rustMembers(path, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
   }
+  add('network-internet-block', rustMembers(
+    'src/core/networking/workloads/src/linux/internet_rules.rs',
+    'pub enum InternetBlock\\b', /^    ([A-Z]\w*)[ {(,]/gm));
 }

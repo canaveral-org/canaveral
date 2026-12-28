@@ -16,7 +16,7 @@ function texts(item) {
  * A package published without a licence file must offer Apache-2.0, whose
  * standard text is then reproduced, or be named in the repository's notices.
  */
-export function createLicenses(closure, notices) {
+export function createLicenses(closure, notices, product = 'canaverald and canaveral') {
   const numbers = new Map(), index = [], missing = [];
   const number = text => numbers.get(text) ?? numbers.set(text, numbers.size + 1).get(text);
   const packages = [...closure.packages.values()].filter(item => item.registry).map(item => ({ item, found: texts(item) }));
@@ -33,7 +33,7 @@ export function createLicenses(closure, notices) {
   if (missing.length) throw new Error(`These packages ship without a licence file. Add each to THIRD_PARTY_NOTICES.md as [name version]: ${missing.join(', ')}.`);
   const rule = '='.repeat(72);
   return Buffer.from([
-    'Licences of the Rust packages linked into canaverald and canaveral.',
+    `Licences of the Rust packages linked into ${product}.`,
     ...index,
     ...[...numbers].map(([text, id]) => `${rule}\nText ${id}\n${rule}\n\n${text}`),
   ].join('\n\n') + '\n');

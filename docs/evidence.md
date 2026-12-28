@@ -79,7 +79,7 @@ check. Each job has one owning family.
 | `boot` | Boot bundle | `feature:boot-` | `core/boot-bundle` |
 | `sdk` | Rust SDK | `feature:sdk-` | `core/sdk` |
 | `cli` | CLI and MCP server | `cli:`, `mcp-tool:`, `feature:mcp-` | `core/mcp` |
-| `console` | Canaveral Console | `feature:console-` | `core/console` |
+| `console` | Canaveral Console | `feature:console-` | `core/console`, `core/console-daemon`, `core/console-app` |
 | `release` | Release tooling | `feature:release-`, `feature:repository-` | `core/tools` |
 | `lab` | Rehearsal lab harness | `feature:lab_` | `core/lab-linux`, `core/lab-macos` |
 | `repository` | Repository checks | `feature:ci-`, `feature:coverage-`, `feature:interpreter-`, `feature:clients-` | `validate` |

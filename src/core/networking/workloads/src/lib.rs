@@ -10,6 +10,9 @@ mod flows;
 mod forwarder;
 #[cfg(any(target_os = "linux", test))]
 mod ingress_deadline;
+#[cfg(any(target_os = "linux", test))]
+#[path = "linux/internet_rules.rs"]
+mod internet_rules;
 mod journal;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/link.rs"]
@@ -17,7 +20,11 @@ mod link;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{DnsServer, Linux, LinuxConfig, NetNamespace, Tool};
+pub use internet_rules::InternetBlock;
+#[cfg(target_os = "linux")]
+pub use linux::{
+    DnsServer, Internet, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace, Tool,
+};
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/policy.rs"]
 mod policy;
@@ -27,7 +34,7 @@ mod range;
 mod resolver;
 
 pub use resolver::{
-    resolve, DnsAction, DnsQuestion, ProjectAnswer, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
+    resolve, DnsAction, DnsQuestion, ProjectAnswer, ProjectName, LEGACY_PROJECT_ZONE, PROJECT_ZONE,
 };
 
 use serde::{Deserialize, Serialize};
@@ -2099,7 +2106,6 @@ impl<E: Engine> ProjectNetworks<E> {
                     Command::AttachRouted(_, address) => {
                         if !project.subnet.routed()
                             || !project.subnet.usable(*address)
-                            || spec.egress != Egress::None
                             || spec.deadline.is_none()
                             || project
                                 .endpoints
@@ -2450,18 +2456,35 @@ impl DnsView {
             .map_or_else(Vec::new, |project| ready_addresses(project, name, now))
     }
 
+    /// Resolve from this host's own attachments, which carry no project label.
+    pub(crate) fn local_answer(
+        &self,
+        network: Network,
+        name: &ProjectName,
+        now: Deadline,
+    ) -> resolver::Lookup {
+        if name.project.is_some() {
+            return resolver::Lookup::Absent;
+        }
+        resolver::Lookup::Groups(resolver::AddressGroups {
+            local: self.ready(network, &name.label, now),
+            remote: Vec::new(),
+        })
+    }
+
     /// Resolve committed evidence against the listener's current project.
     pub(crate) fn committed_answer(
         &self,
         network: Network,
-        name: &EndpointName,
+        name: &ProjectName,
         now: Deadline,
         answer: ProjectAnswer,
     ) -> resolver::Lookup {
         use resolver::{AddressGroups, Lookup};
 
-        let (handles, mut remote) = match answer {
-            ProjectAnswer::Records(handles, remote) => (handles, remote),
+        let (attached, handles, mut remote) = match answer {
+            ProjectAnswer::Records(handles, remote) => (name.label.clone(), handles, remote),
+            ProjectAnswer::Alias(service, handles, remote) => (service, handles, remote),
             ProjectAnswer::Unavailable => return Lookup::Unavailable,
             ProjectAnswer::Absent => return Lookup::Absent,
         };
@@ -2478,7 +2501,7 @@ impl DnsView {
             })
             .filter(|endpoint| {
                 endpoint.state != EndpointState::Fenced
-                    && (&endpoint.spec.service == name || &endpoint.spec.replica == name)
+                    && (endpoint.spec.service == attached || endpoint.spec.replica == attached)
                     && endpoint
                         .spec
                         .deadline
@@ -2510,7 +2533,7 @@ impl DnsView {
         query: &[u8],
         now: Deadline,
         upstream: bool,
-        mut lookup: impl FnMut(&Self, Network, &EndpointName, Deadline) -> Option<Vec<Ipv4Addr>>,
+        mut lookup: impl FnMut(&Self, Network, &ProjectName, Deadline) -> Option<Vec<Ipv4Addr>>,
     ) -> DnsServe {
         let Some(endpoint) = self.endpoint(network, source, now) else {
             return DnsServe::Drop;
