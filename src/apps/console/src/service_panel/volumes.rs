@@ -4,12 +4,11 @@ use canaveral_sdk::types::{PermanentState, ServiceResource};
 use gpui_kit::{AnyElement, App, Context, IntoElement, Styled as _};
 
 use super::{
-    look::{colors, said},
-    view::answered,
+    view::{answered, said},
     ServicePanel,
 };
 use crate::{
-    kit,
+    kit::{self, colors},
     model::{errors, errors::Wording, text::volume_use as words, volume_use},
     screens::new_volume::{self, Machine},
 };

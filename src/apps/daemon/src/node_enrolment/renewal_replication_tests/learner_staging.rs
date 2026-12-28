@@ -101,7 +101,7 @@ async fn a_control_node_reports_from_its_own_store_until_it_votes() {
     for (voter, store) in voters.iter().zip(&stores) {
         assert!(!reports_from_its_store(store, voter.subject.actor()).await);
     }
-    let reporting = node.report(&*own, joined.directory.path(), None, async || {
+    let reporting = node.report(&*own, joined.directory.path(), None, true, async || {
         reports_from_its_store(&own, node.actor()).await
     });
     let recorded = async {
@@ -117,6 +117,11 @@ async fn a_control_node_reports_from_its_own_store_until_it_votes() {
     })
     .await
     .expect("a control node without a vote shows as away");
+    let current = cluster_for(&stores[leader], true).await.unwrap();
+    assert!(current.nodes.iter().any(|record| {
+        record.id == joined.subject.node_id
+            && record.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE)
+    }));
 
     voters.push(joined);
     let change = MembershipChange::Transition {

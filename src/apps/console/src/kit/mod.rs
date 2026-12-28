@@ -20,6 +20,7 @@ mod paint;
 pub mod ring;
 mod said;
 pub mod search;
+pub mod system;
 pub mod text_size;
 pub mod theme;
 pub mod tile;
