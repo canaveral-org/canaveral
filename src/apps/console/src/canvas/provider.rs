@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, num::NonZeroUsize};
 
-use super::SubmissionId;
+use super::{RemovalSubmissionId, SubmissionId};
 
 /// A canvas-local identity supplied by the code that populates the canvas.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -101,6 +101,17 @@ pub trait Provider {
     /// An accepted request is busy until the provider reports its outcome.
     fn submit_connection(&self, _request: ConnectionRequest<'_>) -> Result<(), Refusal> {
         Err(Refusal::new("This provider cannot submit a connection."))
+    }
+
+    /// Ask the provider to remove a connection, described as when it was
+    /// submitted. Only the provider's confirmation can remove it from the
+    /// canvas.
+    fn submit_removal(
+        &self,
+        _id: RemovalSubmissionId,
+        _line: ConnectionRequest<'_>,
+    ) -> Result<(), Refusal> {
+        Err(Refusal::new("This provider cannot remove a connection."))
     }
 }
 
