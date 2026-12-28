@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement, MAX_SERVICE_REPLICAS};
-use crate::SETTLE_SECONDS;
+use canaveral_domain_container::SETTLE_SECONDS;
 
 pub(super) struct Cluster {
     pub(super) tx: MemoryTransaction,

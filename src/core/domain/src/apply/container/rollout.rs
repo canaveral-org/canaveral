@@ -7,8 +7,7 @@
 
 use super::{moves, ServiceView};
 use crate::apply::*;
-use crate::SETTLE_SECONDS;
-use canaveral_domain_container::IMAGE_LOOKUP_SLOT;
+use canaveral_domain_container::{IMAGE_LOOKUP_SLOT, SETTLE_SECONDS};
 
 pub(in crate::apply) fn rollout(
     reader: &dyn Reader,

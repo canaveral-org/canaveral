@@ -106,7 +106,7 @@ pub struct ServiceRollout {
     pub settling: BTreeMap<u16, SettlingCopy>,
 }
 
-/// A new copy that has to keep running for [`SETTLE_SECONDS`] before the next
+/// A new copy that has to keep running for `SETTLE_SECONDS` before the next
 /// one is replaced, because nothing else says that it works.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -117,9 +117,6 @@ pub struct SettlingCopy {
     /// The service clock when it was first seen running.
     pub since: Timestamp,
 }
-
-/// How long a new copy without a health check has to keep running.
-pub const SETTLE_SECONDS: Timestamp = 10;
 
 /// Settings that a copy of a service still runs after a change.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
