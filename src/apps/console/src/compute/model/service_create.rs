@@ -346,17 +346,9 @@ fn millicores(text: &str) -> Option<u64> {
         .then_some(millicores)
 }
 
-/// Memory that a person typed, such as "256 MB". The form says MB and GB as a
-/// machine does, for what the units with an "i" say too.
+/// Memory that a person typed, such as "256 MB".
 fn memory_bytes(text: &str) -> Option<u64> {
-    let text = text.trim().to_ascii_uppercase();
-    let known = ["MB", "GB", "TB"].into_iter().find_map(|unit| {
-        let number = text.strip_suffix(unit)?;
-        format::parse_bytes(&format!("{number}{}IB", &unit[..1]))
-    });
-    known
-        .or_else(|| format::parse_bytes(&text))
-        .filter(|bytes| *bytes > 0)
+    format::parse_bytes(text).filter(|bytes| *bytes > 0)
 }
 
 /// A command that a person typed: the program and what it gets, separated by
@@ -432,14 +424,7 @@ pub fn typed((cpu, memory): (u64, u64)) -> [String; 2] {
         "" => (cpu / 1000).to_string(),
         part => format!("{}.{part}", cpu / 1000),
     };
-    let units = [("TB", 1_u64 << 40), ("GB", 1 << 30), ("MB", 1 << 20)];
-    let mut units = units.into_iter();
-    let unit = units.find(|(_, size)| memory > 0 && memory.is_multiple_of(*size));
-    let memory = match unit {
-        Some((unit, size)) => format!("{} {unit}", memory / size),
-        None => format!("{memory} bytes"),
-    };
-    [cpu, memory]
+    [cpu, format::exact_bytes(memory)]
 }
 
 /// The CPUs and the memory that a person typed for each copy.

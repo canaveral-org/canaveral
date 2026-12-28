@@ -3,11 +3,11 @@
 
 use canaveral_sdk::types::{Id, Node, ServiceSpec};
 use gpui_kit::{
-    div, px, App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, Window,
+    App, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    Window,
 };
 
-use super::sizing::{hue, Drawing, Sizing};
+use super::sizing::{Drawing, Sizing};
 use crate::{
     api::Live,
     kit::{self, Field},
@@ -97,14 +97,12 @@ impl Render for SizeForm {
             of: |this: &mut Self| this.editing.then_some(&mut this.sizing),
             width: CARD,
         };
-        div()
+        // The same surface as in the form of a new service.
+        kit::card::card(cx)
             .flex()
             .flex_col()
             .gap_4()
-            // The cards show on what they lie on in the form of a new service.
             .p_3()
-            .rounded(px(12.))
-            .bg(hue(kit::palette(cx).card))
             .children(drawing.parts(&self.sizing, cx))
     }
 }

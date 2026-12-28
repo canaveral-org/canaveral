@@ -24,7 +24,7 @@ pub fn operator_only() -> Vec<String> {
 /// The diagnostics come from one control node, not from the installation as
 /// a whole.
 pub const DIAGNOSTICS_INTRO: &str =
-    "These come from the control node that answered. Another control node may report different values.";
+    "These come from the control machine that answered. Another control machine may report different values.";
 
 fn role(role: &InstallationDiagnosticsRolesItem) -> &str {
     match role {
@@ -40,7 +40,7 @@ pub fn diagnostics(diagnostics: &InstallationDiagnostics) -> Vec<(&'static str, 
     let roles: Vec<_> = diagnostics.roles.iter().map(role).collect();
     let store = &diagnostics.store;
     let mut fields = vec![
-        ("Node ID", diagnostics.node_id.to_string()),
+        ("Machine ID", diagnostics.node_id.to_string()),
         (
             "Roles",
             if roles.is_empty() {
@@ -120,7 +120,7 @@ mod tests {
         let fields = diagnostics(&without);
         assert!(fields.contains(&("Roles", "Control, Host, witness".into())));
         assert!(fields.contains(&("Running for", "1 day 2 hours".into())));
-        assert!(fields.contains(&("Store size", "2.0 MiB".into())));
+        assert!(fields.contains(&("Store size", "2 MB".into())));
         assert!(fields.contains(&("Last applied entry", "None yet".into())));
         assert!(fields.contains(&("Loss retention", "Not held".into())));
 
@@ -131,7 +131,7 @@ mod tests {
         });
         let with: InstallationDiagnostics = serde_json::from_value(value).unwrap();
         let fields = diagnostics(&with);
-        assert!(fields.contains(&("Retained", "512 bytes of 1.0 MiB, in 4 entries".into())));
+        assert!(fields.contains(&("Retained", "512 bytes of 1 MB, in 4 entries".into())));
         assert!(fields.contains(&("Voters without proof", "None".into())));
         let mut labels: Vec<_> = fields.iter().map(|(label, _)| *label).collect();
         labels.sort_unstable();

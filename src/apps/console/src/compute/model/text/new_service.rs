@@ -6,7 +6,7 @@ use super::services;
 use crate::model::{
     format,
     look::Tone,
-    service_create::{typed, Port, Size, Verdict},
+    service_create::{Port, Size, Verdict},
 };
 
 pub const IMAGE_FIELD: &str = "Image";
@@ -114,12 +114,6 @@ pub fn amounts(size: Size) -> Option<[String; 2]> {
     Some([cpus(cpu), memory.into()])
 }
 
-/// An amount of processor in thousandths of a CPU, in the same words.
-pub fn processor(millicores: u64) -> String {
-    let [cpu, _] = typed((millicores, 0));
-    cpus(&cpu)
-}
-
 /// A size in bytes, in the units that a machine has on the map of the cluster.
 pub fn amount(bytes: u64) -> String {
     const MIB: f64 = (1_u64 << 20) as f64;
@@ -129,17 +123,6 @@ pub fn amount(bytes: u64) -> String {
     }
     let gib = format!("{:.1}", mib / 1024.);
     format!("{} GB", gib.trim_end_matches(".0"))
-}
-
-/// A size in bytes that someone chose. It is exact where it is whole in one of
-/// the units, as it is in the form that changes it.
-pub fn chosen(bytes: u64) -> String {
-    let [_, memory] = typed((0, bytes));
-    match bytes {
-        0 => "0 MB".into(),
-        whole if whole.is_multiple_of(1 << 20) => memory,
-        other => amount(other),
-    }
 }
 
 /// What the bars of the sizes are held against. They are those of a container
@@ -262,11 +245,5 @@ mod tests {
     fn sizes_are_said_as_the_map_of_the_cluster_says_them() {
         let said = [1, 256 << 20, 69 << 20, 1 << 30, 1536 << 20, 16 << 30].map(amount);
         assert_eq!(said, ["1 MB", "256 MB", "69 MB", "1 GB", "1.5 GB", "16 GB"]);
-    }
-
-    #[test]
-    fn a_size_that_someone_chose_is_said_exactly() {
-        let said = [0, 1280 << 20, 2 << 40, (300 << 20) + 5].map(chosen);
-        assert_eq!(said, ["0 MB", "1280 MB", "2 TB", "300 MB"]);
     }
 }

@@ -116,7 +116,7 @@ pub(super) fn choice<V: 'static>(
 ) -> AnyElement {
     let edge = match one.chosen {
         Some(true) => kit::colors(cx).ink,
-        _ => gpui_kit::transparent_black(),
+        _ => kit::card::edge(cx),
     };
     let card = div()
         .flex()

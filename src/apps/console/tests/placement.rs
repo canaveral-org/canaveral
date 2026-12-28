@@ -78,8 +78,8 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
             "vm",
             "Ephemeral",
             "2000",
-            "4 GiB",
-            "20 GiB",
+            "4 GB",
+            "20 GB",
             "0",
             organisation,
             "yes",
@@ -131,10 +131,10 @@ async fn a_query_is_sent_as_the_contract_encodes_it(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     let mismatch = errors::code(&ErrorCode::NodeAffinityMismatch);
     for expected in [
-        format!("The installation would place it on node {NODE_TWO}."),
+        format!("The installation would place it on machine {NODE_TWO}."),
         format!("{NODE_ONE}, Would not take it. {}", mismatch.what),
         format!(
-            "{NODE_TWO}, Would take it: 2 CPUs, 4.0 GiB memory, 0 bytes disk, 0 bytes GPU memory."
+            "{NODE_TWO}, Would take it: 2 CPUs, 4 GB memory, 0 bytes disk, 0 bytes GPU memory."
         ),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
@@ -154,7 +154,7 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
             "container",
             "permanent",
             "64000",
-            "1 TiB",
+            "1 TB",
             "0",
             "0",
         ],
@@ -176,7 +176,7 @@ async fn no_node_selected_says_why(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     for expected in [
         format!(
-            "No node would take it. {}",
+            "No machine would take it. {}",
             errors::code(&ErrorCode::NoEligibleNode).what
         ),
         format!(
