@@ -165,11 +165,12 @@ The command first shows the risk and changes nothing. With `--accept-risk` it
 lends every device the Mac has; `--only iPhone-17e@iOS-27-3` lends one, and
 `canaverald simulators status` lists the names. `canaverald simulators disable`
 stops it and removes what is borrowed. An operator gives the node the role
-`mobile_device`, an ephemeral budget and one organisation of its own.
+`mobile-device`, an ephemeral budget and one organisation of its own.
 
-A simulator starts only while the Mac has memory for it; other requests wait. It
-is removed with its apps and data when it is given back or its time is up.
-Simulators that Canaveral did not make are left alone.
+A simulator starts only while the Mac has 6 GiB free for it and that is left in
+the node's ephemeral budget; other requests wait. It is removed with its apps
+and data when it is given back or its time is up. Simulators that Canaveral did
+not make are left alone.
 
 ## State and backups
 

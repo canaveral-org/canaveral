@@ -93,11 +93,11 @@ async fn a_project_borrows_a_simulator_with_the_api_the_client_and_an_agent() {
         choices.json()["items"][1],
         json!({"kind": "mobile_device", "workloadKind": "ios_simulator", "image": PHONE,
             "architecture": "aarch64", "access": ["internet"],
-            "minimum": {"cpuMillicores": 2000, "memoryBytes": 3_u64 << 30,
+            "minimum": {"cpuMillicores": 2000, "memoryBytes": 6_u64 << 30,
                 "diskBytes": 8_u64 << 30, "gpuMemoryBytes": 0}})
     );
     for outsider in ["foreign_organisation_owner", "foreign_project_key"] {
-        assert!(matches!(read(outsider).await.status.as_u16(), 403 | 404));
+        assert!(matches!(read(outsider).await.status, 403 | 404));
     }
 
     let directory = tempfile::tempdir().unwrap();

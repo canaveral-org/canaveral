@@ -87,7 +87,7 @@ impl Cluster {
             .await;
         let shown = cluster.cli(&["node", "show", &node]).await;
         let mut budgets = shown["cluster"]["budgets"].clone();
-        budgets["ephemeral"] = json!({"cpuMillicores": 4000, "memoryBytes": 6_u64 << 30,
+        budgets["ephemeral"] = json!({"cpuMillicores": 4000, "memoryBytes": 8_u64 << 30,
             "diskBytes": 16_u64 << 30, "gpuMemoryBytes": 0});
         let mut update = vec![
             "node".to_owned(),
@@ -99,7 +99,7 @@ impl Cluster {
         for (name, content) in [
             (
                 "roles",
-                json!({"control": false, "host": ["mobile_device"]}),
+                json!({"control": false, "host": ["mobile-device"]}),
             ),
             ("budgets", budgets),
             (

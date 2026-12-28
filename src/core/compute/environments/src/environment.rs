@@ -319,10 +319,11 @@ pub struct EphemeralRequest {
 
 /// The least that a request for an iOS simulator may ask for. A simulator has
 /// no limit of its own on its host, so a smaller claim would let more of them
-/// start than the host holds.
+/// start than the host holds. An idle iPhone with iOS 27.3 held 6 GiB of a Mac
+/// that had already compressed what it could.
 pub const SIMULATOR_RESOURCES: Resources = Resources {
     cpu_millicores: 2000,
-    memory_bytes: 3 << 30,
+    memory_bytes: 6 << 30,
     disk_bytes: 8 << 30,
     gpu_memory_bytes: 0,
 };
