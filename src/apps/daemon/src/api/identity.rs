@@ -562,7 +562,7 @@ pub(super) async fn sign_in<S: Store + 'static>(
     if credentials.actor != Actor::Anonymous && !credentials.cookie {
         return Err(ErrorCode::InvalidCredentials.into());
     }
-    let ip = source(&request);
+    let ip = source(request.extensions());
     auth::sign_in(state, request, ip, required(ids.session_id)?, operation_id).await
 }
 
@@ -573,7 +573,7 @@ pub(super) async fn change_password<S: Store + 'static>(
     request: Request,
     operation_id: Uuid,
 ) -> ApiResult<Response> {
-    let ip = source(&request);
+    let ip = source(request.extensions());
     auth::change_password(state, actor, request, ip, operation_id).await
 }
 
@@ -583,7 +583,7 @@ pub(super) async fn redeem_setup<S: Store>(
     request: Request,
     actor: Actor,
 ) -> ApiResult<(Actor, Mutation)> {
-    let ip = source(&request);
+    let ip = source(request.extensions());
     redeem(state, request, actor, ip).await
 }
 
@@ -665,6 +665,10 @@ pub(super) async fn issue_lease_key<S: Store + 'static>(
     if credentials.cookie {
         auth::origin(headers, &state.config.origin, true)?;
     }
+    state
+        .unknown_callers
+        .require(state, source(&parts.extensions), credentials.actor)
+        .await?;
     let id = auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;
@@ -695,6 +699,7 @@ pub(super) async fn issue_lease_key<S: Store + 'static>(
             .await;
         match result {
             Ok(Applied::Empty) => {
+                state.unknown_callers.accepted(verifier);
                 return Ok(
                     (StatusCode::CREATED, Json(json!({ "leaseKey": token }))).into_response()
                 );

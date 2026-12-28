@@ -705,6 +705,10 @@ async fn a_database_is_disconnected_with_an_explicit_null(cx: &mut TestAppContex
     let (window, shell) = on_databases(cx, &fixture, Fixture::answer_databases).await;
     click(cx, window, format!("disconnect-{ORDERS}"));
     let disconnect = dialog(cx, &shell);
+    cx.update(|cx| {
+        assert!(disconnect.read(cx).is_destructive());
+        assert_eq!(disconnect.read(cx).note(), ["orders"]);
+    });
     assert!(spoken(cx, window).contains(words::DISCONNECT_INTRO));
     fixture.api.reply(
         "bindDatabase",

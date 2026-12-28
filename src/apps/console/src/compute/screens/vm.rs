@@ -82,6 +82,9 @@ impl VmScreen {
     ) {
         let dialog = change_dialog::open_form(change, form, done, window, cx);
         self.dialog = Some(dialog.downgrade());
+        if let Some(read) = self.loaded(cx) {
+            change_dialog::about(&self.dialog, read.resource.spec.name, cx);
+        }
     }
 
     /// Reads the virtual machine again, and the list it is in.
@@ -181,6 +184,7 @@ impl VmScreen {
             (self.navigate.clone(), Route::VirtualMachines),
         );
         self.open(change, Form::default(), Some(done), window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 
     fn actions(&self, cx: &mut Context<Self>) -> AnyElement {
