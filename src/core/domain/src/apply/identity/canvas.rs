@@ -50,7 +50,16 @@ pub(super) fn read(
     Ok(records::get(reader, ProjectCanvasKey::new(project))?.unwrap_or_default())
 }
 
-/// Forgets the places of a project that is removed.
-pub(super) fn forget(plan: &mut Plan, project: ProjectScope) {
-    records::stage_prune(plan, ProjectCanvasKey::new(project));
+/// Forgets the places of a project that is removed. One without places gets no
+/// write, so that an entry from before there were any replays as it did.
+pub(super) fn forget(
+    reader: &impl Reader,
+    plan: &mut Plan,
+    project: ProjectScope,
+) -> StorageResult<()> {
+    let key = ProjectCanvasKey::new(project);
+    if records::get(reader, key)?.is_some() {
+        records::stage_prune(plan, key);
+    }
+    Ok(())
 }

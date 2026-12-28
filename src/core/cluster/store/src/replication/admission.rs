@@ -203,6 +203,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
             | "release_ephemeral"
