@@ -823,6 +823,80 @@ fn a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one() {
     assert!(fx.provider.engine.list().unwrap().is_empty());
 }
 
+/// Control can be away when the guest of a resumed microVM answers. Until it
+/// has heard that, a stop of the microVM must not cost the files.
+#[test]
+fn a_resumed_microvm_that_stops_before_control_saw_it_ready_keeps_its_disk() {
+    let resumed = || {
+        let mut fx = Fixture::paused();
+        let instance = fx.instance();
+        fx.resume(20);
+        assert!(matches!(fx.now(20), LeaseProgress::Ready { .. }));
+        (fx, instance)
+    };
+    let halt = |fx: &Fixture| {
+        let run = RunRef {
+            instance: fx.instance(),
+            generation: fx.observe().generation.unwrap(),
+        };
+        let owner = fx.provider.preparation.lock().unwrap().as_ref().unwrap().2;
+        let stopped = fx.provider.engine.scoped(&owner).force_stop(&run);
+        assert_eq!(stopped, Ok(StopOutcome::Stopped));
+    };
+    // It stops by itself.
+    let (mut fx, instance) = resumed();
+    halt(&fx);
+    assert_eq!(fx.now(21), LeaseProgress::Kept);
+    // Control still wants it to run, so it starts again.
+    assert!(matches!(fx.now(22), LeaseProgress::Ready { .. }));
+    halt(&fx);
+    assert_eq!(fx.now(23), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+    // Control heard that it was ready after all, and nothing runs any more.
+    fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
+    assert_eq!(fx.now(24), LeaseProgress::Failed);
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+
+    // Its time runs out.
+    let (fx, instance) = resumed();
+    fx.provider.engine.advance(Duration::from_secs(10));
+    assert_eq!(fx.now(30), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+
+    // Control has heard it, so this is a stop like any other.
+    let (mut fx, _) = resumed();
+    fx.change(EphemeralState::Ready, |lease| lease.resumed_until = None);
+    halt(&fx);
+    assert_eq!(fx.now(21), LeaseProgress::Failed);
+    assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// The journals went away while it ran, so its pause ended without its files.
+/// They come back just after control gave it its room for a resume.
+#[test]
+fn a_journal_that_comes_back_after_a_resume_does_not_cost_the_disk() {
+    let mut fx = Fixture::pausing();
+    let instance = fx.instance();
+    let journals = fx.directory.path().join("leases");
+    let away = fx.directory.path().join("away");
+    fs::rename(&journals, &away).unwrap();
+    fx.provider.engine.advance(Duration::from_secs(10));
+    assert_eq!(fx.now(20), LeaseProgress::Lost);
+    fx.change(EphemeralState::Paused, |lease| lease.kept_until = Some(900));
+    fx.resume(30);
+    fs::remove_dir_all(&journals).unwrap();
+    fs::rename(&away, &journals).unwrap();
+    assert_eq!(fx.now(30), LeaseProgress::Kept);
+    assert_eq!(fx.instance(), instance);
+    // The next resume finds them.
+    fx.change(EphemeralState::Paused, |lease| {
+        lease.kept_until = lease.resumed_until.take();
+    });
+    fx.resume(31);
+    assert!(matches!(fx.now(31), LeaseProgress::Ready { .. }));
+    assert_eq!(fx.instance(), instance);
+}
+
 /// The disk with the node's state is not mounted for a while.
 #[test]
 fn a_paused_microvm_outlives_a_time_without_its_journal() {
