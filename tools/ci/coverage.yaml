@@ -13699,6 +13699,16 @@ coverage:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::ownership_substitutions_are_refused]
   - capabilities:
+      - feature:local-volume-direct-writes
+    checks:
+      - job: core/storage-native
+        tests:
+          - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
+          - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
+          - snapshot_native::a_volume_stays_in_the_page_cache_where_its_disk_needs_that
+      - job: core/storage-local
+        tests: [canaveral_volume::linux::tests::pages_stay_still_for_a_disk_that_checks_sums_or_does_not_say]
+  - capabilities:
       - feature:local-volume-no-follow
     checks:
       - job: core/storage-local
