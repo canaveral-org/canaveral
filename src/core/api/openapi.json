@@ -10431,6 +10431,7 @@
               "service",
               "route",
               "volume",
+              "volume_snapshot",
               "database"
             ],
             "type": "string"
@@ -10494,6 +10495,9 @@
               },
               {
                 "$ref": "#/components/schemas/VolumeResource"
+              },
+              {
+                "$ref": "#/components/schemas/VolumeSnapshotResource"
               },
               {
                 "$ref": "#/components/schemas/DatabaseResource"
@@ -22170,7 +22174,7 @@
           {
             "action": "manage_permanent",
             "actors": [
-              "project_owner"
+              "project_admin"
             ],
             "scope": "project"
           }

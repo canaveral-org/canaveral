@@ -500,12 +500,13 @@ pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
 }
 
 /// Let a new volume be filled from a snapshot, which then stays until it is.
+/// The volume is placed on the node of the snapshot, the only one that can.
 pub(super) fn claim(
     plan: &mut Plan,
     reader: &impl Reader,
     snapshot: Object,
     volume: Uuid,
-    spec: &VolumeSpec,
+    spec: &mut VolumeSpec,
 ) -> Decision<()> {
     let value = row(reader, snapshot)?;
     let kept = data(reader, snapshot)?;
@@ -520,6 +521,9 @@ pub(super) fn claim(
     if kept.restores.len() >= MAX_SNAPSHOT_RESTORES {
         return Err(ErrorCode::VolumeSnapshotInUse.into());
     }
+    spec.placement = VolumePlacement::Local {
+        node_id: value.node_id,
+    };
     kept.restores.insert(volume);
     stage(plan, SnapshotDataKey::new(snapshot), Some(kept));
     Ok(())

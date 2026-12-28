@@ -49,7 +49,7 @@ enum Task {
 }
 
 enum Done {
-    Created(Snapshot),
+    Created(Box<Snapshot>),
     Removed,
     Filled,
 }
@@ -259,7 +259,8 @@ impl Copies {
                 let source = driver.snapshot_source(&floor);
                 let writes = writes(&floor, &stop);
                 Running::start(Task::Create(id), stop, move |stop| {
-                    create(&root, name, source?, writes, stop).map(Done::Created)
+                    create(&root, name, source?, writes, stop)
+                        .map(|made| Done::Created(Box::new(made)))
                 })
             }
         };
@@ -416,7 +417,7 @@ mod tests {
                 LocalVolumeDriver::new(root.clone(), crate::storage_host::local::LIMITS);
             driver.open(&[]).unwrap();
             Self {
-                directory: directory,
+                directory,
                 driver,
                 copies: Copies::new(root),
                 task: None,

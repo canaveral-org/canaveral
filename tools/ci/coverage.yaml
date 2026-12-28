@@ -12907,6 +12907,7 @@ coverage:
           - canaveral_volume::local::snapshot::tests::room_promised_to_volumes_is_not_used_for_snapshots
           - canaveral_volume::local::snapshot::tests::a_plan_uses_the_speed_the_last_snapshot_measured
           - canaveral_volume::local::snapshot::tests::space_that_a_volume_only_holds_is_not_copied
+          - canaveral_volume::local::snapshot::tests::only_the_blocks_that_hold_something_are_charged
       - job: core/storage-native
         tests:
           - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume

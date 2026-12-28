@@ -200,7 +200,12 @@ fn a_restored_volume_is_filled_before_anything_uses_it() {
     assert!(matches!(created, Applied::Resource(_)), "{created:?}");
     assert_eq!(f.volume(restored).restored_from, Some(snapshot.id));
 
-    // It only fits on the node that has the snapshot.
+    // It only fits on the node that has the snapshot. An enrolled node only
+    // makes volumes that name it.
+    let placement = VolumePlacement::Local {
+        node_id: HOST.node_id,
+    };
+    assert_eq!(f.volume(restored).spec.placement, placement);
     let refusal = refused(ErrorCode::VolumeNotReady);
     assert_eq!(f.allocate(restored, id(401), SECOND), refusal);
     let kind = QueryKind::PlanVolume { object: restored };

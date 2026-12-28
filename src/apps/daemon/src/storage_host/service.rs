@@ -17,7 +17,7 @@ mod pause;
 pub use bindings::{
     ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet,
 };
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 pub(super) use pause::Pause;
 
 /// The executor's volume effects. Only the live holder can mount or release

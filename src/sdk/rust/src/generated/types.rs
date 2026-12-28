@@ -8256,6 +8256,7 @@ string_enum! {
         Service => "service",
         Route => "route",
         Volume => "volume",
+        VolumeSnapshot => "volume_snapshot",
         Database => "database",
     }
 }
@@ -8303,6 +8304,7 @@ union! {
         ServiceResource(ServiceResource),
         RouteResource(RouteResource),
         VolumeResource(VolumeResource),
+        VolumeSnapshotResource(VolumeSnapshotResource),
         DatabaseResource(DatabaseResource),
     }
 }

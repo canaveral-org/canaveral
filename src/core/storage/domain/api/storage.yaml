@@ -325,7 +325,7 @@ paths:
         Volumes that were restored from it keep their data. A project key cannot delete a snapshot.
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []

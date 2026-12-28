@@ -574,14 +574,29 @@ fn space_that_a_volume_only_holds_is_not_copied() {
     reserve(id(1));
     let plan = snapshots.plan(&source).unwrap();
     let snapshot = create(&engine, &snapshots, 1).unwrap();
-    if plan.cloned {
+    if plan.cloned && shares_reserved(&source.file).unwrap() {
         assert!(plan.needed >= SIZE);
     } else {
         assert_eq!(plan.needed, written);
         assert!(snapshot.charged < CHUNK, "{}", snapshot.charged);
+        // The copy has read whole chunks. The next one is still as small.
+        assert_eq!(snapshots.plan(&source).unwrap().needed, written);
     }
     made(&engine, 2, other(2), SIZE);
     reserve(other(2));
     restore(&engine, &snapshots, 1).unwrap();
     assert!(content(&engine, other(2)) == before);
+}
+
+/// Room is asked for what is written, so the last snapshot that fits is made.
+#[test]
+fn only_the_blocks_that_hold_something_are_charged() {
+    let mut chunk = vec![0; 5 * 4096 + 100];
+    assert_eq!(written(&chunk).count(), 0);
+    chunk[4096] = 1;
+    chunk[3 * 4096 - 1] = 1;
+    chunk[5 * 4096 + 99] = 1;
+    let parts: Vec<_> = written(&chunk).collect();
+    assert_eq!(parts, [4096..3 * 4096, 5 * 4096..5 * 4096 + 100]);
+    assert_eq!(written(&[]).count(), 0);
 }

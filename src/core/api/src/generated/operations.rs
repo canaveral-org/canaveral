@@ -2690,7 +2690,7 @@ pub static OPERATIONS: &[Operation] = &[
         problems: &[400, 401, 403, 404, 405, 408, 409, 410, 412, 413, 415, 428, 429, 500, 503],
         versioned: true,
         takes_operation_id: true,
-        actions: &[Action { name: "manage_permanent", actors: &["project_owner"], scope: "project" }],
+        actions: &[Action { name: "manage_permanent", actors: &["project_admin"], scope: "project" }],
         binding: Some("Mutation::DeleteVolumeSnapshot"),
         websocket: None,
         capability_results: &[],

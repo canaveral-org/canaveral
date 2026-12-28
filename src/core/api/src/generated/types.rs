@@ -12398,12 +12398,14 @@ pub enum WatchSubjectKind {
     Route,
     #[serde(rename = "volume")]
     Volume,
+    #[serde(rename = "volume_snapshot")]
+    VolumeSnapshot,
     #[serde(rename = "database")]
     Database,
 }
 
 impl WatchSubjectKind {
-    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::Database];
+    pub const ALL: &'static [Self] = &[Self::Installation, Self::Node, Self::Organisation, Self::OrganisationMember, Self::Project, Self::ProjectMember, Self::ProjectKey, Self::SetupAudit, Self::Ephemeral, Self::Vm, Self::Service, Self::Route, Self::Volume, Self::VolumeSnapshot, Self::Database];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -12421,6 +12423,7 @@ impl WatchSubjectKind {
             Self::Service => "service",
             Self::Route => "route",
             Self::Volume => "volume",
+            Self::VolumeSnapshot => "volume_snapshot",
             Self::Database => "database",
         }
     }
@@ -12473,6 +12476,7 @@ pub enum WatchUpsertResource {
     ServiceResource(ServiceResource),
     RouteResource(RouteResource),
     VolumeResource(VolumeResource),
+    VolumeSnapshotResource(VolumeSnapshotResource),
     DatabaseResource(DatabaseResource),
 }
 
@@ -12558,6 +12562,12 @@ impl<'de> Deserialize<'de> for WatchUpsertResource {
             }
             fallback.get_or_insert(Self::VolumeResource(variant));
         }
+        if let Some((variant, valid)) = validate::variant::<VolumeSnapshotResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeSnapshotResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeSnapshotResource(variant));
+        }
         if let Some((variant, valid)) = validate::variant::<DatabaseResource>(&value) {
             if valid {
                 return Ok(Self::DatabaseResource(variant));
@@ -12584,6 +12594,7 @@ impl Validate for WatchUpsertResource {
             Self::ServiceResource(value) => value.validate(),
             Self::RouteResource(value) => value.validate(),
             Self::VolumeResource(value) => value.validate(),
+            Self::VolumeSnapshotResource(value) => value.validate(),
             Self::DatabaseResource(value) => value.validate(),
         }
     }

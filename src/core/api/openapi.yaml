@@ -7138,6 +7138,7 @@ components:
           - service
           - route
           - volume
+          - volume_snapshot
           - database
           type: string
         organisationId:
@@ -7168,6 +7169,7 @@ components:
           - $ref: '#/components/schemas/ServiceResource'
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
+          - $ref: '#/components/schemas/VolumeSnapshotResource'
           - $ref: '#/components/schemas/DatabaseResource'
         resourceVersion:
           $ref: '#/components/schemas/Version'
@@ -14297,7 +14299,7 @@ paths:
       x-authorization:
       - action: manage_permanent
         actors:
-        - project_owner
+        - project_admin
         scope: project
       x-domain-binding: Mutation::DeleteVolumeSnapshot
     get:
