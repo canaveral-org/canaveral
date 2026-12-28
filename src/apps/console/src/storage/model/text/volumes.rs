@@ -7,7 +7,7 @@ use crate::model::{format, look::Tone, volumes::VolumeRow};
 pub const LIST: &str = "Volumes";
 pub const LOADING: &str = "Loading volumes…";
 pub const UNUSED: &str = "Not used by a service";
-/// A node holds it, though no service names it.
+/// A machine holds it, though no service names it.
 pub const MAYBE_MACHINE: &str = "A virtual machine may use it";
 pub const SERVICES_UNKNOWN: &str = "Services not read";
 
@@ -17,7 +17,7 @@ pub fn name(volume: &VolumeResource) -> String {
     format!("volume-{}", &id[id.len() - 12..])
 }
 
-/// Its size, such as "20 GiB".
+/// Its size, such as "20 GB".
 pub fn size(volume: &VolumeResource) -> String {
     size_of(volume.spec.size_bytes)
 }
@@ -87,15 +87,15 @@ const REMOVING: &str = "Being removed";
 fn condition(condition: &VolumeCondition) -> (u8, Tone, String) {
     use VolumeCondition::*;
     let (rank, tone, words) = match condition {
-        AllocationPending => (1, Tone::Busy, "Choosing a node"),
+        AllocationPending => (1, Tone::Busy, "Choosing a machine"),
         ProvisionPending => (1, Tone::Busy, "Being made"),
         AttachmentPending => (1, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
         DeletionPending => (3, Tone::Busy, REMOVING),
-        DetachUnconfirmed => (4, Tone::Warning, "Its old node still holds it"),
-        StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),
+        DetachUnconfirmed => (4, Tone::Warning, "Its old machine still holds it"),
+        StaleCopy => (4, Tone::Warning, "An old copy is left on a machine"),
         Unavailable => (5, Tone::Danger, "Not available"),
-        EngineRefused => (5, Tone::Danger, "The node refused it"),
+        EngineRefused => (5, Tone::Danger, "The machine refused it"),
         // A newer cluster can say more than this Console knows.
         Unknown(other) => return (0, Tone::Idle, format!("Other state ({other})")),
     };
