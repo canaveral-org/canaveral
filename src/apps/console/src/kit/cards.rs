@@ -9,9 +9,9 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    px, AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement, PathBuilder, Pixels, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
@@ -184,7 +184,12 @@ fn panel_head(name: SharedString, on_close: Close) -> impl IntoElement {
         )
 }
 
-fn panel(id: &'static str, name: SharedString, on_close: Close, cx: &App) -> Stateful<Div> {
+fn panel(
+    id: &'static str,
+    name: SharedString,
+    on_close: Close,
+    cx: &App,
+) -> impl IntoElement + ParentElement {
     div()
         .id(id)
         .test_support()
