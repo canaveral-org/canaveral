@@ -8656,6 +8656,7 @@ coverage:
           - join::the_tokens_are_listed_with_what_the_schema_has
           - join::a_new_token_shows_its_join_string_once
           - join::a_new_token_checks_its_fields_first
+          - join::a_new_token_says_why_no_machine_can_join
           - join::an_operator_revokes_a_token
   - capabilities:
       - feature:console-placement
