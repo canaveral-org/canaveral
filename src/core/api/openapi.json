@@ -23237,7 +23237,7 @@
         "x-domain-binding": "Mutation::EditVolume"
       },
       "put": {
-        "description": "Without a name the volume is called volume- and the end of its ID. A stack assertion requires a project owner.",
+        "description": "Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.",
         "operationId": "createVolume",
         "parameters": [
           {
