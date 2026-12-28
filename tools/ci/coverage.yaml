@@ -7790,6 +7790,7 @@ coverage:
       - job: core/capability-agent
         tests:
           - canaveral_agent_protocol::boot::tests::artifacts_need_a_digest_and_stay_inside_the_bundle
+          - canaveral_agent_protocol::boot::tests::a_sandbox_names_one_target_and_no_launch_medium
           - canaveral_agent_protocol::boot::tests::boot_attempt_needs_one_canonical_nonce
           - canaveral_agent_protocol::boot::tests::command_line_tokens_and_arm64_bound
           - canaveral_agent_protocol::boot::tests::launch_is_bound_to_its_manifest_and_workspace
@@ -7797,6 +7798,7 @@ coverage:
       - job: core/linux-agent
         tests:
           - canaveral_agent_protocol::boot::tests::artifacts_need_a_digest_and_stay_inside_the_bundle
+          - canaveral_agent_protocol::boot::tests::a_sandbox_names_one_target_and_no_launch_medium
           - canaveral_agent_protocol::boot::tests::boot_attempt_needs_one_canonical_nonce
           - canaveral_agent_protocol::boot::tests::command_line_tokens_and_arm64_bound
           - canaveral_agent_protocol::boot::tests::launch_is_bound_to_its_manifest_and_workspace
@@ -11122,6 +11124,11 @@ coverage:
       - job: core/vm-driver
         tests: [canaveral_vm::firecracker::tests::release_pins_and_digest_refusal]
   - capabilities:
+      - feature:firecracker-agent-connect-in-one-write
+    checks:
+      - job: core/vm-linux
+        tests: [canaveral_vm::firecracker::linux::tests::the_connect_line_is_one_write]
+  - capabilities:
       - error:VmErrorCode.FirecrackerEngineUnverified
     checks:
       - job: core/vm-driver
@@ -12287,6 +12294,43 @@ coverage:
           - http::tenant_matrix
           - http::a_model_is_looked_up_before_anything_is_downloaded
   - capabilities:
+      - api:listModels
+      - api:getModel
+      - api:addModel
+      - api:setModelNodes
+      - api:removeModel
+      - cli:model add
+      - cli:model list
+      - cli:model show
+      - cli:model set-nodes
+      - cli:model remove
+      - error:model_in_use
+      - error:model_removing
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::model_cli_adds_follows_and_removes_a_model
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - command:AddModel
+      - command:SetModelNodes
+      - command:RemoveModel
+      - command:ReportModel
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::model_tests::only_an_operator_declares_and_only_the_node_reports
+          - canaveral_domain::apply::cluster_tests::model_tests::a_model_goes_only_after_every_node_deleted_its_copy
+          - canaveral_domain::apply::cluster_tests::model_tests::a_copy_that_is_wanted_again_is_fetched_again
+          - canaveral_domain::apply::cluster_tests::model_tests::byte_counts_leave_the_version_alone
+          - canaveral_domain::apply::cluster_tests::model_tests::a_use_that_starts_during_a_release_blocks_no_other_change
+          - canaveral_domain::apply::cluster_tests::model_tests::a_removed_node_is_not_waited_for
+          - canaveral_domain::apply::cluster_tests::model_tests::invalid_declarations_are_refused
+          - canaveral_store::snapshot::models_and_their_copies_survive_restart_and_snapshot
+  - capabilities:
       - feature:model-publisher-listing
     checks:
       - job: core/storage-image
@@ -13028,7 +13072,9 @@ coverage:
       - feature:container-dual-ownership-and-foreign-inventory
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated]
+        tests:
+          - canaveral_container::runtime::tests::ownership_substitutions_and_foreign_objects_are_never_mutated
+          - canaveral_container::runtime::tests::a_stop_refused_over_ownership_is_asked_again_and_foreign_objects_stay_refused
   - capabilities:
       - feature:container-cvl-object-names-keep-journaled-cnv-replicas
       - feature:container-object-name-ambiguity-and-collision-refusal
@@ -13070,7 +13116,9 @@ coverage:
       - container-limit:processes
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect]
+        tests:
+          - canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect
+          - canaveral_container::runtime::tests::a_full_journal_still_stops_and_destroys_what_it_holds
   - capabilities:
       - container-error:Io
       - container-error:Journal
@@ -13115,6 +13163,40 @@ coverage:
           - canaveral_container::runtime::tests::refusal_reserve_exhaustion_is_transport_backpressure
           - canaveral_container::runtime::tests::conflicting_destroy_floor_and_unacknowledged_seal_fail_closed
           - canaveral_container::runtime::tests::reviewed_exited_member_does_not_report_replica_exit
+  - capabilities:
+      - container-operation:Runtime.bind_host
+      - container-operation:Runtime.finished
+      - container-operation:Runtime.forget_settled
+      - query:SettledPermits
+      - feature:container-records-of-settled-executions
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::settled::a_host_full_of_finished_containers_starts_new_ones
+          - canaveral_container::runtime::tests::settled::a_journal_full_to_both_limits_recovers_by_itself
+          - canaveral_container::runtime::tests::settled::a_command_for_a_forgotten_execution_is_refused_and_starts_nothing
+          - canaveral_container::runtime::tests::settled::a_cut_at_any_step_leaves_both_the_records_and_the_floor_or_neither
+          - canaveral_container::runtime::tests::settled::an_open_live_or_busy_execution_keeps_its_records
+          - canaveral_container::runtime::tests::settled::an_answer_that_lags_never_reopens_a_settled_execution
+          - canaveral_container::runtime::tests::settled::a_finished_replacement_still_refuses_an_older_open_start_of_its_slot
+          - canaveral_container::runtime::tests::settled::only_records_of_services_are_forgotten
+          - canaveral_container::runtime::tests::settled::a_host_with_another_identity_starts_without_a_floor
+          - canaveral_container::runtime::tests::settled::an_older_host_opens_the_journal_and_a_newer_one_goes_on_from_there
+          - canaveral_container::runtime::tests::settled::a_crash_loop_of_thousands_of_restarts_keeps_the_journal_small
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::settled::tests::a_host_asks_once_a_batch_has_finished_and_not_again_too_soon
+          - canaverald-bin::node_enrolment::executor::settled::tests::a_control_node_that_cannot_answer_is_named_once_and_asked_again
+          - canaverald-bin::node_enrolment::executor::settled::tests::an_open_permit_is_the_execution_its_dispatch_runs_as
+          - canaverald-bin::node_enrolment::placement::tests::an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::authenticated_project_endpoint_aliases_match_ready_sqlite_rows
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_host_may_forget_a_service_permit_only_once_control_is_done_with_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::a_host_with_too_many_open_permits_is_told_nothing
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
       - container-operation:record_attested_exclusion
       - container-outcome:ExclusionRecorded
@@ -13920,15 +14002,33 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - network-error:InternetNotClosed
+      - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask
       - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
       - feature:internet-link-stops-when-the-way-out-changes
       - feature:internet-link-restores-host-settings
+      - feature:internet-link-keeps-the-order-of-vpn-routing-rules
     checks:
       - job: core/project-network
         tests:
           - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
           - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
+          - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:internet-dns-asks-only-the-configured-resolvers-over-the-link
+      - feature:internet-dns-keeps-local-names-on-the-host
+      - feature:internet-dns-fails-at-once-without-an-answer
+      - feature:internet-dns-shares-exchanges-between-projects
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::resolver::tests::local_names_never_leave_the_host
+          - canaveral_network::resolver::tests::a_public_answer_fits_what_the_client_announced
+          - canaveral_network::forwarder::tests::a_query_without_an_answer_fails_at_once
+          - canaveral_network::forwarder::tests::one_project_leaves_the_others_their_exchanges
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
@@ -15034,6 +15134,18 @@ coverage:
         tests:
           - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
   - capabilities:
+      - daemon:host-network
+      - feature:daemon-host-network-setup-and-removal
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::host_network::tests::only_a_connected_network_inside_the_pool_conflicts
+          - canaverald-bin::host_network::tests::a_port_in_use_is_not_free
+      - job: core/linux-mesh-wire
+        tests:
+          - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
+  - capabilities:
       - feature:linux-mesh-host-created-link
       - feature:linux-mesh-host-socket-discards-queued-packets
     checks:
@@ -15145,10 +15257,13 @@ coverage:
       - registry-error:Busy
       - feature:registry-project-access-before-cache
       - feature:registry-no-cross-origin-credentials
+      - feature:registry-sign-in-asks-only-for-its-own-repository
+      - feature:registry-layer-type-from-object-storage
     checks:
       - job: core/container
         tests:
           - canaveral_container::registry::tests::project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect
+          - canaveral_container::registry::tests::a_layer_may_carry_the_names_that_public_registries_send
           - canaveral_container::registry::tests::foreign_challenge_is_ignored_and_login_stays_at_exact_token_url
   - capabilities:
       - registry-error:Redirect
@@ -15182,11 +15297,13 @@ coverage:
       - feature:registry-https-trust-and-native-containerd-start
       - registry-operation:RegistryClient.native_fixture
       - feature:registry-native-tar-ambiguity-refusal
+      - feature:image-file-privileges-have-no-effect
     checks:
       - job: core/container-native
         tests: [containerd_native::https_registry_pull_and_replica_start]
   - capabilities:
       - feature:registry-unambiguous-pax-and-gnu-tar
+      - feature:registry-file-capability-is-the-only-extended-attribute
     checks:
       - job: core/container
         tests:
@@ -15200,6 +15317,8 @@ coverage:
           - canaveral_container::unpack::tests::refuses_entry_after_tar_end_marker
           - canaveral_container::unpack::tests::accepts_local_pax_mtime_for_regular_file
           - canaveral_container::unpack::tests::pax_and_gnu_metadata_are_bounded_and_apply_to_one_entry
+          - canaveral_container::unpack::tests::a_program_may_carry_one_file_capability_and_no_other_attribute
+          - canaveral_container::unpack::tests::a_file_capability_belongs_to_one_entry
           - canaveral_container::unpack::tests::refuses_ambiguous_format_encoding_and_checksum
   - capabilities:
       - feature:committed-clock-issuer-margin
@@ -17157,6 +17276,39 @@ coverage:
           - canaverald::compute::microvm::tests::restart_recovers_paused_start_and_lost_resume_reply_without_repeating_either
           - canaverald::compute::microvm::tests::release_never_claims_an_unrelated_instance_or_cleans_an_unknown_stop
           - canaverald::compute::microvm::tests::watchdog_expires_a_paused_launch_with_a_lost_reply
+  - capabilities:
+      - feature:linux-microvm-ready-when-the-agent-answers
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::compute::microvm::tests::a_guest_is_ready_only_once_its_agent_answers
+          - canaverald::compute::microvm::tests::a_guest_whose_agent_never_answers_is_removed
+          - canaverald::compute::microvm::tests::slow_preparation_or_a_restart_leaves_the_guest_its_whole_boot_time
+  - capabilities:
+      - feature:linux-microvm-pinned-engine-install
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::only_the_pinned_engine_is_installed]
+  - capabilities:
+      - feature:linux-microvm-command-output-and-disposal
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_command_returns_its_result_and_nothing_stays_behind]
+  - capabilities:
+      - feature:linux-microvm-resource-limits
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::processor_memory_and_disk_limits_hold, microvm_native::a_microvm_ends_when_its_time_is_up_without_the_node]
+  - capabilities:
+      - feature:linux-microvm-crash-cleanup
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_killed_node_process_finds_its_microvm_again, microvm_native::start_and_hang, microvm_native::a_crashed_microvm_is_cleaned_up]
+  - capabilities:
+      - feature:linux-microvm-requires-kvm
+    checks:
+      - job: core/microvm-native
+        tests: [microvm_native::a_node_without_kvm_says_so_and_starts_nothing]
 
   - capabilities:
       - feature:model-local-verified-import
@@ -17514,7 +17666,7 @@ unhosted:
 
 uncovered:
   - capability: feature:project-network-routed-internet-egress
-    reason: The isolated link and its packet tests exist. A DNS path over that link, repeated verification and the host executor that offers it to services are still open.
+    reason: The isolated link, DNS over it and their packet tests exist. Repeated verification and the host executor that offers it to services are still open.
   # These packages remain gated in the lease acceptance table.
   - capability: feature:lease-promises
     reason: Fixed two-voter mixed safety at fixed rate extremes and probe/retry progress from stabilization pass in the models. The authenticated follower-solicited proof, durable retry interface and three-voter and joint composition still need actual transport integration.

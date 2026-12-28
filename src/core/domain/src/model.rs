@@ -25,6 +25,7 @@ pub enum Resource {
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
+    Model(Box<crate::Model>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -71,6 +72,7 @@ impl Resource {
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
+            Self::Model(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -93,6 +95,7 @@ impl Resource {
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
+            Self::Model(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -114,6 +117,24 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    AddModel {
+        id: Uuid,
+        spec: Box<crate::ModelSpec>,
+        nodes: Vec<Uuid>,
+    },
+    SetModelNodes {
+        id: Uuid,
+        nodes: Vec<Uuid>,
+    },
+    RemoveModel {
+        id: Uuid,
+    },
+    /// A node says what it holds of one model.
+    ReportModel {
+        node: NodeActor,
+        id: Uuid,
+        report: crate::ModelReport,
+    },
     SetHostnameLimits {
         limits: crate::HostnameLimits,
     },

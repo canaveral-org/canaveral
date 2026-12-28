@@ -661,6 +661,7 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::GetNode),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::GetModel),
             Self::Operators => route(OperationId::GetOperator),
             Self::Organisations => route(OperationId::GetOrganisation),
             Self::OrganisationMembers { .. } => route(OperationId::GetOrganisationMember),
@@ -695,6 +696,7 @@ impl CollectionAccess for Collection {
             | Self::EphemeralPriority { .. } => return Action::Internal,
             Self::Nodes => route(OperationId::ListNodes),
             Self::JoinTokens => route(OperationId::ListJoinTokens),
+            Self::Models => route(OperationId::ListModels),
             Self::Operators => route(OperationId::ListOperators),
             Self::Organisations => route(OperationId::ListOrganisations),
             Self::OrganisationMembers { .. } => route(OperationId::ListOrganisationMembers),
@@ -963,6 +965,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
         && !matches!(
             command.mutation,
             Mutation::ReportInventory { .. }
+                | Mutation::ReportModel { .. }
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
@@ -1411,6 +1414,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             View::ContainerFenceFloor(crate::cluster_records::protected::container_fence_floor(
                 reader, node, executions,
             )?)
+        }
+        QueryKind::SettledPermits { node } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            permanent::settled_permits(reader, node)?
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1949,6 +1956,7 @@ fn list(
         Collection::JoinTokens
         | Collection::Operators
         | Collection::ProjectRoleChanges { .. }
+        | Collection::Models
         | Collection::EphemeralWaiting
         | Collection::EphemeralHoldDeadline
         | Collection::EphemeralTerminal
