@@ -545,8 +545,9 @@ pub(super) fn run() {
         "a project that did not ask names the link"
     );
 
-    // Preparing the link changes nothing for the machine or the mesh. The
-    // table of connections stays empty although the machine makes one.
+    // Preparing the link changes nothing for the machine: its table of
+    // connections stays empty although it makes one. In the mesh the rules of
+    // every project read connection state, and those of the link do not.
     let state = tempfile::tempdir().unwrap();
     let resolvers = RESOLVERS.map(|address| address.parse().unwrap());
     let denied = [CONTROL.parse().unwrap()];
@@ -567,7 +568,11 @@ pub(super) fn run() {
     assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
     assert_eq!(connect(), 0, "a prepared link tracks connections");
     assert_eq!(forwards(), "0");
-    assert!(!project_rules().contains(" ct "), "{}", project_rules());
+    let mesh_side = || {
+        let list = ["-s", "list", "table", "inet", "cvl_internet"];
+        String::from_utf8(routed::nft(&mesh, &list)).unwrap()
+    };
+    assert!(!mesh_side().contains(" ct "), "{}", mesh_side());
     refuse("a prepared link");
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(forwards(), "1");
@@ -576,7 +581,7 @@ pub(super) fn run() {
     assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
     assert_eq!(forwards(), "0");
     let host_rules = || String::from_utf8(super::nft(&["-s", "list", "ruleset"]).stdout).unwrap();
-    for rules in [host_rules(), project_rules()] {
+    for rules in [host_rules(), mesh_side()] {
         for stateful in [" ct ", " nat ", "masquerade"] {
             assert!(!rules.contains(stateful), "{stateful} in {rules}");
         }

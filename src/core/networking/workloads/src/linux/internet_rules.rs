@@ -267,7 +267,7 @@ pub(crate) fn host_table(
 ///
 /// Without `resolvers` the link is closed. This side then refuses everything
 /// by itself: the host's side is gone when someone flushes the host's rules.
-/// It then tracks no connections either, which the mesh does not do.
+/// It then does not make the kernel track connections either.
 pub(crate) fn mesh_table(
     owner: &str,
     denied: &[Ipv4Addr],
