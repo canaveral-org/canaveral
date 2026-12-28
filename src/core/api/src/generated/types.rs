@@ -3509,6 +3509,73 @@ impl Validate for EphemeralCapacity {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoice {
+    pub access: EphemeralNetworkAccess,
+    pub architecture: String,
+    pub image: String,
+    pub kind: EphemeralKind,
+    pub minimum: ResourceAmounts,
+    pub workload_kind: EphemeralChoiceWorkloadKind,
+}
+
+impl Validate for EphemeralChoice {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.access.validate().map_err(|e| e.within("access"))?;
+        validate::field(&self.architecture, "architecture", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.image, "image", &[Check::MinLength(1), Check::MaxLength(512)])?;
+        self.image.validate().map_err(|e| e.within("image"))?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        self.minimum.validate().map_err(|e| e.within("minimum"))?;
+        self.workload_kind.validate().map_err(|e| e.within("workloadKind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum EphemeralChoiceWorkloadKind {
+    #[serde(rename = "general")]
+    General,
+    #[serde(rename = "macos_guest")]
+    MacosGuest,
+    #[serde(rename = "ios_simulator")]
+    IosSimulator,
+}
+
+impl EphemeralChoiceWorkloadKind {
+    pub const ALL: &'static [Self] = &[Self::General, Self::MacosGuest, Self::IosSimulator];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::MacosGuest => "macos_guest",
+            Self::IosSimulator => "ios_simulator",
+        }
+    }
+}
+
+impl Validate for EphemeralChoiceWorkloadKind {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralChoices {
+    pub items: Vec<EphemeralChoice>,
+}
+
+impl Validate for EphemeralChoices {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.items.validate().map_err(|e| e.within("items"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EphemeralGeneration {
     pub generation: EphemeralGenerationNumber,
 }
