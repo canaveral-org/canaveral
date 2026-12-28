@@ -79,7 +79,8 @@ impl LaunchClock {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Settings {
-    organisation: Uuid,
+    // Absent where the host asks control which organisation it serves.
+    organisation: Option<Uuid>,
     // Absent on workers without a separately provisioned private root.
     volume_root: Option<PathBuf>,
     volume_mount: Option<volumes::Mount>,
@@ -151,8 +152,10 @@ impl Settings {
     }
 
     fn container_config(&self) -> Result<containers::ContainerdConfig, Failure> {
-        let organisation =
-            containers::Id::try_from(self.organisation).map_err(engine_unavailable)?;
+        let organisation = self
+            .organisation
+            .ok_or_else(|| local("host_executor_organisation_unknown"))?;
+        let organisation = containers::Id::try_from(organisation).map_err(engine_unavailable)?;
         Ok(containers::ContainerdConfig {
             organisation,
             supervisor_key: None,
@@ -182,9 +185,10 @@ impl Settings {
 
 impl ClearNamespace {
     pub(crate) fn run(self) -> Result<serde_json::Value, Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let _owner = own_queue(&self.queue)?;
+        settings.organisation = organisation::known(&self.queue, settings.organisation)?;
         let mut runtime = settings.container_runtime()?;
         let previous = self.previous_journal;
         match runtime
@@ -428,6 +432,13 @@ impl Networks {
             })
     }
 
+    /// Settle what is unfinished in one project, without touching the others.
+    fn settle(&mut self, project: network::ProjectId) -> Result<(), Failure> {
+        self.controller
+            .settle(project, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     fn attachment_absent(
         &mut self,
         network: network::Network,
@@ -613,6 +624,9 @@ impl Worker {
         let _door = served
             .map(|served| served.open(&host.io, host.queue.clone()))
             .transpose()?;
+        if let Some(routed) = &host.settings.routed_network {
+            routed.keep_bridges_unfiltered()?;
+        }
         host.run_loop(|| false)
     }
 
@@ -666,7 +680,7 @@ impl Worker {
 
     /// `daemon` is set when the daemon has an account of its own.
     fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
-        let settings: Settings =
+        let mut settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
         // A service that waits to write to a paused volume cannot be killed.
@@ -696,6 +710,7 @@ impl Worker {
             None => Identity::Shared { state },
         };
         let (subject, _) = identity.member()?.local_identity()?;
+        settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
@@ -847,6 +862,39 @@ impl Worker {
             fixture_control: None,
         };
         Ok((host, owner))
+    }
+}
+
+/// The organisation this host serves. Waits until control names one, because
+/// an operator usually dedicates a node only after it has joined.
+fn serving(
+    queue: &std::path::Path,
+    configured: Option<Uuid>,
+    identity: &Identity,
+) -> Result<Uuid, Failure> {
+    let io = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(engine_unavailable)?;
+    let mut said = None;
+    loop {
+        if let Some(organisation) = organisation::known(queue, configured)? {
+            return Ok(organisation);
+        }
+        let member = identity.member()?;
+        let (_, key) = member.local_identity()?;
+        let condition = match io.block_on(organisation::ask(queue, &member, &key)) {
+            Ok(Some(_)) => continue,
+            Ok(None) => "host_executor_node_not_dedicated",
+            Err(_) => "host_executor_organisation_unanswered",
+        };
+        if said.replace(condition) != Some(condition) {
+            tracing::warn!(
+                condition,
+                "containers wait until control dedicates this node to an organisation"
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_secs(5));
     }
 }
 
@@ -1530,7 +1578,7 @@ impl Host {
             // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
-        if project.organisation_id != self.settings.organisation {
+        if Some(project.organisation_id) != self.settings.organisation {
             return Err(local("host_executor_organisation_mismatch"));
         }
         let scope = registry::RegistryProject {
@@ -1600,7 +1648,7 @@ impl Host {
             }
             let checkpoint = member.verified_checkpoint()?;
             // Before any control contact, which would only answer unavailable.
-            let (control, roster, epoch) = sole_control_voter(checkpoint)?;
+            let (roster, epoch) = control_voters(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
             after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
@@ -1612,11 +1660,6 @@ impl Host {
             {
                 return Err(local("host_executor_assignment_fenced"));
             }
-            let issuer = checkpoint
-                .peers
-                .get(&control)
-                .ok_or_else(crypto_error)?
-                .identity;
             let target = ss::Target {
                 installation: subject.installation_id,
                 host: subject.node_id,
@@ -1734,15 +1777,18 @@ impl Host {
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
-            let authority = grant.verify(
-                challenge,
-                subject,
-                NodeActor {
-                    node_id: control,
-                    incarnation: issuer.incarnation,
-                },
-                checkpoint,
-            )?;
+            // Whichever voter leads. The contact held it to its certificate,
+            // and the lease counts for every voter of the list.
+            let issuer = grant
+                .issuer()
+                .and_then(|voter| checkpoint.peers.get(&voter))
+                .ok_or_else(crypto_error)?
+                .identity;
+            let issuer = NodeActor {
+                node_id: issuer.node_id,
+                incarnation: issuer.incarnation,
+            };
+            let authority = grant.verify(challenge, subject, issuer, checkpoint)?;
             if !matches!(
                 binding.dispatch(ss::Event::Authority(&authority)).outcome,
                 Some(ss::Outcome::Accepted(_))
@@ -2993,10 +3039,16 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            networks.execute(
-                operation,
-                network::Command::Fence(self.network_id, self.assignment),
-                None,
+            recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        operation,
+                        network::Command::Fence(self.network_id, self.assignment),
+                        None,
+                    )
+                },
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -3059,18 +3111,31 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             (_, handle) => handle,
         };
         if let Some(handle) = attach {
-            let detached = self.host.networks()?.execute(
-                self.op(10),
-                network::Command::Detach(
-                    handle,
-                    network::DetachProof {
-                        retired: handle,
-                        evidence: self.op(4),
-                    },
-                ),
-                None,
+            let mut networks = self.host.networks()?;
+            let detached = recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        self.op(10),
+                        network::Command::Detach(
+                            handle,
+                            network::DetachProof {
+                                retired: handle,
+                                evidence: self.op(4),
+                            },
+                        ),
+                        None,
+                    )
+                },
             )?;
             if detached != network::Outcome::Detached {
+                tracing::warn!(
+                    condition = "host_executor_detach_unconfirmed",
+                    permit = self.intent.dispatch.work.permit.id,
+                    outcome = ?detached,
+                    "the network of an ended execution was not removed"
+                );
                 return Err(local("host_executor_detach_unconfirmed"));
             }
         }

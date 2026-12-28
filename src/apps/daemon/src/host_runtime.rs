@@ -16,6 +16,9 @@ enum Action {
     Run,
     /// Write the host executor's settings for this machine.
     Configure,
+    /// Refuse while the executor's records still have containers.
+    #[cfg(feature = "installer")]
+    Vacant,
     /// Stop what is left of the containers and take the storage out of use.
     /// Images and volumes stay on disk.
     Release,
@@ -42,7 +45,10 @@ pub(crate) struct HostRuntime {
     namespace: PathBuf,
 }
 
-const STATE: &str = "/var/lib/canaveral-containers";
+pub(crate) const STATE: &str = "/var/lib/canaveral-containers";
+/// Settings from a setup that this one took over.
+#[cfg(target_os = "linux")]
+const KEPT_SETTINGS: &str = "adopted.json";
 
 #[cfg(not(target_os = "linux"))]
 impl HostRuntime {
@@ -50,6 +56,9 @@ impl HostRuntime {
         Err(Failure::Local("containers require a Linux host"))
     }
 }
+
+#[cfg(all(target_os = "linux", feature = "installer"))]
+pub(crate) use linux::suitable;
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -90,7 +99,7 @@ mod linux {
         pub(crate) fn run(self) -> Result<Value, Failure> {
             match self.action {
                 Action::Check => {
-                    check(&self.root)?;
+                    check(&self.root, false)?;
                     Ok(json!({"ready": true}))
                 }
                 Action::Fetch => {
@@ -98,12 +107,17 @@ mod linux {
                     Ok(json!({"version": runtime.version(), "directory": runtime.directory}))
                 }
                 Action::Run => {
-                    check(&self.root)?;
+                    check(&self.root, false)?;
                     Err(failed(self.become_containerd()))
                 }
                 Action::Configure => {
                     self.configure().map_err(failed)?;
                     Ok(json!({"configuration": self.root.join("executor.json")}))
+                }
+                #[cfg(feature = "installer")]
+                Action::Vacant => {
+                    crate::takeover::vacant()?;
+                    Ok(json!({"vacant": true}))
                 }
                 Action::Release => {
                     self.release().map_err(failed)?;
@@ -229,7 +243,7 @@ mod linux {
                 Ok::<_, io::Error>(json!({"path": path, "sha256": sha256}))
             };
             let cache = std::fs::metadata(self.root.join("cache.ext4"))?.len();
-            Ok(json!({
+            let mut settings = json!({
                 "runtimeRoot": self.data("runtime"),
                 "networkRoot": self.data("network"),
                 "registryStaging": self.data("registry-staging"),
@@ -241,6 +255,7 @@ mod linux {
                 "containerdSocket": self.runtime_dir.join("containerd.sock"),
                 "containerdVersion": runtime.version(),
                 "cgroupParent": CGROUP,
+                "keeperSocket": crate::host_keeper::SOCKET,
                 "cpuMillis": machine.cpu_millis,
                 "memoryBytes": machine.container_memory(),
                 "processLimit": 16_384,
@@ -259,7 +274,9 @@ mod linux {
                 "nft": own("nft")?,
                 "nsenter": own("nsenter")?,
                 "conntrack": own("conntrack")?,
-            }))
+            });
+            keep(&mut settings, &self.root.join(KEPT_SETTINGS))?;
+            Ok(settings)
         }
 
         /// A container records the path of its runc, and the executor takes a
@@ -332,14 +349,28 @@ mod linux {
         }
     }
 
-    fn check(root: &Path) -> Result<(), Failure> {
+    /// A setup that this one replaced can have left settings that its records
+    /// depend on.
+    fn keep(settings: &mut Value, kept: &Path) -> io::Result<()> {
+        let kept = match std::fs::read(kept) {
+            Ok(kept) => serde_json::from_slice::<serde_json::Map<_, _>>(&kept)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for (name, value) in kept {
+            settings[name] = value;
+        }
+        Ok(())
+    }
+
+    fn check(root: &Path, brings_images: bool) -> Result<(), Failure> {
         let mut problems = Vec::new();
         let controllers =
             std::fs::read_to_string("/sys/fs/cgroup/cgroup.controllers").unwrap_or_default();
         problems.extend(missing_controllers(&controllers));
         let release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
         problems.extend(missing_tools(&release, |name| tool(name).is_some()));
-        if !root.join("cache.ext4").exists() {
+        if !brings_images && !root.join("cache.ext4").exists() {
             let space = free_space(root).map_err(failed)?;
             if cache_bytes(space).is_none() {
                 problems.push(format!(
@@ -357,6 +388,15 @@ mod linux {
                 problems.join("\n")
             )))
         }
+    }
+
+    /// Refuse a machine that cannot run containers, and have the runtime
+    /// ready before anything on it changes. A setup that is taken over
+    /// brings its disk for images along.
+    #[cfg(feature = "installer")]
+    pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
+        check(Path::new(STATE), brings_images)?;
+        fetch(Path::new(STATE)).map(|_| ())
     }
 
     /// This release's runtime, downloaded if it is not there yet.
@@ -679,6 +719,25 @@ mod linux {
             assert_eq!(memory(256 * GIB), 252 * GIB);
             // As an 8 GB machine reports it.
             assert_eq!(memory(8_123_456 * 1024) % (1 << 20), 0);
+        }
+
+        #[test]
+        fn a_replaced_setup_keeps_its_address_range() {
+            #[cfg(feature = "installer")]
+            assert_eq!(KEPT_SETTINGS, canaveral_install::KEPT_SETTINGS);
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join(KEPT_SETTINGS);
+            let own = json!({"range": {"base": "10.79.0.0"}, "cpuMillis": 4000});
+            let mut settings = own.clone();
+            keep(&mut settings, &path).unwrap();
+            assert_eq!(settings, own);
+            std::fs::write(&path, r#"{"range":{"base":"10.90.0.0"}}"#).unwrap();
+            keep(&mut settings, &path).unwrap();
+            assert_eq!(settings["range"]["base"], "10.90.0.0");
+            assert_eq!(settings["cpuMillis"], 4000);
+            // Without them, the executor would refuse its own records.
+            std::fs::write(&path, "broken").unwrap();
+            assert!(keep(&mut settings, &path).is_err());
         }
 
         #[test]

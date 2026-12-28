@@ -155,6 +155,13 @@ impl StopWatchdog {
         cutoffs
     }
 
+    /// Whether nothing has asked the group to end yet, neither this guard nor
+    /// the keeper. Both freeze it before they kill, and it stays frozen. So a
+    /// task that had exited before this call says yes has exited by itself.
+    pub fn unfenced(&self) -> bool {
+        cgroup::read(&self.shared.group, "cgroup.freeze").is_ok_and(|value| value.trim() == "0")
+    }
+
     /// Kernel evidence only. The caller also waits for pending engine calls
     /// and reconciles task inventory before it may report a definitive stop.
     pub fn frozen_and_empty(&self) -> Result<bool, Error> {
