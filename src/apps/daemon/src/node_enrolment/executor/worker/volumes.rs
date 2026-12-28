@@ -50,19 +50,21 @@ impl Sweep {
         if stopping || !self.idle() {
             return Ok(());
         }
-        let early = host.container_ended.swap(false, Ordering::Relaxed)
-            && self
-                .disk
-                .get_or_insert_with(|| MemberDisk::new(root.clone()))
-                .hurry();
-        if !early && self.next.is_some_and(|next| now < next) {
+        let due = self.next.is_none_or(|next| now >= next);
+        if !due && host.containers_ended.load(Ordering::Relaxed) == 0 {
             return Ok(());
         }
-        self.next = Some(now + Duration::from_secs(1));
+        let ended = host.containers_ended.swap(0, Ordering::Relaxed);
+        let running = host.publications()?.len();
         let mut disk = self
             .disk
             .take()
             .unwrap_or_else(|| MemberDisk::new(root.clone()));
+        if !disk.containers(running, ended) && !due {
+            self.disk = Some(disk);
+            return Ok(());
+        }
+        self.next = Some(now + Duration::from_secs(1));
         let host = host.clone();
         self.job = Some(
             threads::spawn("host-local-volumes", move || {

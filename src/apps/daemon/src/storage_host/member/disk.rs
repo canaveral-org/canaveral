@@ -7,52 +7,147 @@ use super::super::{
 use super::{Reply, Request, Work};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
 use std::path::PathBuf;
+#[cfg(target_os = "linux")]
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 /// The requests the worker may send on top of its ordinary one per second
 /// while a volume changes hands: enough to release it and give it to the next
 /// writer. It is all the host has in hand for its volumes together, and each
 /// ordinary call gives one back, so a volume that cannot move on, or many
-/// that move at once, end at the ordinary pace. With the ordinary requests of
-/// this worker and of the placement loop (5 and 14) it stays within a node's
-/// 32 placement requests per five seconds.
+/// that move at once, end at the ordinary pace.
 #[cfg(target_os = "linux")]
 const EXTRA_REQUESTS: u32 = 10;
 /// Between two of them when there was nothing to do yet: control first has to
 /// record the end of the container, and then to place the next one.
 #[cfg(target_os = "linux")]
-const EXTRA_PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// The extra requests left since a container ended or a writer step succeeded.
+pub const EXTRA_PAUSE: Duration = Duration::from_millis(300);
+/// How long the worker keeps looking after a container ended or a writer
+/// step succeeded.
 #[cfg(target_os = "linux")]
-struct Haste {
+const HURRY: Duration = Duration::from_secs(10);
+/// Control counts a node's placement requests per this period.
+#[cfg(target_os = "linux")]
+const REQUEST_PERIOD: Duration = Duration::from_secs(5);
+/// What is left for extra requests on a host without containers. Of the 32
+/// that control takes from a node per period, the placement loop sends 12
+/// and this worker 8 at its ordinary pace, reports included.
+#[cfg(target_os = "linux")]
+const EXTRA_ROOM: usize = 12;
+/// A running container asks for its fence floor every four seconds.
+#[cfg(target_os = "linux")]
+const RUNNING_REQUESTS: usize = 2;
+/// A start asks for the fence floor twice and for its authority once, and
+/// then runs.
+#[cfg(target_os = "linux")]
+const STARTING_REQUESTS: usize = 4;
+/// How long after the last sign of a replacement a container that did not
+/// come back stops counting as one that still starts.
+#[cfg(target_os = "linux")]
+const GIVEN_UP: Duration = Duration::from_secs(30);
+
+/// When the volume worker may send a request before its turn.
+#[cfg(target_os = "linux")]
+pub struct Haste {
     left: u32,
     allowance: u32,
+    until: Option<Instant>,
     /// The next call comes before its time and is paid for already.
     early: bool,
+    running: usize,
+    /// Containers that ended and do not run again yet.
+    waiting: usize,
+    /// When containers came back: their starts still count for a period.
+    started: VecDeque<Instant>,
+    sent: VecDeque<Instant>,
+    writer_turns: u32,
+}
+
+#[cfg(target_os = "linux")]
+impl Default for Haste {
+    fn default() -> Self {
+        Self {
+            left: 0,
+            allowance: EXTRA_REQUESTS,
+            until: None,
+            early: false,
+            running: 0,
+            waiting: 0,
+            started: VecDeque::new(),
+            sent: VecDeque::new(),
+            writer_turns: 0,
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
 impl Haste {
-    /// Use one extra request, if there is one.
-    fn spend(&mut self) -> bool {
-        if self.left == 0 {
+    /// How many containers run now and how many `ended` since the last call.
+    /// Returns whether the worker may look at once.
+    pub fn containers(&mut self, running: usize, ended: usize, now: Instant) -> bool {
+        if self.until.is_none_or(|until| now >= until + GIVEN_UP) {
+            self.waiting = 0;
+        }
+        let back = running.saturating_sub(self.running);
+        self.waiting = self.waiting.saturating_sub(back) + ended;
+        self.started.extend(std::iter::repeat_n(now, back));
+        self.running = running;
+        if ended == 0 {
+            return false;
+        }
+        self.arm(now);
+        self.early = self.spend(now);
+        self.early
+    }
+
+    /// Use one extra request, if there is one and the host's other senders
+    /// leave room for it.
+    pub fn spend(&mut self, now: Instant) -> bool {
+        let old = |at: &Instant| now.saturating_duration_since(*at) >= REQUEST_PERIOD;
+        for times in [&mut self.sent, &mut self.started] {
+            while times.front().is_some_and(old) {
+                times.pop_front();
+            }
+        }
+        let starting = self.waiting + self.started.len();
+        let settled = self.running.saturating_sub(self.started.len());
+        let others = settled * RUNNING_REQUESTS + starting * STARTING_REQUESTS;
+        if !self.active(now) || self.sent.len() + others >= EXTRA_ROOM {
             return false;
         }
         self.left -= 1;
         self.allowance -= 1;
+        self.sent.push_back(now);
         true
     }
 
     /// An ordinary call without haste gives one extra request back.
-    fn begin(&mut self) {
-        if !std::mem::take(&mut self.early) && self.left == 0 {
+    pub fn begin(&mut self, now: Instant) {
+        if !std::mem::take(&mut self.early) && !self.active(now) {
             self.allowance = EXTRA_REQUESTS.min(self.allowance + 1);
         }
     }
 
-    fn arm(&mut self) {
+    /// Whether this ordinary call is for disks and not for writers. They take
+    /// turns, but three out of four are for writers while a volume is about
+    /// to change hands.
+    pub fn disk_turn(&mut self, now: Instant) -> bool {
+        let disk = self.writer_turns >= if self.active(now) { 3 } else { 1 };
+        self.writer_turns = if disk { 0 } else { self.writer_turns + 1 };
+        disk
+    }
+
+    pub fn arm(&mut self, now: Instant) {
         self.left = self.allowance;
+        self.until = Some(now + HURRY);
+    }
+
+    /// Whether a volume is still expected to change hands.
+    pub fn active(&self, now: Instant) -> bool {
+        self.left > 0 && self.until.is_some_and(|until| now < until)
     }
 }
 
@@ -62,8 +157,6 @@ pub struct MemberDisk {
     after: Option<Uuid>,
     #[cfg(target_os = "linux")]
     writer_after: Option<Uuid>,
-    #[cfg(target_os = "linux")]
-    writer_turn: bool,
     #[cfg(target_os = "linux")]
     haste: Haste,
 }
@@ -83,23 +176,16 @@ impl MemberDisk {
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
-            writer_turn: false,
-            #[cfg(target_os = "linux")]
-            haste: Haste {
-                left: 0,
-                allowance: EXTRA_REQUESTS,
-                early: false,
-            },
+            haste: Haste::default(),
         }
     }
 
-    /// A container ended, so its volumes are about to change hands. Returns
-    /// whether the worker may look now, before its next ordinary call.
+    /// How many containers run now and how many `ended` since the last call,
+    /// so that their volumes are about to change hands. Returns whether the
+    /// worker may look now, before its next ordinary call.
     #[cfg(target_os = "linux")]
-    pub fn hurry(&mut self) -> bool {
-        self.haste.arm();
-        self.haste.early = self.haste.spend();
-        self.haste.early
+    pub fn containers(&mut self, running: usize, ended: usize) -> bool {
+        self.haste.containers(running, ended, Instant::now())
     }
 
     /// With the optional mount port installed, alternate disk work and
@@ -117,28 +203,25 @@ impl MemberDisk {
         let Some(writers) = writers else {
             return self.step(exchange).await;
         };
-        self.haste.begin();
+        self.haste.begin(Instant::now());
         if self.recovery.is_some() {
             self.step(&mut exchange).await?;
-            if self.recovery.is_some() || !self.haste.spend() {
+            if self.recovery.is_some() || !self.haste.spend(Instant::now()) {
                 return Ok(());
             }
-        } else {
-            self.writer_turn = !self.writer_turn;
-            if !self.writer_turn {
-                self.step(&mut exchange).await?;
-                if !self.haste.spend() {
-                    return Ok(());
-                }
+        } else if self.haste.disk_turn(Instant::now()) {
+            self.step(&mut exchange).await?;
+            if !self.haste.spend(Instant::now()) {
+                return Ok(());
             }
         }
         loop {
             let found = self.writer(writers, runtime, &mut exchange).await?;
-            if !self.haste.spend() {
-                return Ok(());
-            }
-            if !found {
+            if !found && self.haste.active(Instant::now()) {
                 tokio::time::sleep(EXTRA_PAUSE).await;
+            }
+            if !self.haste.spend(Instant::now()) {
+                return Ok(());
             }
         }
     }
@@ -158,7 +241,7 @@ impl MemberDisk {
         };
         let receipt = writers.apply(&self.driver, runtime, &job)?;
         // The report counts too, but it is never left out.
-        self.haste.spend();
+        self.haste.spend(Instant::now());
         if !matches!(
             exchange(Request::Writer {
                 after,
@@ -170,7 +253,7 @@ impl MemberDisk {
             return Err(ErrorCode::VolumeNotReady);
         }
         writers.reported(&job)?;
-        self.haste.arm();
+        self.haste.arm(Instant::now());
         Ok(true)
     }
 
@@ -322,32 +405,85 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn extra_requests_end_and_come_back_slowly() {
-        let mut disk = MemberDisk::new(PathBuf::new());
-        let calls = |disk: &mut MemberDisk, count: usize| {
+        let mut haste = Haste::default();
+        let mut now = Instant::now();
+        // One ordinary call each second, as long as it may go on.
+        let mut calls = |haste: &mut Haste, count: usize| {
             let mut requests = Vec::new();
             for _ in 0..count {
-                let mut sent = 0;
-                disk.haste.begin();
-                loop {
+                let mut sent = 1;
+                haste.begin(now);
+                while haste.spend(now) {
                     sent += 1;
-                    if !disk.haste.spend() {
-                        break;
-                    }
                 }
                 requests.push(sent);
+                now += Duration::from_secs(1);
             }
-            requests
+            (requests, now)
         };
-        assert_eq!(calls(&mut disk, 4), [1, 1, 1, 1]);
-        // Containers that end one after another: each hurried look counts.
-        assert!(disk.hurry());
-        assert_eq!(calls(&mut disk, 3), [10, 1, 1]);
+        let (rest, now) = calls(&mut haste, 4);
+        assert_eq!(rest, [1, 1, 1, 1]);
+        // One container alone: eight of the ten in the first period.
+        assert!(haste.containers(0, 1, now));
+        let (sent, now) = calls(&mut haste, 8);
+        assert_eq!(sent, [8, 1, 1, 1, 1, 3, 1, 1]);
         // Two ordinary calls gave two back, so the next hurry is short.
-        assert!(disk.hurry());
-        assert_eq!(calls(&mut disk, 1), [2]);
-        assert!(!disk.hurry());
-        assert_eq!(calls(&mut disk, 20), [1; 20]);
-        assert!(disk.hurry());
-        assert_eq!(calls(&mut disk, 2), [10, 1]);
+        assert!(haste.containers(0, 1, now));
+        let (sent, now) = calls(&mut haste, 8);
+        assert_eq!(sent, [2, 1, 1, 1, 1, 1, 1, 1]);
+        // It ends by itself when nothing may be sent, and rest stays rest.
+        assert!(!haste.containers(6, 0, now));
+        assert_eq!(calls(&mut haste, 60).0, [1; 60]);
+        let turns = |haste: &mut Haste, from: Instant| -> Vec<_> {
+            let call = |second| haste.disk_turn(from + Duration::from_secs(second));
+            (0..8).map(call).collect()
+        };
+        let [w, d] = [false, true];
+        assert_eq!(
+            turns(&mut haste, now + HURRY * 10),
+            [w, d, w, d, w, d, w, d]
+        );
+        haste.containers(6, 1, now);
+        assert_eq!(turns(&mut haste, now), [w, w, w, d, w, w, w, d]);
+    }
+
+    /// The other senders of the host come first.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn extra_requests_leave_room_for_every_container() {
+        let extra = |running, ended| {
+            let mut haste = Haste::default();
+            let long_ago = Instant::now();
+            haste.containers(running, 0, long_ago);
+            let now = long_ago + REQUEST_PERIOD;
+            let mut sent = usize::from(haste.containers(running, ended, now));
+            while haste.spend(now) {
+                sent += 1;
+            }
+            sent
+        };
+        assert_eq!(extra(0, 1), 8);
+        assert_eq!(extra(1, 1), 6);
+        assert_eq!(extra(3, 1), 2);
+        assert_eq!(extra(0, 2), 4);
+        assert_eq!(extra(0, 3), 0);
+        assert_eq!(extra(6, 0), 0);
+        assert_eq!(extra(100, 28), 0);
+        // A container counts until it runs again, however long that takes.
+        let now = Instant::now();
+        let mut haste = Haste::default();
+        haste.containers(0, 3, now);
+        for second in 0..60 {
+            haste.arm(now + Duration::from_secs(second));
+        }
+        let now = now + Duration::from_secs(60);
+        assert!(!haste.spend(now));
+        haste.containers(2, 0, now);
+        assert!(!haste.spend(now), "their starts are only just over");
+        let now = now + REQUEST_PERIOD;
+        assert!(haste.spend(now));
+        // One that never comes back is given up in the end.
+        haste.containers(2, 0, now + Duration::from_secs(60));
+        assert_eq!(haste.waiting, 0);
     }
 }

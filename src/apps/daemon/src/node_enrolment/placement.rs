@@ -3,7 +3,7 @@ use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
 use canaverald::control_renewal::AuthorityEpoch;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
 
 pub(super) const REPLY_BYTES: usize = 512 * 1024;
@@ -24,10 +24,14 @@ const SCAN_STEP: Duration = Duration::from_millis(250);
 /// The wait between scans while this host replaces a container: it ended, or
 /// the host does not know yet whether it runs.
 /// Its next steps come from control one by one: hand back the old permit,
-/// release a volume, start the new one. Within a scan `SCAN_STEP` still holds,
-/// so the loop stays within the same 20 requests per five seconds. Beside a
-/// volume that changes hands it needs 14 of them, a poll and a report per scan.
+/// release a volume, start the new one.
 const REPLACING_PAUSE: Duration = Duration::from_millis(750);
+/// The quick scans keep the loop within this many requests per five seconds.
+/// That is what it sends for three containers at its ordinary pace, so it
+/// takes nothing from the starts, the fence floors and the volumes, which
+/// share the node's 32. With more containers the pauses get longer, up to
+/// `SCAN_PAUSE`.
+const REPLACING_REQUESTS: usize = 12;
 /// The scans at that pace after a container ended: ten seconds of them. It is
 /// also the most the host has in hand for all its containers together, and
 /// each ordinary pause gives one back. A host that cannot finish, or whose
@@ -389,6 +393,10 @@ pub(super) struct Member {
     replacing: u32,
     /// How many of those this host may do at all; see `REPLACING_SCANS`.
     allowance: u32,
+    /// When the requests of the last `MIN_HEARTBEAT` were sent.
+    sent: VecDeque<tokio::time::Instant>,
+    /// The requests of the scan under way, or of the last one.
+    scan_requests: usize,
 }
 
 impl Member {
@@ -439,6 +447,8 @@ impl Member {
             lost: 0,
             replacing: 0,
             allowance: REPLACING_SCANS,
+            sent: VecDeque::new(),
+            scan_requests: 0,
         })
     }
 
@@ -462,10 +472,28 @@ impl Member {
         if (passed && mid_scan) || (!passed && retry) {
             SCAN_STEP
         } else if passed && self.replacing > 0 {
-            REPLACING_PAUSE
+            self.replacing_pause()
         } else {
             SCAN_PAUSE
         }
+    }
+
+    /// The shortest pause after which a scan like the last one stays within
+    /// `REPLACING_REQUESTS`.
+    fn replacing_pause(&self) -> Duration {
+        let now = tokio::time::Instant::now();
+        let fits = |pause: Duration| {
+            (1..=self.scan_requests as u32).all(|request| {
+                let at = now + pause + SCAN_STEP * (request - 1);
+                let recent = self.sent.iter().filter(|sent| at - **sent < MIN_HEARTBEAT);
+                recent.count() + request as usize <= REPLACING_REQUESTS
+            })
+        };
+        let mut pause = REPLACING_PAUSE;
+        while pause < SCAN_PAUSE && !fits(pause) {
+            pause += SCAN_STEP;
+        }
+        pause
     }
 
     /// Record whether a poll or report reached control.
@@ -583,6 +611,34 @@ impl Member {
         F: FnMut(Request, mesh::Probe) -> Fut,
         Fut: Future<Output = Result<Reply, Failure>>,
     {
+        let mut sent = Vec::new();
+        let mut counted = |request: Request, probe: mesh::Probe| {
+            sent.push(tokio::time::Instant::now());
+            exchange(request, probe)
+        };
+        let result = self.advance(probe, executor, &mut counted).await;
+        self.scan_requests += sent.len();
+        self.sent.extend(sent);
+        while self
+            .sent
+            .front()
+            .is_some_and(|at| at.elapsed() >= MIN_HEARTBEAT)
+        {
+            self.sent.pop_front();
+        }
+        result
+    }
+
+    async fn advance<F, Fut>(
+        &mut self,
+        probe: &mesh::Probe,
+        executor: Option<&dyn Executor>,
+        exchange: &mut F,
+    ) -> Result<(), Failure>
+    where
+        F: FnMut(Request, mesh::Probe) -> Fut,
+        Fut: Future<Output = Result<Reply, Failure>>,
+    {
         let subject = self.journal.subject;
         if let Some(Stage::Report { progress }) = self.journal.active {
             let sent = send_report(subject, progress, probe, exchange).await;
@@ -650,6 +706,7 @@ impl Member {
             if !std::mem::take(&mut self.catch_up) {
                 self.lost = 0;
             }
+            self.scan_requests = 0;
             if self.replacing > 0 {
                 self.replacing -= 1;
                 self.allowance = self.allowance.saturating_sub(1);
@@ -1130,6 +1187,8 @@ pub(super) async fn committed_clock(store: &canaveral_store::SqliteStore) -> Res
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "linux")]
+    mod host_budget;
     use super::*;
     use std::{
         cell::{Cell, RefCell},
@@ -1702,7 +1761,7 @@ mod tests {
     /// Containers that end right after they start, with a new permit ready each
     /// time: the first replacements are quick, and then the host is back at its
     /// ordinary pace. Afterwards a quiet host polls exactly as before.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn replacements_are_quick_at_first_and_never_speed_up_the_host_for_long() {
         let directory = tempfile::tempdir().unwrap();
         let subject = subject();
@@ -1763,7 +1822,9 @@ mod tests {
                 .await
                 .is_ok();
             assert!(passed);
-            clock.set(clock.get() + member.next_pause(passed));
+            let pause = member.next_pause(passed);
+            clock.set(clock.get() + pause);
+            tokio::time::advance(pause).await;
         }
         let within = |times: &[Duration], from: u64, to: u64| {
             let window = Duration::from_secs(from)..Duration::from_secs(to);
@@ -1778,7 +1839,8 @@ mod tests {
         // At rest: one poll every two seconds.
         assert_eq!(within(&polls, 150, 180), 15);
         for start in 0..175 {
-            assert!(within(&requests.borrow(), start, start + 5) <= 20 + 1);
+            let sent = within(&requests.borrow(), start, start + 5);
+            assert!(sent <= REPLACING_REQUESTS + 1, "{sent} from {start}");
         }
     }
 

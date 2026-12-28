@@ -15,6 +15,8 @@ mod disk;
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
+#[cfg(target_os = "linux")]
+pub use disk::{Haste, EXTRA_PAUSE};
 mod writer;
 pub use super::service::WriterJob;
 pub use writer::WriterReceipt;
