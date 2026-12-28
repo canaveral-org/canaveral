@@ -50,6 +50,8 @@ during setup. Move it offline and keep it secret.
 | `restore` | [Restore a lost control node](#restore-a-lost-control-node) from a backup. |
 | `control-request` | Create a control learner request for this enrolled node. |
 | `mesh-worker` | Run the WireGuard mesh worker (Linux). |
+| `mesh-link` | Create or remove the WireGuard link for `mesh-worker --host-socket`, as root (Linux). |
+| `host-network` | Check, set up, close or remove the network namespace, BPF file system and link for the mesh and project containers, as root (Linux). |
 | `mesh-rotate-local` | Replace this node's mesh key. Stop the daemon first. |
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
@@ -86,7 +88,7 @@ Each field below has the flag `--field-with-dashes` and the variable
 | `backup_dir` | An existing folder that gets a copy of every backup (none) |
 | `node_certificate_seconds` | 60 to 86400 (12 hours) |
 | `node_renew_before_seconds` | 15 to 86400 (2 hours) |
-| `mesh_advertise` | WireGuard address. Unset disables the mesh |
+| `mesh_advertise` | WireGuard address, or `auto` for the node's address on its path to control. Unset disables the mesh |
 | `mesh_listen_port`, `mesh_interface` | `51820`, `cnvwg0` |
 | `mesh_socket` | `mesh.sock` in the runtime directory |
 | `acme_directory` | Let's Encrypt production (default) or staging URL |
@@ -198,7 +200,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 59 to 60 is one). Old and new voters cannot
+  change (database schema 63 to 64 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)

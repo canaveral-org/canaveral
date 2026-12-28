@@ -2,9 +2,10 @@
 //! the libraries for them, and `tools/ci/check-boundaries.mjs` keeps it that way.
 
 use super::{invalid_frame, Failure, Frame, Request, Response, Upgrade};
-use crate::{ApiOrigin, ConfigError, Error, TransportError};
+use crate::{ApiOrigin, CertificateProblem, ConfigError, Error, TransportError};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{header, Method, RequestBuilder, StatusCode};
+use rustls::CertificateError;
 use std::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     task::{Context, Poll},
@@ -30,7 +31,39 @@ fn sending(error: reqwest::Error) -> Failure {
 
 /// The URL can hold a cursor, so it stays out of the error.
 fn io(error: reqwest::Error) -> Error {
-    TransportError::new(error.without_url()).into()
+    let certificate = certificate_problem(&error);
+    TransportError::new(error.without_url())
+        .with_certificate_problem(certificate)
+        .into()
+}
+
+/// What was wrong with the server's certificate, if that ended the request.
+fn certificate_problem(error: &(dyn std::error::Error + 'static)) -> Option<CertificateProblem> {
+    let mut next = Some(error);
+    while let Some(error) = next {
+        if let Some(rustls::Error::InvalidCertificate(reason)) = error.downcast_ref() {
+            return Some(match reason {
+                CertificateError::Expired
+                | CertificateError::ExpiredContext { .. }
+                | CertificateError::NotValidYet
+                | CertificateError::NotValidYetContext { .. } => CertificateProblem::OutOfDate,
+                CertificateError::NotValidForName
+                | CertificateError::NotValidForNameContext { .. } => {
+                    CertificateProblem::OtherAddress
+                }
+                _ => CertificateProblem::Untrusted,
+            });
+        }
+        // An I/O error does not count the error it wraps as its source.
+        next = match error
+            .downcast_ref::<std::io::Error>()
+            .and_then(|error| error.get_ref())
+        {
+            Some(inner) => Some(inner),
+            None => error.source(),
+        };
+    }
+    None
 }
 
 /// The loopback addresses that a cleartext `localhost` origin connects to.
@@ -61,6 +94,7 @@ impl Http {
             .no_proxy()
             .use_rustls_tls()
             .tls_built_in_root_certs(false)
+            .tls_built_in_native_certs(origin.is_https() && ca_certificate.is_none())
             .redirect(reqwest::redirect::Policy::none())
             .timeout(timeout);
         // Cleartext carries the credential, so `localhost` must reach this
@@ -69,8 +103,7 @@ impl Http {
         if !pins.is_empty() {
             builder = builder.resolve_to_addrs("localhost", &pins);
         }
-        if origin.is_https() {
-            let pem = ca_certificate.ok_or(ConfigError::CaCertificateRequired)?;
+        if let Some(pem) = ca_certificate.filter(|_| origin.is_https()) {
             let root = reqwest::Certificate::from_pem(pem)
                 .map_err(|_| ConfigError::InvalidCaCertificate)?;
             builder = builder.add_root_certificate(root);

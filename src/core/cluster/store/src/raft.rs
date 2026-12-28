@@ -1576,6 +1576,14 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 66 recognizes a redirect choice in raw route patches.
+    RouteRedirects {
+        route_redirects: RuleCommand,
+    },
+    // Schema 62 recognizes a stopped service in raw service patches.
+    ServiceStop {
+        service_stop: RuleCommand,
+    },
     // Schema 61 recognizes registry images and environment variables in raw
     // service patches.
     ServiceInputs {
@@ -1635,6 +1643,16 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
+                command: Box::new(route_redirects.command),
+                forwarded_by: route_redirects.forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::ServiceStop { service_stop } => Self::Command {
+                command: Box::new(service_stop.command),
+                forwarded_by: service_stop.forwarded_by,
+                rules: CommandRules::ServiceStop,
+            },
             EncodedCommand::ServiceInputs { service_inputs } => Self::Command {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
@@ -1708,6 +1726,26 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            } => Self::RouteRedirects {
+                route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceStop,
+            } => Self::ServiceStop {
+                service_stop: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

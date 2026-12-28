@@ -201,6 +201,13 @@ impl Queue {
         self.live.join(format!("{}-{suffix}.json", work.permit.id))
     }
 
+    /// Where the project networks keep renewed deadlines.
+    #[cfg(target_os = "linux")]
+    fn live_network(&self) -> Option<PathBuf> {
+        private_file::private_state_dir(&self.live).ok()?;
+        Some(self.live.join("network"))
+    }
+
     fn write_live(
         &self,
         work: PermanentWork,
@@ -1152,11 +1159,15 @@ pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
+mod settled;
+#[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod socket;
 #[cfg(any(target_os = "linux", test))]
 mod threads;
 
+#[cfg(target_os = "linux")]
+mod usage;
 #[cfg(target_os = "linux")]
 mod worker;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
@@ -1854,6 +1865,7 @@ pub(super) mod tests {
                         architecture: "aarch64".into(),
                         containers: vec![],
                         replicas: 1,
+                        stopped: false,
                     }),
                 },
                 images: [(

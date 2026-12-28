@@ -126,6 +126,107 @@ async fn final_append_refuses_a_signed_seal_for_a_different_retiring_list() {
     group.close().await;
 }
 
+/// The admission of a third node follows a finished change of voters in the
+/// log, so the new node receives both in one append.
+#[tokio::test(start_paused = true)]
+async fn a_new_node_replays_a_finished_change_of_voters() {
+    let mut group = Group::start_group(review_seed(563), 1, GateMode::Test, true).await;
+    let seals = |group: &Group| {
+        for (index, gate) in group.gates.iter().enumerate() {
+            *gate.seal_key.lock().unwrap() = Some(control_fixture_keys()[index].clone());
+        }
+    };
+    let promote = |group: &Group, operation: u128, revision| MembershipIntent {
+        operation_id: Uuid::from_u128(operation),
+        expected_revision: revision,
+        change: MembershipChange::Transition {
+            voters: (0..group.identities.len())
+                .map(|index| group.id(index))
+                .collect(),
+            departing: BTreeMap::new(),
+        },
+    };
+    seals(&group);
+    for operation in [33_440, 33_441] {
+        let (index, admitted) = group.admit_test_learner(0).await;
+        seals(&group);
+        group.applied(index, admitted.index).await;
+        let leader = group.node(0);
+        let revision = leader.view().await.unwrap().committed.revision.unwrap();
+        let promoted = commit_test_membership(leader, promote(&group, operation, revision)).await;
+        group.applied(index, promoted.position.index).await;
+    }
+    assert_eq!(
+        group.node(2).view().await.unwrap().committed.voter_sets,
+        vec![(0..3).map(|index| group.id(index)).collect::<BTreeSet<_>>()]
+    );
+    group.close().await;
+}
+
+/// A node stops after it stored the final step and before it learned that the
+/// step committed. The next leader starts with the admission that follows it.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_stored_the_final_step_follows_a_new_leader() {
+    let mut group = Group::start_group(review_seed(565), 1, GateMode::Test, true).await;
+    let seals = |group: &Group| {
+        for (index, gate) in group.gates.iter().enumerate() {
+            *gate.seal_key.lock().unwrap() = Some(control_fixture_keys()[index].clone());
+        }
+    };
+    let promote = |group: &Group, operation: u128, revision| MembershipIntent {
+        operation_id: Uuid::from_u128(operation),
+        expected_revision: revision,
+        change: MembershipChange::Transition {
+            voters: (0..group.identities.len())
+                .map(|index| group.id(index))
+                .collect(),
+            departing: BTreeMap::new(),
+        },
+    };
+    seals(&group);
+    for _ in 0..2 {
+        let (index, admitted) = group.admit_test_learner(0).await;
+        seals(&group);
+        group.applied(index, admitted.index).await;
+        // Node 2 stores its final step before node 1 does, so the message that
+        // brings the step cannot say yet that it committed. Later ones are lost.
+        if index == 2 {
+            let gate = &group.gates[2].withhold_stored_uniform;
+            gate.store(true, Ordering::Release);
+            let gate = &group.gates[1].postpone_uniform;
+            gate.store(true, Ordering::Release);
+        }
+        let leader = group.node(0);
+        let revision = leader.view().await.unwrap().committed.revision.unwrap();
+        let intent = promote(&group, 33_450 + index as u128, revision);
+        let promoted = commit_test_membership(leader, intent).await;
+        let gate = &group.gates[1].postpone_uniform;
+        gate.store(false, Ordering::Release);
+        group.applied(1, promoted.position.index).await;
+        if index == 2 {
+            let stored = group
+                .await_view(2, |view| {
+                    view.effective.revision.unwrap().index == promoted.position.index
+                })
+                .await;
+            assert_eq!(stored.committed.voter_sets.len(), 2);
+            group.stop(2).await;
+        }
+    }
+    let (_, admitted) = group.admit_test_learner(0).await;
+    group.applied(1, admitted.index).await;
+    group.stop(0).await;
+    let gate = &group.gates[2];
+    gate.withhold_stored_uniform.store(false, Ordering::Release);
+    gate.withhold_commit.store(0, Ordering::Release);
+    gate.postpone_campaign.store(true, Ordering::Release);
+    group.restart(2).await;
+    // Node 1 can only commit its own first entry together with node 2.
+    assert_eq!(group.leader(0).await, 1);
+    group.applied(2, admitted.index).await;
+    group.close().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn joint_seal_drains_resumes_and_preserves_a_recreated_list() {
     let group = Group::start_group(review_seed(558), 4, GateMode::Test, true).await;

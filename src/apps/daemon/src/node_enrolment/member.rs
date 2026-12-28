@@ -219,6 +219,16 @@ impl MemberState {
         Ok(state)
     }
 
+    /// The node enrolled in `directory`, as the files of `account` say it.
+    #[cfg(target_os = "linux")]
+    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
+        let state = Self::read_from(directory, account)?;
+        let (subject, _) = state
+            .ok_or_else(|| local("node is not enrolled"))?
+            .local_identity()?;
+        Ok(subject)
+    }
+
     pub(crate) fn vm_placement(directory: &Path) -> Result<serde_json::Value, Failure> {
         let state = Self::read(directory)?.ok_or_else(|| local("node is not enrolled"))?;
         let (subject, _) = state.local_identity()?;
@@ -957,7 +967,7 @@ pub(crate) async fn run_member(
     tokio::select! {
         _ = shutdown => Ok(()),
         _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
-        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), |request| {
+        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { contact_mesh(&state?, key, request).await }
         }) => Ok(()),
@@ -1868,7 +1878,8 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::OutputOfferV1 { .. }
-            | Reply::BackupV1 { .. } => Err(crypto_error()),
+            | Reply::BackupV1 { .. }
+            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
@@ -2048,6 +2059,43 @@ fn pinned_voter(
     )
     .map_err(|_| crypto_error())?;
     Ok(subject.actor())
+}
+
+/// Sends one part of the measurements to every control node, since the API can
+/// be read on each of them. Answers how soon the most eager one wants more, or
+/// `None` when none took them or this node is not enrolled.
+pub(super) async fn send_metrics(
+    state: &MemberState,
+    local: &canaverald::metrics::Local,
+    part: canaverald::metrics::Part,
+) -> Option<u64> {
+    let key = state.local_identity().ok()?.1;
+    let Phase::Active { certificate } = &state.phase else {
+        return None;
+    };
+    let calls = state.endpoints.iter().map(|endpoint| {
+        let key = &key;
+        tokio::time::timeout(DEADLINE, async move {
+            let mut stream = connect(
+                std::slice::from_ref(endpoint),
+                &state.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            pinned_voter(
+                &stream,
+                state.installation_id,
+                &state.authorities,
+                state.checkpoint.as_ref(),
+            )?;
+            super::metrics::exchange(&mut stream, local, part).await
+        })
+    });
+    futures_util::future::join_all(calls)
+        .await
+        .into_iter()
+        .filter_map(|call| call.ok()?.ok())
+        .min()
 }
 
 #[cfg(target_os = "linux")]
@@ -2342,6 +2390,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let settled = match &request {
+            placement::Request::SettledPermits { nonce } => Some(*nonce),
+            _ => None,
+        };
         let endpoints = match &request {
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
@@ -2577,6 +2629,21 @@ async fn exchange_placement(
                     recipient,
                     fenced,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::SettledPermits {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if settled == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject
+                && reply.settles(recipient.actor()) =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:

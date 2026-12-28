@@ -70,15 +70,11 @@ done
 
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
-# A full disk under a mounted volume, and a control node restored from a
-# backup. Their mounts end with their namespace.
-for volume_case in \
-  a_volume_that_lost_writes_stays_mounted_for_every_executor \
-  a_restored_control_node_takes_over_a_volume_that_is_still_mounted
-do
-  sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
-    "storage_host::local::service::linux::native::$volume_case" --ignored
-done
+# Mounted volumes: a full disk under one, one left paused, a restored one, and
+# one that a control node restored from a backup takes over.
+# Their mounts end with their namespace.
+sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
+  storage_host::local::service::linux::native::
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored

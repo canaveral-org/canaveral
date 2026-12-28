@@ -14,9 +14,19 @@ use std::{
     net::Ipv6Addr,
 };
 use std::{net::IpAddr, path::PathBuf};
+mod address;
+#[cfg(any(test, target_os = "linux"))]
+mod guard;
+mod link;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
+pub(crate) use address::Advertise;
+#[cfg(target_os = "linux")]
+pub(super) use guard::ProjectGuard;
+#[cfg(target_os = "linux")]
+pub(crate) use link::link_owner;
+pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
 pub(super) const REPLY_BYTES: usize = 512 * 1024;
@@ -55,7 +65,7 @@ const PROBE_PORT: u16 = 51821;
 
 #[derive(Clone)]
 pub(crate) struct Config {
-    pub advertise: Option<SocketAddr>,
+    pub advertise: Option<Advertise>,
     pub listen_port: u16,
     pub interface: String,
     pub socket: PathBuf,
@@ -71,10 +81,23 @@ impl Config {
         }
     }
 
+    /// A control node is reached at its enrolment address, so `auto` means
+    /// that one there. It has no other control node to look towards.
+    pub(crate) fn on_control(mut self, enrolment: Option<SocketAddr>) -> Result<Self, Failure> {
+        if self.advertise == Some(Advertise::Auto) {
+            let address = enrolment
+                .map(|enrolment| SocketAddr::new(enrolment.ip(), self.listen_port))
+                .filter(|&address| valid_mesh_endpoint(address))
+                .ok_or_else(|| {
+                    local("mesh_advertise auto on a control node requires a concrete enrolment_advertise or enrolment_bind address")
+                })?;
+            self.advertise = Some(Advertise::Fixed(address));
+        }
+        Ok(self)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), Failure> {
-        if self
-            .advertise
-            .is_some_and(|endpoint| !valid_mesh_endpoint(endpoint))
+        if matches!(self.advertise, Some(Advertise::Fixed(endpoint)) if !valid_mesh_endpoint(endpoint))
             || matches!(self.listen_port, 0 | PROBE_PORT)
             || self.interface.is_empty()
             || self.interface.len() >= 16
@@ -266,15 +289,6 @@ impl Default for ProjectNetworkProjection {
             routes: Vec::new(),
         }
     }
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ProjectGuard {
-    pub(super) boot: Uuid,
-    pub(super) device: u64,
-    pub(super) inode: u64,
 }
 
 fn unavailable() -> Failure {
@@ -901,10 +915,12 @@ pub(crate) fn status(runtime: &Path, state: &Path, live: bool) -> serde_json::Va
 pub(super) fn installed_project_prefixes(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     installed_project_prefixes_at(
         runtime,
         state,
+        daemon,
         canaveral_mesh::linux::LinuxClock::open().ok(),
     )
 }
@@ -917,12 +933,13 @@ pub(super) fn installed_project_prefixes(
 fn installed_project_prefixes_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: Option<impl ContinuousClock>,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     let Some(clock) = clock else {
         return BTreeSet::new();
     };
-    let Some(report) = fresh_report(runtime, state, &clock) else {
+    let Some(report) = fresh_report(runtime, state, daemon, &clock) else {
         return BTreeSet::new();
     };
     if !(ahead(&clock, report.status.kernel_deadline)
@@ -952,16 +969,17 @@ pub(crate) fn clear_status(runtime: &Path) -> Result<(), Failure> {
         .map_err(|_| local("could not clear the previous mesh status report"))
 }
 
-/// The report the daemon wrote for this state directory, while its
+/// The report the account `daemon` wrote for this state directory, while its
 /// freshness bound is still ahead on `clock`. A report without one, from
 /// another boot, or from a daemon that stopped refreshing it yields none.
 #[cfg(any(test, target_os = "linux"))]
 fn fresh_report(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: &impl ContinuousClock,
 ) -> Option<StatusReport> {
-    let report = load::<StatusReport>(&runtime.join(STATUS_FILE)).ok()??;
+    let report = load_from::<StatusReport>(&runtime.join(STATUS_FILE), daemon).ok()??;
     (ahead(clock, report.fresh_until)
         && state
             .canonicalize()
@@ -978,12 +996,14 @@ fn ahead(clock: &impl ContinuousClock, bound: Option<(Uuid, Duration)>) -> bool 
 pub(super) fn runtime_grant(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
 ) -> Option<Grant> {
     runtime_grant_at(
         runtime,
         state,
+        daemon,
         subject,
         controller,
         &canaveral_mesh::linux::LinuxClock::open().ok()?,
@@ -992,21 +1012,23 @@ pub(super) fn runtime_grant(
 
 /// The grant to `controller` in a fresh report. Ingress stops trusting the
 /// report on the same freshness bound as project discovery, so a daemon
-/// that stops refreshing it closes both within `REPORT_FRESHNESS`.
+/// that stops refreshing it closes both within `REPORT_FRESHNESS`. The daemon
+/// can run under an account the executor does not trust, so a report also
+/// cannot name a longer grant than control ever gives.
 #[cfg(any(test, target_os = "linux"))]
 fn runtime_grant_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
     clock: &impl ContinuousClock,
 ) -> Option<Grant> {
-    fresh_report(runtime, state, clock)?.status.grant_at(
-        subject,
-        controller,
-        clock.boot_id(),
-        clock.now(),
-    )
+    let now = clock.now();
+    fresh_report(runtime, state, daemon, clock)?
+        .status
+        .grant_at(subject, controller, clock.boot_id(), now)
+        .filter(|grant| grant.deadline - now <= GRANT_DURATION)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1273,10 +1295,16 @@ pub(super) async fn drive<F, Fut>(
     Fut: std::future::Future<Output = Result<Plan, Failure>>,
 {
     let epoch = AuthorityEpoch::BOOTSTRAP;
-    drive_pinned(config, directory, runtime, subject, epoch, probes, fetch).await;
+    let control = Vec::new;
+    drive_pinned(
+        config, directory, runtime, subject, epoch, probes, control, fetch,
+    )
+    .await;
 }
 
-/// A mesh whose plans must name `epoch`, the member's pin.
+/// A mesh whose plans must name `epoch`, the member's pin. `control` lists
+/// the control nodes this node currently contacts.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn drive_pinned<F, Fut>(
     config: Config,
     directory: &Path,
@@ -1284,23 +1312,25 @@ pub(super) async fn drive_pinned<F, Fut>(
     subject: SubjectId,
     epoch: AuthorityEpoch,
     probes: Option<tokio::sync::mpsc::Receiver<ProbeRequest>>,
+    control: impl Fn() -> Vec<SocketAddr>,
     fetch: F,
 ) where
     F: FnMut(Request) -> Fut,
     Fut: std::future::Future<Output = Result<Plan, Failure>>,
 {
-    let (Some(endpoint), true) = (config.advertise, cfg!(target_os = "linux")) else {
+    let (Some(advertise), true) = (config.advertise, cfg!(target_os = "linux")) else {
         std::future::pending::<()>().await;
         return;
     };
     let pin = (subject, epoch);
-    contact(config, endpoint, directory, runtime, pin, probes, fetch).await;
+    let locator = address::Locator::new(advertise, config.listen_port, control);
+    contact(config, locator, directory, runtime, pin, probes, fetch).await;
 }
 
 /// The contact rounds of a host that can run the native worker.
 async fn contact<F, Fut>(
     config: Config,
-    endpoint: SocketAddr,
+    mut locator: address::Locator<impl Fn() -> Vec<SocketAddr>>,
     directory: &Path,
     runtime: &Path,
     (subject, epoch): (SubjectId, AuthorityEpoch),
@@ -1332,6 +1362,8 @@ async fn contact<F, Fut>(
     // The coming round was started early to report an exclusion. It cannot
     // start another one, so at most one extra fetch follows a regular round.
     let mut brought_forward = false;
+    let mut endpoint = locator.locate();
+    let mut unlocated_logged = false;
     loop {
         tokio::select! {
             _ = interval.tick() => {}
@@ -1360,6 +1392,17 @@ async fn contact<F, Fut>(
                 continue;
             }
         }
+        endpoint = locator.locate();
+        let Some(endpoint) = endpoint else {
+            if !unlocated_logged {
+                tracing::warn!(
+                    condition = "mesh_address_unknown",
+                    "this node has no address its mesh peers could use on its path to control"
+                );
+                unlocated_logged = true;
+            }
+            continue;
+        };
         let mut excluded = false;
         let update = async {
             if client.is_none() {
@@ -1389,7 +1432,7 @@ async fn contact<F, Fut>(
                             &canonical_state,
                             lane.status().await?,
                             &mut underlay,
-                            endpoint,
+                            Some(endpoint),
                         );
                     }
                     Ok(())
@@ -1438,7 +1481,13 @@ async fn contact<F, Fut>(
             tracing::warn!("mesh_unavailable: local mesh worker or qualification unavailable");
         }
         unavailable_logged = status.condition == Condition::MeshUnavailable;
-        write_report(runtime, &canonical_state, status, &mut underlay, endpoint);
+        write_report(
+            runtime,
+            &canonical_state,
+            status,
+            &mut underlay,
+            Some(endpoint),
+        );
         // The next round is an ordinary one, so its fetch carries only what
         // the worker itself then reports as enforced.
         brought_forward = excluded && !brought_forward;
@@ -1453,10 +1502,12 @@ fn write_report(
     state: &Path,
     mut status: Status,
     underlay: &mut Underlay,
-    local: SocketAddr,
+    local: Option<SocketAddr>,
 ) {
     #[cfg(target_os = "linux")]
-    underlay.check(local, &mut status, host_route, std::time::Instant::now());
+    if let Some(local) = local {
+        underlay.check(local, &mut status, host_route, std::time::Instant::now());
+    }
     #[cfg(not(target_os = "linux"))]
     let _ = (underlay, local, &mut status);
     let report = StatusReport {

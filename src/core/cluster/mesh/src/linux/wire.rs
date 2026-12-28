@@ -272,6 +272,27 @@ pub fn create_link(name: &str, nonce: u32) -> Vec<u8> {
     bytes
 }
 
+/// A link of `kind` with the kernel's own choices for everything else.
+pub fn create_kind(name: &str, kind: &str) -> Vec<u8> {
+    let mut bytes = named_link(name);
+    let mut info = Vec::new();
+    string(&mut info, 1, kind);
+    nested(&mut bytes, 18, &info);
+    bytes
+}
+
+/// The group of a link the host created for the mesh namespace. It tells such
+/// a link from one the adapter created inside, whose group is a random nonce.
+pub const HOST_LINK_GROUP: u32 = 0x6376_6c68;
+
+/// Create the link in the network namespace behind `namespace` while its
+/// WireGuard sockets stay in the caller's.
+pub fn create_host_link(name: &str, namespace: i32) -> Vec<u8> {
+    let mut bytes = create_link(name, HOST_LINK_GROUP);
+    attr(&mut bytes, 28, &namespace.to_ne_bytes()); // IFLA_NET_NS_FD
+    bytes
+}
+
 pub fn set_link_alias(index: u32, owner: &str) -> Vec<u8> {
     let mut bytes = link_request(index, None);
     string(&mut bytes, 20, owner);
@@ -630,8 +651,8 @@ pub fn internet_route(data: &[u8]) -> io::Result<bool> {
 }
 
 /// Whether a routing rule leaves the internet table to project traffic: it
-/// leads elsewhere, or selects the project pool as the source or a socket
-/// bound to the internet link. Mesh transport has neither.
+/// leads elsewhere, or selects as the source the project pool or this end of
+/// the link, or a socket bound to the link. Mesh transport has none of them.
 pub fn internet_rule(data: &[u8]) -> io::Result<bool> {
     const INVERT: u32 = 2;
     let header = data.get(..12).ok_or_else(malformed)?;
@@ -648,7 +669,9 @@ pub fn internet_rule(data: &[u8]) -> io::Result<bool> {
     }
     let project = header[2] == 12 && field(2) == Some(&[10, 128, 0, 0]);
     let bound = field(17).is_some_and(|name| text(name).is_ok_and(|name| name == INTERNET_LINK));
-    Ok(u32_at(header, 8)? & INVERT == 0 && (project || bound))
+    let own = header[2] == 32
+        && field(2).is_some_and(|source| matches!(source, [169, 254, 242, last] if last % 4 == 2));
+    Ok(u32_at(header, 8)? & INVERT == 0 && (project || bound || own))
 }
 
 /// The route protocol Canaveral marks its own routes with: the worker's
@@ -1673,6 +1696,14 @@ mod tests {
         let pool = Some([10, 128, 0, 0]);
         assert!(rule(pool, None, 0, INTERNET_TABLE));
         assert!(rule(None, Some("cvl-wan"), 0, INTERNET_TABLE));
+        let host = |source: [u8; 4]| {
+            let mut frame = vec![2, 0, 32, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+            attr(&mut frame, 15, &INTERNET_TABLE.to_ne_bytes());
+            attr(&mut frame, 2, &source);
+            internet_rule(&frame).unwrap()
+        };
+        assert!(host([169, 254, 242, 6]));
+        assert!(!host([169, 254, 242, 5]) && !host([198, 18, 0, 2]));
         assert!(rule(None, None, 0, 254), "other tables are not judged here");
         assert!(!rule(None, None, 0, INTERNET_TABLE));
         assert!(!rule(Some([198, 18, 0, 0]), None, 0, INTERNET_TABLE));

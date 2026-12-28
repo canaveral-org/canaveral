@@ -186,6 +186,11 @@ pub enum QueryKind {
         limit: u16,
     },
     Get(Subject),
+    /// The architectures of the hosts that take this project's services, for
+    /// a caller who may create one.
+    ServiceArchitectures {
+        project: ProjectScope,
+    },
     /// The service, for a caller about to be shown its container output.
     ServiceOutput(Object),
     List {
@@ -256,6 +261,7 @@ pub enum QueryKind {
         scope: crate::LeaseScope,
         verifier: crate::Verifier,
     },
+    ProjectCanvas(crate::ProjectScope),
     EphemeralPolicy(crate::EphemeralScope),
     EphemeralCeiling {
         organisation_id: Uuid,
@@ -271,6 +277,8 @@ pub enum QueryKind {
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
+    WorkQueue,
+    ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -315,7 +323,16 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// The permits an executor may be asked about again, so it can forget the
+    /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
+    /// everything and asks again later.
+    SettledPermits {
+        node: crate::NodeActor,
+    },
 }
+
+/// How many permits one [`View::SettledPermits`] may leave open.
+pub const MAX_OPEN_PERMITS: usize = 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Page {
@@ -358,6 +375,11 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    CertificateClock {
+        clock: Timestamp,
+        /// Seconds from the service clock to the time of day, once known.
+        ahead: Option<i64>,
+    },
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -370,6 +392,7 @@ pub enum View {
         observed_at: Timestamp,
     },
     SharedWebListeners(crate::SharedWebListeners),
+    ServiceArchitectures(std::collections::BTreeSet<String>),
     ServicePlacement {
         images_pinned: bool,
         registry_allowed: bool,
@@ -435,12 +458,14 @@ pub enum View {
     NodeUsage(crate::NodeUsage),
     JoinMaterial(crate::JoinMaterial),
     CapacityLedger(crate::CapacityLedger),
+    ProjectCanvas(crate::ProjectCanvas),
     EphemeralPolicy(crate::EphemeralPolicy),
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
     Placement(crate::PlacementExplanation),
+    WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
@@ -460,6 +485,13 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Control never asks the node again about a service permit up to `through`
+    /// that is not in `open`. Both come from one committed state, so `through`
+    /// is below every permit committed after it.
+    SettledPermits {
+        through: Version,
+        open: Vec<crate::PermanentWork>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -467,6 +499,17 @@ pub enum View {
 pub struct Me {
     pub account: crate::Account,
     pub memberships: Vec<crate::OrganisationMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_change: Option<PasswordChange>,
+}
+
+/// The last change of an account's password. Only its own person can make one,
+/// so the session names the device it came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasswordChange {
+    pub changed_at: Timestamp,
+    pub session_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -33,6 +33,7 @@ pub(crate) use lab_proof10::{
 };
 mod member;
 pub(crate) mod mesh;
+pub(crate) mod metrics;
 mod output;
 pub(crate) mod placement;
 mod promise;
@@ -45,6 +46,7 @@ pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_directory, lock_state, run_member, Join, MemberState};
+pub(crate) use mesh::Advertise as MeshAdvertise;
 pub(crate) use superseded::Fence;
 
 /// Private state refuses group-writable parents, including a scratch
@@ -283,6 +285,11 @@ enum Request {
     ControlV1 {
         proof: Proof,
     },
+    MetricsV1 {
+        part: canaverald::metrics::Part,
+        /// The machine's own clock, in Unix seconds.
+        now: u64,
+    },
 }
 
 impl Request {
@@ -299,7 +306,8 @@ impl Request {
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
             | Self::BackupV1 { .. }
-            | Self::ControlV1 { .. } => Err(crypto_error()),
+            | Self::ControlV1 { .. }
+            | Self::MetricsV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -373,6 +381,12 @@ enum Reply {
     /// The bytes of the part follow the message.
     BackupV1 {
         part: Option<copies::Part>,
+    },
+    MetricsOfferV1 {
+        /// Send every measurement after this moment, now.
+        after: u64,
+        /// And call again after this long.
+        seconds: u64,
     },
 }
 
