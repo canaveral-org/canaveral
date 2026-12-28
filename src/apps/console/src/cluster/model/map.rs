@@ -480,10 +480,13 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
             DetachUnconfirmed | Unavailable | EngineRefused | StaleCopy
         )
     };
+    let busy = |condition: &VolumeCondition| !matches!(condition, ManagementDrift | NearlyFull);
     if volume.conditions.iter().any(broken) {
         Tone::Danger
-    } else if !volume.conditions.is_empty() || volume.state == VolumeState::Deleting {
+    } else if volume.conditions.iter().any(busy) || volume.state == VolumeState::Deleting {
         Tone::Busy
+    } else if volume.conditions.contains(&NearlyFull) {
+        Tone::Warning
     } else if volume.observed.is_some() {
         Tone::Active
     } else {
@@ -565,12 +568,22 @@ pub fn map(
         ..ClusterMap::default()
     };
     if let Some(work) = work {
-        place(&mut map, work);
+        place(&mut map, work, true);
     }
     map
 }
 
-fn place(map: &mut ClusterMap, work: &Work) {
+/// The same for someone who may not see the machines. All that runs is
+/// elsewhere then, and is as well as it says itself.
+pub fn without_machines(work: &Work) -> ClusterMap {
+    let mut map = ClusterMap::default();
+    place(&mut map, work, false);
+    map
+}
+
+/// Puts what runs where it is. `listed` is whether the machines are known, so
+/// that one that is not among them is gone.
+fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
     // The app that uses each volume, and where that app runs.
     let mut users: HashMap<Id, &ServiceResource> = HashMap::new();
     for service in &work.services {
@@ -761,11 +774,14 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }
         }
     }
-    // On a machine that the list does not have, so one that is gone.
+    // On a machine that is not on the map.
     let mut lost: Vec<_> = placed.into_values().flatten().collect();
     lost.sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
-    for tile in &mut lost {
-        tile.tone = Tone::Idle;
+    if listed {
+        // It is gone, so nobody knows how they are.
+        for tile in &mut lost {
+            tile.tone = Tone::Idle;
+        }
     }
     // Any of these may be on the machine that is away.
     let away = |machine: &Machine| matches!(machine.condition, Condition::Away(_));
@@ -966,7 +982,8 @@ pub(crate) mod tests {
             "id": id, "version": 1, "generation": 1, "state": "desired", "conditions": [],
             "project": { "organisationId": ONE, "projectId": ONE },
             "observed": { "attached": true, "copyId": ONE },
-            "spec": { "sizeBytes": 1 << 30, "placement": placement },
+            "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+            "spec": { "name": "data", "sizeBytes": 1 << 30, "placement": placement },
         }))
         .unwrap()
     }
