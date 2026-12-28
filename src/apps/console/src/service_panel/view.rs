@@ -39,10 +39,10 @@ const NODE_CARD: f32 = 156.;
 const COLUMN: f32 = 300.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
-type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
+pub(super) type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
 
 /// The items of a list that was read, also when there are none.
-fn answered<T>(state: &LiveState<Vec<T>>) -> Option<&[T]> {
+pub(super) fn answered<T>(state: &LiveState<Vec<T>>) -> Option<&[T]> {
     match state {
         LiveState::Loaded(items) => Some(items),
         LiveState::Empty => Some(&[]),
@@ -67,7 +67,7 @@ impl ServicePanel {
         look::ground(self.beside.is_some(), cx)
     }
 
-    fn listed(
+    pub(super) fn listed(
         &self,
         id: &'static str,
         name: &'static str,
@@ -500,7 +500,7 @@ impl ServicePanel {
     }
 
     /// Something that could not be read, with Try again.
-    fn unread(
+    pub(super) fn unread(
         &self,
         id: &'static str,
         text: &'static str,
@@ -856,6 +856,7 @@ impl ServicePanel {
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
                 body.extend(self.volumes(&service, cx));
+                body.extend(self.secrets(&service, cx));
                 body.push(self.technical(&service, cx));
                 let foot = div()
                     .flex_none()
@@ -922,6 +923,7 @@ impl ServicePanel {
         runs.extend(self.last_error(&copies, cx));
         let mut reached = vec![self.addresses(&service, cx)];
         reached.extend(self.volumes(&service, cx));
+        reached.extend(self.secrets(&service, cx));
         div()
             .id("service-panel")
             .test_support()
@@ -988,7 +990,7 @@ enum Loaded {
 }
 
 /// The text of a row: its main line, with what is said below it to come.
-fn row(main: String) -> gpui_kit::Stateful<gpui_kit::Div> {
+pub(super) fn row(main: String) -> gpui_kit::Stateful<gpui_kit::Div> {
     div()
         .id("text")
         .flex_1()

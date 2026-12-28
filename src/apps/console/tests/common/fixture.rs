@@ -870,6 +870,12 @@ pub fn services() -> Value {
 }
 
 impl Fixture {
+    /// The secrets of Example Website, once: there are none.
+    pub fn answer_secrets(&self) {
+        let none = json!({ "items": [], "nextCursor": null, "watchCursor": "s1" });
+        self.api.reply("listSecrets", FakeResponse::new(200, none));
+    }
+
     /// The volumes of Example Website, once.
     pub fn answer_volumes(&self) {
         self.api
@@ -1029,6 +1035,34 @@ pub fn volumes() -> Value {
         ],
         "nextCursor": null, "watchCursor": "v1",
     })
+}
+
+/// Secrets of Example Website: the one that example-api reads, and one that
+/// Example Worker reads.
+pub const DATABASE_PASSWORD: &str = "5e000000-0000-4000-8000-000000000001";
+pub const MAIL_KEY: &str = "5e000000-0000-4000-8000-000000000002";
+
+/// One secret as the API answers it, which is never with its value.
+pub fn secret(id: &str, name: &str, version: u64) -> Value {
+    json!({ "id": id, "name": name, "version": version, "project": scope() })
+}
+
+/// The secrets of Example Website, as `listSecrets` answers.
+pub fn secrets(version: u64) -> Value {
+    json!({
+        "items": [
+            secret(DATABASE_PASSWORD, "database-password", version),
+            secret(MAIL_KEY, "mail-key", 1),
+        ],
+        "nextCursor": null, "watchCursor": "s1",
+    })
+}
+
+/// The service with these secrets in its first container.
+pub fn with_secrets(mut service: Value, secrets: &[&str]) -> Value {
+    let secrets = secrets.iter().map(|id| json!({ "id": id }));
+    service["spec"]["workload"]["config"]["containers"][0]["secrets"] = secrets.collect();
+    service
 }
 
 fn with_volumes(mut service: Value) -> Value {
@@ -1422,6 +1456,7 @@ impl Fixture {
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("listSecrets", secrets(3)),
                 ("getVm", builder()),
                 ("getRoute", web()),
                 ("getHostname", hostname()),

@@ -83,7 +83,12 @@ impl FakeService {
     fn answers(self) -> [serde_json::Value; 2] {
         match self {
             Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
-            Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            // It also reads a password.
+            Self::Healthy => {
+                let password = [fixture::DATABASE_PASSWORD];
+                let service = fixture::with_secrets(fixture::healthy_service(), &password);
+                [service.clone(), service]
+            }
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
@@ -237,6 +242,8 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+            let secrets = FakeResponse::new(200, fixture::secrets(1));
+            fixture.api.reply("listSecrets", secrets);
             fixture.api.reply(
                 "getServiceMetrics",
                 FakeResponse::new(200, snapshot.service.used()),

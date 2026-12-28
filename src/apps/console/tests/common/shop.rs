@@ -256,6 +256,7 @@ impl Shop {
             let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
             fixture.api.reply(operation, FakeResponse::new(200, page));
         }
+        fixture.answer_secrets();
     }
 }
 

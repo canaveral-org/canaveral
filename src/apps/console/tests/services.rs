@@ -72,6 +72,7 @@ fn no_routes(fixture: &Fixture) {
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
         fixture.api.reply("listRoutes", ok(none));
+        fixture.answer_secrets();
     }
 }
 

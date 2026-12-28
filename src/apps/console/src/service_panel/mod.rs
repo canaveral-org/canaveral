@@ -16,11 +16,12 @@
 
 mod look;
 pub mod model;
+mod secrets;
 mod view;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
+use canaveral_sdk::types::{RouteResource, SecretResource, ServiceResource, VolumeResource};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
@@ -61,6 +62,8 @@ pub struct ServicePanel {
     services: Entity<Live<Vec<ServiceResource>>>,
     /// The volumes of its project, once the service turns out to use one.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// The secrets of its project by name, for whoever may see them.
+    secrets: Entity<Live<Vec<SecretResource>>>,
     /// What its copies use, for the settings they have. Other settings start
     /// other copies, which use something else.
     usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
@@ -98,17 +101,20 @@ impl ServicePanel {
         let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
         let routes = live::routes(organisation, project, cx);
         let services = live::service_resources(organisation, project, cx);
+        let secrets = live::secrets(organisation, project, cx);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
                 cx.observe(&services, |_, _, cx| cx.notify()),
+                cx.observe(&secrets, |_, _, cx| cx.notify()),
             ],
             place,
             service,
             routes,
             services,
             volumes: None,
+            secrets,
             usage: None,
             used: None,
             beside,

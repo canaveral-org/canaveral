@@ -30,6 +30,8 @@ pub mod projects;
 pub mod queue;
 #[path = "../../networking/model/text/routes.rs"]
 pub mod routes;
+#[path = "../../storage/model/text/secrets.rs"]
+pub mod secrets;
 #[path = "../../compute/model/text/services.rs"]
 pub mod services;
 #[path = "../../access/model/text/start.rs"]
@@ -57,6 +59,11 @@ pub const FORWARD: &str = "Forward";
 pub const GO_MENU: &str = "Go";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// What a hidden field says of a pasted text of several lines.
+pub fn pasted_lines(lines: usize) -> String {
+    format!("{lines} lines pasted. The line breaks are kept.")
+}
+
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";
 

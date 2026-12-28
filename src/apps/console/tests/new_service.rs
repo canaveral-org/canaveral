@@ -138,6 +138,7 @@ fn answer_new_service(fixture: &Fixture) {
     let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
     let routes = FakeResponse::new(200, none);
     fixture.api.reply("listRoutes", routes);
+    fixture.answer_secrets();
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_services();

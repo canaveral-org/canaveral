@@ -23,6 +23,8 @@ mod nodes;
 mod permanent;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
+#[path = "../storage/api/secrets.rs"]
+mod secrets;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 
@@ -56,8 +58,9 @@ pub use nodes::{
 };
 pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
-    edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,
+    edit_from_json, edit_route, edit_secrets, edit_vm, manage, set_stopped, spec_text, Kind, Place,
 };
+pub use secrets::{create_secret, replace_secret};
 
 use crate::{
     bridge,

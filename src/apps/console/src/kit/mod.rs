@@ -46,7 +46,12 @@ use gpui_kit::{
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
-use crate::model::{live::LiveState, text::TRY_AGAIN};
+use canaveral_sdk::Secret;
+
+use crate::model::{
+    live::LiveState,
+    text::{pasted_lines, TRY_AGAIN},
+};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
@@ -306,6 +311,27 @@ pub struct Field {
     id: &'static str,
     label: &'static str,
     state: Entity<InputState>,
+    secret: bool,
+    /// A secret of several lines, as it was pasted.
+    pasted: Entity<Option<Pasted>>,
+}
+
+/// A text of several lines for a field of one. The field would turn the line
+/// breaks into spaces, which breaks a private key without a word.
+struct Pasted {
+    whole: Secret,
+    /// What the field holds for it.
+    line: Secret,
+}
+
+impl Pasted {
+    fn new(text: &str) -> Self {
+        let line = text.replace("\r\n", " ").replace(['\r', '\n'], " ");
+        Self {
+            whole: Secret::new(text.to_owned()),
+            line: Secret::new(line),
+        }
+    }
 }
 
 impl Field {
@@ -317,24 +343,63 @@ impl Field {
         cx: &mut App,
     ) -> Self {
         let state = cx.new(|cx| InputState::new(window, cx).masked(secret));
-        Self { id, label, state }
+        Self {
+            id,
+            label,
+            state,
+            secret,
+            pasted: cx.new(|_| None),
+        }
     }
 
     pub fn value(&self, cx: &App) -> String {
-        self.state.read(cx).value().to_string()
+        match self.whole(cx) {
+            Some(whole) => whole.expose().to_owned(),
+            None => self.state.read(cx).value().to_string(),
+        }
+    }
+
+    /// The pasted text of several lines, while the field holds nothing else.
+    fn whole<'a>(&self, cx: &'a App) -> Option<&'a Secret> {
+        let pasted = self.pasted.read(cx).as_ref()?;
+        let same = self.state.read(cx).value() == pasted.line.expose();
+        same.then_some(&pasted.whole)
+    }
+
+    /// Pastes into a secret field. A line break at the end of a password was
+    /// only copied with it. Several lines take the place of what the field
+    /// holds, and are kept as they are.
+    fn paste(&self, text: &str, window: &mut Window, cx: &mut App) -> bool {
+        let line = text.trim_end_matches(['\r', '\n']);
+        if line.contains(['\r', '\n']) {
+            let pasted = Pasted::new(text);
+            self.set(pasted.line.expose(), window, cx);
+            self.pasted.update(cx, |held, cx| {
+                *held = Some(pasted);
+                cx.notify();
+            });
+            return true;
+        }
+        if line.len() == text.len() {
+            return false;
+        }
+        let line = line.to_owned();
+        self.state
+            .update(cx, |state, cx| state.replace(line, window, cx));
+        true
     }
 
     /// Replaces what the field holds, such as a name to edit.
     pub fn set(&self, text: &str, window: &mut Window, cx: &mut App) {
         let text = text.to_owned();
+        self.pasted.update(cx, |pasted, _| *pasted = None);
         self.state
             .update(cx, |state, cx| state.set_value(text, window, cx));
     }
 
     /// Empties the field, with its undo history.
     pub fn clear(&self, window: &mut Window, cx: &mut App) {
-        self.state
-            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.set("", window, cx);
     }
 
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
@@ -356,6 +421,16 @@ impl Field {
     }
 
     pub fn render(&self, cx: &App) -> impl IntoElement {
+        let lines = self.whole(cx).map(|whole| whole.expose().lines().count());
+        let mut input = Input::new(&self.state).id("input").aria_label(self.label);
+        if self.secret {
+            let field = self.clone();
+            input = input.on_paste(move |pasted, window, cx| {
+                pasted
+                    .text()
+                    .is_some_and(|text| field.paste(&text, window, cx))
+            });
+        }
         div()
             .id(self.id)
             .flex()
@@ -368,7 +443,13 @@ impl Field {
                     .text_sm()
                     .text_color(cx.theme().muted_foreground),
             )
-            .child(Input::new(&self.state).id("input").aria_label(self.label))
+            .child(input)
+            .children(lines.map(|lines| {
+                Label::new(pasted_lines(lines))
+                    .id("lines")
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+            }))
     }
 }
 

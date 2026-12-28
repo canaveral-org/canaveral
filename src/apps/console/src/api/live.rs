@@ -18,8 +18,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceMetrics,
-        ServiceResource, SetupAudit, VmResource, VolumeResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, SecretResource,
+        ServiceMetrics, ServiceResource, SetupAudit, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
@@ -581,7 +581,8 @@ decode!(
     HostnameStatus,
     IngressStatus,
     DatabaseResource,
-    VolumeResource
+    VolumeResource,
+    SecretResource
 );
 
 /// A service of a project, by its ID, its name and its volumes. A service whose
@@ -1002,6 +1003,22 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
         move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
+}
+
+/// The secrets of a project by name, without their values: `listSecrets`, every
+/// page, shared. Only an admin of the project may read it.
+pub fn secrets(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<SecretResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_secrets(organisation, project, page),
+        cx,
+    )
+}
+
+/// Reads the secrets of a project again.
+pub fn reload_secrets(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<SecretResource>(organisation, project, cx);
 }
 
 /// One route: `getRoute`.
