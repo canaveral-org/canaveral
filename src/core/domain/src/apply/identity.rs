@@ -70,6 +70,7 @@ pub(super) enum Identity {
         permanent_write: bool,
         secret_use: bool,
         secret_write: bool,
+        client_connect: bool,
     },
 }
 
@@ -203,6 +204,7 @@ pub(super) fn identify_under(
                             permanent_write: key.actions.contains(&KeyAction::PermanentWrite),
                             secret_use: key.actions.contains(&KeyAction::SecretUse),
                             secret_write: key.actions.contains(&KeyAction::SecretWrite),
+                            client_connect: key.actions.contains(&KeyAction::ClientConnect),
                         }
                     }
                 }

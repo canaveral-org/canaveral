@@ -105,6 +105,7 @@ pub fn action(action: &KeyAction) -> &'static str {
         KeyAction::ProjectRead => "Read the project",
         KeyAction::EphemeralUse => "Request ephemeral machines",
         KeyAction::PermanentWrite => "Change permanent workloads",
+        KeyAction::ClientConnect => "Connect to services from a computer",
         KeyAction::SecretUse => "Use secrets in services",
         KeyAction::SecretWrite => "Manage secrets",
         KeyAction::Unknown(_) => "Something this version does not know",
@@ -199,6 +200,10 @@ mod tests {
         assert_eq!(
             actions(&[KeyAction::ProjectRead, KeyAction::PermanentWrite]),
             "Read the project, Change permanent workloads"
+        );
+        assert_eq!(
+            action(&KeyAction::ClientConnect),
+            "Connect to services from a computer"
         );
         assert_eq!(
             action(&KeyAction::Unknown("future:thing".into())),

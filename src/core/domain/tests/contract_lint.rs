@@ -58,6 +58,7 @@ fn actors() -> Vec<Actor> {
                 permanent_write: false,
                 secret_use: false,
                 secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -69,6 +70,7 @@ fn actors() -> Vec<Actor> {
                 permanent_write: false,
                 secret_use: false,
                 secret_write: false,
+                client_connect: true,
             },
         ),
         (
@@ -80,6 +82,7 @@ fn actors() -> Vec<Actor> {
                 permanent_write: false,
                 secret_use: false,
                 secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -91,6 +94,7 @@ fn actors() -> Vec<Actor> {
                 permanent_write: true,
                 secret_use: false,
                 secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -102,6 +106,19 @@ fn actors() -> Vec<Actor> {
                 permanent_write: false,
                 secret_use: false,
                 secret_write: true,
+                client_connect: false,
+            },
+        ),
+        (
+            "client_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),

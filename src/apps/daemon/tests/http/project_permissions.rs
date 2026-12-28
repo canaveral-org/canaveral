@@ -506,13 +506,14 @@ async fn earlier_role_words_grant_the_current_roles() {
 /// from the contract, so it would follow a contract that gives members more.
 #[test]
 fn project_actions_match_the_role_table() {
-    const MEMBER_AND_ADMIN: [&str; 6] = [
+    const MEMBER_AND_ADMIN: [&str; 7] = [
         "read_project",
         "read_permanent",
         "read_volume",
         "read_database",
         "read_ephemeral",
         "use_ephemeral",
+        "connect_client",
     ];
     const ADMIN_ONLY: [&str; 14] = [
         "write_permanent",

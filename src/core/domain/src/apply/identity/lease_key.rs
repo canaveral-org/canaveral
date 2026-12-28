@@ -32,6 +32,7 @@ impl Owner {
                     permanent_write: false,
                     secret_use: false,
                     secret_write: false,
+                    client_connect: false,
                 },
                 None => return Err(ErrorCode::NotFound.into()),
                 _ => return Err(StoreError::Corrupt.into()),

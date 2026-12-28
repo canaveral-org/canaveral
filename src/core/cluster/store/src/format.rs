@@ -3,6 +3,10 @@
 //! Schema 68 gates project secrets. An earlier reader knows neither their
 //! records nor the check of the secrets a service names.
 //!
+//! Schema 67 gates service ports that are open to clients and the project key
+//! action `client:connect`. An earlier reader would lose the field on a typed
+//! create, reject it on a raw edit and fail to read the action.
+//!
 //! Schema 66 gates hostname backend access, certificate dates against the
 //! leader's time of day, and a route's HTTP redirect choice. An earlier reader
 //! would drop a hostname's reserved address, refuse a certificate that the
@@ -49,6 +53,14 @@ pub(crate) mod before_secrets {
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP55";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/43";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/43-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_client_ports {
+    pub(crate) const SCHEMA_VERSION: u32 = 66;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP54";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/42";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/42-vm-dispatch";
 }
 
 #[cfg(test)]

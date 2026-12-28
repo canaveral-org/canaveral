@@ -1581,6 +1581,10 @@ enum EncodedCommand {
     ServiceSecrets {
         service_secrets: RuleCommand,
     },
+    // Schema 67 recognizes ports open to clients in raw service patches.
+    ServiceClients {
+        service_clients: RuleCommand,
+    },
     // Schema 66 recognizes a redirect choice in raw route patches.
     RouteRedirects {
         route_redirects: RuleCommand,
@@ -1648,6 +1652,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceClients { service_clients } => Self::Command {
+                command: Box::new(service_clients.command),
+                forwarded_by: service_clients.forwarded_by,
+                rules: CommandRules::ServiceClients,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
@@ -1736,6 +1745,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceClients,
+            } => Self::ServiceClients {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

@@ -867,6 +867,8 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also recognizes ports open to clients in an edit.
+    ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
 }
@@ -882,6 +884,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceSecrets => true,
         }
     }
@@ -892,6 +895,7 @@ impl CommandRules {
             Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceSecrets => true,
         }
     }
@@ -903,7 +907,23 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects | Self::ServiceSecrets => true,
+            Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => true,
+        }
+    }
+
+    fn service_client_ports(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceClients | Self::ServiceSecrets => true,
         }
     }
 
@@ -915,7 +935,7 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceSecrets => true,
+            Self::RouteRedirects | Self::ServiceClients | Self::ServiceSecrets => true,
         }
     }
 
@@ -927,7 +947,8 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => false,
+            | Self::RouteRedirects
+            | Self::ServiceClients => false,
             Self::ServiceSecrets => true,
         }
     }
@@ -940,6 +961,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceSecrets => ProjectRules::AdminsBuild,
         }
     }
@@ -1482,6 +1504,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::SettledPermits { node } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            permanent::settled_permits(reader, node)?
+        }
         QueryKind::ExplainPlacement(request) => {
             check(
                 reader,
@@ -1707,6 +1733,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
