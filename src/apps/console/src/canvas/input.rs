@@ -288,7 +288,9 @@ impl CanvasView {
                     cx.emit(CanvasEvent::Selected);
                 }
             }
-            Gesture::Drag(drag) => self.move_selection(drag.by, cx),
+            Gesture::Drag(drag) => {
+                self.move_selection(drag.by, cx);
+            }
             Gesture::Band { .. } => cx.emit(CanvasEvent::Selected),
             Gesture::Pan { .. }
             | Gesture::Map { .. }
@@ -379,8 +381,9 @@ impl CanvasView {
             (_, Some(way)) if connecting => self.next_target(way.x + way.y > 0., shift, cx),
             (_, Some(way)) if alt => {
                 let far = if shift { GRID * 5. } else { GRID };
-                self.move_selection(point(way.x * far, way.y * far), cx);
-                self.say_where();
+                if self.move_selection(point(way.x * far, way.y * far), cx) {
+                    self.say_where();
+                }
             }
             (_, Some(way)) if !command => self.walk(way, shift, cx),
             ("space", _) if !connecting && !command => {
