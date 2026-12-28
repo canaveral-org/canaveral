@@ -1057,7 +1057,7 @@ async fn run(case: Case) {
                 if due {
                     let stopped = asks.pop().unwrap();
                     println!("asking for a service with stopped = {stopped}");
-                    set_stopped(&fixture.store, fixture.operator, object, stopped).await;
+                    set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
                 }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
