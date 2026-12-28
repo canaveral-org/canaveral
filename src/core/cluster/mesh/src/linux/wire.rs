@@ -25,6 +25,8 @@ pub const GET_ADDR: u16 = 22;
 pub const NEW_ROUTE: u16 = 24;
 pub const DEL_ROUTE: u16 = 25;
 pub const GET_ROUTE: u16 = 26;
+pub const NEW_RULE: u16 = 32;
+pub const GET_RULE: u16 = 34;
 const NESTED: u16 = 0x8000;
 const INET: u16 = 2;
 const INET6: u16 = 10;
@@ -564,6 +566,89 @@ pub fn project_bridge_route(data: &[u8]) -> io::Result<bool> {
     Ok(ProjectPrefix::try_from(destination).is_ok()
         && field(7)
             .is_some_and(|source| source == Ipv4Addr::from(u32::from(destination) + 1).octets()))
+}
+
+/// The link that takes project traffic to the internet, created by the
+/// project network engine. It never carries mesh traffic: only
+/// [`internet_rule`] leads to its default route.
+const INTERNET_LINK: &str = "cvl-wan";
+/// The routing table that holds only the default route through that link.
+const INTERNET_TABLE: u32 = 4266;
+
+/// The owned internet link, whose other end is in the host's namespace.
+pub fn internet_link(link: &Link) -> bool {
+    link.name == INTERNET_LINK
+        && link.kind == "veth"
+        && link.namespace.is_some()
+        && link
+            .owner
+            .strip_prefix("canaveral-internet:")
+            .is_some_and(|owner| owner.parse::<uuid::Uuid>().is_ok())
+}
+
+/// Admit only the two routes of the internet link: its own /30 in the main
+/// table, and the default route in the table of its own. A default route in
+/// any other table could carry mesh transport around the gate.
+pub fn internet_route(data: &[u8]) -> io::Result<bool> {
+    let header = data.get(..12).ok_or_else(malformed)?;
+    let fields = attrs(&data[12..])?;
+    // Multipath, a gateway of another family and next-hop objects.
+    if fields.iter().any(|field| matches!(field.0, 9 | 18 | 30)) {
+        return Ok(false);
+    }
+    let address = |key| {
+        fields
+            .iter()
+            .find(|field| field.0 == key)
+            .and_then(|field| <[u8; 4]>::try_from(field.1).ok())
+            .map(Ipv4Addr::from)
+    };
+    let table = fields
+        .iter()
+        .find(|field| field.0 == 15)
+        .and_then(|field| u32_at(field.1, 0).ok());
+    // The /30s of 169.254.242.0/24: the host's end first, then this one.
+    let end = |address: Ipv4Addr, offset: u8| {
+        let [a, b, c, d] = address.octets();
+        [a, b, c] == [169, 254, 242] && d % 4 == offset
+    };
+    Ok(match header[..8] {
+        [2, 30, 0, 0, 254, 2, 253, 1] => {
+            table == Some(254)
+                && address(5).is_none()
+                && address(1).is_some_and(|base| {
+                    end(base, 0) && address(7) == Some(Ipv4Addr::from(u32::from(base) + 2))
+                })
+        }
+        [2, 0, 0, 0, _, OWNED_ROUTE_PROTOCOL, 0, 1] => {
+            table == Some(INTERNET_TABLE)
+                && address(1).is_none()
+                && address(5).is_some_and(|gateway| end(gateway, 1))
+        }
+        _ => false,
+    })
+}
+
+/// Whether a routing rule leaves the internet table to project traffic: it
+/// leads elsewhere, or selects the project pool as the source or a socket
+/// bound to the internet link. Mesh transport has neither.
+pub fn internet_rule(data: &[u8]) -> io::Result<bool> {
+    const INVERT: u32 = 2;
+    let header = data.get(..12).ok_or_else(malformed)?;
+    let fields = attrs(&data[12..])?;
+    let field = |key| {
+        fields
+            .iter()
+            .find(|field| field.0 == key)
+            .map(|field| field.1)
+    };
+    let table = field(15).map_or(Ok(u32::from(header[4])), |table| u32_at(table, 0))?;
+    if table != INTERNET_TABLE {
+        return Ok(true);
+    }
+    let project = header[2] == 12 && field(2) == Some(&[10, 128, 0, 0]);
+    let bound = field(17).is_some_and(|name| text(name).is_ok_and(|name| name == INTERNET_LINK));
+    Ok(u32_at(header, 8)? & INVERT == 0 && (project || bound))
 }
 
 /// The route protocol Canaveral marks its own routes with: the worker's
@@ -1527,6 +1612,86 @@ mod tests {
         assert!(project_bridge(&link));
         link.owner.clear();
         assert!(!project_bridge(&link));
+    }
+
+    /// The gate admits the internet link's own /30 and its default route in
+    /// the separate table, and nothing that could carry mesh transport.
+    #[test]
+    fn internet_link_admits_only_its_own_routes_and_project_rules() {
+        let mut connected = vec![2, 30, 0, 0, 254, 2, 253, 1, 0, 0, 0, 0];
+        attr(&mut connected, 15, &254u32.to_ne_bytes());
+        attr(&mut connected, 1, &[169, 254, 242, 4]);
+        attr(&mut connected, 7, &[169, 254, 242, 6]);
+        attr(&mut connected, 4, &9u32.to_ne_bytes());
+        assert!(internet_route(&connected).unwrap());
+        let mut via = connected.clone();
+        attr(&mut via, 5, &[169, 254, 242, 5]);
+        assert!(!internet_route(&via).unwrap());
+
+        let default = |table: u32, gateway: [u8; 4]| {
+            let byte = u8::try_from(table).unwrap_or(252);
+            let mut frame = vec![2, 0, 0, 0, byte, 99, 0, 1, 0, 0, 0, 0];
+            attr(&mut frame, 15, &table.to_ne_bytes());
+            attr(&mut frame, 5, &gateway);
+            attr(&mut frame, 4, &9u32.to_ne_bytes());
+            frame
+        };
+        let own = default(INTERNET_TABLE, [169, 254, 242, 5]);
+        assert!(internet_route(&own).unwrap());
+        for foreign in [
+            // The main table would carry mesh transport.
+            default(254, [169, 254, 242, 5]),
+            default(INTERNET_TABLE, [169, 254, 242, 6]),
+            default(INTERNET_TABLE, [192, 0, 2, 1]),
+            {
+                let mut specific = own.clone();
+                attr(&mut specific, 1, &[192, 0, 2, 0]);
+                specific
+            },
+            {
+                let mut foreign = own.clone();
+                foreign[5] = 4;
+                foreign
+            },
+        ] {
+            assert!(!internet_route(&foreign).unwrap());
+        }
+
+        let rule = |source: Option<[u8; 4]>, output: Option<&str>, flags: u32, table: u32| {
+            let length = if source.is_some() { 12 } else { 0 };
+            let mut frame = vec![2, 0, length, 0, 0, 0, 0, 1];
+            frame.extend(flags.to_ne_bytes());
+            attr(&mut frame, 15, &table.to_ne_bytes());
+            if let Some(source) = source {
+                attr(&mut frame, 2, &source);
+            }
+            if let Some(output) = output {
+                string(&mut frame, 17, output);
+            }
+            internet_rule(&frame).unwrap()
+        };
+        let pool = Some([10, 128, 0, 0]);
+        assert!(rule(pool, None, 0, INTERNET_TABLE));
+        assert!(rule(None, Some("cvl-wan"), 0, INTERNET_TABLE));
+        assert!(rule(None, None, 0, 254), "other tables are not judged here");
+        assert!(!rule(None, None, 0, INTERNET_TABLE));
+        assert!(!rule(Some([198, 18, 0, 0]), None, 0, INTERNET_TABLE));
+        assert!(!rule(None, Some("mesh-lan"), 0, INTERNET_TABLE));
+        assert!(!rule(pool, None, 2, INTERNET_TABLE), "an inverted rule");
+
+        let mut link = Link {
+            kind: "veth".into(),
+            name: "cvl-wan".into(),
+            owner: format!("canaveral-internet:{}", uuid::Uuid::from_u128(1)),
+            namespace: Some(0),
+            ..Link::default()
+        };
+        assert!(internet_link(&link));
+        link.namespace = None;
+        assert!(!internet_link(&link), "both ends in the mesh namespace");
+        link.namespace = Some(0);
+        link.owner = "canaveral-internet:other".into();
+        assert!(!internet_link(&link));
     }
 
     #[test]

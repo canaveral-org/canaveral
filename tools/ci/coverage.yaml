@@ -8149,6 +8149,22 @@ coverage:
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-app-bundle
+    checks:
+      - job: core/console-app
+        tests:
+          - console-app::a bundle is complete, signed with the hardened runtime and runs
+          - console-app::a bundle that would not run on a supported Mac is refused
+          - console-app::a changed bundle is refused
+      - job: core/tools
+        tests:
+          - release::the Console version is a plain version of its own
+          - release::the build number counts the commits of main
+          - release::Info.plist escapes what it is given
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
+  - capabilities:
       - feature:release-reproducible-packages
     checks:
       - job: core/tools
@@ -11910,6 +11926,28 @@ coverage:
         tests:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
+      - api:lookUpModel
+      - cli:model
+      - cli:model look-up
+      - error:model_not_found
+      - error:model_publisher_unavailable
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::a_model_is_looked_up_before_anything_is_downloaded
+  - capabilities:
+      - feature:model-publisher-listing
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::models::hub::tests::a_model_needs_its_published_name_and_a_full_commit
+          - canaveral_image_cache::models::hub::tests::a_lookup_shows_the_licence_and_only_checked_gguf_files
+          - canaveral_image_cache::models::hub::tests::a_redirect_is_refused_and_its_target_is_never_contacted
+          - canaveral_image_cache::models::hub::tests::unknown_models_and_unusable_answers_are_told_apart
+          - canaveral_image_cache::models::hub::tests::a_listing_for_other_files_or_unsafe_names_is_refused
+          - canaveral_image_cache::models::hub::tests::account_terms_and_the_publishers_own_licence_are_shown
+  - capabilities:
       - cli:database
       - cli:database list
       - cli:database show
@@ -13344,6 +13382,50 @@ coverage:
     checks:
       - job: core/project-network
         tests: [canaveral_network::policy::tests::routed_egress_configuration_requires_an_isolated_uplink_and_dns_path]
+  - capabilities:
+      - network-internet-block:NoRoute
+      - network-internet-block:UnsupportedLink
+      - feature:internet-link-leaves-only-through-a-network-card
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::internet_rules::tests::only_a_network_card_with_a_gateway_is_a_way_out
+          - canaveral_network::internet_rules::tests::every_probe_has_to_leave_the_same_way
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - network-internet-block:Firewall
+      - feature:internet-link-narrow-docker-exception
+      - feature:internet-link-reports-a-blocking-firewall
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::internet_rules::tests::another_firewall_that_drops_forwarded_traffic_is_reported
+          - canaveral_network::internet_rules::tests::docker_gets_two_narrow_exceptions_and_other_firewalls_none
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:internet-link-only-for-workloads-that-ask
+      - feature:internet-link-refuses-machine-local-mesh-and-control-addresses
+      - feature:internet-link-stops-when-the-way-out-changes
+      - feature:internet-link-restores-host-settings
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
+          - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
+          - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
+      - feature:mesh-gate-admits-only-the-owned-internet-link
+    checks:
+      - job: core/mesh-control
+        tests: [canaveral_mesh::linux::wire::tests::internet_link_admits_only_its_own_routes_and_project_rules]
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+      - job: core/linux-mesh-wire
+        tests: [linux-mesh-fixture::mesh provisioning accepts only the owned internet link beside its own]
   - capabilities:
       - network-command:EnsureAssigned
       - feature:project-network-recovery-after-kernel-loss
@@ -16373,6 +16455,8 @@ coverage:
           - canaveral_console::canvas::tests::invalid_endpoints_and_port_capacity_are_checked_before_drafting
           - canaveral_console::canvas::tests::the_first_provider_refusal_is_preserved_and_absence_refuses_either_end
           - canaveral_console::canvas::tests::every_action_has_its_own_answer_and_missing_answers_disable_it
+          - canaveral_console::canvas::tests::removal::applied_connection_undo_dispatches_only_after_approval_to_its_original_provider
+          - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
@@ -16382,6 +16466,31 @@ coverage:
           - canaveral_console::canvas::tests::collapsing_groups_projects_lines_and_preserves_original_endpoints
           - canaveral_console::canvas::tests::group_projection_respects_live_member_visibility
           - canaveral_console::canvas::tests::collapsed_group_preserves_crossing_line_without_calling_member_visual
+
+  - capabilities:
+      - feature:console-canvas-view
+    checks:
+      - job: core/console
+        # The harnessless snapshot program also draws the canvas in both appearances.
+        tests:
+          - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
+          - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits
+          - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
+          - canaveral_console::canvas::tests::geometry::the_camera_moves_no_further_than_needed_to_show_a_block
+          - canaveral_console::canvas::tests::view::scrolling_moves_around_and_pinching_zooms_around_the_pointer
+          - canaveral_console::canvas::tests::view::clicks_select_blocks_and_an_empty_spot_selects_none
+          - canaveral_console::canvas::tests::view::blocks_dragged_together_settle_and_come_back_in_one_step
+          - canaveral_console::canvas::tests::view::a_block_that_may_not_move_stays_and_says_why
+          - canaveral_console::canvas::tests::view::a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop
+          - canaveral_console::canvas::tests::view::answers_that_change_while_drawing_take_effect_at_once
+          - canaveral_console::canvas::tests::view::everything_works_with_only_the_keyboard
+          - canaveral_console::canvas::tests::view::from_far_away_a_press_beside_a_port_is_for_the_block
+          - canaveral_console::canvas::tests::view::a_block_that_is_hidden_while_selecting_stays_out_of_it
+          - canaveral_console::canvas::tests::view::keys_select_any_of_the_blocks_and_move_them_together
+          - canaveral_console::canvas::tests::view::keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice
+          - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
+          - canaveral_console::canvas::tests::view::only_what_shows_is_drawn
+          - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
 
   - capabilities:
       - query:RemoteVolumeWork
@@ -16545,7 +16654,7 @@ unhosted:
 
 uncovered:
   - capability: feature:project-network-routed-internet-egress
-    reason: Requires an isolated uplink and DNS path compatible with the mesh route gate, followed by authorized native tests of reachability and isolation.
+    reason: The isolated link and its packet tests exist. A DNS path over that link, repeated verification and the host executor that offers it to services are still open.
   # These packages remain gated in the lease acceptance table.
   - capability: feature:lease-promises
     reason: Fixed two-voter mixed safety at fixed rate extremes and probe/retry progress from stabilization pass in the models. The authenticated follower-solicited proof, durable retry interface and three-voter and joint composition still need actual transport integration.
