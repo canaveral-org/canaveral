@@ -16008,9 +16008,6 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_change_at_the_project_limit_still_empties_a_host
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_secret_of_a_copy_that_still_runs_is_not_deleted
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::rollout::a_correction_reaches_an_app_that_drains_and_never_worked
-      - job: core/foundation
-        tests:
-          - canaverald-bin::node_enrolment::control::tests::a_change_looks_up_its_images_while_every_copy_stays
           - canaveral_domain::apply::container::change::tests::as_many_copies_serve_at_every_step_as_before_the_change
           - canaveral_domain::apply::container::change::tests::new_settings_that_never_become_healthy_stop_no_old_copy
           - canaveral_domain::apply::container::change::tests::a_new_copy_that_is_not_healthy_holds_the_next_replacement
@@ -16020,6 +16017,9 @@ coverage:
           - canaveral_domain::apply::container::change::tests::an_extra_copy_of_an_overtaken_change_goes_before_another_starts
           - canaveral_domain::apply::container::change::tests::without_room_only_one_healthy_copy_is_missing_at_a_time
           - canaveral_domain::apply::container::change::tests::a_change_that_is_undone_needs_no_extra_copy
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::tests::a_change_looks_up_its_images_while_every_copy_stays
   - capabilities:
       - feature:service-host-drain
       - query:ServiceMove
