@@ -53,6 +53,7 @@ fn hostname_mutation(mutation: &Mutation) -> bool {
             | Mutation::AuthorizeHostnameServing { .. }
             | Mutation::ObserveHostnameNode { .. }
             | Mutation::CheckHostnameWrappingKey { .. }
+            | Mutation::SetCertificateClock { .. }
             | Mutation::UpdateHostnameAcmeAccount { .. }
             | Mutation::BeginHostnameOrder { .. }
             | Mutation::UpdateHostnameOrder { .. }
@@ -195,6 +196,15 @@ pub(in crate::apply) fn claimed_assignments(
     node: NodeActor,
 ) -> StorageResult<std::collections::BTreeSet<Uuid>> {
     ingress::claimed_assignments(reader, node)
+}
+
+/// The source addresses that a project's hostnames hold, by node and
+/// assignment.
+pub(in crate::apply) fn hostname_sources(
+    reader: &impl Reader,
+    project: ProjectScope,
+) -> StorageResult<Vec<(NodeActor, Uuid)>> {
+    hostname::upstream::project_sources(reader, project)
 }
 
 /// Fence `node`'s ingress claims when it is held from placement.

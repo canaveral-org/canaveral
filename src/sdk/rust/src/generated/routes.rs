@@ -268,6 +268,56 @@ pub(crate) const LOOK_UP_MODEL: Route = Route {
     body: false,
 };
 
+/// `listModels`: `GET /models`
+pub(crate) const LIST_MODELS: Route = Route {
+    operation_id: "listModels",
+    method: "GET",
+    path: "/models",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getModel`: `GET /models/{modelId}`
+pub(crate) const GET_MODEL: Route = Route {
+    operation_id: "getModel",
+    method: "GET",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `addModel`: `PUT /models/{modelId}`
+pub(crate) const ADD_MODEL: Route = Route {
+    operation_id: "addModel",
+    method: "PUT",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setModelNodes`: `PATCH /models/{modelId}`
+pub(crate) const SET_MODEL_NODES: Route = Route {
+    operation_id: "setModelNodes",
+    method: "PATCH",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `removeModel`: `DELETE /models/{modelId}`
+pub(crate) const REMOVE_MODEL: Route = Route {
+    operation_id: "removeModel",
+    method: "DELETE",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listNodeMetrics`: `GET /node-metrics`
 pub(crate) const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
@@ -638,64 +688,24 @@ pub(crate) const DELETE_PROJECT: Route = Route {
     body: false,
 };
 
-/// `listShownApps`: `GET /organisations/{organisationId}/projects/{projectId}/apps`
-pub(crate) const LIST_SHOWN_APPS: Route = Route {
-    operation_id: "listShownApps",
+/// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const GET_PROJECT_CANVAS: Route = Route {
+    operation_id: "getProjectCanvas",
     method: "GET",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
     query: &[],
     versioned: false,
     body: false,
 };
 
-/// `showApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
-pub(crate) const SHOW_APP: Route = Route {
-    operation_id: "showApp",
+/// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
+    operation_id: "placeCanvasBlocks",
     method: "PUT",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
     query: &[],
     versioned: false,
     body: true,
-};
-
-/// `hideApp`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}`
-pub(crate) const HIDE_APP: Route = Route {
-    operation_id: "hideApp",
-    method: "DELETE",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}",
-    query: &[],
-    versioned: false,
-    body: false,
-};
-
-/// `setAppFavourite`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite`
-pub(crate) const SET_APP_FAVOURITE: Route = Route {
-    operation_id: "setAppFavourite",
-    method: "PUT",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/favourite",
-    query: &[],
-    versioned: false,
-    body: true,
-};
-
-/// `reportApp`: `PUT /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
-pub(crate) const REPORT_APP: Route = Route {
-    operation_id: "reportApp",
-    method: "PUT",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
-    query: &[],
-    versioned: false,
-    body: false,
-};
-
-/// `clearAppReport`: `DELETE /organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report`
-pub(crate) const CLEAR_APP_REPORT: Route = Route {
-    operation_id: "clearAppReport",
-    method: "DELETE",
-    path: "/organisations/{organisationId}/projects/{projectId}/apps/{resourceId}/report",
-    query: &[],
-    versioned: false,
-    body: false,
 };
 
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
@@ -1466,6 +1476,11 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_ME,
     CHANGE_PASSWORD,
     LOOK_UP_MODEL,
+    LIST_MODELS,
+    GET_MODEL,
+    ADD_MODEL,
+    SET_MODEL_NODES,
+    REMOVE_MODEL,
     LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
@@ -1503,12 +1518,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_PROJECT,
     EDIT_PROJECT,
     DELETE_PROJECT,
-    LIST_SHOWN_APPS,
-    SHOW_APP,
-    HIDE_APP,
-    SET_APP_FAVOURITE,
-    REPORT_APP,
-    CLEAR_APP_REPORT,
+    GET_PROJECT_CANVAS,
+    PLACE_CANVAS_BLOCKS,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,
