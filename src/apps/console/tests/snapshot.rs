@@ -103,6 +103,7 @@ fn main() {
             size: (1000, 700),
             scale: 1.,
             machines: None,
+            projects: None,
             steps,
             blocks: 12,
         })
