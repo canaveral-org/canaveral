@@ -53,11 +53,12 @@ impl Error {
     }
 
     /// What was wrong with the server's certificate, if that ended the
-    /// request. Nothing was sent then, also not a mutation.
+    /// request. Nothing was sent then, also not a mutation: one that an
+    /// earlier attempt may have made is an [`Error::UncertainMutation`], and
+    /// its cause holds the problem of the latest attempt.
     pub fn certificate_problem(&self) -> Option<CertificateProblem> {
         match self {
             Self::Transport(error) => error.certificate,
-            Self::UncertainMutation(error) => error.cause.certificate_problem(),
             _ => None,
         }
     }
