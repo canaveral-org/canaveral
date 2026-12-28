@@ -86,15 +86,11 @@ pub(in crate::apply) fn read(
         observed_at,
         project,
     };
-    // Who may not see a kind of work in a project is not told that some waits.
-    let mut told = |borrowed| match project {
-        None => Ok(true),
-        Some(project) => sight.sees(project, borrowed),
+    permanent_waiting(&judge, &mut sight, &mut queue)?;
+    let borrowed = match project {
+        None => true,
+        Some(project) => sight.sees(project, true)?,
     };
-    let (permanent, borrowed) = (told(false)?, told(true)?);
-    if permanent {
-        permanent_waiting(&judge, &mut sight, &mut queue)?;
-    }
     if borrowed {
         borrowed_waiting(&judge, &mut sight, &mut queue)?;
     }

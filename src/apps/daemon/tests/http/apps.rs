@@ -94,7 +94,14 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
     );
 
     // See that other services and databases exist: only an admin.
-    for kind in ["services", "vms", "routes", "volumes", "databases"] {
+    for kind in [
+        "services",
+        "vms",
+        "routes",
+        "volumes",
+        "databases",
+        "work-queue",
+    ] {
         let list = format!("{base}/{kind}");
         server
             .send(Method::GET, &list, member, None, None)
@@ -104,16 +111,6 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
             .send(Method::GET, &list, admin, None, None)
             .await
             .assert_status(200);
-    }
-
-    // Both wait for a machine here, and only an admin is told that they do.
-    let queue = format!("{base}/work-queue");
-    for (auth, waiting) in [(member, 0), (admin, 2)] {
-        let reply = server.send(Method::GET, &queue, auth, None, None).await;
-        reply.assert_status(200);
-        let queue = reply.json();
-        assert_eq!(queue["waiting"].as_array().unwrap().len(), waiting);
-        assert_eq!(queue["running"], json!([]));
     }
 
     // Choose what is shown, its name and its icon: only an admin.

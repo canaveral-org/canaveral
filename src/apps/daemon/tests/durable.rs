@@ -3815,7 +3815,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let actors = corpus::accounts_and_tenancy(&mut driver, setup.trim()).await;
     let query = corpus::project_query();
     let (mut watch, status, _) =
-        corpus::open_watch(&daemon.origin(), &query, &actors.engineer).await;
+        corpus::open_watch(&daemon.origin(), &query, &actors.operator).await;
     assert_eq!(status, 101);
     let checkpoint = corpus::next_frame(&mut watch).await;
     assert_eq!(checkpoint["type"], "checkpoint");
@@ -3858,7 +3858,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={cursor}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);
@@ -3875,7 +3875,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
                 Method::GET,
                 format!("{}/services", corpus::project_path()),
             )
-            .auth(&actors.engineer),
+            .auth(&actors.operator),
         )
         .await;
     assert_eq!(listed.status, 200);
@@ -3884,7 +3884,7 @@ async fn first_release_exchanges_survive_sigkill_and_restart() {
     let (mut watch, status, _) = corpus::open_watch(
         &daemon.origin(),
         &format!("{query}&cursor={relisted}"),
-        &actors.engineer,
+        &actors.operator,
     )
     .await;
     assert_eq!(status, 101);

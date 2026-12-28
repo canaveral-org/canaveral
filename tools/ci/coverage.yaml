@@ -17230,6 +17230,16 @@ coverage:
       - api:setAppFavourite
       - api:reportApp
       - api:clearAppReport
+      - command:ShowApp
+      - command:HideApp
+      - command:SetAppFavourite
+      - command:ReportApp
+      - command:ClearAppReport
+      - query:ShownApps
+      - state:AppState.works
+      - state:AppState.starting
+      - state:AppState.updating
+      - state:AppState.broken
       - error:app_limit
       - error:app_target_invalid
       - feature:shown-apps

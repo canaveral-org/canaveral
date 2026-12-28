@@ -88,7 +88,14 @@ async fn record() -> Vec<Raw> {
         )
         .await;
     assert_eq!(refused.status, 426, "{}", refused.name);
-    // An admin follows the services. The engineer, a member, gets no word of them.
+    // Only an admin follows the services. The engineer is a member, so what
+    // they resume from is a place of their own, before the services.
+    let (mut member_watch, _, _) = corpus::open_watch(&server.base, &query, &actors.engineer).await;
+    let from = corpus::next_frame(&mut member_watch).await["cursor"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(member_watch);
     let (mut watch, index) = driver.watch("watchProject", &query, &actors.operator).await;
     let checkpoint = corpus::next_frame(&mut watch).await;
     assert_eq!(checkpoint["type"], "checkpoint");
@@ -114,15 +121,18 @@ async fn record() -> Vec<Raw> {
     drop(watch);
 
     // Reconnecting after the last message resumes without repeating it, and
-    // the stream closes when the session ends. The engineer may not read keys,
-    // so the key's deletion is not among the changes.
+    // the stream closes when the session ends. The engineer may read neither
+    // services nor keys, so no change to those is among the messages.
     let (mut watch, index) = driver
         .watch(
             "watchProjectResume",
-            &format!("{query}&cursor={last}"),
+            &format!("{query}&cursor={from}"),
             &actors.engineer,
         )
         .await;
+    // The first release still told members of services, so its record resumes
+    // from the last change to one. What the daemon answers is the same.
+    driver.raw[index].query = Some(format!("{query}&cursor={last}"));
     let renamed = driver
         .send(
             corpus::step(

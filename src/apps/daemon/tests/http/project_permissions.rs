@@ -506,15 +506,18 @@ async fn earlier_role_words_grant_the_current_roles() {
 /// from the contract, so it would follow a contract that gives members more.
 #[test]
 fn project_actions_match_the_role_table() {
-    const MEMBER_AND_ADMIN: [&str; 6] = [
+    const MEMBER_AND_ADMIN: [&str; 5] = [
         "read_project",
-        "read_permanent",
-        "read_volume",
-        "read_database",
+        "read_apps",
+        "use_apps",
         "read_ephemeral",
         "use_ephemeral",
     ];
-    const ADMIN_ONLY: [&str; 12] = [
+    const ADMIN_ONLY: [&str; 16] = [
+        "read_permanent",
+        "read_volume",
+        "read_database",
+        "manage_apps",
         "write_permanent",
         "manage_permanent",
         "write_volume",
@@ -548,8 +551,12 @@ fn project_actions_match_the_role_table() {
                 actors.iter().any(|actor| actor == role)
             };
             let expected = if MEMBER_AND_ADMIN.contains(&action) {
-                // Borrowing is the only change that a member can make.
-                assert!(method == "get" || action == "use_ephemeral", "{name}");
+                // All that a member can change is what they borrow, their
+                // favourites and whether an app is reported.
+                assert!(
+                    method == "get" || ["use_ephemeral", "use_apps"].contains(&action),
+                    "{name}"
+                );
                 (true, true)
             } else if ADMIN_ONLY.contains(&action) {
                 (false, true)
