@@ -2616,6 +2616,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a registry image or a variable before schema 61.
+            if !rules.service_inputs()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if !service.required_features().is_empty())
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
