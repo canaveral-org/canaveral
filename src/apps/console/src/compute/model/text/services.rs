@@ -11,6 +11,7 @@ use canaveral_sdk::types::{
 use super::permanent;
 use crate::model::{
     format,
+    look::Tone,
     services::{self, Copy, CopyState, LastError, Rest},
 };
 
@@ -136,13 +137,7 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
             text = format!("{text}, {count} {word}");
         }
     }
-    // The list leaves placement out, and still says this.
-    let unresolved = service.replica_steps.is_none()
-        && service
-            .conditions
-            .iter()
-            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved);
-    if unresolved {
+    if waits_for_images(service) {
         text = format!(
             "{text}, {}",
             permanent::block_reason(&PlacementBlockReason::ImagesUnresolved)
@@ -153,6 +148,94 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
 
 pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
+}
+
+/// Whether its images are not resolved yet. The list of services leaves the
+/// placement of each copy out, and still says this.
+fn waits_for_images(service: &ServiceResource) -> bool {
+    service.replica_steps.is_none()
+        && service
+            .conditions
+            .iter()
+            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved)
+}
+
+/// How a service does in a few words, such as "2 of 3 healthy. Starting", and
+/// how each of its copies does. The worst copy decides.
+pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
+    let mut copies = services::copies(service);
+    if waits_for_images(service) {
+        for copy in &mut copies {
+            if copy.state == CopyState::Unreported {
+                copy.state = CopyState::Blocked(PlacementBlockReason::ImagesUnresolved);
+            }
+        }
+    }
+    let wanted = copies
+        .iter()
+        .filter(|copy| copy.state != CopyState::Removing);
+    let states: Vec<_> = wanted.map(|copy| copy_standing(&copy.state)).collect();
+    let tones = states.iter().map(|(_, tone, _)| *tone).collect();
+    if service.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into(), tones);
+    }
+    let count = service.spec.workload.config.replicas as usize;
+    match services::rest(service) {
+        Some(Rest::Stopping) => return (Tone::Busy, STOPPING.into(), tones),
+        // It keeps its number of copies for when it starts again.
+        Some(Rest::Stopped(_)) => return (Tone::Idle, STOPPED.into(), vec![Tone::Idle; count]),
+        None => {}
+    }
+    let healthy = services::count(&copies, HEALTHY);
+    let Some((_, tone, words)) = states.into_iter().max_by_key(|(rank, ..)| *rank) else {
+        return (Tone::Idle, "No copies".into(), tones);
+    };
+    let words = match (count, healthy) {
+        (1, _) => words,
+        // The number already says that some are not healthy.
+        (_, healthy) if healthy == count || words == NOT_YET => {
+            format!("{healthy} of {count} healthy")
+        }
+        _ => format!("{healthy} of {count} healthy. {words}"),
+    };
+    (tone, words, tones)
+}
+
+const NOT_YET: &str = "Not healthy yet";
+
+/// How bad a state of a copy is next to the others, and what it is.
+fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
+    let (rank, tone, words) = match copy {
+        CopyState::Healthy => (0, Tone::Active, "Healthy"),
+        CopyState::Removing => (0, Tone::Busy, "Being removed"),
+        CopyState::Stopping => (0, Tone::Busy, STOPPING),
+        CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
+        CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
+        CopyState::Starting => (2, Tone::Busy, "Starting"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
+        CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
+        CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
+        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Blocked(reason) => {
+            let reason = permanent::block_reason(reason);
+            let mut letters = reason.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            return (5, Tone::Warning, first.chain(letters).collect());
+        }
+        CopyState::Stopped => (6, Tone::Danger, STOPPED),
+        CopyState::Broken => (7, Tone::Danger, "Keeps stopping"),
+    };
+    (rank, tone, words.into())
+}
+
+/// The ports of a service, such as "http 8080", when it has any.
+pub fn ports_of(service: &ServiceResource) -> Option<String> {
+    let containers = service.spec.workload.config.containers.iter();
+    let ports: Vec<_> = containers
+        .flat_map(|container| &container.ports)
+        .map(|port| format!("{} {}", port.name, port.port))
+        .collect();
+    (!ports.is_empty()).then(|| ports.join(", "))
 }
 
 pub fn open(service: &ServiceResource) -> String {
@@ -634,7 +717,106 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::{json, Value};
+
     use super::*;
+
+    const ID: &str = "4d000000-0000-4000-8000-000000000001";
+
+    /// A service with one copy for each of `copies`, which its node reports so.
+    fn service(state: &str, copies: &[&str]) -> ServiceResource {
+        let steps: Vec<_> = (0..copies.len())
+            .map(|replica| {
+                json!({ "replica": replica,
+                "remotePlacement": { "state": "placed", "nodeId": ID } })
+            })
+            .collect();
+        let observed: Vec<Value> = copies
+            .iter()
+            .enumerate()
+            .map(|(replica, state)| {
+                json!({ "replica": replica, "generation": 2, "state": state, "exits": 0,
+                        "restarts": 0, "permitId": 2, "sequence": 1, "stopEvidence": null })
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "id": ID, "version": 3, "generation": 2, "state": state,
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "observed": observed, "replicaSteps": steps,
+            "project": { "organisationId": ID, "projectId": ID },
+            "spec": { "name": "web", "schemaVersion": 1, "workload": {
+                "kind": "service",
+                "config": { "architecture": "x86_64", "replicas": copies.len(),
+                            "containers": [] },
+            } },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_card_says_how_a_service_does_by_its_worst_copy() {
+        let says = |state, copies: &[&str]| {
+            let (tone, words, squares) = standing(&service(state, copies));
+            // A square for each copy that is wanted.
+            let wanted = if state == "deleting" { 0 } else { copies.len() };
+            assert_eq!(squares.len(), wanted);
+            (tone, words)
+        };
+        assert_eq!(
+            says("desired", &["ready"]),
+            (Tone::Active, "Healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "ready"]),
+            (Tone::Active, "2 of 2 healthy".into())
+        );
+        // The number says it already.
+        assert_eq!(
+            says("desired", &["ready", "not_ready"]),
+            (Tone::Warning, "1 of 2 healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["not_ready"]),
+            (Tone::Warning, NOT_YET.into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "starting", "not_ready"]),
+            (Tone::Warning, "1 of 3 healthy".into())
+        );
+        assert_eq!(
+            says("deleting", &["ready"]),
+            (Tone::Busy, "Being removed".into())
+        );
+    }
+
+    #[test]
+    fn a_card_says_that_someone_stopped_the_service() {
+        let mut service = service("desired", &["ready", "ready"]);
+        service.spec.workload.config.stopped = Some(true);
+        let (tone, words, squares) = standing(&service);
+        assert_eq!((tone, words.as_str()), (Tone::Busy, "Stopping"));
+        assert_eq!(squares, [Tone::Busy; 2]);
+        service.observed.clear();
+        service.conditions =
+            serde_json::from_value(json!([{ "type": "stopped", "reason": "stopped_on_request" }]))
+                .unwrap();
+        let (tone, words, squares) = standing(&service);
+        assert_eq!((tone, words.as_str()), (Tone::Idle, "Stopped"));
+        assert_eq!(squares, [Tone::Idle; 2]);
+    }
+
+    #[test]
+    fn a_card_says_that_images_are_not_resolved_yet() {
+        let mut service = service("desired", &["ready"]);
+        // As the list answers: without the placement.
+        service.replica_steps = None;
+        service.observed.clear();
+        assert_eq!(standing(&service).1, "Not reported yet");
+        service.conditions =
+            serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
+        assert_eq!(standing(&service).0, Tone::Warning);
+        assert_eq!(standing(&service).1, "Its images are not resolved yet");
+    }
 
     #[test]
     fn a_condition_of_a_copy_has_the_number_that_the_copy_has_on_screen() {
