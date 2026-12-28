@@ -17086,6 +17086,7 @@ coverage:
         tests: [microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind]
   - capabilities:
       - cli:environment run
+      - trait:TargetConnector.reaches
       - feature:linux-microvm-run-one-command
     checks:
       - job: core/foundation
