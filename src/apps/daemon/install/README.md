@@ -243,6 +243,21 @@ as `--queue`. `imageDisk` is the file behind your directory for images. A node
 without containers needs only `state`, and `--managed-mesh` in place of
 `--runtime`. The node keeps its address range and the limits in `executor`.
 
+A control node needs `--mode bootstrap`, or `control-join` if it joined an
+existing cluster, and `--managed-mesh`. Put the settings it runs with today in
+`--network-config`. The installer refuses a setting it doesn't know, before it
+changes anything. Two kinds of files need attention:
+
+- **Paths:** `state` becomes `/var/lib/canaveral-core`. If a certificate, key
+  or list of registry images is in the old directory, give its new path. Copy
+  a list from elsewhere into the old directory first, and set
+  `registry_imports` to its new path.
+- **Access:** the service runs as the account `canaveral-core`, which must be
+  able to read the certificate and key. It can't read files in `/home`,
+  `/root`, `/tmp` or `/var/tmp`. The list of registry images must belong to
+  that account with mode 0600, also after you edit it. The service reads the
+  list only when it starts, so restart it after a change.
+
 The installer moves the data and makes no copy, so everything must be on the
 file system that holds `/var/lib`. It refuses while something still uses the
 data. It also refuses while the node has containers, and then prints the
