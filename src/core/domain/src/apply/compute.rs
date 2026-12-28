@@ -97,9 +97,14 @@ vm_key!(
     /// A virtual machine's protection class.
     VmProtectionKey(object: Object) => PermanentProtection, PermanentProtection, PermanentProtection
 );
+vm_key!(
+    /// The replica span of a virtual machine that is being turned off.
+    VmReplicaSpanKey(object: Object) => ServiceReplicaSpan, u16, ServiceReplicaSpan
+);
 
 /// Compute's typed staging port for one virtual machine's by-kind records:
-/// its tracked runs, its replicas' restart state and its protection class.
+/// its tracked runs, its replicas' restart state, its protection class and
+/// its retiring replica span.
 /// It is built only for a VM object, so it cannot stage another kind's rows;
 /// the generic permanent flow keeps writing those.
 #[derive(Clone, Copy, Debug)]
@@ -137,6 +142,11 @@ impl VmView {
     /// Stages the VM's protection class; `None` prunes it.
     pub(in crate::apply) fn protection(self, protection: Option<PermanentProtection>) -> Staged {
         Staged::new(VmProtectionKey(self.object), protection)
+    }
+
+    /// Stages the retiring replica span; `None` prunes it.
+    pub(in crate::apply) fn replica_span(self, span: Option<u16>) -> Staged {
+        Staged::new(VmReplicaSpanKey(self.object), span)
     }
 }
 

@@ -518,7 +518,7 @@ impl PlacementReconciler {
                 matches!(
                     item.object.collection,
                     Collection::Permanent {
-                        resource_kind: PermanentKind::Service,
+                        resource_kind: PermanentKind::Service | PermanentKind::Vm,
                         ..
                     }
                 )
@@ -763,6 +763,14 @@ impl PlacementReconciler {
             return Err(local("unexpected service execution state"));
         };
         let resource = &view.resource;
+        // Only a Linux guest that stays on its host goes to an executor.
+        if let PermanentConfig::Vm(vm) = &resource.spec.workload {
+            if !matches!(vm.boot, VmBoot::Linux { .. })
+                || view.protection != PermanentProtection::Local
+            {
+                return Ok(Visit::Done);
+            }
+        }
         if resource.state != PermanentState::Desired {
             self.images.forget(object);
         }

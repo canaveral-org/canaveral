@@ -358,20 +358,48 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Container);
+            n.cluster.roles.host.remove(&HostRole::Vm);
         },
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Volume);
         },
-        |n: &mut Node| n.cluster.budgets.volume_bytes = 0,
-        |n: &mut Node| n.cluster.placement.draining = true,
         |n: &mut Node| n.cluster.placement.fenced = true,
+        |n: &mut Node| n.cluster.state = NodeState::Removed,
     ] {
         let mut bad = node.clone();
         disable(&mut bad);
         put_node(&mut tx, bad);
         assert!(page(&tx, cursor).is_err());
     }
+    // These hosts take no new volume. They still pass, because the volumes
+    // they already hold finish over the same requests.
+    let nothing = View::LocalVolumeCandidate {
+        object: None,
+        next: None,
+    };
+    for (close, expected) in [
+        (
+            (|n| n.cluster.budgets.volume_bytes = 0) as fn(&mut Node),
+            &nothing,
+        ),
+        (|n| n.cluster.placement.draining = true, &nothing),
+        // A page is only a hint. The plan compares the size with the budget.
+        (|n| n.cluster.budgets.volume_bytes = 2048, &candidate),
+    ] {
+        let mut closed = node.clone();
+        close(&mut closed);
+        put_node(&mut tx, closed);
+        assert_eq!(page(&tx, cursor).as_ref(), Ok(expected));
+        assert!(page(&tx, foreign).is_err());
+        assert_eq!(
+            read_as(&tx, actor, QueryKind::PlanVolume { object }),
+            Ok(View::VolumeAllocation(None))
+        );
+    }
 }
+
+#[path = "remote_service_tests/vm.rs"]
+mod vm;
 
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
@@ -397,14 +425,7 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
     let service = object(project, PermanentKind::Service, 1_402);
     let volume = volume_object(project, id(1_403));
     let bytes = 4096 * destinations.len() as u64;
-    let mut node = fixture_node(&tx, SECOND);
-    node.cluster.roles.host.insert(HostRole::Volume);
-    node.cluster.budgets.volume_bytes = bytes;
-    node.inventory.disk = Some(DiskInventory {
-        total_bytes: bytes * 2,
-        available_bytes: bytes * 2,
-    });
-    put_node(&mut tx, node);
+    give_volume_room(&mut tx, bytes);
 
     let PermanentConfig::Service(spec) = &mut desired.workload else {
         unreachable!()
@@ -439,6 +460,18 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
         service,
         volume,
     }
+}
+
+/// SECOND may keep volumes of up to `bytes` together.
+fn give_volume_room(tx: &mut MemoryTransaction, bytes: u64) {
+    let mut node = fixture_node(tx, SECOND);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.cluster.budgets.volume_bytes = bytes;
+    node.inventory.disk = Some(DiskInventory {
+        total_bytes: bytes * 2,
+        available_bytes: bytes * 2,
+    });
+    put_node(tx, node);
 }
 
 fn provision_service_volume(
@@ -1082,6 +1115,45 @@ fn a_retiring_replica_counts_until_its_release() {
     assert_eq!(chosen(&tx, object, 0), Some(SECOND));
 }
 
+/// The lease that a host's executor asks for `work`.
+fn container_admission(work: PermanentWork, launch: Fingerprint) -> LeaseAdmission {
+    let position = LeasePosition {
+        term: 1,
+        index: 20,
+        leader: CONTROL.node_id,
+    };
+    LeaseAdmission {
+        binding: LeaseBinding::Container { work, launch },
+        execution: ProtectedExecution {
+            installation_id: id(90),
+            workload_id: permanent_assignment(work.object, work.replica),
+            node: work.node(),
+            generation: work.generation(),
+            execution_generation: id(33),
+            epoch: LEASE_EPOCH,
+            boot_origin: id(34),
+            supervisor_origin: 1,
+        },
+        permit_id: work.permit.id,
+        admission: position,
+        required_revocation: 0,
+        roster: position,
+        voter_keys_digest: [8; 32],
+    }
+}
+
+fn checked_admission(
+    tx: &MemoryTransaction,
+    admission: &LeaseAdmission,
+) -> Result<(), LeaseRefusal> {
+    crate::cluster_records::protected::check_admission(
+        tx,
+        admission,
+        &crate::apply::execution::Bindings,
+    )
+    .unwrap()
+}
+
 #[test]
 fn container_lease_binds_accepted_work_without_vm_fallback() {
     let (mut tx, object, _, _) = fixture_with_service();
@@ -1100,37 +1172,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
     let offered = dispatch(&tx, HOST, None).0.unwrap();
     let work = offered.work;
     let launch = container_launch_digest(&offered.spec, &offered.images);
-    let position = LeasePosition {
-        term: 1,
-        index: 20,
-        leader: CONTROL.node_id,
-    };
-    let admission = LeaseAdmission {
-        binding: LeaseBinding::Container { work, launch },
-        execution: ProtectedExecution {
-            installation_id: id(90),
-            workload_id: permanent_assignment(work.object, work.replica),
-            node: work.node(),
-            generation: work.generation(),
-            execution_generation: id(33),
-            epoch: LEASE_EPOCH,
-            boot_origin: id(34),
-            supervisor_origin: 1,
-        },
-        permit_id: work.permit.id,
-        admission: position,
-        required_revocation: 0,
-        roster: position,
-        voter_keys_digest: [8; 32],
-    };
-    let check = |tx: &MemoryTransaction, admission: &LeaseAdmission| {
-        crate::cluster_records::protected::check_admission(
-            tx,
-            admission,
-            &crate::apply::execution::Bindings,
-        )
-        .unwrap()
-    };
+    let admission = container_admission(work, launch);
+    let check = checked_admission;
     assert_eq!(check(&tx, &admission), Err(LeaseRefusal::NotAdmitted));
     assert_eq!(
         remote(
@@ -5118,6 +5161,9 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
+
+#[path = "remote_service_tests/work_queue.rs"]
+mod work_queue;
 
 #[test]
 fn image_architectures_are_those_of_the_projects_own_hosts() {

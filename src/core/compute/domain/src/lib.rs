@@ -119,6 +119,10 @@ pub fn vm_volume_ids(vm: &VmSpec) -> BTreeSet<Uuid> {
     vm.volumes.iter().map(|volume| volume.id).collect()
 }
 
+/// A host with this feature runs a Linux guest through its executor, with the
+/// SSH keys and the disk that the spec names.
+pub const LINUX_VM_FEATURE: &str = "linux_vm";
+
 /// Virtual machines have one workload and restart on every exit.
 pub fn vm_exit_restarts(container: Option<u16>) -> Result<bool, ErrorCode> {
     match container {

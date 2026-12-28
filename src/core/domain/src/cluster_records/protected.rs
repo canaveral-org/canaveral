@@ -228,6 +228,11 @@ pub(crate) fn live_vm_admission(
     let entry = ledger(view, id)?.ok_or(StoreError::Corrupt)?;
     let admission = entry.admission();
     let execution = admission.execution;
+    // A VM that a host's executor runs holds the same lease as a service
+    // there, and ends the same way.
+    if matches!(admission.binding, LeaseBinding::Container { work: bound, .. } if bound == work) {
+        return Ok(None);
+    }
     if admission.binding != LeaseBinding::Vm
         || admission.permit_id != work.permit.id
         || execution.execution_generation != id
@@ -397,9 +402,10 @@ pub(crate) fn container_fence_floor(
         }
         let replaced = match reader.get(&RecordKey::Subject(Subject::Object(work.object)))? {
             Some(Record::Resource(Resource::Permanent(value))) => {
-                value.state == PermanentState::Deleting
-                    || value.generation != work.generation()
-                    || work.replica >= value.spec.replica_count()
+                let slot = crate::apply::slot_resource(reader, work.object, &value, work.replica)?;
+                slot.state == PermanentState::Deleting
+                    || slot.generation != work.generation()
+                    || work.replica >= slot.spec.replica_count()
             }
             Some(Record::Pruned) | None => true,
             _ => return Err(StoreError::Corrupt),
@@ -553,7 +559,7 @@ pub(crate) fn check_admission(
         LeaseBinding::Container { work, launch } => {
             let Collection::Permanent {
                 project,
-                resource_kind: PermanentKind::Service,
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
             } = work.object.collection
             else {
                 return Ok(Err(LeaseRefusal::ExecutionMismatch));

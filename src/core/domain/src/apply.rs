@@ -40,6 +40,7 @@ use mutation::{mutation_access, LeaseGeneration, Plan};
 pub(crate) use endpoint_projection::{project_endpoint_aliases, project_label};
 pub use identity::validate_setup_note;
 use identity::{check, check_watch, identify, project_member_name, Identity, Target};
+pub(crate) use permanent::slot_resource;
 
 pub fn ingress_limits(reader: &impl Reader) -> StorageResult<IngressLimits> {
     network::limits(reader)
@@ -1437,6 +1438,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
+            reader, identity, None, query.at,
+        )?)),
+        QueryKind::ProjectWorkQueue(project) => View::WorkQueue(Box::new(
+            compose::work_queue::read(reader, identity, Some(project), query.at)?,
+        )),
         QueryKind::ServiceArchitectures { project } => View::ServiceArchitectures(
             container::placement::architectures(reader, identity, project)?,
         ),
