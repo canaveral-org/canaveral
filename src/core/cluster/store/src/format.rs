@@ -55,20 +55,24 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 71;
+pub(crate) const SCHEMA_VERSION: u32 = 72;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP59";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP60";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/48";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/48-vm-dispatch";
 
 #[cfg(test)]
-pub(crate) mod before_replaced_copies {}
+pub(crate) mod before_replaced_copies {
+    pub(crate) const SCHEMA_VERSION: u32 = 71;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP59";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_service_moves {
-    pub(crate) const SCHEMA_VERSION: u32 = 70;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP58";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/46";
     pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/46-vm-dispatch";

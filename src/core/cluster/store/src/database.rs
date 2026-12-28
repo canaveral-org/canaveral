@@ -1501,7 +1501,7 @@ fn migrate(
             // Format 71 gates moving services off a draining host.
             // Format 72 gates starting the copies of a removed host elsewhere.
             // None of them changes the SQLite tables.
-            56..=71 => {
+            56..=72 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

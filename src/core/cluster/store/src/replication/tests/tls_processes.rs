@@ -2469,6 +2469,8 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         crate::format::before_secrets::VM_DISPATCH_ALPN,
         crate::format::before_vm_settings::ALPN,
         crate::format::before_vm_settings::VM_DISPATCH_ALPN,
+        crate::format::before_replaced_copies::ALPN,
+        crate::format::before_replaced_copies::VM_DISPATCH_ALPN,
         crate::format::before_service_moves::ALPN,
         crate::format::before_service_moves::VM_DISPATCH_ALPN,
     ] {
