@@ -5,21 +5,34 @@ mod render;
 use std::{env, error::Error, process::ExitCode};
 
 use canaveral_console::model::{palette::Appearance, route::Route};
-use render::{render, FakeSession, Snapshot};
+use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
-  --route <name>         The screen, such as nodes or virtual-machines, or
-                         organisation, project, service, vm, request or route
-                         for one of the fake API's
+  --route <name>         The screen, such as cluster or virtual-machines, or
+                         pieces for every shared piece on one sheet, or
+                         placement, organisation, canvas, project, service, vm,
+                         request or route for one of the fake API's, or node:ID,
+                         project:ID/ID, canvas:ID/ID and so on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
   --session <name>       signed-out, signed-in, connecting, expired or
-                         unreachable, from a fake API [signed-out]
+                         unreachable, from a fake API, or saved for the
+                         sign-in that the application would use [signed-out]
+  --service <name>       How the service does: mixed, healthy, starting, broken
+                         or waiting [mixed]
+  --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
-  --keys <key,key>       Keys to press first, such as tab,down";
+  --blocks <number>      The blocks on the canvas of a project [12]
+  --machines <number>    So many made-up machines on the Cluster screen
+
+Before the screen is drawn, in the order given:
+  --keys <key,key>       Press keys, such as tab,down
+  --click <name>         Click the control with this name
+  --type <text>          Type into the field with the focus, or @file for
+                         what that file holds";
 
 fn main() -> ExitCode {
     match run(env::args().skip(1)) {
@@ -33,13 +46,18 @@ fn main() -> ExitCode {
 
 fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>> {
     let mut file = None;
+    let mut pieces = false;
     let mut snapshot = Snapshot {
         route: Route::Connection,
         appearance: Appearance::Light,
         session: FakeSession::SignedOut,
+        service: FakeService::Mixed,
+        panel: false,
         size: (1280, 800),
         scale: 1.,
-        keys: Vec::new(),
+        machines: None,
+        steps: Vec::new(),
+        blocks: 12,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -51,6 +69,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
             .ok_or_else(|| format!("{argument} needs a value."))?;
         let unknown = || format!("{argument} does not accept {value}.");
         match argument.as_str() {
+            "--route" if value == "pieces" => pieces = true,
             "--route" => {
                 snapshot.route = Route::all()
                     .find(|route| route.title().to_lowercase().replace(' ', "-") == value)
@@ -71,7 +90,22 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "connecting" => FakeSession::Connecting,
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,
+                    "saved" => FakeSession::Saved,
                     _ => return Err(unknown().into()),
+                }
+            }
+            "--service" | "--panel" => {
+                snapshot.service = match value.as_str() {
+                    "mixed" => FakeService::Mixed,
+                    "healthy" => FakeService::Healthy,
+                    "starting" => FakeService::Starting,
+                    "broken" => FakeService::Broken,
+                    "waiting" => FakeService::Waiting,
+                    _ => return Err(unknown().into()),
+                };
+                if argument == "--panel" {
+                    snapshot.panel = true;
+                    snapshot.session = FakeSession::SignedIn;
                 }
             }
             "--size" => {
@@ -82,11 +116,22 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
-            "--keys" => snapshot.keys = value.split(',').map(Into::into).collect(),
+            "--blocks" => snapshot.blocks = value.parse().map_err(|_| unknown())?,
+            "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
+            "--keys" => snapshot
+                .steps
+                .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--click" => snapshot.steps.push(Step::Click(value)),
+            "--type" => snapshot.steps.push(Step::Type(value)),
             _ => return Err(format!("{argument} is not an option.").into()),
         }
     }
     let file = file.ok_or("Name the file to write.")?;
-    render(&snapshot)?.save(file)?;
+    let image = if pieces {
+        render_pieces(&snapshot)?
+    } else {
+        render(&snapshot)?
+    };
+    image.save(file)?;
     Ok(())
 }

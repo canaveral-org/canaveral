@@ -33,10 +33,16 @@ crate::operations::options! {
         /// The API defaults to `false`.
         force: Option<bool> => "force",
     }
+    /// The query parameters of [`CanaveralClient::lookup_image`](crate::CanaveralClient::lookup_image).
+    #[derive(Default)]
+    LookupImageOptions {
+        /// The name as people type it, such as nginx:1.29 or ghcr.io/acme/app:v2. Without a registry it is on docker.io. Without a tag or digest it is latest.
+        image: String => "image",
+    }
     /// The query parameters of [`CanaveralClient::get_service`](crate::CanaveralClient::get_service).
     #[derive(Default)]
     GetServiceOptions {
-        /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output, which members and viewers do not have.
+        /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         output: Option<GetServiceOutput> => "output",
     }
     /// The query parameters of [`CanaveralClient::explain_placement`](crate::CanaveralClient::explain_placement).

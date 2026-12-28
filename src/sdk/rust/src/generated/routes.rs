@@ -738,6 +738,16 @@ pub(crate) const RENEW_EPHEMERAL: Route = Route {
     body: true,
 };
 
+/// `lookupImage`: `GET /organisations/{organisationId}/projects/{projectId}/image-lookup`
+pub(crate) const LOOKUP_IMAGE: Route = Route {
+    operation_id: "lookupImage",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/image-lookup",
+    query: &["image"],
+    versioned: false,
+    body: false,
+};
+
 /// `getIngressDelegation`: `GET /organisations/{organisationId}/projects/{projectId}/ingress-delegation`
 pub(crate) const GET_INGRESS_DELEGATION: Route = Route {
     operation_id: "getIngressDelegation",
@@ -866,6 +876,16 @@ pub(crate) const SET_INGRESS_PERMISSION: Route = Route {
     query: &[],
     versioned: false,
     body: true,
+};
+
+/// `listProjectRoleChanges`: `GET /organisations/{organisationId}/projects/{projectId}/role-changes`
+pub(crate) const LIST_PROJECT_ROLE_CHANGES: Route = Route {
+    operation_id: "listProjectRoleChanges",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/role-changes",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
 };
 
 /// `listRoutes`: `GET /organisations/{organisationId}/projects/{projectId}/routes`
@@ -1333,6 +1353,7 @@ pub(crate) const ROUTES: &[Route] = &[
     EXPLAIN_EPHEMERAL,
     RELEASE_EPHEMERAL,
     RENEW_EPHEMERAL,
+    LOOKUP_IMAGE,
     GET_INGRESS_DELEGATION,
     SET_INGRESS_DELEGATION,
     LIST_PROJECT_KEYS,
@@ -1346,6 +1367,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_PROJECT_MEMBER,
     GET_INGRESS_PERMISSION,
     SET_INGRESS_PERMISSION,
+    LIST_PROJECT_ROLE_CHANGES,
     LIST_ROUTES,
     GET_ROUTE,
     CREATE_ROUTE,

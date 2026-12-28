@@ -1,6 +1,8 @@
 #![cfg(unix)]
 #![forbid(unsafe_code)]
 #![warn(unreachable_pub)]
+// See `main.rs`: a daemon must outlive its log.
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 
 //! HTTP control plane and local host supervision for Canaveral.
 
@@ -80,12 +82,15 @@ pub use access::{
     SshProvider, SshSecretResolver, SshSocket, SshTransports, SshUnresolved, TargetAdvertisement,
     TargetConnector,
 };
-pub use api::{build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, TxtLookup};
+pub use api::{
+    build, ApiConfig, ApiPorts, CapabilityPorts, HostnameTxtResolver, ImageInspection,
+    ImageRegistry, TxtLookup,
+};
 
 pub use diagnostics::{ControlSetReport, Diagnostics, UnconfirmedMember};
 pub use host::{
-    initialise, initialise_durable, initialise_durable_with_loss_policy, inventory, Bootstrap,
-    LossBootstrap, NodeIdentity,
+    executor_features_beside, initialise, initialise_durable, initialise_durable_with_loss_policy,
+    inventory, Bootstrap, LossBootstrap, NodeIdentity, EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
 pub use transport::{serve_ports, BoundListener, ListenConfig};

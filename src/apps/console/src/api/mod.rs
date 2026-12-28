@@ -10,6 +10,8 @@ mod ephemeral;
 #[path = "../networking/api/ingress.rs"]
 mod ingress;
 pub mod live;
+#[path = "../cluster/api/map.rs"]
+mod map;
 mod mutations;
 #[path = "../cluster/api/nodes.rs"]
 mod nodes;
@@ -41,6 +43,7 @@ pub use ingress::{
     claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
 };
 pub use live::{Live, WithSpec};
+pub use map::{cluster_work, node_usages};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
@@ -563,6 +566,12 @@ impl Session {
     /// The active session generation, available while the account is confirmed.
     pub fn epoch(&self) -> Option<u64> {
         self.state.me().map(|_| self.epoch)
+    }
+
+    /// Whether the API only stopped answering. The same person goes on when it
+    /// answers again, so a screen may keep what they saw until then.
+    pub fn is_reconnecting(&self) -> bool {
+        self.client.is_some() && matches!(self.state, model::Session::ConnectionLost(_))
     }
 
     /// Retry the retained session, or reread saved credentials if it ended.

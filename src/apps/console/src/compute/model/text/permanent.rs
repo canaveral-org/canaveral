@@ -12,10 +12,15 @@ use super::nodes;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
-pub const NO_ORGANISATION: &str =
-    "You are not a member of any organisation, so there is no project to show.";
+pub const NO_ORGANISATION: [&str; 2] = [
+    "You are not a member of any organisation, so there is no project to show.",
+    "Ask an owner to invite you, then accept the invitation on the Account screen.",
+];
 pub const LOADING_PROJECTS: &str = "Loading projects…";
-pub const NO_PROJECT: &str = "This organisation has no project that you can see.";
+pub const NO_PROJECT: [&str; 2] = [
+    "This organisation has no project that you can see.",
+    "A project holds what you run. An owner of the organisation makes one on the Projects screen.",
+];
 
 pub const OPEN: &str = "Open";
 pub const CREATE: &str = "Create";
@@ -80,6 +85,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostFenced => "the node is fenced",
         HostDraining => "the node is draining",
         HostNotEnrolled => "the node is not enrolled",
+        HostOutdated => "the node runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the node is not admitted to the mesh",
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",

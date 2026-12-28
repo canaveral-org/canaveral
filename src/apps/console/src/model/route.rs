@@ -1,6 +1,6 @@
 //! The screens a person can go to.
 
-use canaveral_sdk::types::Id;
+use canaveral_sdk::types::{Id, Me};
 
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,10 +14,14 @@ pub enum Route {
     Nodes,
     /// One node, below [`Route::Nodes`].
     Node(Id),
-    /// Where a request would be placed, below [`Route::Nodes`].
+    /// Where a request would be placed.
     Placement,
     Projects,
-    /// One project: its organisation and itself, below [`Route::Projects`].
+    /// Everything in one project, on a canvas or in a list: its organisation
+    /// and itself, below [`Route::Projects`].
+    ProjectCanvas(Id, Id),
+    /// The name, access and keys of one project: its organisation and itself,
+    /// below [`Route::Projects`].
     Project(Id, Id),
     /// The services of a project: the containers that run on the cluster.
     Services,
@@ -40,44 +44,103 @@ pub enum Route {
     Databases,
 }
 
-/// A named group of screens in the navigation.
+/// A main place of the application, in the bar at the side. What people rarely
+/// need, such as the queue, is one level deeper: a tab above its screens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Section {
+pub struct Area {
     pub title: &'static str,
+    /// Its screens. The first is where the place opens.
     pub routes: &'static [Route],
 }
 
-/// The navigation, in the order it is shown, read and stepped through.
-pub const SECTIONS: &[Section] = &[
-    Section {
-        title: "You",
-        routes: &[Route::Connection, Route::Account],
-    },
-    Section {
-        title: "Cluster",
-        routes: &[Route::Installation, Route::Organisations, Route::Nodes],
-    },
-    Section {
-        title: "Workloads",
+/// The main places, in the order they are shown, read and stepped through.
+pub const AREAS: &[Area] = &[
+    Area {
+        title: "Projects",
         routes: &[
             Route::Projects,
             Route::Services,
             Route::VirtualMachines,
-            Route::Queue,
             Route::Routes,
+            Route::Queue,
         ],
     },
-    Section {
+    Area {
+        title: "Cluster",
+        routes: &[Route::Nodes, Route::Placement, Route::Installation],
+    },
+    Area {
         title: "Storage",
         routes: &[Route::Databases],
     },
+    Area {
+        title: "Account",
+        routes: &[Route::Account, Route::Connection, Route::Organisations],
+    },
 ];
 
+impl Area {
+    /// Where the place opens.
+    pub fn main(&self) -> Route {
+        self.routes[0]
+    }
+
+    /// Where the place opens for this person: at the first screen that they
+    /// are offered. A place with none is not offered either.
+    pub fn entrance(&self, me: Option<&Me>) -> Option<Route> {
+        let mut routes = self.routes.iter().copied();
+        routes.find(|route| route.is_offered(me))
+    }
+}
+
 impl Route {
-    /// Every top-level screen, in navigation order. A screen that shows one
-    /// thing is reached from its parent.
+    /// Every screen that a bar leads to, in the order of the places. A screen
+    /// that shows one thing is reached from its parent.
     pub fn all() -> impl Iterator<Item = Route> {
-        SECTIONS.iter().flat_map(|section| section.routes).copied()
+        AREAS.iter().flat_map(|area| area.routes).copied()
+    }
+
+    /// The main place that this screen is in.
+    pub fn area(self) -> &'static Area {
+        let parent = self.parent();
+        AREAS
+            .iter()
+            .find(|area| area.routes.contains(&parent))
+            .expect("every screen is in a place")
+    }
+
+    /// Its words on a tab. The first screen of a place does not repeat the
+    /// name of the place.
+    pub fn tab(self) -> &'static str {
+        if self.title() == self.area().title {
+            "Overview"
+        } else {
+            self.title()
+        }
+    }
+
+    /// Where a person starts once signed in: with what they run, else with the
+    /// machines they look after. Someone who has neither yet starts at their
+    /// account, which is where they accept an invitation.
+    pub fn home(me: &Me) -> Route {
+        if !me.memberships.is_empty() {
+            Route::Projects
+        } else if me.account.operator {
+            Route::Nodes
+        } else {
+            Route::Account
+        }
+    }
+
+    /// Whether the navigation offers this screen. What only an operator can
+    /// read is left out for someone who is signed in and is not one.
+    pub fn is_offered(self, me: Option<&Me>) -> bool {
+        match self {
+            Route::Nodes | Route::Placement | Route::Installation => {
+                me.is_none_or(|me| me.account.operator)
+            }
+            _ => true,
+        }
     }
 
     /// The name of the screen, the same wherever it appears.
@@ -88,11 +151,12 @@ impl Route {
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
-            Route::Nodes => "Nodes",
+            Route::Nodes => "Cluster",
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
-            Route::Project(..) => "Project",
+            Route::ProjectCanvas(..) => "Project",
+            Route::Project(..) => "Project settings",
             Route::Services => "Services",
             Route::Service(..) => "Service",
             Route::VirtualMachines => "Virtual machines",
@@ -105,12 +169,12 @@ impl Route {
         }
     }
 
-    /// The top-level screen that the navigation highlights for this one.
+    /// The screen that this one is reached from, or itself when a bar leads to it.
     pub fn parent(self) -> Route {
         match self {
             Route::Organisation(_) => Route::Organisations,
-            Route::Node(_) | Route::Placement => Route::Nodes,
-            Route::Project(..) => Route::Projects,
+            Route::Node(_) => Route::Nodes,
+            Route::ProjectCanvas(..) | Route::Project(..) => Route::Projects,
             Route::Service(..) => Route::Services,
             Route::Vm(..) => Route::VirtualMachines,
             Route::Ephemeral(..) => Route::Queue,
@@ -144,6 +208,55 @@ mod tests {
         ]
     }
 
+    fn me(operator: bool, member: bool) -> Me {
+        let membership = serde_json::json!({
+            "id": THING, "createdAt": 1, "version": 1, "organisationId": LAB,
+            "accountId": THING, "displayName": "Ada Example", "role": "member",
+        });
+        serde_json::from_value(serde_json::json!({
+            "account": { "id": THING, "createdAt": 1, "version": 1,
+                         "displayName": "Ada Example", "operator": operator },
+            "memberships": if member { vec![membership] } else { vec![] },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_person_starts_with_what_they_have() {
+        assert_eq!(Route::home(&me(false, true)), Route::Projects);
+        assert_eq!(Route::home(&me(true, true)), Route::Projects);
+        assert_eq!(Route::home(&me(true, false)), Route::Nodes);
+        assert_eq!(Route::home(&me(false, false)), Route::Account);
+    }
+
+    #[test]
+    fn only_an_operator_is_offered_what_only_an_operator_can_read() {
+        let hidden = |me: Option<&Me>| -> Vec<Route> {
+            Route::all().filter(|route| !route.is_offered(me)).collect()
+        };
+        assert_eq!(hidden(None), []);
+        assert_eq!(hidden(Some(&me(true, false))), []);
+        assert_eq!(
+            hidden(Some(&me(false, true))),
+            [Route::Nodes, Route::Placement, Route::Installation]
+        );
+    }
+
+    #[test]
+    fn a_place_opens_only_at_a_screen_that_the_person_is_offered() {
+        let member = me(false, true);
+        let entrances = |me: Option<&Me>| -> Vec<Route> {
+            AREAS.iter().filter_map(|area| area.entrance(me)).collect()
+        };
+        let main: Vec<_> = AREAS.iter().map(Area::main).collect();
+        assert_eq!(entrances(None), main);
+        assert_eq!(entrances(Some(&me(true, true))), main);
+        assert_eq!(
+            entrances(Some(&member)),
+            [Route::Projects, Route::Databases, Route::Account]
+        );
+    }
+
     #[test]
     fn the_navigation_lists_no_screen_twice() {
         let routes: Vec<_> = Route::all().collect();
@@ -156,11 +269,21 @@ mod tests {
     }
 
     #[test]
+    fn a_place_is_never_named_twice_on_its_own_screens() {
+        for area in AREAS {
+            for route in area.routes {
+                assert_eq!(route.area(), area);
+                assert_ne!(route.tab(), area.title);
+            }
+        }
+    }
+
+    #[test]
     fn every_screen_has_its_own_name() {
         let mut titles: Vec<_> = Route::all().map(Route::title).collect();
         titles.push(Route::Organisation(LAB.parse().unwrap()).title());
         titles.push(Route::Node(LAB.parse().unwrap()).title());
-        titles.push(Route::Placement.title());
+        titles.push(Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         titles.push(Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap()).title());
         for detail in details() {
             titles.push(detail.title());
@@ -178,17 +301,21 @@ mod tests {
         for route in Route::all() {
             assert_eq!(route.parent(), route);
         }
-        for detail in [Route::Node(LAB.parse().unwrap()), Route::Placement] {
-            assert_eq!(detail.parent(), Route::Nodes);
-            assert!(!Route::all().any(|route| route == detail));
-        }
+        let node = Route::Node(LAB.parse().unwrap());
+        assert_eq!(node.parent(), Route::Nodes);
+        assert!(!Route::all().any(|route| route == node));
         // Two organisations are two screens.
         let other = Route::Organisation("7e000000-0000-4000-8000-000000000002".parse().unwrap());
         assert_ne!(lab, other);
 
-        let project = Route::Project(LAB.parse().unwrap(), PROJECT.parse().unwrap());
-        assert_eq!(project.parent(), Route::Projects);
-        assert!(!Route::all().any(|route| route == project));
+        let (organisation, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+        for project in [
+            Route::ProjectCanvas(organisation, project),
+            Route::Project(organisation, project),
+        ] {
+            assert_eq!(project.parent(), Route::Projects);
+            assert!(!Route::all().any(|route| route == project));
+        }
 
         let parents = [
             Route::Services,
@@ -198,6 +325,7 @@ mod tests {
         ];
         for (detail, parent) in details().into_iter().zip(parents) {
             assert_eq!(detail.parent(), parent);
+            assert_eq!(detail.area().title, "Projects");
             assert!(!Route::all().any(|route| route == detail));
         }
     }
