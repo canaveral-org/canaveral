@@ -889,10 +889,12 @@ impl PlacementReconciler {
         if resource.state != PermanentState::Desired {
             self.images.forget(object);
         }
-        let Some(withdrawing) = slot_withdrawing(&view, replica) else {
-            return Ok(Visit::Done);
-        };
-        if !withdrawing {
+        // A visit that only looks up images has no copy of its own.
+        let own = slot_withdrawing(&view, replica);
+        let withdrawing = own == Some(true);
+        if own.is_none() {
+            // The plan decides whether there is anything to look up.
+        } else if !withdrawing {
             let change = self.backoff.note(
                 (object, replica),
                 Hold::of(view.restart_blocked, view.restart_reserved),
@@ -977,7 +979,7 @@ impl PlacementReconciler {
                         return Err(local("unexpected service placement state"));
                     };
                     if images_pinned {
-                        self.images.forget(object);
+                        self.images.pinned(object, generation);
                     }
                     placement = Some(VisitPlacement {
                         images_pinned,

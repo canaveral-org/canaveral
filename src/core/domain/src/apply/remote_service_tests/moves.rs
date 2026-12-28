@@ -16,6 +16,8 @@ pub(super) struct Cluster {
     seq: u64,
     /// Copies from this generation on start but never become healthy.
     pub(super) broken_from: Version,
+    /// Nor do copies from before this one.
+    pub(super) broken_until: Version,
 }
 
 impl Cluster {
@@ -28,6 +30,7 @@ impl Cluster {
             services: vec![service],
             seq: 100,
             broken_from: Version::MAX,
+            broken_until: 0,
         };
         cluster.settle(0);
         cluster
@@ -233,7 +236,8 @@ impl Cluster {
                         }
                         continue;
                     }
-                    let broken = work.work.generation() >= self.broken_from;
+                    let generation = work.work.generation();
+                    let broken = generation >= self.broken_from || generation < self.broken_until;
                     let result = match last {
                         _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
                         None => Some(RemoteResult::Accepted),
@@ -926,6 +930,7 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         services: vec![other_service, service],
         seq: 100,
         broken_from: Version::MAX,
+        broken_until: 0,
     };
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);

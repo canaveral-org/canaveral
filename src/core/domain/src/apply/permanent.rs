@@ -2989,7 +2989,7 @@ fn respec(
         } else {
             ServiceRollout::default()
         };
-        container::moves::end_unneeded(plan, reader, object, value, &rollout)?;
+        container::moves::end_unneeded(plan, reader, object, &earlier, value, &rollout)?;
     }
     Ok(())
 }
@@ -3560,7 +3560,7 @@ pub(super) fn replace_execution(
     if replica_span(reader, object, &value)? != value.spec.replica_count() {
         return Err(ErrorCode::PermanentBusy.into());
     }
-    if rules.service_history() {
+    if rules.service_steps() {
         // Nothing is ready for a while, so note first whether it was.
         container::history::record(plan, reader, object, &value, None)?;
     }
@@ -3778,7 +3778,14 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
             .unwrap_or_else(|| value.spec.replica_count())
     };
     for (object, copies) in &standins {
-        let homes: BTreeSet<_> = copies.values().map(|copy| copy.home).collect();
+        // A change has one extra copy, whichever slot it covers.
+        let homes: BTreeSet<_> = copies
+            .values()
+            .map(|copy| match copy.reason {
+                MoveReason::Drain => Some(copy.home),
+                MoveReason::Change => None,
+            })
+            .collect();
         if homes.len() != copies.len()
             || !resources.get(object).is_some_and(|value| {
                 copies
@@ -3792,9 +3799,21 @@ pub(super) fn check_invariants(tx: &crate::store::MemoryTransaction) -> Result<(
     for (object, rollout) in &rollouts {
         let kept: BTreeSet<_> = rollout.kept.values().copied().collect();
         let settings: BTreeSet<_> = rollout.settings.keys().copied().collect();
-        if kept != settings
+        // An extra copy that serves can need earlier settings as well.
+        let extra: BTreeSet<_> = standins
+            .get(object)
+            .into_iter()
+            .flat_map(BTreeMap::values)
+            .map(|copy| copy.generation)
+            .collect();
+        if !settings.is_superset(&kept)
+            || !settings
+                .iter()
+                .all(|generation| kept.contains(generation) || extra.contains(generation))
             || !resources.get(object).is_some_and(|value| {
-                kept.iter().all(|generation| *generation < value.generation)
+                settings
+                    .iter()
+                    .all(|generation| *generation < value.generation)
                     && rollout.kept.keys().all(|slot| *slot < span(object, value))
             })
         {

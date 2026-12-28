@@ -25,8 +25,11 @@ pub(in crate::apply) struct Copy {
 pub(in crate::apply) struct Extra {
     pub slot: u16,
     pub healthy: bool,
-    /// It runs the new settings and has not been told to stop.
-    pub usable: bool,
+    /// It runs the new settings. After another change it may still run the
+    /// ones before, and then it only serves.
+    pub new: bool,
+    /// It was told to stop.
+    pub leaving: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +42,9 @@ pub(in crate::apply) enum Due {
     Replace { slot: u16 },
     /// Nothing until the copy in this slot is healthy.
     AwaitHealthy { slot: u16 },
+    /// Stop the extra copy: it neither serves nor shows that the new settings
+    /// work.
+    GiveUp { slot: u16 },
     /// Nothing until the extra copy in this slot is gone.
     AwaitGone { slot: u16 },
 }
@@ -63,9 +69,12 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     };
     match extra {
         None => Due::Cover { home: next.slot },
-        Some(extra) if !extra.usable => Due::AwaitGone { slot: extra.slot },
-        Some(extra) if !extra.healthy => Due::AwaitHealthy { slot: extra.slot },
-        Some(_) => Due::Replace { slot: next.slot },
+        Some(extra) if extra.leaving => Due::AwaitGone { slot: extra.slot },
+        // An extra copy with settings that were overtaken serves as well. The
+        // first copy that is replaced then shows whether the new ones work.
+        Some(extra) if extra.healthy => Due::Replace { slot: next.slot },
+        Some(extra) if extra.new => Due::AwaitHealthy { slot: extra.slot },
+        Some(extra) => Due::GiveUp { slot: extra.slot },
     }
 }
 
@@ -104,7 +113,8 @@ mod tests {
         Some(Extra {
             slot: EXTRA,
             healthy,
-            usable: true,
+            new: true,
+            leaving: false,
         })
     }
 
@@ -128,7 +138,9 @@ mod tests {
                         (copy.old, copy.healthy) = (false, false);
                         replaced.push(slot);
                     }
-                    Due::AwaitGone { .. } => panic!("the extra copy stays usable"),
+                    Due::GiveUp { .. } | Due::AwaitGone { .. } => {
+                        panic!("the extra copy stays")
+                    }
                 }
                 let serving = now.iter().filter(|copy| copy.healthy).count()
                     + usize::from(spare.is_some_and(|extra| extra.healthy));
@@ -178,14 +190,23 @@ mod tests {
     }
 
     #[test]
-    fn an_extra_copy_of_an_overtaken_change_goes_before_another_starts() {
-        let overtaken = Some(Extra {
-            slot: EXTRA,
-            healthy: true,
-            usable: false,
-        });
+    fn an_extra_copy_of_an_overtaken_change_covers_as_long_as_it_serves() {
+        let overtaken = |healthy, leaving| {
+            Some(Extra {
+                slot: EXTRA,
+                healthy,
+                new: false,
+                leaving,
+            })
+        };
+        let now = copies(&[true, true]);
+        assert_eq!(due(&now, overtaken(true, false)), Due::Replace { slot: 0 });
         assert_eq!(
-            due(&copies(&[true, true]), overtaken),
+            due(&now, overtaken(false, false)),
+            Due::GiveUp { slot: EXTRA }
+        );
+        assert_eq!(
+            due(&now, overtaken(true, true)),
             Due::AwaitGone { slot: EXTRA }
         );
     }

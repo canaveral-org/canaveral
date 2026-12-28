@@ -490,3 +490,223 @@ fn going_back_from_a_release_that_never_works_restarts_no_copy() {
     assert_eq!(changing(&cluster), None);
     assert_eq!(cluster.moves(), ServiceMoves::default());
 }
+
+/// One pass of control and the hosts, and at least `least` copies serve after
+/// each half of it.
+fn pass(cluster: &mut Cluster, least: usize, when: &str) {
+    let service = cluster.service();
+    cluster.tick(4);
+    for half in [Cluster::control as fn(&mut Cluster), Cluster::hosts] {
+        half(cluster);
+        permanent::check_invariants(&cluster.tx).unwrap();
+        let serving = cluster.serving(service);
+        assert!(serving.len() >= least, "{when}: {serving:?}");
+    }
+}
+
+/// The new copies of the second change never work. The extra copy of the
+/// first one keeps serving as long as a slot does not.
+#[test]
+fn a_change_at_any_moment_of_another_costs_no_copy() {
+    for replicas in [2, 3] {
+        for passes in 0..24 {
+            for works in [true, false] {
+                let when = format!("{replicas} copies, edit after {passes} passes, {works}");
+                let mut cluster = Cluster::new(&HOSTS, replicas);
+                rename(&mut cluster, "second");
+                for _ in 0..passes {
+                    pass(&mut cluster, replicas.into(), &when);
+                }
+                let third = rename(&mut cluster, "third");
+                if !works {
+                    cluster.broken_from = third;
+                }
+                for _ in 0..40 {
+                    pass(&mut cluster, replicas.into(), &when);
+                }
+                cluster.broken_from = Version::MAX;
+                let last = if works {
+                    third
+                } else {
+                    rename(&mut cluster, "fourth")
+                };
+                cluster.settle(replicas);
+                let all = vec![last; replicas.into()];
+                assert_eq!(generations(&cluster, replicas), all, "{when}");
+                assert_eq!(cluster.moves(), ServiceMoves::default(), "{when}");
+                let rollout = container::rollout::rollout(&cluster.tx, cluster.service());
+                assert_eq!(rollout.unwrap(), ServiceRollout::default(), "{when}");
+            }
+        }
+    }
+}
+
+/// A change that never becomes healthy holds no host back, whichever one
+/// drains and whenever it does. The change goes on once it is corrected.
+#[test]
+fn a_host_empties_while_a_change_is_stuck() {
+    for drained in HOSTS {
+        for passes in 0..8 {
+            let when = format!("{drained:?} after {passes} passes");
+            let mut cluster = Cluster::new(&HOSTS, 2);
+            let old = generations(&cluster, 1)[0];
+            cluster.broken_from = old + 1;
+            rename(&mut cluster, "broken");
+            for _ in 0..passes {
+                pass(&mut cluster, 2, &when);
+            }
+            cluster.drain(drained, true);
+            cluster.settle(2);
+            assert_eq!(cluster.reserved(drained), 0, "{when}");
+            assert_eq!(generations(&cluster, 2), [old; 2], "{when}");
+            cluster.broken_from = Version::MAX;
+            let fixed = rename(&mut cluster, "fixed");
+            cluster.settle(2);
+            assert_eq!(generations(&cluster, 2), [fixed; 2], "{when}");
+            assert_eq!(cluster.reserved(drained), 0, "{when}");
+            assert_eq!(cluster.moves(), ServiceMoves::default(), "{when}");
+        }
+    }
+}
+
+/// There is room for one extra copy. The one that never works makes place for
+/// the copy that has to leave its host, and is tried again afterwards.
+#[test]
+fn with_room_for_one_extra_copy_the_drain_goes_before_a_stuck_change() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    let serving = cluster.serving(service);
+    let old = generations(&cluster, 1)[0];
+    for (_, host) in &serving {
+        cluster.resize(*host, 32);
+    }
+    let free = HOSTS
+        .into_iter()
+        .find(|host| serving.iter().all(|(_, used)| used != host))
+        .unwrap();
+    cluster.resize(free, 32);
+    cluster.broken_from = old + 1;
+    let broken = rename(&mut cluster, "broken");
+    cluster.settle(2);
+    assert_eq!(cluster.reserved(free), 1, "the new copy has the room");
+    let from = serving[0].1;
+    cluster.drain(from, true);
+    cluster.settle(2);
+    assert_eq!(cluster.reserved(from), 0);
+    let covers = |reason| {
+        let standins = cluster.moves().standins;
+        standins
+            .values()
+            .filter(|copy| copy.reason == reason)
+            .count()
+    };
+    assert_eq!(covers(MoveReason::Drain), 1, "it took the room");
+    assert_eq!(covers(MoveReason::Change), 0);
+    // The host comes back, and with it the room.
+    cluster.drain(from, false);
+    cluster.settle(2);
+    assert_eq!(generations(&cluster, 2), [old; 2]);
+    let standins: Vec<_> = cluster.moves().standins.into_values().collect();
+    assert!(
+        matches!(standins[..], [StandIn { generation, reason: MoveReason::Change, .. }] if generation == broken),
+        "{standins:?}"
+    );
+}
+
+/// The app never worked and its host drains. Somebody then corrects it.
+#[test]
+fn a_correction_reaches_an_app_that_drains_and_never_worked() {
+    for passes in 0..12 {
+        let mut cluster = Cluster::new(&HOSTS, 2);
+        let service = cluster.service();
+        cluster.broken_until = Version::MAX;
+        let stopped = |value: bool| json!({"workload": {"config": {"stopped": value}}});
+        edit(&mut cluster, stopped(true));
+        cluster.settle(0);
+        edit(&mut cluster, stopped(false));
+        cluster.settle(0);
+        assert!(cluster.serving(service).is_empty());
+        cluster.drain(HOST, true);
+        for _ in 0..passes {
+            pass(&mut cluster, 0, "broken");
+        }
+        let fixed = rename(&mut cluster, "fixed");
+        cluster.broken_until = fixed;
+        cluster.settle(0);
+        assert_eq!(generations(&cluster, 2), [fixed; 2], "after {passes}");
+        assert_eq!(cluster.serving(service).len(), 2, "after {passes}");
+        assert_eq!(cluster.reserved(HOST), 0, "after {passes}");
+        assert_eq!(cluster.moves(), ServiceMoves::default());
+    }
+}
+
+/// The project is at its limit, so a change may start no extra copy. A drain
+/// still may, and neither waits for the other.
+#[test]
+fn a_change_at_the_project_limit_still_empties_a_host() {
+    for passes in 0..8 {
+        let mut cluster = Cluster::new(&HOSTS, 2);
+        let service = cluster.service();
+        let project = service.collection.project().unwrap();
+        let mut policy = EphemeralPolicy::default();
+        policy.held.count = 2;
+        let limit = Mutation::SetEphemeralCeiling {
+            organisation_id: project.organisation_id,
+            policy,
+        };
+        let applied = cluster.command(Actor::Session(verifier(1)), None, limit);
+        assert!(
+            matches!(applied, Applied::EphemeralPolicyChanged { .. }),
+            "{applied:?}"
+        );
+        let from = cluster.serving(service)[0].1;
+        let new = rename(&mut cluster, "renamed");
+        for _ in 0..passes {
+            pass(&mut cluster, 1, "before the drain");
+        }
+        cluster.drain(from, true);
+        cluster.settle(1);
+        assert_eq!(generations(&cluster, 2), [new; 2], "after {passes}");
+        assert_eq!(cluster.reserved(from), 0, "after {passes}");
+        assert_eq!(cluster.serving(service).len(), 2);
+        assert_eq!(cluster.moves(), ServiceMoves::default());
+    }
+}
+
+/// The old copies need the secret to start again, for as long as they stay.
+#[test]
+fn a_secret_of_a_copy_that_still_runs_is_not_deleted() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let project = cluster.service().collection.project().unwrap();
+    let secret = secret_object(project, id(800));
+    let key_id = SecretsKeyId([9; 32]);
+    let register = Mutation::RegisterSecretsKey { key_id };
+    assert_eq!(
+        cluster.command(Actor::Internal, None, register),
+        Applied::Empty
+    );
+    let owner = cluster.owner;
+    let create = Mutation::CreateSecret {
+        object: secret,
+        name: "token".into(),
+        sealed: secret_tests::sealed(key_id, 1),
+    };
+    let created = cluster.command(owner, None, create);
+    assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    edit_container(&mut cluster, "secrets", json!([{ "id": secret.id }]));
+    cluster.settle(2);
+    let with = generations(&cluster, 2);
+    cluster.broken_from = with[0] + 1;
+    edit_container(&mut cluster, "secrets", json!([]));
+    cluster.settle(2);
+    assert_eq!(generations(&cluster, 2), with, "the old copies stay");
+    let delete = Mutation::DeleteSecret { object: secret };
+    assert_eq!(
+        cluster.command(owner, Some(1), delete.clone()),
+        Applied::Rejected(ErrorCode::SecretInUse)
+    );
+    cluster.broken_from = Version::MAX;
+    rename(&mut cluster, "fixed");
+    cluster.settle(2);
+    assert_eq!(cluster.command(owner, Some(1), delete), Applied::Empty);
+}

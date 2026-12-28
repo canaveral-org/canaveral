@@ -8,6 +8,7 @@
 use super::{moves, ServiceView};
 use crate::apply::*;
 use canaveral_domain_container::{IMAGE_LOOKUP_SLOT, SETTLE_SECONDS};
+use std::collections::BTreeSet;
 
 pub(in crate::apply) fn rollout(
     reader: &dyn Reader,
@@ -162,8 +163,8 @@ fn one_by_one(
         && permanent::protection(reader, object)? == PermanentProtection::Local)
 }
 
-/// Records what an edit from `earlier` to `value` leaves running. Returns the
-/// slots that stay on earlier settings.
+/// Records what an edit from `earlier` to `value` leaves running: the slots
+/// that stay on earlier settings, and the extra copies that serve.
 pub(in crate::apply) fn begin(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -199,7 +200,16 @@ pub(in crate::apply) fn begin(
                 next.kept.insert(slot, generation);
             }
         }
-        for &generation in next.kept.values() {
+        let mut needed: BTreeSet<_> = next.kept.values().copied().collect();
+        for (slot, copy) in moves::moves(reader, object)?.standins {
+            if !moves::over(earlier, &before, &copy)
+                && moves::has_home(value, &copy)
+                && moves::reported_ready(earlier, slot, copy.generation)
+            {
+                needed.insert(copy.generation);
+            }
+        }
+        for generation in needed {
             let settings = if generation == earlier.generation {
                 EarlierSettings {
                     spec: earlier.spec.clone(),
@@ -290,19 +300,46 @@ pub(in crate::apply) fn settle(
     Ok(())
 }
 
-/// Forgets how long the new copies ran, once no step asks for it any more.
+/// Forgets what only the extra copy in `slot` needed, now that it ends.
 pub(in crate::apply) fn finish(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
+    slot: u16,
 ) -> Decision<()> {
     let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
-    let mut rollout = rollout(reader, object)?;
-    if rollout.kept.is_empty() && !rollout.settling.is_empty() {
+    let before = rollout(reader, object)?;
+    let mut rollout = before.clone();
+    let mut moves = moves::moves(reader, object)?;
+    let ended = moves.standins.remove(&slot);
+    forget_settings(&mut rollout, &moves);
+    // How long the new copies ran, once no step asks for it any more.
+    if rollout.kept.is_empty() && ended.is_some_and(|copy| copy.reason == MoveReason::Change) {
         rollout.settling.clear();
+    }
+    if rollout != before {
         plan.stage(service.stage_rollout(rollout));
     }
     Ok(())
+}
+
+/// Forgets the settings that no slot and no extra copy runs any more.
+fn forget_settings(rollout: &mut ServiceRollout, moves: &ServiceMoves) {
+    let needed: BTreeSet<_> = rollout
+        .kept
+        .values()
+        .copied()
+        .chain(
+            moves
+                .standins
+                .values()
+                .filter(|copy| !copy.retiring)
+                .map(|copy| copy.generation),
+        )
+        .collect();
+    rollout
+        .settings
+        .retain(|generation, _| needed.contains(generation));
 }
 
 /// Gives the slot `replica` the current settings. Its copy loses its permit
@@ -333,16 +370,18 @@ pub(in crate::apply) fn release(
     if rollout.kept.remove(&replica).is_none() {
         return Ok(());
     }
-    let kept: std::collections::BTreeSet<_> = rollout.kept.values().copied().collect();
-    rollout
-        .settings
-        .retain(|generation, _| kept.contains(generation));
+    let moves = moves::moves(reader, object)?;
+    forget_settings(&mut rollout, &moves);
     // What stood in this slot before says nothing about the next copy.
     rollout.settling.remove(&replica);
     if rollout.kept.is_empty() {
         rollout.restart_from = None;
         // With an extra copy, one more step follows.
-        if moves::moves(reader, object)?.standins.is_empty() {
+        if !moves
+            .standins
+            .values()
+            .any(|copy| copy.reason == MoveReason::Change)
+        {
             rollout.settling.clear();
         }
     }

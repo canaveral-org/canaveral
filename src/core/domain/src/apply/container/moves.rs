@@ -38,25 +38,43 @@ pub(in crate::apply) fn standin_slots(
     Ok(moves(reader, object)?.standins.into_keys().collect())
 }
 
-/// Whether nothing needs this extra copy any more. For a drain it runs what
-/// its home slot runs, for a change always the current settings.
+/// Whether nothing needs this extra copy any more. One that serves with
+/// earlier settings stays after a change, as long as those are kept for it:
+/// its home slot may be starting.
 pub(in crate::apply) fn over(
     value: &PermanentResource,
     rollout: &ServiceRollout,
     standin: &StandIn,
 ) -> bool {
-    let needed = match standin.reason {
-        MoveReason::Drain => rollout
-            .kept
-            .get(&standin.home)
-            .copied()
-            .unwrap_or(value.generation),
-        MoveReason::Change => value.generation,
-    };
     standin.retiring
         || value.state != PermanentState::Desired
-        || standin.home >= value.spec.replica_count()
-        || standin.generation != needed
+        || !has_home(value, standin)
+        || (standin.generation != value.generation
+            && !rollout.settings.contains_key(&standin.generation))
+}
+
+/// Whether the service still has the slot that this extra copy covers. For a
+/// change it covers whichever copy is replaced.
+pub(in crate::apply) fn has_home(value: &PermanentResource, standin: &StandIn) -> bool {
+    let count = value.spec.replica_count();
+    match standin.reason {
+        MoveReason::Drain => standin.home < count,
+        MoveReason::Change => count > 0,
+    }
+}
+
+/// Whether the last report of the copy in `slot` says that it is ready. The
+/// report stays when a restart of control makes the readiness look old.
+pub(in crate::apply) fn reported_ready(
+    value: &PermanentResource,
+    slot: u16,
+    generation: Version,
+) -> bool {
+    value.observed.iter().any(|report| {
+        report.replica == slot
+            && report.generation == generation
+            && report.state == ReplicaState::Ready
+    })
 }
 
 fn held(reader: &dyn Reader, object: Object, slot: u16) -> StorageResult<Option<WithdrawnSlot>> {
@@ -171,7 +189,12 @@ pub(in crate::apply) fn cover(
 ) -> Decision<u16> {
     let slot = free_slot(reader, object, value)?.ok_or(ErrorCode::PermanentBusy)?;
     let mut moves = moves(reader, object)?;
-    if home >= value.spec.replica_count() || moves.standins.values().any(|copy| copy.home == home) {
+    // A change has one extra copy at a time, a drain one for each slot.
+    if home >= value.spec.replica_count()
+        || moves.standins.values().any(|copy| {
+            copy.reason == reason && (reason == MoveReason::Change || copy.home == home)
+        })
+    {
         return Err(ErrorCode::PermanentReportStale.into());
     }
     moves.standins.insert(
@@ -217,19 +240,24 @@ pub(in crate::apply) fn retire(
     save(plan, reader, object, moves)
 }
 
-/// Ends the extra copies that an edit to `value` leaves without a use. A later
-/// edit, such as a start right after a stop, does not bring them back.
+/// Ends the extra copies that an edit from `earlier` to `value` leaves without
+/// a use. One with earlier settings that is not ready would only be waited
+/// for. A later edit, such as a start right after a stop, does not bring them
+/// back.
 pub(in crate::apply) fn end_unneeded(
     plan: &mut Plan,
     reader: &impl Reader,
     object: Object,
+    earlier: &PermanentResource,
     value: &PermanentResource,
     rollout: &ServiceRollout,
 ) -> Decision<()> {
     let mut moves = moves(reader, object)?;
     let mut changed = false;
-    for copy in moves.standins.values_mut() {
-        if !copy.retiring && over(value, rollout, copy) {
+    for (&slot, copy) in &mut moves.standins {
+        let waiting = earlier.generation != value.generation
+            && !reported_ready(earlier, slot, copy.generation);
+        if !copy.retiring && (waiting || over(value, rollout, copy)) {
             copy.retiring = true;
             changed = true;
         }
