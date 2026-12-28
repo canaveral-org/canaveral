@@ -138,6 +138,10 @@ fn a_written_stack_reads_back_the_same() {
     container.cpu = Cpu(1);
     container.ports.insert("null".into(), 1);
     container.ports.insert("8".into(), 2);
+    container.command = Some(vec!["server".into()]);
+    container
+        .volumes
+        .insert("uploads".into(), "/var/lib/App_1.0/data".into());
     // An empty list is not the same as none: it drops what the image has.
     stack
         .services
@@ -247,9 +251,14 @@ fn limits_of_the_api_are_checked_before_anything_is_sent() {
         ),
         ("replicas: 2", "replicas: +2", "number from 1 to 32"),
         ("internet: true", "internet: yes", "must be true or false"),
-        ("/usr/bin/node", "node", "full path of a program"),
+        ("/usr/bin/node", "../node", "must start with a program"),
         ("uploads: /data", "uploads: /etc", "belongs to the system"),
-        ("uploads: /data", "uploads: /data/x", "directory of its own"),
+        ("uploads: /data", "uploads: /run/x", "belongs to the system"),
+        (
+            "uploads: /data",
+            "uploads: data",
+            "full path of a directory",
+        ),
         ("http: 8080", "http: 70000", "number from 1 to 65535"),
         (
             "tcp: 8443",

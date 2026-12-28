@@ -96,6 +96,166 @@ fn what_is_sent_reads_back_as_the_same_stack() {
     assert_eq!(Ids::of(PROJECT, &stack, &live), ids());
 }
 
+/// What an export writes for a volume below a directory and a command by its
+/// name is a file that can be applied again.
+#[test]
+fn a_nested_folder_and_a_named_program_survive_an_export() {
+    let (volume, mut service, route) = stored();
+    // The one named `web`: containers are sent in the order of their names.
+    let container = service
+        .pointer_mut("/spec/workload/config/containers/1")
+        .unwrap();
+    container["volumes"][0]["destination"] = json!("/var/lib/mysql");
+    container["command"] = json!(["server", "--quiet"]);
+    let live = Live::from_api(&[volume], &[service], &[route]).unwrap();
+    let mut stack = shop().stack;
+    let web = live.services[0].spec.clone().unwrap();
+    assert_eq!(web.containers["web"].volumes["uploads"], "/var/lib/mysql");
+    stack.services.insert("web".into(), web);
+    let text = canaveral_stack::write(&stack);
+    assert_eq!(read(&text).unwrap().stack, stack, "{text}");
+}
+
+/// Folders and programs pass a file exactly when the API takes them.
+#[test]
+fn folders_and_programs_follow_the_rules_of_the_api() {
+    let mut stack = shop().stack;
+    let mut accepted = |change: &dyn Fn(&mut canaveral_stack::Container)| {
+        let web = stack.services.get_mut("web").unwrap();
+        change(web.containers.get_mut("web").unwrap());
+        read(&canaveral_stack::write(&stack)).is_ok()
+    };
+    let (long, name) = (
+        format!("/{}", "a".repeat(64)),
+        format!("/{}", "a".repeat(63)),
+    );
+    let deep = format!("/{}", vec!["a".repeat(50); 5].join("/"));
+    let deeper = format!("{deep}/b");
+    let folders = [
+        "",
+        "/",
+        "data",
+        "/data",
+        "/data/",
+        "//data",
+        "/data//x",
+        "/./data",
+        "/data/..",
+        "/Data",
+        "/data/x",
+        "/a b",
+        "/a:b",
+        "/é",
+        "/.hidden",
+        "/a_b.c-d",
+        "/1",
+        "/bin",
+        "/bin/x",
+        "/boot",
+        "/dev",
+        "/dev/shm",
+        "/device",
+        "/etc",
+        "/etc/app",
+        "/etc/hostname",
+        "/etc/hosts",
+        "/etc/hosts/x",
+        "/etc/hosts.d",
+        "/etc/resolv.conf",
+        "/home",
+        "/home/app",
+        "/lib",
+        "/lib32",
+        "/lib64",
+        "/libx32",
+        "/lost-found",
+        "/lost-found/x",
+        "/opt",
+        "/opt/app",
+        "/proc",
+        "/proc/1",
+        "/root",
+        "/root/.config",
+        "/run",
+        "/run/app",
+        "/sbin",
+        "/srv",
+        "/sys",
+        "/sys/fs",
+        "/tmp",
+        "/tmp/x",
+        "/usr",
+        "/usr/share/app",
+        "/var",
+        "/var/lib/mysql",
+        "/var/run",
+        &long,
+        &name,
+        &deep,
+        &deeper,
+    ];
+    for folder in folders {
+        let api = canaveral_domain::service_volume_destination_valid(folder);
+        let file = accepted(&|web| {
+            web.volumes.insert("uploads".into(), folder.into());
+        });
+        assert_eq!(file, api, "{folder}");
+    }
+    accepted(&|web| {
+        web.volumes.insert("uploads".into(), "/data".into());
+    });
+    let programs = [
+        "",
+        ".",
+        "..",
+        "/",
+        "server",
+        "/bin/server",
+        "./server",
+        "bin/server",
+        "../server",
+        "bin/../server",
+        "bin//server",
+        "bin/",
+        "bin/.",
+        "/bin/.",
+        "/bin/./server",
+        "/bin/",
+        "a b",
+        &deep,
+        &deeper,
+    ];
+    for program in programs {
+        let command = vec![program.to_owned()];
+        let api = canaveral_domain::start_arguments_valid(&command);
+        let file = accepted(&|web| web.command = Some(command.clone()));
+        assert_eq!(file, api, "{program}");
+    }
+}
+
+/// One volume can't hide a part of another one.
+#[test]
+fn volumes_inside_each_other_follow_the_rule_of_the_api() {
+    let text = canaveral_stack::write(&shop().stack);
+    let (one, two) = ("uploads: /data", "size: 10GiB");
+    assert!(text.contains(one) && text.contains(two), "{text}");
+    for (first, second) in [
+        ("/data", "/data"),
+        ("/data", "/data/x"),
+        ("/data/x", "/data"),
+        ("/data", "/data-x"),
+        ("/var/lib/a", "/var/lib/b"),
+    ] {
+        let line = text.lines().find(|line| line.contains(one)).unwrap();
+        let indent = &line[..line.len() - line.trim_start().len()];
+        let mounts = format!("{indent}uploads: {first}\n{indent}zone: {second}");
+        let mut text = text.replace(line, &mounts);
+        text = text.replacen("\nvolumes:\n", "\nvolumes:\n  zone:\n    size: 1GiB\n", 1);
+        let api = canaveral_domain::folders_valid([first, second]);
+        assert_eq!(read(&text).is_ok(), api, "{first} {second}: {text}");
+    }
+}
+
 #[test]
 fn a_reference_without_an_id_gives_no_body() {
     let stack = shop().stack;
