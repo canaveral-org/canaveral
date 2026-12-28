@@ -378,14 +378,15 @@ fn a_service_whose_model_is_gone_still_takes_other_edits() {
         r.f.report(node, ModelReport::Gone);
     }
     assert_eq!(r.f.model(), None);
-    assert!(matches!(r.edit(Some(MODEL), 1), Applied::Resource(_)));
+    assert!(matches!(r.edit(Some(MODEL), 3), Applied::Resource(_)));
     assert_eq!(
-        r.edit(Some(MODEL + 5), 1),
+        r.edit(Some(MODEL + 5), 3),
         Applied::Rejected(ErrorCode::ModelUnresolved)
     );
-    assert!(matches!(r.edit(None, 1), Applied::Resource(_)));
+    let edited = r.edit(None, 3);
+    assert!(matches!(edited, Applied::Resource(_)), "{edited:?}");
     assert_eq!(
-        r.edit(Some(MODEL), 1),
+        r.edit(Some(MODEL), 3),
         Applied::Rejected(ErrorCode::ModelUnresolved)
     );
 }
