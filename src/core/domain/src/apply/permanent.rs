@@ -199,7 +199,7 @@ pub(crate) fn slot_resource<'a>(
                 let mut slot = value.clone();
                 slot.generation = generation;
                 // How many copies there are is never part of a version.
-                slot.spec = version.spec.with_replica_count(value.spec.replica_count());
+                slot.spec = earlier.spec.with_replica_count(value.spec.replica_count());
                 Cow::Owned(slot)
             }
             None => Cow::Borrowed(value),
