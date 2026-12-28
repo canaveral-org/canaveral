@@ -8947,6 +8947,10 @@ coverage:
       - job: core/console
         tests:
           - routes::the_routes_of_a_project_are_listed
+          - routes::a_route_whose_service_is_gone_says_so_and_one_unread_too
+          - routes::a_route_to_a_port_that_its_service_lacks_says_so
+          - routes::an_answer_that_cannot_be_read_leaves_the_other_routes_alone
+          - routes::another_project_ends_the_questions_about_the_routes_of_the_last
           - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
