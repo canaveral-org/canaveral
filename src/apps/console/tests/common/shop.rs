@@ -121,6 +121,31 @@ impl Shop {
         shop
     }
 
+    /// Adds a service without a volume or an address. Answers its ID.
+    pub fn service(&mut self, name: &'static str, copies: u64) -> String {
+        let number = self.services.len() + 1;
+        self.add(number, &part(name, copies, None, None), 1);
+        id(0x2c, number)
+    }
+
+    /// Adds a volume that nothing uses. Answers its ID.
+    pub fn free_volume(&mut self) -> String {
+        let mut volume = Self::new(3).volumes.remove(0);
+        let id = id(0x3c, 100 + self.volumes.len());
+        volume["id"] = json!(id);
+        volume["observed"]["attached"] = json!(false);
+        self.volumes.push(volume);
+        id
+    }
+
+    /// Gives a service these volumes, as an edit of it does.
+    pub fn attach(&mut self, service: usize, volumes: Value) {
+        let service = &mut self.services[service];
+        let version = service["version"].as_u64().unwrap();
+        service["version"] = json!(version + 1);
+        service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    }
+
     /// Adds a virtual machine in this state, with the volume of this number if
     /// it has one.
     pub fn vm(&mut self, name: &str, state: &str, volume: Option<usize>) {

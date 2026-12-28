@@ -578,6 +578,13 @@ fn decode<T: Decode>(value: Value) -> Option<T> {
     T::decode(value)
 }
 
+/// As the API sent it.
+impl Decode for Value {
+    fn decode(value: Value) -> Option<Self> {
+        Some(value)
+    }
+}
+
 /// A generated type that a [`Live`] reads.
 trait Decode: Sized {
     fn decode(value: Value) -> Option<Self>;

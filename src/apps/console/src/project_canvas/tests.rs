@@ -698,26 +698,64 @@ fn only_what_works_may_be_done_with_a_block() {
         refused(text::VOLUME_NOT_OPENED)
     );
     assert_eq!(answer(&canvas, volume, Action::Move), Ok(()));
-    for action in [
-        Action::Change,
-        Action::ConnectFrom,
-        Action::ConnectTo,
-        Action::Remove,
-    ] {
+    for action in [Action::Change, Action::Remove] {
         assert!(answer(&canvas, service, action).is_err());
         assert!(answer(&canvas, volume, action).is_err());
     }
-    // A line stays, and what it starts at says why.
+    // The line of an address stays, and the address says why.
     let route = Thing::Route(id(1, 1));
     let disconnect = |thing| answer(&canvas, thing, Action::Disconnect);
     assert_eq!(disconnect(route), refused(text::LINE_OF_ADDRESS));
-    assert_eq!(disconnect(service), refused(text::LINE_OF_VOLUME));
+    assert_eq!(disconnect(service), Ok(()));
+    assert_eq!(disconnect(volume), Ok(()));
 
     // While Canaveral does not answer, a block can still be looked at.
     assert!(blocks.set_stale(true));
     assert_eq!(answer(&canvas, service, Action::Look), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Open), Ok(()));
     assert_eq!(answer(&canvas, service, Action::Move), refused(text::STALE));
+}
+
+#[test]
+fn a_volume_comes_only_where_the_api_takes_one() {
+    use canaveral_sdk::types::{PermanentManager, PermanentState};
+    let mut project = Project::default();
+    let (one, used) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
+    let free = Thing::Volume(id(3, 2));
+    project.service("api", &[1]);
+    project.volume(json!([]));
+    project.volume(json!([]));
+    let refused = |reason: String| Some(Err(reason));
+    let joins = |project: &Project, thing| project.map().joins.get(&thing).cloned();
+    assert_eq!(joins(&project, one), Some(Ok(())));
+    assert_eq!(joins(&project, free), Some(Ok(())));
+    assert_eq!(
+        joins(&project, used),
+        refused("api already uses this volume, and only one can.".into())
+    );
+
+    // The volume of a virtual machine is taken as well, and it has no answer.
+    project.vm("builder", &[2]);
+    let taken = refused("builder already uses this volume, and only one can.".into());
+    assert_eq!(joins(&project, free), taken);
+    assert_eq!(joins(&project, Thing::Vm(id(5, 1))), None);
+
+    project.services[0].spec.workload.config.replicas = 3;
+    let copies =
+        "It has 3 copies, and only one copy can write to a volume. Make it one copy first.";
+    assert_eq!(joins(&project, one), refused(copies.into()));
+    // More copies do not keep a line that is there.
+    assert_eq!(project.map().fixed.get(&one), None);
+
+    let stack = json!({ "kind": "stack", "id": id(9, 1) });
+    let stack: PermanentManager = serde_json::from_value(stack).unwrap();
+    project.services[0].managed_by = stack;
+    let elsewhere = "A stack file manages this service, so it is changed there.";
+    assert_eq!(joins(&project, one), refused(elsewhere.into()));
+    assert_eq!(project.map().fixed[&one], elsewhere);
+
+    project.services[0].state = PermanentState::Deleting;
+    assert_eq!(joins(&project, one), refused(text::BEING_REMOVED.into()));
 }
 
 #[test]

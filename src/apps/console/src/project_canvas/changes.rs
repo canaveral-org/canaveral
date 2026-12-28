@@ -47,6 +47,23 @@ impl Changes {
         self.0.retain(|line, _| drawn.contains(line));
     }
 
+    pub fn remove(&mut self, line: Ends) {
+        self.0.remove(&line);
+    }
+
+    /// Every change by its line, to go through while they change.
+    pub fn all(&self) -> Vec<(Ends, Change)> {
+        let all = self.0.iter();
+        all.map(|(line, (change, _))| (*line, change.clone()))
+            .collect()
+    }
+
+    /// The lines of this service that change.
+    pub fn lines(&self, service: Id) -> Vec<Ends> {
+        let ours = self.0.keys().filter(|(of, _)| *of == service);
+        ours.copied().collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -87,8 +104,7 @@ impl Changes {
 
     /// The edit of this service happened. Answers which lines changed.
     pub fn applied(&mut self, service: Id) -> Vec<Ends> {
-        let ours = self.0.keys().filter(|(of, _)| *of == service);
-        let done: Vec<_> = ours.copied().collect();
+        let done = self.lines(service);
         for line in &done {
             self.0.remove(line);
         }

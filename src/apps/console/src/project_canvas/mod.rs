@@ -7,6 +7,8 @@
 //! [`screen`] shows it.
 
 mod adding;
+mod applying;
+mod attach;
 mod changes;
 mod details;
 pub mod layout;

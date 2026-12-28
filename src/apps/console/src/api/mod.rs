@@ -67,8 +67,9 @@ pub use nodes::{
 };
 pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
-    create_from_json, create_route, create_service, create_vm, delete, edit_container,
-    edit_from_json, edit_route, edit_size, edit_vm, manage, set_stopped, spec_text, Kind, Place,
+    change_volumes, create_from_json, create_route, create_service, create_vm, delete,
+    edit_container, edit_from_json, edit_route, edit_size, edit_vm, manage, set_stopped, spec_text,
+    Kind, Place,
 };
 pub use project_canvas::place_blocks;
 
