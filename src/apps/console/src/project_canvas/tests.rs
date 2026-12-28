@@ -613,7 +613,6 @@ fn the_canvas_follows_the_project() {
     project.service("web", &[1]);
     project.service("api", &[]);
     project.route("example.com", 1, "http");
-    project.secret("mail-key", &[1]);
     let (mut blocks, mut canvas) = ProjectBlocks::canvas();
     let unmoved = BTreeMap::new();
     let map = project.map();
@@ -706,6 +705,7 @@ fn only_what_works_may_be_done_with_a_block() {
     project.volume(json!([]));
     project.service("web", &[1]);
     project.route("example.com", 1, "http");
+    project.secret("mail-key", &[1]);
     let (mut blocks, mut canvas) = ProjectBlocks::canvas();
     blocks
         .show(project.map(), &BTreeMap::new(), &mut canvas)
