@@ -28,14 +28,14 @@ struct Known {
 }
 
 /// The level of each piece of work, with one read for each project.
-struct Ranks<'r, R> {
+pub(super) struct Ranks<'r, R> {
     reader: &'r R,
     levels: PriorityLevels,
     projects: BTreeMap<ProjectScope, ProjectLevels>,
 }
 
 impl<'r, R: Reader> Ranks<'r, R> {
-    fn new(reader: &'r R) -> Decision<Self> {
+    pub(super) fn new(reader: &'r R) -> Decision<Self> {
         Ok(Self {
             reader,
             levels: mutation::levels::levels(reader)?,
@@ -51,7 +51,7 @@ impl<'r, R: Reader> Ranks<'r, R> {
         })
     }
 
-    fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
+    pub(super) fn permanent(&mut self, value: &PermanentResource) -> Decision<usize> {
         let kind = match value.spec.workload {
             PermanentConfig::Vm(_) => LevelKind::Vm,
             _ => LevelKind::App,

@@ -1335,3 +1335,162 @@ async fn fenced_hold_preserves_protected_permits_until_their_exact_release() {
     assert!(ledger().await.reservations.is_empty());
     group.close().await;
 }
+
+/// The VMs of a lost machine move one by one: the highest level first, and one
+/// that no machine has room for keeps nothing from the ones behind it.
+#[tokio::test(start_paused = true)]
+async fn vms_of_a_lost_machine_move_by_level() {
+    use canaveral_domain::{ErrorCode, LevelKind};
+
+    let (group, authority) = make_loss_group(review_seed(566), tempfile::tempdir().unwrap()).await;
+    let store = group.node(0);
+    // The lease of the VM on the low level comes first in the inventory.
+    let [low, large, small] = host::placed_sizes(store, [None, Some(40), None]).await;
+    let survivor = super::super::mesh_fencing::enrol_host(store, 90, 1, "level-survivor").await;
+    let target = low.node;
+    let mut operation = 93_000;
+    let mut next = || {
+        operation += 1;
+        operation
+    };
+    assert_eq!(
+        store
+            .propose(command(
+                operator(),
+                next(),
+                None,
+                Mutation::SetWorkPriority {
+                    project: low.object.collection.project().unwrap(),
+                    work_kind: LevelKind::Vm,
+                    id: low.object.id,
+                    level: Some(4),
+                },
+            ))
+            .await
+            .unwrap(),
+        Applied::Empty.into()
+    );
+    let mut room = async |id, cpu_millicores| {
+        let nodes = store.read_control_snapshot().await.unwrap().unwrap().nodes;
+        let node = nodes.iter().find(|node| node.id == survivor.node_id);
+        assert!(matches!(
+            store
+                .propose(command(
+                    operator(),
+                    id,
+                    Some(node.unwrap().version),
+                    Mutation::ConfigureNode {
+                        node: survivor,
+                        name: None,
+                        roles: Some(canaveral_domain::NodeRoles {
+                            control: false,
+                            host: [canaveral_domain::HostRole::Vm].into(),
+                        }),
+                        tenancy: None,
+                        budgets: Some(NodeBudgets {
+                            permanent: Resources {
+                                cpu_millicores,
+                                ..Resources::default()
+                            },
+                            ..NodeBudgets::default()
+                        }),
+                    },
+                ))
+                .await
+                .unwrap(),
+            Outcome::V1(Applied::Resource(_))
+        ));
+    };
+    // Room for one small VM.
+    room(next(), 10).await;
+    let roster = LeasePosition {
+        index: authority.membership.index,
+        term: authority.membership.term,
+        leader: authority.membership.leader,
+    };
+    let source = |vm: &canaveral_domain::testing::compute::VmExecutionFixture| {
+        Uuid::from_u128(0x9_3000 + vm.object.id.as_u128())
+    };
+    for vm in [&low, &large, &small] {
+        let sequence =
+            ProtectedSequence::new(store.identity().installation_id, vm, source(vm), roster);
+        assert_eq!(
+            store
+                .propose(sequence.admit(10, Uuid::from_u128(next().into())))
+                .await
+                .unwrap(),
+            Applied::Empty.into()
+        );
+    }
+    let loss = LeasePosition {
+        index: store.health().await.unwrap().last_applied.unwrap(),
+        term: authority.term,
+        leader: authority.leader.node_id,
+    };
+    for replica in 0..3 {
+        group.applied(replica, loss.index).await;
+        let request = seed_loss(group.node(replica), target, source(&low)).await;
+        group
+            .node(replica)
+            .database
+            .run(move |handle| {
+                let tx = handle
+                    .connection
+                    .transaction()
+                    .map_err(crate::database::sql_error)?;
+                let mut rows = crate::records::Rows::new(&tx, None);
+                assert_eq!(
+                    record_protected_host_loss(&mut rows, &request, loss)?,
+                    Applied::Empty.into()
+                );
+                tx.commit().map_err(crate::database::sql_error)
+            })
+            .await
+            .unwrap();
+    }
+    let mut observation = ReplacementObservation::default();
+    let mut advance = async || {
+        store
+            .advance_stateless_replacement(target, &mut observation)
+            .await
+            .unwrap()
+    };
+    assert_eq!(advance().await, ReplacementStep::Revoked);
+    let revocation = store.mesh_exclusion(target, || None).await.unwrap();
+    let revocation = revocation.unwrap().revision;
+    for node in store.read_control_snapshot().await.unwrap().unwrap().nodes {
+        if node.id != target.node_id {
+            let survivor = canaveral_domain::NodeActor {
+                node_id: node.id,
+                incarnation: node.cluster.incarnation,
+            };
+            assert_eq!(
+                store.acknowledge_mesh(survivor, revocation).await.unwrap(),
+                Applied::Empty.into()
+            );
+        }
+    }
+    let moved = async || {
+        let mut moved = Vec::new();
+        for (name, vm) in [("low", &low), ("large", &large), ("small", &small)] {
+            let receipt = store.stateless_replacement_receipt(source(vm)).await;
+            if receipt.unwrap().is_some() {
+                moved.push(name);
+            }
+        }
+        moved
+    };
+    let full = ReplacementStep::Refused(ErrorCode::CpuCapacity);
+    assert_eq!(advance().await, ReplacementStep::Placed);
+    assert_eq!(moved().await, ["small"]);
+    assert_eq!(advance().await, full);
+    room(next(), 50).await;
+    assert_eq!(advance().await, ReplacementStep::Placed);
+    assert_eq!(moved().await, ["large", "small"]);
+    assert_eq!(advance().await, full);
+    room(next(), 60).await;
+    assert_eq!(advance().await, ReplacementStep::Placed);
+    assert_eq!(moved().await, ["low", "large", "small"]);
+    assert_eq!(advance().await, ReplacementStep::Complete);
+    group.close().await;
+}

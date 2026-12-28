@@ -14986,6 +14986,7 @@ coverage:
           - canaveral_store::replication::tests::loss_inventory::replacement::committed_joint_loss_closes_authority_with_mixed_local_settings
           - canaveral_store::replication::tests::loss_inventory::replacement::legacy_initialise_entry_and_reopened_store_default_failover_off
           - canaveral_store::replication::tests::loss_inventory::replacement::lost_vm_delete_and_edit_release_without_placing_the_old_generation
+          - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
   - capabilities:
       - feature:cluster-vm-dispatch-version-gate
       - trait:SendFrames.supports_vm_dispatch
@@ -16669,6 +16670,9 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::node_enrolment::control::tests::room_goes_to_the_highest_level_first
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::loss_inventory::replacement::vms_of_a_lost_machine_move_by_level
   - capabilities:
       - feature:a-policy-suppressed-remote-slot-releases-its-reservation
     checks:

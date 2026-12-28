@@ -509,19 +509,19 @@ impl PlacementReconciler {
                 )
             }) {
                 if self.starts_vms(store, replicated).await {
-                    let visit = self
-                        .reconcile_cluster_vm(store, signal, item.object, false)
-                        .await?;
+                    let visit =
+                        Box::pin(self.reconcile_cluster_vm(store, signal, item.object, false))
+                            .await?;
                     if visit == Visit::HasRoom {
-                        self.start_what_goes_first(
+                        Box::pin(self.start_what_goes_first(
                             store,
                             replicated,
                             &mut Some(resolve),
                             signal,
                             (item.object, 0),
-                        )
+                        ))
                         .await?;
-                        self.reconcile_cluster_vm(store, signal, item.object, true)
+                        Box::pin(self.reconcile_cluster_vm(store, signal, item.object, true))
                             .await?;
                     }
                     return Ok(true);
@@ -552,35 +552,33 @@ impl PlacementReconciler {
         // SLOT_VISITS visits in a pass.
         let mut resolve = Some(resolve);
         for _ in 0..SLOT_VISITS {
-            let mut visit = self
-                .visit(
-                    store,
-                    replicated,
-                    &mut resolve,
-                    signal,
-                    (object, replica),
-                    false,
-                )
-                .await?;
+            let mut visit = Box::pin(self.visit(
+                store,
+                replicated,
+                &mut resolve,
+                signal,
+                (object, replica),
+                false,
+            ))
+            .await?;
             if visit == Visit::HasRoom {
-                self.start_what_goes_first(
+                Box::pin(self.start_what_goes_first(
                     store,
                     replicated,
                     &mut resolve,
                     signal,
                     (object, replica),
-                )
+                ))
                 .await?;
-                visit = self
-                    .visit(
-                        store,
-                        replicated,
-                        &mut resolve,
-                        signal,
-                        (object, replica),
-                        true,
-                    )
-                    .await?;
+                visit = Box::pin(self.visit(
+                    store,
+                    replicated,
+                    &mut resolve,
+                    signal,
+                    (object, replica),
+                    true,
+                ))
+                .await?;
             }
             if visit != Visit::CleanedUp {
                 break;
@@ -633,14 +631,12 @@ impl PlacementReconciler {
                     if !matches!(visit, Ok(Visit::CleanedUp)) {
                         break;
                     }
-                    visit = self
-                        .visit(store, replicated, resolve, signal, first, true)
-                        .await;
+                    visit =
+                        Box::pin(self.visit(store, replicated, resolve, signal, first, true)).await;
                 }
                 visit
             } else if self.starts_vms(store, replicated).await {
-                self.reconcile_cluster_vm(store, signal, first.0, true)
-                    .await
+                Box::pin(self.reconcile_cluster_vm(store, signal, first.0, true)).await
             } else {
                 Ok(Visit::Done)
             };

@@ -456,6 +456,8 @@ fn room_goes_to_the_highest_level_and_then_to_what_waited_longest() {
     let second = second_app(&mut tx, owner, first, 40);
     pin(&mut tx, second);
     budget(&mut tx, 1_000);
+    // The scheduler gives room only on a machine it has just heard from.
+    attest(&mut tx, HOST);
     let level = |tx: &mut MemoryTransaction, op, app: Object, level| {
         let chosen = choose(project, LevelKind::App, app.id, level);
         assert_eq!(run(tx, command(owner, op, None, chosen)), Applied::Empty);
