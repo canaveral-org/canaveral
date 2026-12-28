@@ -106,7 +106,7 @@ pub fn unescape(text: &str) -> Option<String> {
 
 /// Terminal controls and invisible Unicode formatting characters, which a
 /// host escapes before an operator client renders the text.
-fn terminal_control(ch: char) -> bool {
+pub fn terminal_control(ch: char) -> bool {
     ch == '\\'
         || ch.is_control()
         || matches!(ch,
