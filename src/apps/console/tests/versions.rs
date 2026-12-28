@@ -57,6 +57,11 @@ async fn a_screen_that_an_older_installation_lacks_says_so(cx: &mut TestAppConte
         Route::Nodes.title()
     );
     assert!(said.contains(&named), "{said}");
+    // The map read the organisations before, and the account reads them again.
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
     visit(cx, window, &shell, Route::Account);
     assert!(spoken(cx, window).contains("Ada Example"));
     let asked = operations(&fixture);
