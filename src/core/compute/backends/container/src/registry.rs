@@ -33,6 +33,9 @@ pub enum PullError {
     Platform,
     Transport,
     Status,
+    /// The registry answered that it has no such image.
+    NotFound,
+    RateLimited,
     Redirect,
     Authentication,
     Timeout,
