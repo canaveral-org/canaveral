@@ -47,6 +47,11 @@
       "sha256": "e0655727f411735dc868a7b6da13ba2cf0ee6b69235cacbdc4d9a191b7ba46c2"
     },
     {
+      "name": "container-oci-spec-tcp-udp",
+      "path": "src/core/compute/backends/container/tests/fixtures/oci-tcp-udp.json",
+      "sha256": "0acf8c348d1d900b6e5dbc796c38f78cccce3279c63fa424b072e724c8c241a2"
+    },
+    {
       "name": "mesh-cmr2-payload",
       "path": "src/core/cluster/mesh/tests/fixtures/mesh-revision-cmr2.json",
       "sha256": "016d730e6a8e9e5cb62162b96fb4b2debd27ddb3f51a878738a727b872f79710"

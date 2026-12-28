@@ -55,10 +55,10 @@ const INTERNET_SOCKETS: [(u64, &[u64]); 2] = [(1, &[0, 6, 262]), (2, &[0, 17])];
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Sockets {
     TcpAndUdp,
-    /// The profile of the previous release, which checked the address family
-    /// alone. Nothing is created with it. It identifies containers that the
-    /// previous release left behind, so an upgraded host can remove them.
-    /// Remove it in the release after the one that adds this rule.
+    /// The profile of 0.10.0-rc.1, frozen in `oci.json`, which checked the
+    /// address family alone. Nothing is created with it. It identifies the
+    /// containers an earlier release left behind, so an upgraded host can
+    /// still stop and remove them.
     AnyProtocol,
 }
 
@@ -624,49 +624,34 @@ mod tests {
         }
     }
 
-    /// The bytes the previous release stored differ only in its two internet
-    /// socket rules. An upgraded host recognises its containers by them.
+    /// An upgraded host recognises the containers of an earlier release by
+    /// these exact bytes, so the digest also holds the order of the fields.
     #[test]
     fn the_previous_profile_keeps_its_exact_bytes() {
-        let render = |sockets| {
-            render(
-                &member(),
-                "/canaveral-fixture/r-fixture/member",
-                "execution-fixture",
-                None,
-                &[],
-                "x86_64",
-                sockets,
-            )
-            .unwrap()
-        };
-        let before = render(Sockets::AnyProtocol);
+        let before = rendered("x86_64", Sockets::AnyProtocol);
         assert_eq!(
             format!("{:x}", Sha256::digest(&before)),
             "9c5d8ed82735391fad5d2efbd6a4f8bb99ce49ff2705c78eda01a94e44ea2ba4"
         );
-        let mut before: Value = serde_json::from_slice(&before).unwrap();
-        let rules = before["linux"]["seccomp"]["syscalls"]
-            .as_array_mut()
-            .unwrap();
-        let old = [2, 10].map(|family| {
-            json!({"names":["socket"],"action":"SCMP_ACT_ALLOW",
-                "args":[{"index":0,"value":family,"op":"SCMP_CMP_EQ"}]})
-        });
-        let first = rules.iter().position(|rule| rule == &old[0]).unwrap();
-        assert_eq!(rules[first..first + 2], old);
-        rules.splice(first..first + 2, internet_socket_rules(Sockets::TcpAndUdp));
-        assert_eq!(
-            serde_json::to_vec(&before).unwrap(),
-            render(Sockets::TcpAndUdp)
+        assert_golden(
+            include_str!("../../tests/fixtures/oci.json"),
+            Sockets::AnyProtocol,
         );
     }
 
     #[test]
     fn oci_golden() {
-        let expected: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/oci.json")).unwrap();
-        assert_eq!(actual_for("x86_64"), expected);
+        assert_golden(
+            include_str!("../../tests/fixtures/oci-tcp-udp.json"),
+            Sockets::TcpAndUdp,
+        );
+        assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
+    }
+
+    fn assert_golden(golden: &str, sockets: Sockets) {
+        let parsed = |arch| -> Value { serde_json::from_slice(&rendered(arch, sockets)).unwrap() };
+        let expected: Value = serde_json::from_str(golden).unwrap();
+        assert_eq!(parsed("x86_64"), expected);
         let mut arm_expected = expected;
         arm_expected["linux"]["seccomp"]["architectures"] = json!(["SCMP_ARCH_AARCH64"]);
         let arm_syscalls = arm_expected["linux"]["seccomp"]["syscalls"][0]["names"]
@@ -677,22 +662,22 @@ mod tests {
             .position(|name| name == "unlinkat")
             .unwrap();
         arm_syscalls.truncate(last_common + 1);
-        assert_eq!(actual_for("aarch64"), arm_expected);
-        assert_eq!(actual(&member()), actual_for(std::env::consts::ARCH));
+        assert_eq!(parsed("aarch64"), arm_expected);
     }
 
     fn actual_for(arch: &str) -> Value {
-        serde_json::from_slice(
-            &render(
-                &member(),
-                "/canaveral-fixture/r-fixture/member",
-                "execution-fixture",
-                None,
-                &[],
-                arch,
-                Sockets::TcpAndUdp,
-            )
-            .unwrap(),
+        serde_json::from_slice(&rendered(arch, Sockets::TcpAndUdp)).unwrap()
+    }
+
+    fn rendered(arch: &str, sockets: Sockets) -> Vec<u8> {
+        render(
+            &member(),
+            "/canaveral-fixture/r-fixture/member",
+            "execution-fixture",
+            None,
+            &[],
+            arch,
+            sockets,
         )
         .unwrap()
     }

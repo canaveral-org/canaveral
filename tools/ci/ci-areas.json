@@ -105,6 +105,7 @@
     "release": [
       "src/core/api/fixtures/exchanges/first-release.json",
       "src/core/compute/backends/container/src/journal.rs",
+      "src/core/compute/backends/container/tests/fixtures/oci-tcp-udp.json",
       "src/core/compute/backends/container/tests/fixtures/oci.json",
       "src/core/domain/tests/fixtures/first-release-journal.json",
       "src/core/domain/tests/fixtures/first-release-transcript.json",
