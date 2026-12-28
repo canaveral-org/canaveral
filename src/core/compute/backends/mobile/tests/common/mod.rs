@@ -376,6 +376,7 @@ impl Host for World {
         let record = json!({
             "version": 1, "machineId": request["machineId"], "bootId": request["bootId"],
             "leaseId": request["leaseId"], "supervisorPid": supervisor, "childPid": child,
+            "bootSessionID": state.session,
         });
         write(&storage.join("lease-supervisor.json"), &record);
         let args: Vec<&str> = request["args"]

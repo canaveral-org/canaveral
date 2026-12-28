@@ -677,7 +677,7 @@ fn read_stored_chunks(tx: &Connection, file: &mut File) -> io::Result<u64> {
 /// Upgrade the stored image in the same transaction as the schema. The
 /// snapshot checksum covers the magic, so changing only the first chunk
 /// would leave a compacted store without a valid snapshot to serve.
-/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP60` share the current framing and
+/// `CNVSNP42` (0.10.0-rc.1) through `CNVSNP58` share the current framing and
 /// are resealed under the current marker.
 pub(crate) fn migrate_snapshot_format(
     tx: &Connection,
@@ -720,8 +720,6 @@ pub(crate) fn migrate_snapshot_format(
             | b"CNVSNP56"
             | b"CNVSNP57"
             | b"CNVSNP58"
-            | b"CNVSNP59"
-            | b"CNVSNP60"
     ) {
         return Err(invalid("unsupported snapshot format"));
     }
@@ -1102,8 +1100,6 @@ fn format_version_is_checked_independently_of_checksum() {
         b"CNVSNP56",
         b"CNVSNP57",
         b"CNVSNP58",
-        b"CNVSNP59",
-        b"CNVSNP60",
         b"CNVSNP06",
         b"CNVSNP07",
         b"CNVSNP08",
@@ -1431,8 +1427,6 @@ async fn install_refuses_an_image_in_the_earlier_format() {
         b"CNVSNP56",
         b"CNVSNP57",
         b"CNVSNP58",
-        b"CNVSNP59",
-        b"CNVSNP60",
     ] {
         let earlier = reframe(&mut built.snapshot, magic);
         let error = install(&receiver.database, built.meta.clone(), earlier)
@@ -3162,7 +3156,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
-            engine: None,
             containers: vec![ServiceContainer {
                 name: "app".into(),
                 image: ImageRef {
@@ -3205,7 +3198,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     let spec = DatabaseSpec {
         name: "watchlist".into(),
         engine: DatabaseEngine::Sqlite,
-        server: None,
     };
     let create_database = command(
         operator(),
@@ -3214,7 +3206,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::CreateDatabase {
             object,
             spec: spec.clone(),
-            launch: None,
         },
     );
     let bind = command(
@@ -3233,19 +3224,8 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             version,
             spec: spec.clone(),
             service_id,
-            runtime: None,
-            status: None,
         }))
     };
-    let mut declared = desired(2, Some(service.id));
-    let Resource::Database(read) = &mut declared else {
-        unreachable!()
-    };
-    read.status = Some(canaveral_domain::DatabaseStatus {
-        phase: canaveral_domain::DatabasePhase::Declared,
-        reason: None,
-        address: None,
-    });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));
     assert_eq!(
@@ -3281,7 +3261,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         let queries = [
             (
                 QueryKind::Get(Subject::Object(object)),
-                View::Resource(declared.clone()),
+                View::Resource(desired(2, Some(service.id))),
             ),
             (
                 QueryKind::Replay(Box::new(create_database.clone())),
@@ -3314,7 +3294,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             let duplicate = Mutation::CreateDatabase {
                 object: database_object(project, Uuid::from_u128(713)),
                 spec: spec.clone(),
-                launch: None,
             };
             assert_eq!(
                 database

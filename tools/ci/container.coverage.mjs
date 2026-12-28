@@ -28,6 +28,15 @@ export const rustRuns = [
   },
   {
     job: 'core/container-native',
+    command: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked -- --after-reboot',
+    inventoryCommand: 'cargo test -p canaveral-container --features native-fixture --test containerd_native --locked',
+    targets: ['containerd_native'],
+    customTargets: ['containerd_native'],
+    requiredSetup: { containerd_native: ['CNV_CONTAINER_FIXTURE'] },
+    platformJob: true,
+  },
+  {
+    job: 'core/container-native',
     command: 'cargo test -p canaveral-container --lib --locked resolver_lookup_keeps_absolute_symlinks_under_task_root',
     targets: ['canaveral_container'],
     platformJob: true,
@@ -48,8 +57,13 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_that_its_keeper_ended_reports_no_exit',
+      'host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews',
+      'host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none',
+      'host_keeper::native::the_installed_service_ends_every_replica_when_its_keeper_stops',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow',
-      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
@@ -68,6 +82,7 @@ export const rustRuns = [
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full',
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+      'storage_host::local::service::linux::native::a_restored_control_node_takes_over_a_volume_that_is_still_mounted',
       'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
       'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
@@ -102,6 +117,13 @@ export function derive(add, rustMembers) {
     ['container-error', 'Error'],
   ]) {
     add(kind, rustMembers(contract, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
+  }
+  const keeper = 'src/core/compute/backends/container/src/keeper.rs';
+  for (const [kind, type] of [
+    ['container-keeper-call', 'Call'],
+    ['container-keeper-refusal', 'Refusal'],
+  ]) {
+    add(kind, rustMembers(keeper, `pub enum ${type}\\b`, /^    ([A-Z]\w*)[ {(,]/gm));
   }
   const registry = 'src/core/compute/backends/container/src/registry.rs';
   const registryMethods = ['RegistryClient', 'RegistryReference', 'ResolvedImage', 'PulledImage']

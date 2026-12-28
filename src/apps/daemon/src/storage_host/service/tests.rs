@@ -153,7 +153,6 @@ impl Fixture {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
-                        engine: None,
                         stopped: false,
                     }),
                 },
@@ -177,8 +176,6 @@ impl Fixture {
             restart_reserved: false,
             refresh_service_readiness: false,
             retiring_replica: None,
-            standin: false,
-            withdrawn: false,
             volumes: VolumeRequirements {
                 node: Some(self.work.node()),
                 access: if state.copy.attachment.is_some_and(|a| a.attached) {

@@ -211,6 +211,20 @@ impl ServiceWriters {
             }) {
                 slots.remove(&key);
             }
+            // A control node restored from a backup attaches a later writer
+            // without knowing this one. The runtime refuses to drop the pins
+            // of an execution that is still there.
+            if let Some(lapsed) = slots.get_mut(&key).filter(|slot| slot.lapsed(job, work)) {
+                let mut runtime = runtime.lock().map_err(|_| HELD)?;
+                unpin(&mut runtime, lapsed.work).map_err(|_| ErrorCode::VolumeWriterBusy)?;
+                if let Some(writer) = &mut lapsed.writer {
+                    writer
+                        .holder
+                        .let_go()
+                        .map_err(|fault| self.hold(job.object.id, VolumeHold::Fault(fault)))?;
+                }
+                slots.remove(&key);
+            }
             slots.entry(key).or_insert(fresh)
         };
         if slot.work != work {
@@ -223,8 +237,14 @@ impl ServiceWriters {
         } else {
             ServiceVolumeAction::Prepare(&self.mount)
         };
-        if let Err(reason) = slot.apply_writer(driver, job, action, before_release) {
+        if let Err(mut reason) = slot.apply_writer(driver, job, action, before_release) {
             let full = growing && reason == VolumeHold::Fault(VolumeFault::Full);
+            // The next sweep attaches once the disk lock is free.
+            if !releasing && !growing && reason == VolumeHold::Fault(VolumeFault::Busy) {
+                if let Err(fault) = driver.release_left_writer(work, job, &self.mount) {
+                    reason = VolumeHold::Fault(fault);
+                }
+            }
             let held = self.hold(job.object.id, reason);
             return if full {
                 Ok(receipt.without_room())

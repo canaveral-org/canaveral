@@ -1,6 +1,8 @@
 use super::{
+    reference::{self, Reference},
     render::{self, Cell, Listing, Tone},
     resources::Page,
+    wait::{lost_sight, Goal, Wait},
     Api, Failure,
 };
 use canaveral_sdk::{
@@ -9,7 +11,8 @@ use canaveral_sdk::{
         RemotePlacementStep, RouteResource, RouteSpec, ServiceResource, ServiceSpec, VmResource,
         VmSpec, VolumeResource,
     },
-    Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
+    Body, Call, CanaveralClient, GetServiceOptions, GetServiceOutput, ListOptions, WatchKind,
+    WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
 use futures_util::{stream, StreamExt};
@@ -38,6 +41,14 @@ impl Kind {
             Self::Route => "route",
         }
     }
+
+    /// What the CLI calls one in a message.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Vm => "VM",
+            Self::Service | Self::Route => self.name(),
+        }
+    }
 }
 
 /// Each kind of resource has operations of its own.
@@ -53,58 +64,96 @@ macro_rules! of_kind {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Create one from an image or a spec file.
+    #[command(
+        after_help = "Example:\n  canaveral service create --image nginx:1.29 --port 80 --wait"
+    )]
     Create {
-        id: Uuid,
+        /// ID for it, a UUID. Leave it out to get a new one.
+        #[arg(value_parser = new_id)]
+        id: Option<Uuid>,
         #[arg(long, required_unless_present = "image")]
         spec: Option<PathBuf>,
         #[command(flatten)]
         image: super::service_image::Options,
+        #[command(flatten)]
+        wait: Wait,
     },
+    /// List them with their state.
     List(Page),
+    /// Show everything about one.
     Show {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
-    /// Read the current container tails for a service.
-    Logs {
-        id: Uuid,
-    },
+    /// The last output as the node holds it, without lines or times. Only
+    /// `permanent` has it: `service logs` reads more.
+    #[command(skip)]
+    Logs { id: Reference },
+    /// Change one. The file holds only the parts of the spec to change.
+    #[command(after_help = "Example:\n  canaveral service edit web --spec change.json --wait")]
     Edit {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
+        /// Refuse if it changed since this version.
         #[arg(long)]
-        version: u64,
+        version: Option<u64>,
         #[arg(long)]
         spec: PathBuf,
+        #[command(flatten)]
+        wait: Wait,
     },
+    /// Delete one.
+    #[command(after_help = "Example:\n  canaveral service delete web --wait")]
     Delete {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
+        /// Refuse if it changed since this version.
         #[arg(long)]
-        version: u64,
+        version: Option<u64>,
+        #[command(flatten)]
+        wait: Wait,
     },
     Adopt {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         stack: Uuid,
     },
     Release {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
     /// Stop every copy of a service. Its settings and volumes stay.
     Stop {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
+        #[command(flatten)]
+        wait: Wait,
     },
     /// Start a stopped service again with the settings it has.
     Start {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
+        #[command(flatten)]
+        wait: Wait,
     },
     /// Read the next matching watch event or checkpoint.
     Watch {
@@ -113,7 +162,52 @@ pub(super) enum Command {
     },
 }
 
-static SERVICES: Listing = Listing {
+/// The commands of `permanent`.
+#[derive(Subcommand)]
+pub(super) enum Stored {
+    #[command(flatten)]
+    Common(Box<Command>),
+    /// Read the current container tails for a service.
+    Logs {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
+    },
+}
+
+impl From<Stored> for Command {
+    fn from(command: Stored) -> Self {
+        match command {
+            Stored::Common(command) => *command,
+            Stored::Logs { id } => Self::Logs { id },
+        }
+    }
+}
+
+fn new_id(text: &str) -> Result<Uuid, &'static str> {
+    text.parse().map_err(|_| {
+        "an ID is a UUID. Leave it out to get a new one, and give the name with --name"
+    })
+}
+
+pub(super) fn list_call(
+    kind: Kind,
+    client: &CanaveralClient,
+    org: Uuid,
+    project: Uuid,
+    options: ListOptions,
+) -> Call {
+    of_kind!(
+        kind,
+        client,
+        list_vms,
+        list_services,
+        list_routes,
+        (org, project, options)
+    )
+}
+
+pub(super) static SERVICES: Listing = Listing {
     columns: &[
         ("NAME", |service| Cell::of(&service["spec"]["name"])),
         ("READY", |service| {
@@ -233,7 +327,7 @@ fn stopped(resource: &Value) -> bool {
 }
 
 /// How many copies of a service are ready, and how many it wants.
-fn copies(service: &Value) -> (u64, u64) {
+pub(super) fn copies(service: &Value) -> (u64, u64) {
     let ready = reported(service)
         .values()
         .filter(|state| **state == "ready")
@@ -241,12 +335,12 @@ fn copies(service: &Value) -> (u64, u64) {
     (ready as u64, wanted(service))
 }
 
-fn ready_cell() -> Cell {
+pub(super) fn ready_cell() -> Cell {
     Cell::toned("ready", Tone::Good)
 }
 
 /// What a resource does now, or why it does not run yet.
-fn status(resource: &Value) -> Cell {
+pub(super) fn status(resource: &Value) -> Cell {
     if resource["state"] == "deleting" {
         return Cell::toned("deleting", Tone::Waiting);
     }
@@ -255,11 +349,14 @@ fn status(resource: &Value) -> Cell {
     }
     let conditions = resource["conditions"].as_array();
     if stopped(resource) {
-        let mut conditions = conditions.into_iter().flatten();
-        let ended = conditions.any(|condition| condition["type"] == "stopped");
-        return match ended {
-            true => Cell::new("stopped"),
-            false => Cell::toned("stopping", Tone::Waiting),
+        let has = |kind: &str| {
+            let mut conditions = conditions.into_iter().flatten();
+            conditions.any(|condition| condition["type"] == kind)
+        };
+        return match (has("stopped"), has("host_uncertain")) {
+            (true, _) => Cell::new("stopped"),
+            (false, true) => Cell::toned("stopping: its node is out of contact", Tone::Bad),
+            (false, false) => Cell::toned("stopping", Tone::Waiting),
         };
     }
     let blocked = conditions
@@ -347,12 +444,30 @@ impl Command {
     }
 
     pub(super) async fn run(
-        self,
+        mut self,
         api: &Api,
         org: Uuid,
         project: Uuid,
         kind: Kind,
     ) -> Result<Value, Failure> {
+        let named = match &mut self {
+            Self::Edit { id, .. }
+            | Self::Delete { id, .. }
+            | Self::Adopt { id, .. }
+            | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
+            Self::Stop { id, .. } | Self::Start { id, .. } if matches!(kind, Kind::Service) => {
+                id.pin(api, org, project, kind).await?
+            }
+            _ => None,
+        };
+        let wait = self.wait();
+        if wait.wait && !matches!(kind, Kind::Service) {
+            return Err(crate::local("--wait works for services"));
+        }
+        let gone = matches!(self, Self::Delete { .. });
+        // What a repeat of a change whose outcome is unknown has to name.
+        let mut target = named;
+        let mut looked_up = None;
         let client = &api.client;
         let service = |id, output| {
             let output = Some(output);
@@ -369,10 +484,40 @@ impl Command {
                 (org, project, id, version, Body::raw(body))
             )
         };
+        let find = |id: Reference| id.find(api, org, project, kind);
+        let current = async |id, version: Option<u64>, looked_up: &mut Option<u64>| {
+            if let Some(version) = version {
+                return Ok(version);
+            }
+            if api.operation_id.is_some() {
+                return Err(crate::local(
+                    "--operation-id needs the --version that the first attempt used",
+                ));
+            }
+            let call = match kind {
+                Kind::Vm => client.get_vm(org, project, id).untyped(),
+                Kind::Service => client
+                    .get_service(org, project, id, GetServiceOptions::default())
+                    .untyped(),
+                Kind::Route => client.get_route(org, project, id).untyped(),
+            };
+            let version = api.send(call).await?["version"].as_u64();
+            *looked_up = version;
+            version.ok_or(Failure::Network)
+        };
         let list = matches!(&self, Self::List(_));
+        // The resource that a change is for, when it can be waited for.
+        let mut changed = None;
         let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
-            Self::Create { id, spec, image } => {
+            Self::Create {
+                id, spec, image, ..
+            } => {
+                if id.is_none() && api.operation_id.is_some() {
+                    return Err(crate::local(
+                        "--operation-id needs the ID that the first attempt used",
+                    ));
+                }
                 let value = match spec {
                     Some(spec) => read_spec(&spec)?,
                     None if matches!(kind, Kind::Service) => image.spec(api, org, project).await?,
@@ -381,6 +526,17 @@ impl Command {
                 if !spec_known(kind, &value) {
                     return Err(Failure::Api(super::Refusal::invalid_request()));
                 }
+                let id = match id {
+                    Some(id) => id,
+                    None => {
+                        // Without an ID nothing else tells a second attempt
+                        // from a second service.
+                        let name = value["name"].as_str().unwrap_or_default();
+                        reference::refuse_taken(name, api, org, project, kind).await?;
+                        *target.insert(Uuid::new_v4())
+                    }
+                };
+                changed = Some(id);
                 let body = json!({"spec": value});
                 of_kind!(
                     kind,
@@ -391,23 +547,20 @@ impl Command {
                     (org, project, id, Body::raw(body))
                 )
             }
-            Self::List(page) => of_kind!(
-                kind,
-                client,
-                list_vms,
-                list_services,
-                list_routes,
-                (org, project, page.into())
-            ),
-            Self::Show { id } => match kind {
-                Kind::Vm => client.get_vm(org, project, id).untyped(),
-                Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
-                Kind::Route => client.get_route(org, project, id).untyped(),
-            },
+            Self::List(page) => list_call(kind, client, org, project, page.into()),
+            Self::Show { id } => {
+                let id = find(id).await?;
+                match kind {
+                    Kind::Vm => client.get_vm(org, project, id).untyped(),
+                    Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
+                    Kind::Route => client.get_route(org, project, id).untyped(),
+                }
+            }
             Self::Logs { id } => {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("logs are available for services"));
                 }
+                let id = find(id).await?;
                 let response = api.send(service(id, GetServiceOutput::Running)).await?;
                 validate_output(&response)?;
                 validate_resource(&response, "service")?;
@@ -417,8 +570,13 @@ impl Command {
                     .ok_or(Failure::Network)?;
                 return Ok(logs.clone());
             }
-            Self::Edit { id, version, spec } => {
+            Self::Edit {
+                id, version, spec, ..
+            } => {
                 let body = json!({"spec": read_spec(&spec)?});
+                let id = find(id).await?;
+                changed = Some(id);
+                let version = current(id, version, &mut looked_up).await?;
                 of_kind!(
                     kind,
                     client,
@@ -428,7 +586,10 @@ impl Command {
                     (org, project, id, version, Body::raw(body))
                 )
             }
-            Self::Delete { id, version } => {
+            Self::Delete { id, version, .. } => {
+                let id = find(id).await?;
+                changed = Some(id);
+                let version = current(id, version, &mut looked_up).await?;
                 of_kind!(
                     kind,
                     client,
@@ -439,7 +600,7 @@ impl Command {
                 )
             }
             Self::Adopt { id, version, stack } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Stack(PermanentManagerStack {
                     id: stack,
@@ -447,28 +608,19 @@ impl Command {
                 }),
             ),
             Self::Release { id, version } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Direct(PermanentManagerDirect {
                     kind: "direct".into(),
                 }),
             ),
-            Self::Stop { id, version } | Self::Start { id, version } => {
+            Self::Stop { id, version, .. } | Self::Start { id, version, .. } => {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("only services can be stopped and started"));
                 }
-                let version = match version {
-                    Some(version) => version,
-                    None => {
-                        let current = api.send(client.get_service(
-                            org,
-                            project,
-                            id,
-                            GetServiceOptions::default(),
-                        ));
-                        current.await?["version"].as_u64().ok_or(Failure::Network)?
-                    }
-                };
+                let id = find(id).await?;
+                changed = Some(id);
+                let version = current(id, version, &mut looked_up).await?;
                 let body = json!({"spec": {"workload": {"config": {"stopped": stopping}}}});
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
@@ -476,15 +628,49 @@ impl Command {
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let mut response = api.send(call).await?;
-        validate_response(&response, kind, list)?;
+        let mut response = api
+            .send(call)
+            .await
+            .map_err(|failure| failure.of(target, looked_up))?;
+        // A change can answer with the new version alone.
+        let receipt = changed.is_some()
+            && response.as_object().is_some_and(|it| it.len() == 1)
+            && response["version"].is_u64();
+        if !receipt {
+            validate_response(&response, kind, list)?;
+        }
         if list && api.person {
             explain(api, &mut response, org, project, kind).await?;
         }
         if matches!(kind, Kind::Service) {
             validate_output(&response)?;
         }
+        if let (true, Some(id)) = (wait.wait, changed) {
+            let goal = match gone {
+                true => Goal::Gone,
+                false => match response["version"].as_u64() {
+                    Some(version) => Goal::Settled { version },
+                    None => return Err(lost_sight(id, Failure::Network)),
+                },
+            };
+            response = match wait.until(api, org, project, id, goal).await? {
+                Some(settled) => settled,
+                // The answer to the deletion still said that it is going.
+                None => json!({"id": id, "state": "deleted"}),
+            };
+        }
         Ok(response)
+    }
+
+    fn wait(&self) -> Wait {
+        match self {
+            Self::Create { wait, .. }
+            | Self::Edit { wait, .. }
+            | Self::Delete { wait, .. }
+            | Self::Stop { wait, .. }
+            | Self::Start { wait, .. } => *wait,
+            _ => Wait::default(),
+        }
     }
 }
 
@@ -497,7 +683,7 @@ const UNREAD: &str = "unread";
 /// page as the API sent it. A read that fails costs its own row only, and the
 /// first one without an answer ends the reads that have not started, so that
 /// they do not all wait for the same silent server.
-async fn explain(
+pub(super) async fn explain(
     api: &Api,
     page: &mut Value,
     org: Uuid,
@@ -588,7 +774,7 @@ fn spec_known(kind: Kind, value: &Value) -> bool {
     .is_some_and(|workload| workload == kind.name())
 }
 
-fn validate_resource(value: &Value, kind: &str) -> Result<(), Failure> {
+pub(super) fn validate_resource(value: &Value, kind: &str) -> Result<(), Failure> {
     fn read<T: DeserializeOwned>(value: &Value) -> Result<T, Failure> {
         serde_json::from_value(value.clone()).map_err(|_| Failure::Network)
     }
@@ -737,6 +923,12 @@ mod tests {
         let mut stopped = listed(json!([copy(0, 2, 3, "ready")]), json!([]));
         stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
         assert_eq!(row(&stopped), ("0/0".into(), waiting("stopping")));
+        stopped["conditions"] = json!([
+            {"type":"stopping","reason":"stopped_on_request"},
+            {"type":"host_uncertain","reason":"execution_supervision_lost",
+                "message":"Replica 0, permit 3"}]);
+        let stuck = Cell::toned("stopping: its node is out of contact", Tone::Bad);
+        assert_eq!(row(&stopped).1, stuck);
         stopped["conditions"] = json!([{"type":"stopped","reason":"stopped_on_request"}]);
         assert_eq!(row(&stopped), ("0/0".into(), Cell::new("stopped")));
     }
@@ -880,7 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_requires_resource_id_and_validates_known_response_types() {
+    fn a_new_resource_takes_an_id_or_none_and_known_response_types_are_validated() {
         let mut args = vec![
             "canaverald",
             "permanent",
@@ -893,9 +1085,13 @@ mod tests {
             "--spec",
             "fixture.json",
         ];
-        assert!(super::super::Args::try_parse_from(&args).is_err());
+        assert!(super::super::Args::try_parse_from(&args).is_ok());
         args.push("00000000-0000-0000-0000-000000000003");
-        assert!(super::super::Args::try_parse_from(args).is_ok());
+        assert!(super::super::Args::try_parse_from(&args).is_ok());
+        // A name belongs in the spec, not in the place of the ID.
+        args.pop();
+        args.push("web");
+        assert!(super::super::Args::try_parse_from(&args).is_err());
         // URL-safe base64 cursors may begin with '-'.
         assert!(super::super::Args::try_parse_from([
             "canaverald",
@@ -1160,16 +1356,19 @@ mod tests {
         let token =
             canaveral_sdk::generate_credential(canaveral_sdk::CredentialKind::Session).unwrap();
         api.store.save(api.client.origin(), token.expose()).unwrap();
-        let before = Command::Show { id }
-            .run(&api, id, id, Kind::Vm)
-            .await
-            .unwrap();
+        let before = Command::Show {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Vm)
+        .await
+        .unwrap();
         let spec = directory.path().join("edit.json");
         std::fs::write(&spec, r#"{"name":"edited"}"#).unwrap();
         let edit = |version| Command::Edit {
-            id,
-            version,
+            id: Reference::Id(id),
+            version: Some(version),
             spec: spec.clone(),
+            wait: Wait::default(),
         };
         let after = edit(1).run(&api, id, id, Kind::Vm).await.unwrap();
         assert_eq!(after["spec"]["name"], "edited");
@@ -1222,9 +1421,17 @@ mod stop_tests {
                 FakeResponse::new(200, service(sent + 1, stopped)),
             );
             let command = if stopped {
-                Command::Stop { id, version }
+                Command::Stop {
+                    id: Reference::Id(id),
+                    version,
+                    wait: Wait::default(),
+                }
             } else {
-                Command::Start { id, version }
+                Command::Start {
+                    id: Reference::Id(id),
+                    version,
+                    wait: Wait::default(),
+                }
             };
             let before = fake.requests().len();
             let shown = command.run(&api, id, id, Kind::Service).await.unwrap();
@@ -1248,10 +1455,14 @@ mod stop_tests {
         let api = super::super::fake_api(&fake, directory.path());
         let id = Uuid::from_u128(1);
         for kind in [Kind::Vm, Kind::Route] {
-            let failure = Command::Stop { id, version: None }
-                .run(&api, id, id, kind)
-                .await
-                .unwrap_err();
+            let failure = Command::Stop {
+                id: Reference::Id(id),
+                version: None,
+                wait: Wait::default(),
+            }
+            .run(&api, id, id, kind)
+            .await
+            .unwrap_err();
             assert!(matches!(failure, Failure::Local(_)));
         }
         assert!(fake.requests().is_empty());
@@ -1260,8 +1471,9 @@ mod stop_tests {
             FakeResponse::problem(412, "version_conflict"),
         );
         let failure = Command::Stop {
-            id,
+            id: Reference::Id(id),
             version: Some(1),
+            wait: Wait::default(),
         }
         .run(&api, id, id, Kind::Service)
         .await
