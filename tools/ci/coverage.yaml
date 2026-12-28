@@ -4083,6 +4083,7 @@ coverage:
         tests:
           - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
           - canaveral_vm::qemu::args::tests::a_lasting_guest_needs_its_own_directory_and_a_sender_address
+          - canaveral_vm::qemu::args::tests::only_a_guest_with_a_screen_needs_room_for_its_socket
           - linux_driver::lasting disk survives its instances
   - capabilities:
       - feature:vm-linux-network-namespace
@@ -5586,6 +5587,12 @@ coverage:
   - capabilities:
       - feature:committed-clock-expiry-from-issuance
     checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain_foundation::tests::a_wait_on_the_committed_clock_ends_before_a_fast_leader_counts_it
+      - job: core/foundation
+        tests:
+          - canaverald::ingress::tests::readiness::a_stale_backend_stops_at_its_readiness_deadline
       - job: core/lease-proofs
         tests:
           - lease-model::proofs/CommittedClockInterval/none/pass
@@ -5602,7 +5609,6 @@ coverage:
         tests:
           - lease-model::mutations/CommittedClockTwo/reuse-baseline/NeverAhead
           - lease-model::mutations/CommittedClockTwo/early-baseline/NeverAhead
-          - lease-model::mutations/CommittedClockTwo/undiscounted/NeverAhead
           - lease-model::mutations/CommittedClockTwo/bare-applies/NeverAhead
           - lease-model::mutations/CommittedClockTwo/charge-wake/NeverAhead
           - lease-model::mutations/CommittedClockTwo/skip-expected/AtMostOnce
@@ -5622,6 +5628,7 @@ coverage:
         tests:
           - lease-model::witnesses/CommittedClockThree/none/NoInheritedThenFresh/NoInheritedThenFresh
           - lease-model::witnesses/CommittedClockTwo/none/NoLostThenFresh/NoLostThenFresh
+          - lease-model::witnesses/CommittedClockTwo/none/AheadOfRealTime/AheadOfRealTime
           - lease-model::witnesses/CommittedClockThree/none/NoCap/NoCap
   - capabilities:
       - feature:lease-model-proof-mixed-authority
@@ -8029,10 +8036,18 @@ coverage:
           - canaveral_console::model::route::tests::every_screen_has_its_own_name
           - canaveral_console::model::route::tests::a_place_opens_only_at_a_screen_that_the_person_is_offered
           - canaveral_console::model::route::tests::a_person_starts_with_what_they_have
+          - canaveral_console::model::route::tests::a_person_starts_where_they_left_off_if_they_may
+          - canaveral_console::model::route::tests::the_last_place_is_found_again
           - canaveral_console::model::route::tests::only_an_operator_is_offered_what_only_an_operator_can_read
           - start::a_signed_in_person_starts_at_their_projects
           - start::signing_in_leads_to_the_projects_once
           - start::a_new_account_stays_where_its_id_is_shown
+          - start::the_project_that_was_open_last_opens_again
+          - start::the_screen_and_the_project_chosen_last_open_again
+          - start::a_last_project_that_is_gone_is_a_start_at_all_projects
+          - start::where_someone_else_was_is_no_place_to_start
+          - start::a_last_place_that_is_gone_is_a_start_at_home
+          - start::only_the_window_of_the_application_keeps_the_place
           - start::installed::an_operator_starts_in_an_organisation_of_their_own
   - capabilities:
       - feature:console-keyboard-and-accessibility
@@ -8389,6 +8404,12 @@ coverage:
       - job: core/console
         tests:
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
+          - projects::a_card_says_what_is_in_its_project
+          - projects::a_card_says_that_its_project_could_not_be_read
+          - projects::a_card_says_when_what_it_shows_is_old
+          - projects::only_the_first_projects_are_looked_into
+          - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
+          - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
           - projects::without_organisations_there_is_nothing_to_choose
           - projects::an_owner_creates_a_project
           - projects::a_project_opens_and_back_and_forward_work
@@ -14119,6 +14140,13 @@ coverage:
         tests:
           - project_network_native::single_node_project_packets
   - capabilities:
+      - feature:project-network-virtual-machine-link
+      - feature:project-network-machine-speaks-only-as-itself
+    checks:
+      - job: core/project-network-native
+        tests:
+          - project_network_native::virtual_machine_packets
+  - capabilities:
       - feature:project-network-attachment-preflight
     checks:
       - job: core/project-network
@@ -15691,6 +15719,39 @@ coverage:
     checks:
       - job: core/container-native
         tests: [containerd_native::https_registry_pull_and_replica_start]
+  - capabilities:
+      - feature:container-start-from-local-image-without-registry
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::registry::tests::local::a_restart_of_four_copies_asks_the_registry_nothing
+          - canaveral_container::runtime::tests::images_unpack_outside_the_runtime_only_into_its_owned_namespace
+      - job: core/container-native
+        tests:
+          - containerd_native::a_pinned_image_starts_again_without_its_registry
+          - containerd_native::a_pinned_image_starts_after_a_reboot_without_its_registry
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart
+  - capabilities:
+      - feature:container-local-image-project-isolation
+    checks:
+      - job: core/container
+        tests: [canaveral_container::registry::tests::local::an_image_is_reused_only_for_the_project_and_source_that_fetched_it]
+      - job: core/container-native
+        tests: [containerd_native::a_pinned_image_starts_again_without_its_registry]
+  - capabilities:
+      - feature:container-damaged-local-image-fetched-again
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::registry::tests::local::a_damaged_image_is_fetched_and_unpacked_again
+          - canaveral_container::registry::tests::local::an_image_that_was_cut_off_while_unpacking_is_fetched_again
+          - canaveral_container::registry::tests::local::repairing_a_shared_layer_leaves_other_images_and_running_containers_alone
+          - canaveral_container::registry::tests::local::a_layer_from_before_its_digest_was_kept_runs_while_it_is_in_use
+      - job: core/container-native
+        tests: [containerd_native::a_pinned_image_starts_again_without_its_registry]
   - capabilities:
       - feature:registry-unambiguous-pax-and-gnu-tar
       - feature:registry-file-capability-is-the-only-extended-attribute
@@ -17904,11 +17965,13 @@ coverage:
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
           - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
           - canaveral_console::project_canvas::tests::a_service_that_someone_stopped_is_not_shown_as_broken
+          - canaveral_console::project_canvas::tests::an_address_of_a_stopped_service_is_not_shown_as_broken
           - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
           - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
           - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one
           - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
           - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
+          - canaveral_console::project_canvas::tests::a_service_names_the_public_image_that_it_runs
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
 
@@ -17921,6 +17984,7 @@ coverage:
           - project_canvas::only_an_admin_gets_the_canvas
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
           - project_canvas::a_selected_address_is_there_to_copy_and_opens
+          - project_canvas::the_menu_of_a_block_has_only_what_works
           - project_canvas::a_block_chosen_without_a_click_stays_clear_of_its_details
           - project_canvas::what_was_seen_stays_when_the_api_stops_answering
           - project_canvas::a_lost_connection_leaves_everything_where_it_was
