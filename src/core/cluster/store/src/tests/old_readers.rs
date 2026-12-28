@@ -3,8 +3,8 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_service_inputs, before_service_stop,
-    before_volume_destinations, before_volume_names as before_gate, ALPN, RAFT_FORMAT,
+    before_client_ports, before_hostname_backends, before_secret_files as before_gate,
+    before_service_inputs, before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT,
     SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
