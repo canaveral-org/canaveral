@@ -36,16 +36,6 @@ fn symbol(thing: Thing) -> Symbol {
     })
 }
 
-fn tone(tone: Tone) -> look::Tone {
-    match tone {
-        Tone::Idle => look::Tone::Idle,
-        Tone::Active => look::Tone::Active,
-        Tone::Busy => look::Tone::Busy,
-        Tone::Warning => look::Tone::Warning,
-        Tone::Danger => look::Tone::Danger,
-    }
-}
-
 /// Text that is also read out. Plain text is not.
 fn said(id: &'static str, text: impl Into<SharedString>) -> Stateful<Div> {
     let text = text.into();
@@ -66,7 +56,7 @@ pub fn about(about: String, state: Option<&BlockState>, cx: &App) -> AnyElement 
         .flex()
         .flex_col()
         .gap_2()
-        .children(state.map(|state| kit::status("state", tone(state.tone), state.text.clone(), cx)))
+        .children(state.map(|state| kit::status("state", state.tone, state.text.clone(), cx)))
         .child(quiet("about", about, cx))
         .into_any_element()
 }

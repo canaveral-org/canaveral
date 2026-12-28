@@ -5,11 +5,14 @@ use std::borrow::Cow;
 use gpui_kit::{
     assets::{icon_assets, IconName},
     component::{ActiveTheme as _, Icon as Svg},
-    div, px, App, AssetSource as _, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Role, SharedString, StatefulInteractiveElement as _,
-    Styled as _, TestSupportExt as _,
+    div,
+    prelude::FluentBuilder as _,
+    px, App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 
+use super::mark::mark;
 use crate::model::{
     look::{Kind, Tone},
     palette::{Appearance, Palette, Rgb},
@@ -33,6 +36,28 @@ icon_assets!(
     Pictures,
     [House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock]
 );
+
+/// The icons of the application: those of the component library, which are a
+/// small part of the set, and the pictures above. An icon that is in neither
+/// draws nothing.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        match Pictures.load(path)? {
+            Some(picture) => Ok(Some(picture)),
+            None => gpui_kit::assets::Assets.load(path),
+        }
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut paths = gpui_kit::assets::Assets.list(path)?;
+        paths.extend(Pictures.list(path)?);
+        paths.sort();
+        paths.dedup();
+        Ok(paths)
+    }
+}
 
 /// A picture for a place or a kind of thing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,62 +119,77 @@ pub fn symbol_tile(symbol: Symbol, cx: &App) -> impl IntoElement {
         .child(symbol.icon().size_4().text_color(color))
 }
 
-/// The mark of a state: full, half full while something is on its way, and an
-/// open ring at rest. The shape says it too, for who cannot tell the colours.
-pub(super) fn dot(tone: Tone, cx: &App) -> impl IntoElement {
-    let color = hsla(tone.mark(palette(cx)));
-    let mark = div().relative().flex_none().size_2().rounded_full();
-    match tone {
-        Tone::Active | Tone::Warning | Tone::Danger => mark.bg(color),
-        Tone::Idle => mark.border_1().border_color(color),
-        Tone::Busy => mark.border_1().border_color(color).child(
-            gpui_kit::canvas(
-                |_, _, _| (),
-                move |bounds, (), window, _| {
-                    let radius = bounds.size.height / 2.;
-                    let top = bounds.top_center();
-                    let mut half = PathBuilder::fill();
-                    half.move_to(top);
-                    half.arc_to(
-                        gpui_kit::point(radius, radius),
-                        px(0.),
-                        false,
-                        false,
-                        bounds.bottom_center(),
-                    );
-                    half.close();
-                    if let Ok(half) = half.build() {
-                        window.paint_path(half, color);
-                    }
-                },
-            )
-            .absolute()
-            .inset_0(),
-        ),
-    }
-}
-
-/// How something is doing: a mark in a colour, and always a word.
+/// How something is doing: a mark in a colour, and always a word. It stays on
+/// one line, and is cut off where there is no room.
 pub fn status(
     id: impl Into<ElementId>,
     tone: Tone,
     word: impl Into<SharedString>,
     cx: &App,
-) -> impl IntoElement {
-    let word = word.into();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Label)
-        .aria_label(word.clone())
-        .flex()
-        .items_center()
-        .gap_2()
-        .min_w_0()
-        .text_xs()
-        .text_color(hsla(tone.text(palette(cx))))
-        .child(dot(tone, cx))
-        .child(div().min_w_0().truncate().child(word))
+) -> Status {
+    Status {
+        id: id.into(),
+        tone,
+        word: word.into(),
+        color: hsla(tone.text(palette(cx))),
+        size: px(12.),
+        wraps: false,
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Status {
+    id: ElementId,
+    tone: Tone,
+    word: SharedString,
+    color: Hsla,
+    size: Pixels,
+    wraps: bool,
+}
+
+impl Status {
+    /// The words go on below each other, with the mark beside the first line.
+    pub fn wraps(self) -> Self {
+        Self {
+            wraps: true,
+            ..self
+        }
+    }
+
+    pub fn text_size(self, size: Pixels) -> Self {
+        Self { size, ..self }
+    }
+}
+
+impl RenderOnce for Status {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        // As high as a line, so that the mark stays beside the first of several.
+        let line = div().w(px(0.)).overflow_hidden().child(" ");
+        let mark = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .child(mark(self.tone, 8.))
+            .child(line);
+        div()
+            .id(self.id)
+            .test_support()
+            .role(Role::Label)
+            .aria_label(self.word.clone())
+            .flex()
+            .items_start()
+            .gap_2()
+            .min_w_0()
+            .text_size(self.size)
+            .text_color(self.color)
+            .child(mark)
+            .child(
+                div()
+                    .min_w_0()
+                    .when(!self.wraps, |words| words.truncate())
+                    .child(self.word),
+            )
+    }
 }
 
 #[cfg(test)]

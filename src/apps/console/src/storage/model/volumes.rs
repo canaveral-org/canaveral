@@ -61,7 +61,7 @@ pub fn volume_rows(
                 },
                 size: words::size(volume),
                 tone,
-                state: state.into(),
+                state,
                 services,
                 attached: volume.observed.as_ref().is_some_and(|seen| seen.attached),
                 node: node.map(|node| node.name.clone()),

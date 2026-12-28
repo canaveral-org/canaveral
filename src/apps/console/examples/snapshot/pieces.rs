@@ -40,9 +40,9 @@ fn row(children: Vec<AnyElement>) -> AnyElement {
 
 fn states(cx: &App) -> AnyElement {
     let words = [
+        "Healthy",
         "Stopped",
         "Starting",
-        "Healthy",
         "Almost full",
         "Not running",
     ];
@@ -52,10 +52,14 @@ fn states(cx: &App) -> AnyElement {
         .collect())
 }
 
+fn tile(kind: Kind, name: &'static str, tone: Tone, cx: &App) -> AnyElement {
+    kit::tile::tile(name, kit::kind_color(kind, cx), None, 1, tone, cx).into_any_element()
+}
+
 fn kinds(cx: &App) -> AnyElement {
-    let chips = Kind::ALL.into_iter().map(|kind| {
-        kit::chip(kind.word(), kind, kind.word(), Tone::Active, "healthy", cx).into_any_element()
-    });
+    let chips = Kind::ALL
+        .into_iter()
+        .map(|kind| tile(kind, kind.word(), Tone::Active, cx));
     row(chips.collect())
 }
 
@@ -145,30 +149,9 @@ fn machine(
                 .flex()
                 .flex_wrap()
                 .gap_2()
-                .child(kit::chip(
-                    "web",
-                    Kind::Service,
-                    "web",
-                    Tone::Active,
-                    "healthy",
-                    cx,
-                ))
-                .child(kit::chip(
-                    "orders",
-                    Kind::Database,
-                    "orders",
-                    Tone::Busy,
-                    "starting",
-                    cx,
-                ))
-                .child(kit::chip(
-                    "files",
-                    Kind::Volume,
-                    "files",
-                    Tone::Danger,
-                    "lost",
-                    cx,
-                ))
+                .child(tile(Kind::Service, "web", Tone::Active, cx))
+                .child(tile(Kind::Database, "orders", Tone::Busy, cx))
+                .child(tile(Kind::Volume, "files", Tone::Danger, cx))
                 .into_any_element(),
         ],
     )

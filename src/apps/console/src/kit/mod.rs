@@ -47,11 +47,12 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
     card, card_head, card_title, cards, empty, large_cards, person, quiet, quiet_name, side_panel,
-    spoken, technical,
+    small_cards, spoken, technical,
 };
-pub use charts::{chip, copies, count, joined, meter, ring, sparkline};
+pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
-pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use menu::{pick, Pick};
 pub use miniature::{miniature, Picture};
 
 pub use colors::colors;
@@ -295,84 +296,6 @@ pub fn views<const N: usize>(
         .flex()
         .gap_1()
         .children(buttons)
-}
-
-/// One thing to choose in a [`pick`].
-pub struct Pick {
-    pub label: String,
-    /// Why it cannot be chosen, if it cannot.
-    pub refused: Option<&'static str>,
-}
-
-/// A small menu that shows what is chosen, such as "Example Lab", and lists the
-/// others when it opens. What cannot be chosen comes last and says why.
-pub fn pick(
-    id: &'static str,
-    name: &'static str,
-    options: Vec<Pick>,
-    selected: Option<usize>,
-    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let shown = selected
-        .and_then(|selected| options.get(selected))
-        .map_or(name.into(), |option| {
-            SharedString::from(option.label.clone())
-        });
-    let options: Rc<Vec<_>> = Rc::new(options);
-    let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
-        .min_w_0()
-        .max_w_64()
-        .flex_shrink(1.)
-        .accessibility_label(format!("{name}, {shown}"))
-        .label(shown)
-        .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            let (open, refused): (Vec<_>, Vec<_>) = options
-                .iter()
-                .enumerate()
-                .partition(|(_, option)| option.refused.is_none());
-            let mut menu = menu.accessibility_label(name).scrollable(true);
-            for (index, option) in open {
-                let on_change = on_change.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(option.label.clone())
-                        .checked(selected == Some(index))
-                        .on_click(move |_, window, cx| on_change(index, window, cx)),
-                );
-            }
-            if !refused.is_empty() {
-                menu = menu.separator();
-            }
-            for (_, option) in refused {
-                let why = option.refused.unwrap_or_default();
-                let label = SharedString::from(option.label.clone());
-                menu = menu.item(
-                    PopupMenuItem::element({
-                        let label = label.clone();
-                        move |_, _| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .py_1()
-                                .child(label.clone())
-                                .child(div().text_xs().child(why))
-                        }
-                    })
-                    .accessibility_label(format!("{label}. {why}"))
-                    .disabled(true),
-                );
-            }
-            menu
-        });
-    div()
-        .id(SharedString::from(format!("{id}-group")))
-        .role(Role::Group)
-        .aria_label(name)
-        .flex()
-        .min_w_0()
-        .child(menu)
 }
 
 /// A box to tick, with its words as its name.

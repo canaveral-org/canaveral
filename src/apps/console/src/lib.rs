@@ -24,38 +24,36 @@ use shell::Shell;
 /// Opens the platform, shows the window and runs until the application quits.
 pub fn run() {
     let started = desktop::explain_failed_start();
-    gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
-        .run(|cx| {
-            started();
-            if !desktop::has_desktop(cx) {
-                eprintln!("{}", text::NO_DESKTOP);
-                process::exit(1);
+    gpui_kit::application().with_assets(kit::Assets).run(|cx| {
+        started();
+        if !desktop::has_desktop(cx) {
+            eprintln!("{}", text::NO_DESKTOP);
+            process::exit(1);
+        }
+        cx.set_app_identity(desktop::APP_ID, APP_NAME);
+        init(api::Connection::from_environment(), cx);
+        // The application is its one window.
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
             }
-            cx.set_app_identity(desktop::APP_ID, APP_NAME);
-            init(api::Connection::from_environment(), cx);
-            // The application is its one window.
-            cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
-                    cx.quit();
-                }
-            })
-            .detach();
-            let options = WindowOptions {
-                window_bounds: desktop::window_bounds(cx),
-                ..window_options()
-            };
-            let window = gpui_kit::open_window(options, cx, Shell::build);
-            cx.spawn(async move |cx| {
-                // Without its window the application has nothing to show and no
-                // way to be closed.
-                if let Err(error) = window.await {
-                    desktop::give_up(&format!("{error:#}"), cx).await;
-                }
-            })
-            .detach();
-            cx.activate(true);
-        });
+        })
+        .detach();
+        let options = WindowOptions {
+            window_bounds: desktop::window_bounds(cx),
+            ..window_options()
+        };
+        let window = gpui_kit::open_window(options, cx, Shell::build);
+        cx.spawn(async move |cx| {
+            // Without its window the application has nothing to show and no
+            // way to be closed.
+            if let Err(error) = window.await {
+                desktop::give_up(&format!("{error:#}"), cx).await;
+            }
+        })
+        .detach();
+        cx.activate(true);
+    });
 }
 
 /// Prepares the application and starts its session. Call it once, before

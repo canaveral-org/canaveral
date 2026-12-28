@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
     PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumePlacement,
-    VolumeResource, VolumeState,
+    VolumeResource,
 };
 
 use super::text;
@@ -91,7 +91,7 @@ impl Map {
                 missing = true;
             }
         }
-        let mut state = text::service_state(service, &copies);
+        let (mut state, copies) = text::service_state(service, copies);
         if missing && state.tone != Tone::Danger && service.state == PermanentState::Desired {
             state = BlockState {
                 tone: Tone::Danger,
@@ -104,7 +104,7 @@ impl Map {
                 label: service.spec.name.clone(),
                 detail: Some(nodes.map_or_else(|| text::what(thing).into(), text::on)),
                 state: Some(state),
-                copies: text::copies(&copies),
+                copies,
                 ..Default::default()
             },
         );
@@ -135,11 +135,7 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = if volume.state == VolumeState::Deleting {
-            text::removing()
-        } else {
-            text::volume_state(volume, !users.is_empty())
-        };
+        let state = text::volume_state(volume, !users.is_empty());
         self.blocks.insert(
             thing,
             BlockVisual {

@@ -94,7 +94,7 @@ pub struct BlockVisual {
     pub rows: Vec<BlockRow>,
     pub state: Option<BlockState>,
     /// How each copy does, as squares beside the state. One that is active
-    /// or has a warning runs, and is filled; the others are open. More than
+    /// is filled, so they count what the state says; the others are open. More than
     /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
     pub copies: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
@@ -153,14 +153,7 @@ pub struct BlockState {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Tone {
-    Idle,
-    Active,
-    Busy,
-    Warning,
-    Danger,
-}
+pub use crate::model::look::Tone;
 
 /// A displayable explanation for a disabled action or failed change.
 #[derive(Clone, Debug, Eq, PartialEq)]

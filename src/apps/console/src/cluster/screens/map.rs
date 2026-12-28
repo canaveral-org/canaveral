@@ -19,7 +19,7 @@ use crate::{
     api::{self, Live},
     kit::{
         self,
-        card::{card, outline},
+        card::{outline, surface},
         hue,
         machine::machine,
         mark::mark,
@@ -30,12 +30,12 @@ use crate::{
     },
     model::{
         live::LiveState,
+        look::Tone,
         map::{
             self, ClusterMap, Condition, Kind, Layout, Machine, Tile, Waiting, Work, BESIDE, GAP,
         },
         route::Route,
         text::map as words,
-        tone::Tone,
     },
 };
 
@@ -184,7 +184,7 @@ impl MapView {
         let gone = machine.condition.is_gone();
         let navigate = self.navigate.clone();
         let route = Route::Node(machine.id);
-        let surface = if gone { outline(cx) } else { card(cx) };
+        let surface = if gone { outline(cx) } else { surface(cx) };
         surface
             .id(ElementId::Name(format!("open-{}", machine.id).into()))
             .test_support()
@@ -532,7 +532,7 @@ impl MapView {
                     .items_center()
                     .gap(px(6.))
                     .text_size(px(12.))
-                    .child(square(hue::hue(item.colour, cx), Tone::Good))
+                    .child(square(hue::hue(item.colour, cx), Tone::Active))
                     .child(name)
             }))
             .into_any_element()

@@ -55,7 +55,7 @@ pub fn open(
 ) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<CanvasView>)> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(gpui_kit::assets::Assets),
+        Arc::new(kit::Assets),
         platform::current_headless_renderer,
     );
     cx.update(|cx| {

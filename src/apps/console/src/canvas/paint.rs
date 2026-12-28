@@ -15,16 +15,16 @@ use super::{
     view::{CanvasView, Gesture},
     BlockId, BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
-use crate::model::palette::{Appearance, Palette, Rgb};
+use crate::{
+    kit::{card::RADIUS, mark},
+    model::palette::{Appearance, Palette, Rgb},
+};
 
 /// Below this zoom a block shows only its name and state, larger.
 const OVERVIEW: f32 = 0.55;
-/// Below this zoom a state has a shape of its own, because its word is small.
-const SHAPES: f32 = 0.75;
 /// Below this zoom a name would be too small to read.
 pub(super) const NAMELESS: f32 = 0.3;
 
-const RADIUS: f32 = 14.;
 const BEND: f32 = 10.;
 const MARGIN: f32 = 14.;
 const TILE: f32 = 32.;
@@ -51,30 +51,6 @@ struct Colors {
     healthy: Hsla,
 }
 
-/// The surfaces and the healthy colour that the palette does not have yet.
-struct Look {
-    card: Rgb,
-    tile: Rgb,
-    healthy: Rgb,
-}
-
-impl Look {
-    const fn of(appearance: Appearance) -> Self {
-        match appearance {
-            Appearance::Light => Self {
-                card: Rgb(0xf0eeea),
-                tile: Rgb(0xe3dfda),
-                healthy: Rgb(0x1c6d3c),
-            },
-            Appearance::Dark => Self {
-                card: Rgb(0x252321),
-                tile: Rgb(0x34322f),
-                healthy: Rgb(0x6fcf97),
-            },
-        }
-    }
-}
-
 fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
     let part = |a: f32, b: f32| a + (b - a) * share;
     Rgba {
@@ -90,7 +66,6 @@ impl Colors {
     /// not take part.
     fn new(appearance: Appearance, fade: f32) -> Self {
         let palette = Palette::of(appearance);
-        let look = Look::of(appearance);
         let base = |Rgb(value)| rgb(value);
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
@@ -98,8 +73,8 @@ impl Colors {
             appearance,
             fade,
             canvas,
-            card: faded(look.card),
-            tile: faded(look.tile),
+            card: faded(palette.raised),
+            tile: faded(palette.tile),
             // The palette's own edge would be lost against the card.
             edge: mix(
                 mix(base(palette.edge), base(palette.control_edge), 0.22),
@@ -120,7 +95,7 @@ impl Colors {
             accent: faded(palette.accent),
             warning: faded(palette.warning),
             danger: faded(palette.danger),
-            healthy: faded(look.healthy),
+            healthy: faded(palette.good),
         }
     }
 
@@ -822,7 +797,7 @@ impl Pen<'_> {
                 width: side,
                 height: side,
             });
-            let inside = if matches!(tone, Tone::Active | Tone::Warning) {
+            let inside = if *tone == Tone::Active {
                 color
             } else {
                 self.colors.card
@@ -876,49 +851,9 @@ impl Pen<'_> {
         );
     }
 
-    /// Beside its word, a state is a dot. From far away there is no word, so
-    /// trouble then has a shape of its own and does not depend on its colour.
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
-        let color = self.colors.tone(tone);
-        match tone {
-            Tone::Active => self.circle(at, radius, color, 0., color),
-            Tone::Idle => self.circle(at, radius, self.colors.card, radius * 0.4, color),
-            Tone::Busy => {
-                self.circle(at, radius, self.colors.card, radius * 0.4, color);
-                let half = self.area(Rect {
-                    x: at.x - radius,
-                    y: at.y - radius,
-                    width: radius,
-                    height: radius * 2.,
-                });
-                let whole = self.area(Rect::between(at, at).grown(radius));
-                self.window
-                    .with_content_mask(Some(ContentMask { bounds: half }), |window| {
-                        window.paint_quad(fill(whole, color).corner_radii(px(radius)));
-                    });
-            }
-            _ if self.camera.zoom >= SHAPES => self.circle(at, radius, color, 0., color),
-            Tone::Warning | Tone::Danger => {
-                let mut path = PathBuilder::fill();
-                let place = |x: f32, y: f32| {
-                    self.bounds.origin + point(px(at.x + x * radius), px(at.y + y * radius))
-                };
-                let corners = if tone == Tone::Warning {
-                    vec![place(0., -1.2), place(1.3, 1.), place(-1.3, 1.)]
-                } else {
-                    vec![
-                        place(0., -1.35),
-                        place(1.35, 0.),
-                        place(0., 1.35),
-                        place(-1.35, 0.),
-                    ]
-                };
-                path.add_polygon(&corners, true);
-                if let Ok(path) = path.build() {
-                    self.window.paint_path(path, color);
-                }
-            }
-        }
+        let center = self.bounds.origin + point(px(at.x), px(at.y));
+        mark::draw(tone, center, radius, self.colors.tone(tone), self.window);
     }
 
     fn meter(&mut self, at: Place, share: f32, color: Hsla) {

@@ -19,7 +19,11 @@ pub fn name(volume: &VolumeResource) -> String {
 
 /// Its size, such as "20 GiB".
 pub fn size(volume: &VolumeResource) -> String {
-    format::bytes(volume.spec.size_bytes).replace(".0 ", " ")
+    size_of(volume.spec.size_bytes)
+}
+
+pub fn size_of(bytes: u64) -> String {
+    format::bytes(bytes).replace(".0 ", " ")
 }
 
 pub fn on(node: &str) -> String {
@@ -58,29 +62,31 @@ pub fn row_name(row: &VolumeRow) -> String {
 
 /// How a volume does. The worst of what is reported decides. `used` says
 /// whether a service names it, when that is known.
-pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, &'static str) {
+pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, String) {
     if volume.state == VolumeState::Deleting {
-        return (Tone::Busy, REMOVING);
+        return (Tone::Busy, REMOVING.into());
     }
-    let worst = volume.conditions.iter().filter_map(condition);
+    let worst = volume.conditions.iter().map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
         return (tone, words);
     }
-    match (&volume.observed, used) {
+    let (tone, words) = match (&volume.observed, used) {
         (None, _) => (Tone::Idle, "Not reported yet"),
         // Something that is not a service holds it, or did until now.
         (Some(seen), Some(false)) if seen.attached => (Tone::Idle, "Attached"),
         (Some(seen), _) if seen.attached => (Tone::Active, "In use"),
         (Some(_), Some(true)) => (Tone::Idle, "Waiting for its service"),
-        (Some(_), _) => (Tone::Idle, "Not attached"),
-    }
+        (Some(_), _) => (Tone::Idle, NOT_ATTACHED),
+    };
+    (tone, words.into())
 }
 
+pub const NOT_ATTACHED: &str = "Not attached";
 const REMOVING: &str = "Being removed";
 
-fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
+fn condition(condition: &VolumeCondition) -> (u8, Tone, String) {
     use VolumeCondition::*;
-    Some(match condition {
+    let (rank, tone, words) = match condition {
         AllocationPending => (1, Tone::Busy, "Choosing a node"),
         ProvisionPending => (1, Tone::Busy, "Being made"),
         AttachmentPending => (1, Tone::Busy, "Being attached"),
@@ -90,6 +96,8 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
         StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The node refused it"),
-        Unknown(_) => return None,
-    })
+        // A newer cluster can say more than this Console knows.
+        Unknown(other) => return (0, Tone::Idle, format!("Other state ({other})")),
+    };
+    (rank, tone, words.into())
 }

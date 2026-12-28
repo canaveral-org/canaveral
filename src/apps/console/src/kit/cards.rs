@@ -25,6 +25,16 @@ pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> im
     grid(id, name, cards, 260., 400.)
 }
 
+/// The same in a narrow place, for cards that need no more than `narrowest`.
+pub fn small_cards(
+    id: &'static str,
+    name: &'static str,
+    narrowest: f32,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, narrowest, 400.)
+}
+
 /// The same for cards with a picture, which gets the room that there is.
 pub fn large_cards(
     id: &'static str,
@@ -81,15 +91,26 @@ pub fn card(
         name: name.into(),
         on_open,
         children,
+        ground: None,
     }
 }
 
 #[derive(IntoElement)]
-struct Card {
+pub struct Card {
     id: ElementId,
     name: SharedString,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
+    ground: Option<Hsla>,
+}
+
+impl Card {
+    /// On a panel, which is itself above the work, a card has the ground of the
+    /// work behind it to stand out.
+    pub fn on_panel(self, cx: &App) -> Self {
+        let ground = (!cx.theme().is_dark()).then(|| hsla(palette(cx).canvas));
+        Self { ground, ..self }
+    }
 }
 
 impl RenderOnce for Card {
@@ -101,7 +122,7 @@ impl RenderOnce for Card {
         });
         let (hover, ring) = (cx.theme().input, cx.theme().ring);
         // The same surface as a machine on the map of the cluster.
-        super::card::card(cx)
+        super::card::surface(cx)
             .id(self.id)
             .test_support()
             .role(if self.on_open.is_some() {
@@ -116,6 +137,7 @@ impl RenderOnce for Card {
             .w_full()
             .min_w_0()
             .p_4()
+            .when_some(self.ground, |card, ground| card.bg(ground))
             .when_some(focus, |card, focus| card.track_focus(&focus.tab_stop(true)))
             .when_some(self.on_open, |card, on_open| {
                 card.cursor_pointer()

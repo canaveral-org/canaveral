@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{
     api::ProjectLists,
-    canvas::{self, BlockVisual},
+    canvas::BlockVisual,
     model::look::{Kind, Miniature, MiniatureBlock, Tone},
 };
 
@@ -40,10 +40,7 @@ impl Outline {
         let mut outline = Self::default();
         let mut order = BTreeMap::new();
         for (thing, block) in &map.blocks {
-            let tone = block
-                .state
-                .as_ref()
-                .map_or(Tone::Idle, |state| tone(state.tone));
+            let tone = block.state.as_ref().map_or(Tone::Idle, |state| state.tone);
             match thing {
                 Thing::Service(_) => {
                     outline.services += 1;
@@ -155,15 +152,5 @@ fn kind(thing: Thing) -> Kind {
         Thing::Route(_) => Kind::Address,
         Thing::Service(_) => Kind::Service,
         Thing::Volume(_) => Kind::Volume,
-    }
-}
-
-fn tone(tone: canvas::Tone) -> Tone {
-    match tone {
-        canvas::Tone::Idle => Tone::Idle,
-        canvas::Tone::Active => Tone::Active,
-        canvas::Tone::Busy => Tone::Busy,
-        canvas::Tone::Warning => Tone::Warning,
-        canvas::Tone::Danger => Tone::Danger,
     }
 }

@@ -367,7 +367,7 @@ fn open<V: Render>(
 ) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<V>)> {
     let mut cx = HeadlessAppContext::with_platform(
         platform::current_platform(true).text_system(),
-        Arc::new(gpui_kit::assets::Assets),
+        Arc::new(kit::Assets),
         platform::current_headless_renderer,
     );
     // The SDK's runtime has threads of its own.

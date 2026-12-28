@@ -138,7 +138,14 @@ fn waits_for_images(service: &ServiceResource) -> bool {
 /// How a service does in a few words, such as "2 of 3 healthy. Starting", and
 /// how each of its copies does. The worst copy decides.
 pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
-    let mut copies = services::copies(service);
+    standing_with(service, services::copies(service))
+}
+
+/// The same, for who has its copies already.
+pub fn standing_with(
+    service: &ServiceResource,
+    mut copies: Vec<services::Copy>,
+) -> (Tone, String, Vec<Tone>) {
     if waits_for_images(service) {
         for copy in &mut copies {
             if copy.state == CopyState::Unreported {

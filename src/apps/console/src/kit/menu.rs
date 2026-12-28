@@ -1,13 +1,18 @@
-//! A menu at a place of its own, such as beside the pointer.
+//! Menus: one at a place of its own, such as beside the pointer, and one that
+//! shows what is chosen in a bar.
 
 use std::rc::Rc;
 
 use gpui_kit::{
     anchored,
-    component::menu::{PopupMenu, PopupMenuItem},
+    component::{
+        button::{Button, ButtonVariants as _},
+        menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+        Disableable as _,
+    },
     deferred, div, px, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
-    IntoElement, ParentElement as _, Pixels, Point, SharedString, Styled as _, Subscription,
-    Window,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window,
 };
 
 /// An entry of a [`Menu`].
@@ -113,4 +118,82 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
     })
     .accessibility_label(name)
     .disabled(true)
+}
+
+/// One thing to choose in a [`pick`].
+pub struct Pick {
+    pub label: String,
+    /// Why it cannot be chosen, if it cannot.
+    pub refused: Option<&'static str>,
+}
+
+/// A small menu that shows what is chosen, such as "Example Lab", and lists the
+/// others when it opens. What cannot be chosen comes last and says why.
+pub fn pick(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let shown = selected
+        .and_then(|selected| options.get(selected))
+        .map_or(name.into(), |option| {
+            SharedString::from(option.label.clone())
+        });
+    let options: Rc<Vec<_>> = Rc::new(options);
+    let on_change = Rc::new(on_change);
+    let menu = Button::new(id)
+        .ghost()
+        .min_w_0()
+        .max_w_64()
+        .flex_shrink(1.)
+        .accessibility_label(format!("{name}, {shown}"))
+        .label(shown)
+        .dropdown_caret(true)
+        .dropdown_menu(move |menu, _, _| {
+            let (open, refused): (Vec<_>, Vec<_>) = options
+                .iter()
+                .enumerate()
+                .partition(|(_, option)| option.refused.is_none());
+            let mut menu = menu.accessibility_label(name).scrollable(true);
+            for (index, option) in open {
+                let on_change = on_change.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(option.label.clone())
+                        .checked(selected == Some(index))
+                        .on_click(move |_, window, cx| on_change(index, window, cx)),
+                );
+            }
+            if !refused.is_empty() {
+                menu = menu.separator();
+            }
+            for (_, option) in refused {
+                let why = option.refused.unwrap_or_default();
+                let label = SharedString::from(option.label.clone());
+                menu = menu.item(
+                    PopupMenuItem::element({
+                        let label = label.clone();
+                        move |_, _| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .py_1()
+                                .child(label.clone())
+                                .child(div().text_xs().child(why))
+                        }
+                    })
+                    .accessibility_label(format!("{label}. {why}"))
+                    .disabled(true),
+                );
+            }
+            menu
+        });
+    div()
+        .id(SharedString::from(format!("{id}-group")))
+        .role(Role::Group)
+        .aria_label(name)
+        .flex()
+        .min_w_0()
+        .child(menu)
 }

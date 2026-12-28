@@ -109,14 +109,10 @@ fn paint(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
         // Only what someone has to look at has a mark: all the others are well.
         let marked = matches!(block.tone, Tone::Warning | Tone::Danger);
         if marked {
-            let dot = Bounds::centered_at(
-                point(place.right() - px(1.), place.top() + px(1.)),
-                size(px(8.), px(8.)),
-            );
-            let around = Bounds::centered_at(dot.center(), size(px(12.), px(12.)));
-            let mark = hsla(block.tone.mark(palette(cx)));
-            window.paint_quad(fill(around, hsla(palette(cx).canvas)).corner_radii(px(6.)));
-            window.paint_quad(fill(dot, mark).corner_radii(px(4.)));
+            let at = point(place.right() - px(1.), place.top() + px(1.));
+            // The ground around it keeps it apart from the block.
+            paint::circle(at, 7., hsla(palette(cx).canvas), window);
+            mark::draw(block.tone, at, 4., mark::color(block.tone, cx), window);
         }
         name(&block.name, place, window, cx);
     }

@@ -9,20 +9,11 @@ use gpui_kit::{
     Window,
 };
 
-use super::look::{dot, hsla, kind_color, palette, Symbol};
+use super::look::{hsla, kind_color, palette, Symbol};
 use crate::model::{
-    look::{percent, Kind, Tone, ALMOST_FULL},
+    look::{percent, Kind, Tone},
     text,
 };
-
-/// The colour of something this full: its own, until it asks for attention.
-fn filling(share: f32, color: Hsla, cx: &App) -> Hsla {
-    if share >= ALMOST_FULL {
-        hsla(palette(cx).warning)
-    } else {
-        color
-    }
-}
 
 /// How full something is, as a bar under its name and its value in words,
 /// such as "3.8 of 10 GB". A share that is not known has only a dashed outline.
@@ -35,15 +26,6 @@ pub fn meter(
     cx: &App,
 ) -> impl IntoElement {
     let (name, value) = (name.into(), value.into());
-    let full = share.unwrap_or(0.).clamp(0., 1.);
-    let bar = div().w_full().h(px(6.)).rounded_full();
-    let bar = if share.is_some() {
-        bar.bg(hsla(palette(cx).tile))
-    } else {
-        bar.border_1()
-            .border_dashed()
-            .border_color(hsla(palette(cx).control_edge))
-    };
     div()
         .id(id)
         .role(Role::Meter)
@@ -67,19 +49,7 @@ pub fn meter(
                 )
                 .child(div().min_w_0().truncate().child(value)),
         )
-        .child(if full > 0. {
-            bar.child(
-                div()
-                    .h_full()
-                    // Something is never drawn as nothing.
-                    .min_w(px(6.))
-                    .w(relative(full))
-                    .rounded_full()
-                    .bg(filling(full, color, cx)),
-            )
-        } else {
-            bar
-        })
+        .child(super::meter::meter(share, color, cx))
 }
 
 /// A share of a whole, with the percentage inside and its name below.
@@ -93,9 +63,6 @@ pub fn ring(
     let name = name.into();
     let share = share.map(|share| share.clamp(0., 1.));
     let value = share.map_or_else(|| text::NO_READING.to_owned(), percent);
-    let shown = share.map_or_else(|| "–".to_owned(), percent);
-    let track = hsla(palette(cx).tile);
-    let color = filling(share.unwrap_or(0.), color, cx);
     div()
         .id(id)
         .role(Role::Meter)
@@ -107,61 +74,8 @@ pub fn ring(
         .items_center()
         .gap_2()
         .text_xs()
-        .child(
-            div()
-                .relative()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(56.))
-                .font_semibold()
-                .child(
-                    gpui_kit::canvas(
-                        |_, _, _| (),
-                        move |bounds, (), window, _| {
-                            arc(bounds, 1., track, window);
-                            if let Some(share) = share.filter(|share| *share > 0.) {
-                                arc(bounds, share, color, window);
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .child(shown),
-        )
+        .child(super::ring::ring(share, 54., color, cx))
         .child(div().text_color(hsla(palette(cx).quiet)).child(name))
-}
-
-/// Part of a circle, clockwise from the top.
-fn arc(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Window) {
-    const WIDTH: f32 = 6.;
-    let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2. - WIDTH / 2.;
-    let center = bounds.center();
-    let at = |share: f32| {
-        let angle = share * std::f32::consts::TAU;
-        point(
-            center.x + px(radius * angle.sin()),
-            center.y - px(radius * angle.cos()),
-        )
-    };
-    let mut path = PathBuilder::stroke(px(WIDTH)).with_style(PathStyle::Stroke(StrokeOptions {
-        line_width: WIDTH,
-        line_cap: LineCap::Round,
-        ..Default::default()
-    }));
-    path.move_to(at(0.));
-    // Half a circle at a time: the ends of a whole one are the same point.
-    let half = share.min(0.5);
-    for end in [half, share] {
-        path.arc_to(point(px(radius), px(radius)), px(0.), false, true, at(end));
-        if share <= 0.5 {
-            break;
-        }
-    }
-    if let Ok(path) = path.build() {
-        window.paint_path(path, color);
-    }
 }
 
 /// The last values of something, oldest first, each from 0 to 1, and `None`
@@ -368,42 +282,6 @@ pub fn joined(
                 .text_color(hsla(palette(cx).quiet))
                 .child(div().min_w_0().truncate().child(nothing)),
         })
-}
-
-/// Something by its name, in the place where it is, such as a service on a
-/// machine. `state` says how it is doing, for a screen reader.
-pub fn chip(
-    id: impl Into<ElementId>,
-    kind: Kind,
-    name: impl Into<SharedString>,
-    tone: Tone,
-    state: &str,
-    cx: &App,
-) -> impl IntoElement {
-    let name = name.into();
-    div()
-        .id(id)
-        .role(Role::ListItem)
-        .aria_label(format!("{name}, {}, {state}", kind.word()))
-        .flex()
-        .items_center()
-        .gap_2()
-        .max_w_full()
-        .h_6()
-        .pr_2()
-        .rounded(px(8.))
-        .overflow_hidden()
-        .bg(hsla(palette(cx).tile))
-        .text_xs()
-        .child(
-            div()
-                .flex_none()
-                .w(px(3.))
-                .h_full()
-                .bg(kind_color(kind, cx)),
-        )
-        .child(div().min_w_0().truncate().child(name))
-        .child(dot(tone, cx))
 }
 
 #[cfg(test)]

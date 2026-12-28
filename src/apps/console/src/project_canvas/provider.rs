@@ -109,6 +109,26 @@ impl Provider for Things {
     }
 }
 
+/// The kinds of blocks of a project.
+fn kinds() -> [BlockKind; 3] {
+    let (neutral, blue, purple) = (
+        color(0x57534d, 0xd6d2cb),
+        color(0x2b5fb0, 0x7fb0f5),
+        color(0x7447b8, 0xc29bf2),
+    );
+    [
+        (ROUTE, "icons/globe.svg", neutral, ROUTE_PORTS),
+        (SERVICE, "icons/box.svg", blue, SERVICE_PORTS),
+        (VOLUME, "icons/hard-drive.svg", purple, VOLUME_PORTS),
+    ]
+    .map(|(name, icon, color, ports)| BlockKind {
+        name,
+        icon,
+        color,
+        ports,
+    })
+}
+
 /// Keeps a canvas the same as the project.
 pub struct ProjectBlocks {
     known: Rc<Known>,
@@ -122,22 +142,7 @@ impl ProjectBlocks {
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
         let mut registry = Registry::default();
-        let (neutral, blue, purple) = (
-            color(0x57534d, 0xd6d2cb),
-            color(0x2b5fb0, 0x7fb0f5),
-            color(0x7447b8, 0xc29bf2),
-        );
-        for (name, icon, color, ports) in [
-            (ROUTE, "icons/globe.svg", neutral, ROUTE_PORTS),
-            (SERVICE, "icons/frame.svg", blue, SERVICE_PORTS),
-            (VOLUME, "icons/hard-drive.svg", purple, VOLUME_PORTS),
-        ] {
-            let kind = BlockKind {
-                name,
-                icon,
-                color,
-                ports,
-            };
+        for kind in kinds() {
             registry
                 .register(kind, Things(known.clone()))
                 .expect("each kind has its own name");
@@ -234,5 +239,21 @@ impl ProjectBlocks {
             self.lines.insert(line, id);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::AssetSource as _;
+
+    use super::*;
+    use crate::kit;
+
+    #[test]
+    fn every_kind_of_block_has_an_icon_that_the_application_carries() {
+        for kind in kinds() {
+            let icon = kit::Assets.load(kind.icon).unwrap();
+            assert!(icon.is_some(), "{}: {}", kind.name, kind.icon);
+        }
     }
 }

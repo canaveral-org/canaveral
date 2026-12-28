@@ -4,21 +4,20 @@ use std::collections::BTreeSet;
 
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
-    IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, PermanentState,
-    ServiceResource, VolumeCondition, VolumeResource,
+    IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager,
+    ServiceResource, VolumeResource,
 };
 
 use super::map::Thing;
 use crate::{
     canvas::{BlockState, Tone},
     model::{
-        format,
-        services::{self, Copy, CopyState},
-        text::permanent,
+        services::Copy,
+        text::{services, volumes},
     },
 };
 
-pub use crate::model::text::routes::audience;
+pub use crate::model::text::{routes::audience, volumes::name as volume_name};
 
 pub const NODE: &str = "Node";
 pub const PORT: &str = "Port";
@@ -72,19 +71,12 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
 
 /// A volume of this size, such as "Volume, 20 GiB".
 pub fn volume_of(bytes: u64) -> String {
-    let size = format::bytes(bytes).replace(".0 ", " ");
-    format!("{VOLUME}, {size}")
+    format!("{VOLUME}, {}", volumes::size_of(bytes))
 }
 
 /// Where a service runs.
 pub fn on(nodes: String) -> String {
     format!("On {nodes}")
-}
-
-/// The name a volume gets when nobody gives it one.
-pub fn volume_name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
-    format!("volume-{}", &id[id.len() - 12..])
 }
 
 fn state(tone: Tone, text: impl Into<String>) -> BlockState {
@@ -98,87 +90,18 @@ pub fn removing() -> BlockState {
     state(Tone::Busy, "Being removed")
 }
 
-/// How a service does. The worst of its copies decides, and how many are
-/// healthy comes first when there are several.
-pub fn service_state(service: &ServiceResource, copies: &[Copy]) -> BlockState {
-    if service.state == PermanentState::Deleting {
-        return removing();
-    }
-    let healthy = services::count(copies, |copy| *copy == CopyState::Healthy);
-    let wanted = service.spec.workload.config.replicas as usize;
-    let worst = copies
-        .iter()
-        .filter(|copy| copy.state != CopyState::Removing)
-        .map(|copy| copy_state(&copy.state))
-        .max_by_key(|(rank, _)| *rank);
-    let (tone, text) = match worst {
-        None => return state(Tone::Idle, "No copies"),
-        Some((_, worst)) => (worst.tone, worst.text),
-    };
-    match (wanted, healthy) {
-        (1, _) => state(tone, text),
-        (_, healthy) if healthy == wanted => state(tone, format!("{healthy} of {wanted} healthy")),
-        _ => state(tone, format!("{healthy} of {wanted} healthy. {text}")),
-    }
+/// How a service does, and each of its copies.
+pub fn service_state(service: &ServiceResource, copies: Vec<Copy>) -> (BlockState, Vec<Tone>) {
+    let (tone, text, copies) = services::standing_with(service, copies);
+    (state(tone, text), copies)
 }
 
-/// How each copy that should run does.
-pub fn copies(copies: &[Copy]) -> Vec<Tone> {
-    let wanted = copies
-        .iter()
-        .filter(|copy| copy.state != CopyState::Removing);
-    wanted.map(|copy| copy_state(&copy.state).1.tone).collect()
-}
-
-/// How bad a state of a copy is next to the others, and what it is.
-fn copy_state(copy: &CopyState) -> (u8, BlockState) {
-    match copy {
-        CopyState::Healthy => (0, state(Tone::Active, "Healthy")),
-        CopyState::Removing => (0, removing()),
-        CopyState::Unreported => (1, state(Tone::Idle, "Not reported yet")),
-        CopyState::Other(other) => (1, state(Tone::Idle, format!("Other state ({other})"))),
-        CopyState::Starting => (2, state(Tone::Busy, "Starting")),
-        CopyState::Waiting => (2, state(Tone::Busy, "Choosing a node")),
-        CopyState::Replacing => (2, state(Tone::Busy, "Replacing the old version")),
-        CopyState::Unhealthy => (3, state(Tone::Warning, "Not healthy yet")),
-        CopyState::Uncertain => (4, state(Tone::Warning, "Its node does not answer")),
-        CopyState::Blocked(reason) => {
-            let mut reason = permanent::block_reason(reason);
-            reason[..1].make_ascii_uppercase();
-            (5, state(Tone::Warning, reason))
-        }
-        CopyState::Stopped => (6, state(Tone::Danger, "Stopped")),
-        CopyState::Broken => (7, state(Tone::Danger, "Keeps stopping")),
-    }
-}
-
-/// How a volume does. `used` says whether a service names it.
+/// How a volume does. `used` says whether a service names it: here nothing
+/// else says that none does.
 pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
-    let worst = volume.conditions.iter().map(condition);
-    if let Some((_, worst)) = worst.max_by_key(|(rank, _)| *rank) {
-        return worst;
-    }
-    match (&volume.observed, used) {
-        (Some(seen), _) if seen.attached => state(Tone::Active, "In use"),
-        (Some(_), true) => state(Tone::Idle, "Waiting for its service"),
-        (Some(_), false) => state(Tone::Idle, "Not used by a service"),
-        (None, _) => state(Tone::Idle, "Not reported yet"),
-    }
-}
-
-fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
-    use VolumeCondition::*;
-    match condition {
-        AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
-        ProvisionPending => (1, state(Tone::Busy, "Being made")),
-        AttachmentPending => (1, state(Tone::Busy, "Being attached")),
-        GrowthPending => (2, state(Tone::Busy, "Growing")),
-        DeletionPending => (3, removing()),
-        DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
-        StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
-        Unavailable => (5, state(Tone::Danger, "Not available")),
-        EngineRefused => (5, state(Tone::Danger, "The node refused it")),
-        Unknown(other) => (0, state(Tone::Idle, format!("Other state ({other})"))),
+    match volumes::state(volume, Some(used)) {
+        (tone, text) if text == volumes::NOT_ATTACHED => state(tone, volumes::UNUSED),
+        (tone, text) => state(tone, text),
     }
 }
 

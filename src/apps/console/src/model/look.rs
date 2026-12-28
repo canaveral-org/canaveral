@@ -44,24 +44,24 @@ impl Kind {
     }
 }
 
-/// How something is doing. The names are those of the canvas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How something is doing, from the best to the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tone {
+    /// It does what it should.
+    Active,
     /// At rest, or not known.
     Idle,
     /// On its way to another state.
     Busy,
-    /// It does what it should.
-    Active,
     Warning,
     Danger,
 }
 
 impl Tone {
     pub const ALL: [Tone; 5] = [
+        Tone::Active,
         Tone::Idle,
         Tone::Busy,
-        Tone::Active,
         Tone::Warning,
         Tone::Danger,
     ];
