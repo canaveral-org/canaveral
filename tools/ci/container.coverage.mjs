@@ -50,6 +50,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on',
+      'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
       'node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure',

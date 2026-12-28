@@ -2,9 +2,9 @@
 //!
 //! Schema 65 gates volume names, managers, reported usage and growing a volume
 //! in use. An earlier reader cannot decode those log entries or name rows, and
-//! would drop the new fields of a volume. Schema 59 gates service volume
-//! destinations. Keep the store, snapshot and peer gates together so the
-//! replicas cannot disagree.
+//! would drop the new fields of a volume. Schema 60 gates project role changes
+//! and their durable history. Keep the store, snapshot and peer gates together
+//! so the replicas cannot disagree.
 //!
 //! From schema 58 on, a command's log entry names the project rule it was
 //! proposed under. An entry without one is from before and keeps the earlier
@@ -22,6 +22,14 @@ pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/41-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_volume_names {
+    pub(crate) const SCHEMA_VERSION: u32 = 64;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_admins_build {
     pub(crate) const SCHEMA_VERSION: u32 = 59;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP47";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/35";

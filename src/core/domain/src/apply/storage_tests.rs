@@ -23,7 +23,7 @@ impl Volumes {
         put_tenant(
             &mut tx,
             project,
-            &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
         );
         for actor in [HOST, SECOND] {
             let mut node = fixture_node(&tx, actor);
@@ -1056,7 +1056,7 @@ fn volume_parent_and_references_are_project_scoped() {
     put_tenant(
         &mut f.tx,
         foreign,
-        &[(account, OrganisationRole::Owner, ProjectRole::Owner)],
+        &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
     );
     let mut node = fixture_node(&f.tx, SECOND);
     node.cluster.tenancy = NodeTenancy::Dedicated {

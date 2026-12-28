@@ -216,7 +216,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
     assert_eq!((grown.spec.size_bytes, &grown.spec.name), (8192, &name));
     let rows = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    // The entry is what schema 59 wrote: it knows no name and no manager.
+    // The entry is what an earlier schema wrote: it knows no name and no manager.
     let entry = logged(&source, VOLUME).unwrap();
     assert!(
         !entry.contains(r#""name""#) && !entry.contains("manager"),
