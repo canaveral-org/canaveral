@@ -297,6 +297,7 @@ impl HomeScreen {
                 let read = self.cards.read(cx);
                 let cards = shown.iter();
                 let cards = cards.map(|project| read.card(organisation, project, true, cx));
+                let unread = read.unread(shown.iter().map(|project| project.id));
                 let open = self.open(Route::Projects);
                 div()
                     .flex()
@@ -307,6 +308,7 @@ impl HomeScreen {
                         words::PROJECTS,
                         cards.collect(),
                     ))
+                    .children(unread)
                     .when(all, |this| {
                         this.child(kit::button(
                             "all-projects",

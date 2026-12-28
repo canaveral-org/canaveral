@@ -325,6 +325,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             }
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
+            // The Console asks for it when it does not understand an answer.
+            fixture
+                .api
+                .reply("getOpenApi", FakeResponse::problem(503, "unavailable"));
             fixture
                 .api
                 .reply("getVm", FakeResponse::new(200, fixture::builder()));

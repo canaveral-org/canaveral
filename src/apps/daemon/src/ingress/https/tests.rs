@@ -423,7 +423,7 @@ async fn shared_https_ends_a_certificate_by_its_date() {
     fixture.projection.certificate_clock = Some(1_000_000 - left);
     fixture.apply().await;
     let mut open = fixture.admitted(APP).await;
-    let last = nanos(Duration::from_secs(4));
+    let last = nanos(committed_seconds(4));
     fixture.clock.now.store(last - 1, Ordering::Relaxed);
     echo(&mut open).await;
     fixture.clock.now.store(last, Ordering::Relaxed);

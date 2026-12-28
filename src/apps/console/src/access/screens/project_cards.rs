@@ -132,6 +132,14 @@ impl ProjectCards {
         self.reading = None;
     }
 
+    /// Reads out how many of these projects could not be read.
+    pub fn unread(&self, projects: impl Iterator<Item = Id>) -> Option<impl IntoElement> {
+        let seen = projects.filter_map(|id| self.seen.get(&id));
+        let unread = seen.filter(|seen| matches!(seen, Seen::Old(_) | Seen::NotRead));
+        let unread = words::unread(unread.count())?;
+        Some(kit::announcement("unread-said", unread))
+    }
+
     /// The card of a project. One that is not `looked_into` has only its name.
     pub fn card(
         &self,

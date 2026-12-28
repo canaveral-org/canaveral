@@ -450,14 +450,156 @@ async fn shared_http_acknowledges_only_after_all_binds_and_retries() {
         .now
         .store(nanos(BIND_RETRY + MAX_SNAPSHOT_AGE), Ordering::Relaxed);
     assert_eq!(engine.challenge_acknowledgement().await.unwrap(), None);
-    tokio::time::timeout(LIMIT, async {
-        let mut poll = tokio::time::interval(WATCH_INTERVAL);
-        while TcpStream::connect(second).await.is_ok() {
-            poll.tick().await;
-        }
-    })
-    .await
-    .expect("stale port 80 socket must close");
+}
+
+async fn ask(address: SocketAddr, host: &str) -> TcpStream {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    stream
+        .write_all(format!("GET /a HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    stream
+}
+
+async fn assert_let_go(stream: &mut TcpStream) {
+    let heard = tokio::time::timeout(LIMIT, stream.read(&mut [0]))
+        .await
+        .expect("nobody waits for an answer that cannot come");
+    assert!(!matches!(heard, Ok(1..)));
+}
+
+async fn reply(stream: &mut TcpStream) -> String {
+    let mut response = String::new();
+    tokio::time::timeout(LIMIT, stream.read_to_string(&mut response))
+        .await
+        .expect("the visitor must hear something")
+        .unwrap();
+    response
+}
+
+async fn assert_silent(stream: &mut TcpStream) {
+    assert!(
+        tokio::time::timeout(WATCH_INTERVAL * 4, stream.read(&mut [0]))
+            .await
+            .is_err(),
+        "a visitor must wait while control is late"
+    );
+}
+
+#[tokio::test]
+async fn shared_http_holds_visitors_while_control_is_late_and_closes_with_the_lease() {
+    const OTHER: &str = "other.example.com";
+    let mut fixture = Fixture::new();
+    let projection = &mut fixture.projection;
+    projection.hostname_challenges.clear();
+    let mut other = projection.hostname_http[0].clone();
+    other.hostname = OTHER.into();
+    other.addresses.remove(0);
+    projection.hostname_http[0].addresses.truncate(1);
+    projection.hostname_http.push(other);
+    let bindings = Bound::default();
+    let engine = Engine::spawn_inner(
+        fixture.projection.node,
+        fixture.clock.clone(),
+        Arc::new(UnusedConnector),
+        binder(
+            bindings.clone(),
+            Arc::new(AtomicBool::new(false)),
+            fixture.addresses[1],
+        ),
+        false,
+    )
+    .unwrap();
+    let now = |after: Duration| fixture.clock.now.store(nanos(after), Ordering::Relaxed);
+    let mut projection = fixture.projection.clone();
+    engine
+        .reconcile(fixture.horizon(), projection.clone(), Vec::new())
+        .await
+        .unwrap();
+    let [first, second] = fixture.addresses.map(|ip| bindings.lock().unwrap()[&ip]);
+
+    // The last answer is too old, and the lease has not ended.
+    now(MAX_SNAPSHOT_AGE);
+    let mut visitors = [ask(first, NAME).await, ask(second, OTHER).await];
+    for visitor in &mut visitors {
+        assert_silent(visitor).await;
+    }
+    projection.revision += 1;
+    projection.clock += 3;
+    projection.grant_deadline += 3;
+    engine
+        .reconcile(fixture.horizon(), projection.clone(), Vec::new())
+        .await
+        .unwrap();
+    for visitor in &mut visitors {
+        assert!(reply(visitor).await.starts_with("HTTP/1.1 308"));
+    }
+
+    // A withdrawn address lets its visitor go, and the other one still waits.
+    now(MAX_SNAPSHOT_AGE * 2);
+    let mut kept = ask(first, NAME).await;
+    let mut withdrawn = ask(second, OTHER).await;
+    assert_silent(&mut kept).await;
+    assert_silent(&mut withdrawn).await;
+    projection.revision += 1;
+    projection.clock += 3;
+    projection.grant_deadline += 3;
+    projection.hostname_http.pop();
+    let sent = nanos(MAX_SNAPSHOT_AGE * 2);
+    engine
+        .restrict(fixture.clock.boot, sent, projection.clone())
+        .await
+        .unwrap();
+    assert_let_go(&mut withdrawn).await;
+    assert!(TcpStream::connect(second).await.is_err());
+    assert_silent(&mut kept).await;
+    projection.revision += 1;
+    engine
+        .reconcile(fixture.horizon(), projection, Vec::new())
+        .await
+        .unwrap();
+    assert!(reply(&mut kept).await.starts_with("HTTP/1.1 308"));
+
+    // Without another answer the port closes with the lease, and it lets
+    // everyone go who still waits.
+    now(MAX_SNAPSHOT_AGE * 3);
+    let mut waiting = ask(first, NAME).await;
+    assert_silent(&mut waiting).await;
+    now(Duration::from_secs(30));
+    assert_let_go(&mut waiting).await;
+    assert!(TcpStream::connect(first).await.is_err());
+}
+
+#[tokio::test]
+async fn shared_http_answers_a_late_request_after_the_next_answer() {
+    let fixture = Fixture::new();
+    let (tables, table) = watch::channel(Some(Arc::new(fixture.table())));
+    let access = Access {
+        clock: fixture.clock.clone(),
+        address: fixture.addresses[0],
+        table,
+    };
+    let (mut client, server) = tokio::io::duplex(4096);
+    let served = tokio::spawn(serve(access, server));
+    // The visitor connected in time, and its request came too late.
+    fixture
+        .clock
+        .now
+        .store(nanos(MAX_SNAPSHOT_AGE), Ordering::Relaxed);
+    client
+        .write_all(format!("GET /a HTTP/1.1\r\nHost: {NAME}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(WATCH_INTERVAL * 4, client.read(&mut [0]))
+            .await
+            .is_err()
+    );
+    tables.send_replace(Some(Arc::new(fixture.table())));
+    let mut response = String::new();
+    client.read_to_string(&mut response).await.unwrap();
+    assert!(response.starts_with("HTTP/1.1 308"), "{response}");
+    served.await.unwrap();
 }
 
 #[tokio::test]
@@ -526,7 +668,7 @@ async fn shared_http_two_nodes_answer_and_fenced_node_closes() {
 async fn shared_http_admission_stays_inside_the_node_connection_budget() {
     let fixture = Fixture::new();
     let bindings = Bound::default();
-    let (mut listeners, mut accepted) = Listeners::new(
+    let mut listeners = Listeners::new(
         fixture.clock.clone(),
         binder(
             bindings.clone(),
@@ -539,10 +681,7 @@ async fn shared_http_admission_stays_inside_the_node_connection_budget() {
     let mut sockets = Vec::new();
     for _ in 0..2 + MAX_CONNECTIONS {
         let client = TcpStream::connect(address).await.unwrap();
-        let (ip, stream) = tokio::time::timeout(LIMIT, accepted.recv())
-            .await
-            .unwrap()
-            .unwrap();
+        let (ip, stream) = tokio::time::timeout(LIMIT, listeners.next()).await.unwrap();
         sockets.push((client, ip, stream));
     }
     let mut clients = Vec::new();
