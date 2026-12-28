@@ -13,6 +13,7 @@ use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
+    io::ErrorKind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
@@ -31,6 +32,8 @@ mod context;
 mod database;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
+#[path = "compute/image.rs"]
+mod image;
 #[path = "networking/ingress_client.rs"]
 mod ingress_client;
 #[path = "cluster/installation.rs"]
@@ -294,6 +297,13 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
+    /// See the system images that VMs start from.
+    Image {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: image::Command,
+    },
     /// Manage project databases and their service connections.
     Database {
         #[command(flatten)]
@@ -489,6 +499,27 @@ impl fmt::Display for Refusal {
     }
 }
 
+/// The start of a machine or of a service that a change was for. A repeat must
+/// name it, or it would be a new change after a restart.
+#[derive(Clone, Debug)]
+pub enum Start {
+    Machine(Uuid),
+    /// A service that never started has none.
+    Service(Option<String>),
+}
+
+impl fmt::Display for Start {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Machine(id) => write!(out, "--boot-id {id}"),
+            Self::Service(id) => write!(out, "--start-id {}", id.as_deref().unwrap_or(NO_START)),
+        }
+    }
+}
+
+/// What --start-id takes for a service without a start.
+pub(crate) const NO_START: &str = "none";
+
 #[derive(Debug)]
 pub enum Failure {
     Api(Refusal),
@@ -517,8 +548,13 @@ pub enum Failure {
         name: String,
         ids: Vec<Uuid>,
     },
-    /// `--wait` ended before the change was finished. Says where it stands.
-    Unsettled(String),
+    /// `--wait` ended before the change to this service was finished. Says
+    /// where it stands, and what ended it if that was not the time.
+    Unsettled {
+        id: Uuid,
+        message: String,
+        cause: Option<Box<Failure>>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
@@ -528,13 +564,11 @@ pub enum Failure {
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
-    /// The API answered a mutation with 408 or a 5xx, so the change may have
-    /// been applied.
+    /// The API answered a mutation with 408 or a 5xx, or its answer was lost, so
+    /// the change may have been applied.
     Uncertain {
         operation_id: Option<Uuid>,
-        /// The start of the machine that the change was for. A repeat must name
-        /// it, or it would be a new change after a restart.
-        boot_id: Option<Uuid>,
+        start: Option<Start>,
         status: Option<u16>,
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
@@ -606,7 +640,7 @@ impl Failure {
                 cause: Some(cause), ..
             } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
-            Self::Unsettled(_) => 10,
+            Self::Unsettled { .. } => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal)
@@ -642,14 +676,19 @@ impl Failure {
             Self::SharedName { ids, .. } => {
                 json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
-            Self::Unsettled(_) => json!({"code": "wait_ended", "title": self.to_string()}),
+            Self::Unsettled { id, cause, .. } => json!({
+                "code": "wait_ended",
+                "title": self.to_string(),
+                "resourceId": id,
+                "cause": cause.as_ref().map(|cause| cause.json()),
+            }),
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
             }
             Self::Uncertain {
                 operation_id,
-                boot_id,
+                start,
                 status,
                 refusal,
                 named,
@@ -660,8 +699,10 @@ impl Failure {
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                     "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
                 });
-                if let Some(id) = boot_id {
-                    problem["bootId"] = json!(id);
+                match start {
+                    Some(Start::Machine(id)) => problem["bootId"] = json!(id),
+                    Some(Start::Service(id)) => problem["startId"] = json!(id),
+                    None => {}
                 }
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
@@ -739,7 +780,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Guide(message) | Self::Unsettled(message) => out.write_str(message),
+            Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
                 "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
@@ -804,7 +845,7 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
-                boot_id,
+                start,
                 status,
                 refusal,
                 named,
@@ -827,10 +868,10 @@ impl fmt::Display for Failure {
                 if let Some(version) = version {
                     write!(out, "--version {version}, ")?;
                 }
-                match boot_id {
-                    Some(boot_id) => write!(
+                match start {
+                    Some(start) => write!(
                         out,
-                        "--operation-id {operation} --boot-id {boot_id}: the machine then does it at most once."
+                        "--operation-id {operation} {start}: the machine then does it at most once."
                     ),
                     None => write!(
                         out,
@@ -918,20 +959,37 @@ fn refusal(error: &Error) -> Option<Refusal> {
     })
 }
 
+/// Whether the address refused the connection, so the request never left.
+fn nothing_listens(error: &Error) -> bool {
+    let mut source = std::error::Error::source(error);
+    while let Some(error) = source {
+        let io = error.downcast_ref::<std::io::Error>();
+        if io.is_some_and(|io| io.kind() == ErrorKind::ConnectionRefused) {
+            return true;
+        }
+        source = error.source();
+    }
+    false
+}
+
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
         if let Some(problem) = error.certificate_problem() {
             return Self::Certificate(problem);
         }
         if let Error::UncertainMutation(uncertain) = &error {
-            if matches!(
-                uncertain.reason,
-                UncertainReason::Server | UncertainReason::Timeout
-            ) {
+            let lost = uncertain.reason == UncertainReason::Transport
+                && !nothing_listens(&uncertain.cause);
+            if lost
+                || matches!(
+                    uncertain.reason,
+                    UncertainReason::Server | UncertainReason::Timeout
+                )
+            {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
-                    boot_id: None,
+                    start: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
@@ -1366,6 +1424,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             command.run(&api, organisation).await?
         }
         Operation::Model { command } => command.run(&api).await?,
+        Operation::Image { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Database { place, command } => {
             let scope = place.resolve(&api).await?;
             command.run(&api, scope.organisation, scope.project).await?

@@ -244,9 +244,16 @@ mod tests {
         };
 
         // The answer is lost: the message gives the ID that the name led to.
-        for (operation, change) in changes("web") {
+        let all = || changes("web").into_iter();
+        let all = all()
+            .map(|it| (it, false))
+            .chain(all().map(|it| (it, true)));
+        for ((operation, change), cut) in all {
             fake.reply("listServices", page(&[service(4, "web", "desired")], None));
-            fake.reply(operation, FakeResponse::problem(503, "unavailable"));
+            match cut {
+                true => fake.disconnect(operation),
+                false => fake.reply(operation, FakeResponse::problem(503, "unavailable")),
+            }
             let failure = change.run(&api, scope, scope, Kind::Service).await;
             let failure = failure.unwrap_err();
             assert_eq!(failure.exit_code(), 8, "{operation}");
@@ -316,13 +323,19 @@ mod tests {
 
         // One that is being deleted gives the name up. When the answer is
         // lost, the message names the new ID, so a repeat finds the same one.
-        fake.reply("listServices", page(&[service(4, "web", "deleting")], None));
-        fake.reply("createService", FakeResponse::problem(503, "unavailable"));
-        let failure = create(&api).await;
-        let sent = fake.requests().pop().unwrap();
-        assert_eq!(sent.operation, "createService");
-        let id = failure.json()["resourceId"].as_str().unwrap().to_owned();
-        assert!(sent.path.ends_with(&id) && failure.to_string().contains(&id));
+        for cut in [false, true] {
+            fake.reply("listServices", page(&[service(4, "web", "deleting")], None));
+            match cut {
+                true => fake.disconnect("createService"),
+                false => fake.reply("createService", FakeResponse::problem(503, "unavailable")),
+            }
+            let failure = create(&api).await;
+            assert_eq!(failure.exit_code(), 8);
+            let sent = fake.requests().pop().unwrap();
+            assert_eq!(sent.operation, "createService");
+            let id = failure.json()["resourceId"].as_str().unwrap().to_owned();
+            assert!(sent.path.ends_with(&id) && failure.to_string().contains(&id));
+        }
 
         // A repeat without that ID would make another service.
         api.operation_id = Some(Uuid::from_u128(7));
@@ -343,12 +356,17 @@ mod tests {
             wait: Wait::default(),
         };
         let read = json!({"id": id, "version": 6});
-        fake.reply("getService", FakeResponse::new(200, read));
-        fake.reply("deleteService", FakeResponse::problem(503, "unavailable"));
-        let failure = delete().run(&api, id, id, Kind::Service).await.unwrap_err();
-        assert_eq!(failure.json()["version"], 6);
-        assert!(failure.to_string().contains("--version 6, --operation-id"));
-        assert_eq!(fake.requests().pop().unwrap().expected_version, Some(6));
+        for cut in [false, true] {
+            fake.reply("getService", FakeResponse::new(200, read.clone()));
+            match cut {
+                true => fake.disconnect("deleteService"),
+                false => fake.reply("deleteService", FakeResponse::problem(503, "unavailable")),
+            }
+            let failure = delete().run(&api, id, id, Kind::Service).await.unwrap_err();
+            assert_eq!(failure.json()["version"], 6);
+            assert!(failure.to_string().contains("--version 6, --operation-id"));
+            assert_eq!(fake.requests().pop().unwrap().expected_version, Some(6));
+        }
 
         // The API knows the repeat by that version, not by a newer one.
         api.operation_id = Some(Uuid::from_u128(7));
