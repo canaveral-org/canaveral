@@ -65,7 +65,7 @@ fn main() {
             session: FakeSession::SignedOut,
             size: (1300, 860),
             scale: 1.,
-            keys: Vec::new(),
+            steps: Vec::new(),
         })
         .unwrap();
         let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
