@@ -182,6 +182,7 @@ pub fn condition(condition: Condition) -> Option<String> {
         Condition::Fenced => "Kept out of the cluster",
         Condition::Draining => "Takes no new work",
         Condition::Unheard => "State not known",
+        Condition::Unreported => "Health not reported",
         Condition::Overcommitted => "More reserved than it may hold",
     };
     Some(text.into())
@@ -426,7 +427,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Busy,
         ),
         (
-            machines(|condition| condition == Condition::Unheard),
+            machines(|condition| matches!(condition, Condition::Unheard | Condition::Unreported)),
             "machine does not say how it is",
             "machines do not say how they are",
             Tone::Idle,

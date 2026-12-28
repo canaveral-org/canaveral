@@ -104,13 +104,16 @@ pub enum Condition {
     /// It only runs the cluster, and such a machine sends no reports. So its
     /// silence says nothing about it.
     Unheard,
+    /// The same, but it sends what it uses. So it is there, which does not say
+    /// that it is well.
+    Unreported,
     Working,
 }
 
 impl Condition {
     pub fn tone(self) -> Tone {
         match self {
-            Self::Removed | Self::Unheard => Tone::Idle,
+            Self::Removed | Self::Unheard | Self::Unreported => Tone::Idle,
             Self::Joining | Self::Draining => Tone::Busy,
             Self::Overcommitted => Tone::Warning,
             Self::Away(_) | Self::Unwell | Self::Fenced => Tone::Danger,
@@ -304,9 +307,12 @@ fn machine(
         Condition::Overcommitted if !takes_apps && !beyond(processor) && !beyond(memory) => {
             Condition::Working
         }
-        // It still sends what it uses.
-        Condition::Away(_) if only_control && current => Condition::Working,
-        Condition::Away(_) if only_control => Condition::Unheard,
+        // What the cluster has on record about it holds without its reports.
+        Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
+            known @ (Condition::Fenced | Condition::Unwell) => known,
+            _ if current => Condition::Unreported,
+            _ => Condition::Unheard,
+        },
         condition => condition,
     };
     let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
@@ -994,25 +1000,28 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_that_only_runs_the_cluster_is_heard_by_its_numbers() {
+    fn a_machine_that_sends_only_what_it_uses_is_not_called_healthy() {
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_000)];
         nodes[0].cluster.roles.control = true;
         let two = &mut nodes[1];
         two.cluster.budgets.permanent = serde_json::from_value(amounts(0, 0)).unwrap();
         two.inventory.disk = None;
         two.inventory.health = None;
-        let condition = |state: &str| {
+        let condition = |nodes: &[Node], state: &str| {
             let metrics = serde_json::from_value(json!({
                 "nodeId": TWO, "now": 1_100, "state": state,
                 "capacity": { "cpuMillicores": 4000, "memoryBytes": 1 },
             }));
             let metrics = HashMap::from([(TWO.parse().unwrap(), metrics.unwrap())]);
-            let map = map(&nodes, &HashMap::new(), &metrics, None, 1_100);
+            let map = map(nodes, &HashMap::new(), &metrics, None, 1_100);
             let two = map.machines.into_iter().find(|of| of.name == "Two");
             two.unwrap().condition
         };
-        assert_eq!(condition("current"), Condition::Working);
-        assert_eq!(condition("outdated"), Condition::Unheard);
+        assert_eq!(condition(&nodes, "current"), Condition::Unreported);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
+        nodes[1].cluster.placement.fenced = true;
+        assert_eq!(condition(&nodes, "current"), Condition::Fenced);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Fenced);
     }
 
     #[test]
