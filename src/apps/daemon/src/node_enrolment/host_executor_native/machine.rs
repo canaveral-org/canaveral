@@ -248,6 +248,14 @@ impl Seen {
 
 impl Case<'_> {
     async fn propose(&self, mutation: Mutation) {
+        let result = self.try_propose(mutation).await;
+        assert!(
+            matches!(result, Outcome::V1(Applied::Resource(_))),
+            "{result:?}"
+        );
+    }
+
+    async fn try_propose(&self, mutation: Mutation) -> Outcome {
         let operation = Operation {
             id: Uuid::new_v4(),
             fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
@@ -258,8 +266,7 @@ impl Case<'_> {
             }
             _ => None,
         };
-        let result = self
-            .store
+        self.store
             .propose(Command::V2(CommandV2 {
                 actor: self.operator,
                 at: now(),
@@ -268,11 +275,7 @@ impl Case<'_> {
                 mutation,
             }))
             .await
-            .unwrap();
-        assert!(
-            matches!(result, Outcome::V1(Applied::Resource(_))),
-            "{result:?}"
-        );
+            .unwrap()
     }
 
     async fn read(&self, actor: Actor, kind: QueryKind) -> View {
@@ -294,13 +297,12 @@ impl Case<'_> {
         }
     }
 
-    async fn edit(&self, vm: Object, change: serde_json::Value) {
-        self.propose(Mutation::EditPermanent {
+    fn change(vm: Object, change: serde_json::Value) -> Mutation {
+        Mutation::EditPermanent {
             object: vm,
             patch: serde_json::json!({"workload": {"config": change}}),
             manager: PermanentManager::Direct,
-        })
-        .await;
+        }
     }
 
     /// Lets the host and control work until `done` has an answer.
@@ -312,6 +314,7 @@ impl Case<'_> {
     ) -> T {
         let client = executor::socket_fixture(self.socket.to_owned());
         let started = std::time::Instant::now();
+        let mut seen = String::new();
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
@@ -343,6 +346,11 @@ impl Case<'_> {
                 })
                 .await;
             let passed = pass.is_ok();
+            let shown = format!("{pass:?}");
+            if shown != seen {
+                println!("{what}: the daemon's pass now gives {shown}");
+                seen = shown;
+            }
             self.planner
                 .step(&self.store, true, Some(self.imports), None)
                 .await
@@ -500,6 +508,12 @@ impl Case<'_> {
 
         first.0.kill().unwrap();
         first.0.wait().unwrap();
+        // The daemon asks for its work while nobody answers.
+        let gone = std::time::Instant::now();
+        self.until("the executor is away", 30, || {
+            (gone.elapsed().as_secs() >= 8).then_some(())
+        })
+        .await;
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
         let worker = {
@@ -533,7 +547,8 @@ impl Case<'_> {
         let clean = "journalctl -q -b -1 -o cat | grep -c 'Reached target .*Power'";
         assert_eq!(guest.say(clean), "1", "the guest lost its power");
 
-        self.edit(vm, serde_json::json!({"stopped": true})).await;
+        self.propose(Self::change(vm, serde_json::json!({"stopped": true})))
+            .await;
         self.until("the VM is off", 200, || {
             (seen.machines() == 0).then_some(())
         })
@@ -549,7 +564,22 @@ impl Case<'_> {
         let more = serde_json::json!({
             "stopped": false, "resources": {"memoryBytes": 2 * MEMORY},
         });
-        self.edit(vm, more).await;
+        // Other settings wait until the host has confirmed the end.
+        let asked = std::time::Instant::now();
+        loop {
+            let result = self.try_propose(Self::change(vm, more.clone())).await;
+            if matches!(result, Outcome::V1(Applied::Resource(_))) {
+                break;
+            }
+            assert!(
+                matches!(
+                    result,
+                    Outcome::V1(Applied::Rejected(ErrorCode::PermanentBusy))
+                ) && asked.elapsed().as_secs() < 60,
+                "{result:?}"
+            );
+            self.until("the host reports", 30, || Some(())).await;
+        }
         let (guest, _) = self
             .until("the VM is on again", 300, next_boot(second_boot))
             .await;
