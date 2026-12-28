@@ -1500,7 +1500,7 @@ fn migrate(
             // Format 70 gates volume names, managers and usage.
             // Format 71 gates the delivery of secrets.
             // None of them changes the SQLite tables.
-            56..=70 => {
+            56..=71 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }
