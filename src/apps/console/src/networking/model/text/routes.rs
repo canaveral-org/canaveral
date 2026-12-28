@@ -167,18 +167,47 @@ fn route_publication(route: &RouteResource) -> Option<String> {
     })
 }
 
-/// The API leaves the publication out of a list, so a row does not tell it.
-pub fn row_detail(route: &RouteResource, services: &Names) -> String {
-    format!(
-        "{}, to {}, {}",
-        listener(route),
-        backend(route, services),
-        permanent::state(&route.state)
-    )
+/// Said where how a route does could not be read.
+pub const STATE_UNREAD: &str = "Could not be checked";
+/// Instead of where a route leads, when that is gone.
+pub const NO_SERVICE: &str = "No service";
+/// How a route does whose service is gone.
+pub const SERVICE_GONE: &str = "Its service no longer exists";
+
+/// The address that people use, and what to say below it. A port has no name of
+/// its own, so it goes by the one of its route, as on the canvas.
+pub fn address(route: &RouteResource) -> (String, String) {
+    let name = route.spec.name.clone();
+    match &route.spec.workload.config.listener {
+        PermanentRouteConfigListener::Https(https) => (https.hostname.clone(), name),
+        PermanentRouteConfigListener::Tcp(_) => (name, listener(route)),
+    }
 }
 
-pub fn row_name(route: &RouteResource, services: &Names) -> String {
-    format!("{}, {}", route.spec.name, row_detail(route, services))
+/// Where a route leads, for its card, or that it is gone. `services` are those
+/// of the project, once they are read.
+pub fn leads_to(route: &RouteResource, services: Option<&Names>) -> Result<String, &'static str> {
+    match (&route.spec.workload.config.backend, services) {
+        (PermanentRouteConfigBackend::Service(service), Some(services))
+            if !services.knows(service.service_id) =>
+        {
+            Err(NO_SERVICE)
+        }
+        (PermanentRouteConfigBackend::Service(service), Some(services)) => Ok(format!(
+            "{}, port {}",
+            services.of(service.service_id),
+            service.port
+        )),
+        (PermanentRouteConfigBackend::Service(service), None) => {
+            Ok(format!("A service, port {}", service.port))
+        }
+        (PermanentRouteConfigBackend::Environment(environment), _) => Ok(on_loan(environment.port)),
+    }
+}
+
+/// Something that was borrowed for a while, which has no name.
+pub fn on_loan(port: u64) -> String {
+    format!("Something on loan, port {port}")
 }
 
 pub fn open(route: &RouteResource) -> String {

@@ -8,6 +8,7 @@ use canaveral_sdk::types::{
 
 use super::permanent;
 use crate::model::{
+    format,
     look::Tone,
     specs::{self, Platform},
 };
@@ -141,17 +142,28 @@ pub fn system(vm: &VmResource) -> &'static str {
     platform(Platform::of(&vm.spec.workload.config.boot).0)
 }
 
-pub fn row_detail(vm: &VmResource) -> String {
-    format!(
-        "{}, {}, {}",
-        permanent::state(&vm.state),
-        architecture(&vm.spec.workload.config.architecture),
-        permanent::placement(&vm.conditions, &vm.observed)
-    )
+/// What it runs and for which processors, such as "Linux, ARM, 64-bit".
+pub fn runs(vm: &VmResource) -> String {
+    let processors = architecture(&vm.spec.workload.config.architecture);
+    format!("{}, {processors}", system(vm))
 }
 
-pub fn row_name(vm: &VmResource) -> String {
-    format!("{}, {}", vm.spec.name, row_detail(vm))
+/// How large it is: what each size is of, and the size.
+pub fn sizes(vm: &VmResource) -> [(&'static str, String); 3] {
+    let size = &vm.spec.workload.config.resources;
+    [
+        ("Processor", format::cpu(size.cpu_millicores)),
+        ("Memory", format::bytes(size.memory_bytes)),
+        ("Disk", format::bytes(size.disk_bytes)),
+    ]
+}
+
+/// Its card, as it is read out.
+pub fn card_name(vm: &VmResource) -> String {
+    let mut parts = vec![open(vm), standing(vm).1, runs(vm)];
+    let sizes = sizes(vm).into_iter();
+    parts.extend(sizes.map(|(name, size)| format!("{name} {size}")));
+    parts.join(", ")
 }
 
 pub fn open(vm: &VmResource) -> String {

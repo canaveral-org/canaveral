@@ -4,15 +4,83 @@
 //! withdrawing a claim, and withdrawing a publication, on the claim's own
 //! generation.
 
-use canaveral_sdk::types::{ClaimHostname, Id, IngressPublish, IngressPublishBindsItem};
-use gpui_kit::App;
+use std::{collections::BTreeMap, sync::Arc};
+
+use canaveral_sdk::{
+    types::{
+        ClaimHostname, HostnameStatus, Id, IngressPublish, IngressPublishBindsItem, IngressStatus,
+    },
+    CanaveralClient, Error, ErrorCode,
+};
+use gpui_kit::{App, AppContext as _, Entity};
 
 use super::{
     changes::{client, send},
+    live::Live,
+    map::{each, one},
     permanent::Place,
     MutationId,
 };
 use crate::model::errors::Wording;
+
+/// What a route publishes, or none where it publishes nothing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Published {
+    Hostname(Option<HostnameStatus>),
+    Port(Option<IngressStatus>),
+}
+
+/// What each of `routes` publishes, by its ID and whether it has a hostname:
+/// `getHostname` or `getIngressPublication` for each. A route that this person
+/// may not see is left out.
+pub fn published(
+    organisation: Id,
+    project: Id,
+    routes: Vec<(Id, bool)>,
+    cx: &mut App,
+) -> Entity<Live<BTreeMap<Id, Published>>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(move |client: &CanaveralClient| {
+                let (client, routes) = (client.clone(), routes.clone());
+                Box::pin(async move {
+                    let read = each(routes, |(id, has_hostname)| {
+                        let client = client.clone();
+                        async move {
+                            let published = if has_hostname {
+                                let call = client.get_hostname(organisation, project, id);
+                                let read = one(call, |value| serde_json::from_value(value).ok());
+                                found(read.await)?.map(Published::Hostname)
+                            } else {
+                                let call =
+                                    client.get_ingress_publication(organisation, project, id);
+                                let read = one(call, |value| serde_json::from_value(value).ok());
+                                found(read.await)?.map(Published::Port)
+                            };
+                            Ok(published.map(|published| (id, published)))
+                        }
+                    });
+                    Ok(read.await?.into_iter().flatten().collect())
+                })
+            }),
+            |_| false,
+            cx,
+        )
+    })
+}
+
+/// What was read, none in it where there is nothing, and none at all for what
+/// this person may not see.
+fn found<T>(answer: Result<T, Error>) -> Result<Option<Option<T>>, Error> {
+    match answer {
+        Ok(value) => Ok(Some(Some(value))),
+        Err(error) => match error.code() {
+            Some(ErrorCode::NotFound) => Ok(Some(None)),
+            Some(ErrorCode::Forbidden) => Ok(None),
+            _ => Err(error),
+        },
+    }
+}
 
 /// Claims the exact hostname of an HTTPS route, served by `nodes`:
 /// `claimHostname`, on the route's generation.

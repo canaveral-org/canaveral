@@ -52,6 +52,10 @@ impl Names {
     pub fn of(&self, id: Id) -> String {
         self.0.get(&id).cloned().unwrap_or_else(|| id.to_string())
     }
+
+    pub fn knows(&self, id: Id) -> bool {
+        self.0.contains_key(&id)
+    }
 }
 
 /// The roles of a node, such as "control, vm, container", or "None".

@@ -147,6 +147,7 @@ mod tests {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
             leaving: false,
+            stopped: false,
             volumes: Vec::new(),
         }];
         assert_eq!(

@@ -149,18 +149,47 @@ async fn the_routes_of_a_project_are_listed(cx: &mut TestAppContext) {
     assert!(list.path.contains(LAB) && list.path.contains(PROJECT));
     let tree = spoken(cx, window);
     for expected in [
-        "Example Web, HTTPS app.example.com, to Example API, port http, Saved",
-        &format!(
-            "Example Database, TCP port 5432, to ephemeral request {LEASED}, port 5432, Saved"
-        ),
-        "Open route Example Web",
+        "Open route Example Web, HTTPS app.example.com, to Example API, port http, \
+         Waiting for its DNS record, Anyone",
+        "Open route Example Database, TCP port 5432, to Something on loan, port 5432, Published",
         words::NEW,
         shared::NEW_JSON,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // The API does not say it in a list, so the list does not guess.
-    assert!(!tree.contains("not published"), "{tree}");
+    // An ID says nothing to a person, and what it is of has no name.
+    assert!(!tree.contains(LEASED), "{tree}");
+}
+
+/// What nobody could read is not called published, nor unpublished.
+#[gpui_kit::test]
+async fn a_route_whose_service_is_gone_says_so_and_one_unread_too(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": null });
+    for (operation, answer) in [
+        ("listRoutes", FakeResponse::new(200, common::routes())),
+        ("listServices", FakeResponse::new(200, nothing)),
+        ("getHostname", FakeResponse::new(200, common::hostname())),
+        (
+            "getIngressPublication",
+            FakeResponse::problem(403, "forbidden"),
+        ),
+    ] {
+        fixture.api.reply(operation, answer);
+    }
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in [
+        "HTTPS app.example.com, No service, Its service no longer exists",
+        "to Something on loan, port 5432, Could not be checked",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
 }
 
 #[gpui_kit::test]
@@ -188,7 +217,8 @@ async fn an_https_route_shows_its_claim_and_the_proof_it_needs(cx: &mut TestAppC
     );
     assert_eq!(common::screen_title(cx, window), "Example Web");
     // An HTTPS route has no TCP publication to read.
-    assert_eq!(count(&fixture, "getIngressPublication"), 0);
+    // The cards of the list asked for the one of the other route.
+    assert_eq!(count(&fixture, "getIngressPublication"), 1);
     let tree = spoken(cx, window);
     assert!(!tree.contains("not published"), "{tree}");
     for expected in [
@@ -599,6 +629,7 @@ async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext)
         "listServices",
         FakeResponse::problem(403, "permission_denied"),
     );
+    fixture.answer_published();
     visit(cx, window, &shell, Route::Routes);
     click(cx, window, "new-route");
     let dialog = list_dialog(cx, &shell);

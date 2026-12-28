@@ -3,23 +3,28 @@
 //! listens, where it sends, its state and its publication. It creates one
 //! from a form or from JSON.
 
-use canaveral_sdk::types::{Id, RouteResource};
+use std::{collections::BTreeMap, rc::Rc};
+
+use canaveral_sdk::types::{Id, PermanentRouteConfigBackend, PermanentState, RouteResource};
 use gpui_kit::{
     div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
-    api::{self, live, Kind, Live, Session},
-    kit::{self, ListRow},
+    api::{self, live, Kind, Live, Published, Session},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
         databases::ServiceName,
         errors::{self, Wording},
+        live::LiveState,
+        look::{self, Tone},
         route::Route,
         specs::{self, RouteFill, RouteForm},
         text,
         text::{nodes::Names, permanent as shared, routes as words},
     },
+    project_canvas::text as canvas,
 };
 
 use super::{
@@ -31,6 +36,54 @@ use super::{
 
 /// The choice of [`words::BACKEND`] that is a service.
 const SERVICE_BACKEND: usize = 0;
+
+/// What the routes publish. The list does not tell, so each is asked for.
+enum Reach {
+    NotRead,
+    Of(BTreeMap<Id, Published>),
+    Failed,
+}
+
+impl Reach {
+    /// How a route does, in the words of the canvas, or nothing before the first
+    /// answer. `services` are those of the project, once they are read.
+    fn state(
+        &self,
+        route: &RouteResource,
+        services: Option<&[ServiceName]>,
+    ) -> Option<(Tone, String)> {
+        if route.state == PermanentState::Deleting {
+            let state = canvas::removing();
+            return Some((state.tone, state.text));
+        }
+        let mut stopped = false;
+        let backend = &route.spec.workload.config.backend;
+        if let (PermanentRouteConfigBackend::Service(to), Some(services)) = (backend, services) {
+            match services.iter().find(|known| known.id == to.service_id) {
+                Some(service) => stopped = service.stopped,
+                None => return Some((Tone::Danger, words::SERVICE_GONE.into())),
+            }
+        }
+        let read = match self {
+            Self::NotRead => return None,
+            Self::Of(read) => read.get(&route.id),
+            Self::Failed => None,
+        };
+        let state = match read {
+            Some(Published::Hostname(claim)) => canvas::hostname_state(claim.as_ref(), stopped),
+            Some(Published::Port(status)) => canvas::port_state(status.as_ref(), stopped),
+            None => return Some((Tone::Idle, words::STATE_UNREAD.into())),
+        };
+        Some((state.tone, state.text))
+    }
+}
+
+/// The routes that are asked for what they publish, while they are on screen.
+struct Reading {
+    routes: Vec<(Id, bool)>,
+    _published: Entity<Live<BTreeMap<Id, Published>>>,
+    _observing: Subscription,
+}
 
 /// The project chosen, and its routes.
 struct Chosen {
@@ -106,6 +159,8 @@ pub struct RoutesScreen {
     session: Entity<Session>,
     choice: Entity<ProjectChoice>,
     chosen: Option<Chosen>,
+    reading: Option<Reading>,
+    reach: Reach,
     navigate: Navigate,
     dialog: Option<WeakEntity<ChangeDialog>>,
     _observing: [Subscription; 2],
@@ -123,6 +178,8 @@ impl RoutesScreen {
             session,
             choice,
             chosen: None,
+            reading: None,
+            reach: Reach::NotRead,
             navigate,
             dialog: None,
         };
@@ -171,6 +228,70 @@ impl RoutesScreen {
         cx.notify();
     }
 
+    /// Asks for what the routes publish, one request for each, while they are on
+    /// screen.
+    fn look_into(&mut self, organisation: Id, project: Id, cx: &mut Context<Self>) {
+        let routes = self.routes().and_then(|it| it.read(cx).state().loaded());
+        let Some(routes) = routes.filter(|routes| !routes.is_empty()) else {
+            return;
+        };
+        let routes = routes.iter().map(|it| (it.id, words::is_https(it)));
+        let routes: Vec<_> = routes.collect();
+        if self.reading.as_ref().is_some_and(|it| it.routes == routes) {
+            return;
+        }
+        let published = api::published(organisation, project, routes.clone(), cx);
+        let observing = cx.observe(&published, |this, published, cx| {
+            match published.read(cx).state() {
+                LiveState::Loaded(read) => this.reach = Reach::Of(read.clone()),
+                LiveState::Failed(_) => this.reach = Reach::Failed,
+                _ => return,
+            }
+            cx.notify();
+        });
+        self.reading = Some(Reading {
+            routes,
+            _published: published,
+            _observing: observing,
+        });
+    }
+
+    /// Stops asking for it while another screen shows. By the time this one
+    /// shows again the answers are old, so they are asked for anew.
+    pub fn rest(&mut self) {
+        self.reading = None;
+        self.reach = Reach::NotRead;
+    }
+
+    /// "New route" for the bar above, once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        Some(MainAction {
+            id: "new-route",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
+        })
+    }
+
+    /// "New from JSON" for the bar above, once a project is chosen.
+    pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        let from_json = kit::Tool {
+            id: "new-route-json",
+            symbol: Symbol::Json,
+            label: shared::NEW_JSON,
+            on_press: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create_from_json(window, cx));
+            }),
+        };
+        Some(from_json.into_any_element())
+    }
+
     /// Opens the dialog that creates a route from its form.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(chosen) = &self.chosen else {
@@ -214,38 +335,25 @@ impl RoutesScreen {
         self.dialog = Some(dialog.downgrade());
     }
 
-    fn list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn list(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let Chosen {
             key,
             routes,
             services,
             ..
         } = self.chosen.as_ref()?;
-        let services = service_names(services, cx);
-        let (organisation, project) = *key;
+        let (key, routes, services) = (*key, routes.clone(), services.clone());
+        let (organisation, project) = key;
         let reload = routes.clone();
         let navigate = self.navigate.clone();
-        let actions = kit::row(
-            "route-actions",
-            vec![
-                kit::action(
-                    "new-route",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "new-route-json",
-                    shared::NEW_JSON,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
-                )
-                .into_any_element(),
-            ],
-        );
+        self.look_into(organisation, project, cx);
+        let reach = &self.reach;
+        // Without them a card cannot say that the service is gone.
+        let known = services.read(cx).state();
+        let known = known.has_answered().then(|| {
+            let list = known.loaded().map_or(&[][..], Vec::as_slice);
+            (list, service_names(&services, cx))
+        });
         let list = kit::live(
             "routes-data",
             routes.read(cx).state(),
@@ -255,41 +363,66 @@ impl RoutesScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |routes| {
-                let rows = routes
-                    .iter()
-                    .map(|route| {
-                        let navigate = navigate.clone();
-                        let to = Route::RouteDetail(organisation, project, route.id);
-                        ListRow {
-                            main: route.spec.name.clone(),
-                            beside: words::row_detail(route, &services),
-                            name: words::row_name(route, &services),
-                            current: false,
-                            actions: vec![kit::action(
-                                ElementId::Name(format!("open-{}", route.id).into()),
-                                shared::OPEN,
-                                Some(words::open(route)),
-                                true,
-                                move |_, window, cx| navigate(to, window, cx),
-                            )
-                            .into_any_element()],
-                        }
-                    })
-                    .collect();
-                kit::rows("routes", words::LIST, rows, cx).into_any_element()
+                let cards = routes.iter().map(|route| {
+                    let navigate = navigate.clone();
+                    let to = Route::RouteDetail(organisation, project, route.id);
+                    let leads = words::leads_to(route, known.as_ref().map(|(_, names)| names));
+                    card(
+                        route,
+                        leads,
+                        reach.state(route, known.as_ref().map(|(services, _)| *services)),
+                        Rc::new(move |window, cx| navigate(to, window, cx)),
+                        cx,
+                    )
+                });
+                kit::cards("routes", words::LIST, cards.collect()).into_any_element()
             },
             cx,
         );
-        Some(
+        Some(list.into_any_element())
+    }
+}
+
+/// A route by its address, with a line to where it leads, how it does and who
+/// may reach it.
+fn card(
+    route: &RouteResource,
+    leads: Result<String, &'static str>,
+    state: Option<(Tone, String)>,
+    open: OnSelect,
+    cx: &App,
+) -> AnyElement {
+    let id = |part: &str| ElementId::Name(format!("{part}-{}", route.id).into());
+    let (address, detail) = words::address(route);
+    let mut name = vec![words::open(route), words::listener(route)];
+    name.push(match &leads {
+        Ok(to) => format!("to {to}"),
+        Err(nothing) => (*nothing).to_owned(),
+    });
+    name.extend(state.iter().map(|(_, state)| state.clone()));
+    let audience = words::audience(&route.spec.workload.config.audience);
+    name.push(audience.clone());
+    let nothing = leads.as_ref().err().copied().unwrap_or_default();
+    kit::card(
+        id("open"),
+        name.join(", "),
+        Some(open),
+        vec![
+            kit::card_head(Symbol::Kind(look::Kind::Address), address, detail, cx)
+                .into_any_element(),
+            kit::joined(look::Kind::Service, leads.ok(), nothing, cx).into_any_element(),
+            // This line is there before its words are, so nothing moves.
             div()
                 .flex()
-                .flex_col()
+                .justify_between()
                 .gap_3()
-                .child(actions)
-                .child(list)
+                .min_h_5()
+                .children(state.map(|(tone, state)| kit::status(id("state"), tone, state, cx)))
+                .child(kit::quiet(audience, cx))
                 .into_any_element(),
-        )
-    }
+        ],
+    )
+    .into_any_element()
 }
 
 /// The text fields of the form of a route, in order.
@@ -359,7 +492,6 @@ impl Render for RoutesScreen {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w_128()
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()

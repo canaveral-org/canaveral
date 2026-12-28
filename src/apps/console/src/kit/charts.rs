@@ -202,19 +202,25 @@ pub fn copies(
 /// How many there are of a kind, by its picture. What it is in says the same
 /// in words.
 pub fn count(kind: Kind, count: usize, cx: &App) -> impl IntoElement {
+    counted(Symbol::Kind(kind), count.to_string(), cx)
+}
+
+/// The same in `words`, for something that its picture alone does not tell.
+pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let quiet = hsla(palette(cx).quiet);
+    let color = match symbol {
+        Symbol::Kind(kind) => kind_color(kind, cx),
+        _ => quiet,
+    };
     div()
         .flex()
+        .flex_none()
         .items_center()
         .gap_1()
         .text_xs()
-        .text_color(hsla(palette(cx).quiet))
-        .child(
-            Symbol::Kind(kind)
-                .icon()
-                .size_3p5()
-                .text_color(kind_color(kind, cx)),
-        )
-        .child(count.to_string())
+        .text_color(quiet)
+        .child(symbol.icon().size_3p5().text_color(color))
+        .child(words.into())
 }
 
 /// A line from the thing on a card to what it is joined to. When that is

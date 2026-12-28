@@ -130,10 +130,10 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Example Builder, Saved, Intel or AMD, 64-bit, reported ready",
+        "Open virtual machine Example Builder, Running, Linux, Intel or AMD, 64-bit, \
+         Processor 2 CPUs, Memory 4 GB",
         // A block reason is worded, not given as a code.
-        "Example Mac, Saved, ARM, 64-bit, placement blocked, no machine has the processor it needs",
-        "Open virtual machine Example Builder",
+        "Example Mac, No machine has the processor it needs, macOS, ARM, 64-bit",
         words::NEW,
         shared::NEW_JSON,
     ] {

@@ -621,6 +621,8 @@ impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
+        let stopped = value.pointer("/spec/workload/config/stopped");
+        let stopped = stopped.and_then(Value::as_bool);
         let containers = value.pointer("/spec/workload/config/containers");
         let containers = containers.and_then(Value::as_array).into_iter().flatten();
         let volumes = containers
@@ -640,6 +642,7 @@ impl Decode for ServiceName {
             id,
             name,
             leaving: false,
+            stopped: stopped == Some(true),
             volumes,
         })
     }

@@ -17,6 +17,8 @@ pub struct ServiceName {
     /// It is being removed: it still holds what it uses, and nothing new can be
     /// connected to it.
     pub leaving: bool,
+    /// Someone stopped it, so nothing is expected of it.
+    pub stopped: bool,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -164,12 +166,14 @@ mod tests {
                 id: api,
                 name: "Example API".into(),
                 leaving: false,
+                stopped: false,
                 volumes: Vec::new(),
             },
             ServiceName {
                 id: worker,
                 name: "Example Worker".into(),
                 leaving: false,
+                stopped: false,
                 volumes: Vec::new(),
             },
         ];
@@ -189,6 +193,7 @@ mod tests {
             id: "2c000000-0000-4000-8000-000000000001".parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
             volumes: Vec::new(),
         };
         let services = [service("api"), service("worker").leave()];

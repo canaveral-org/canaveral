@@ -55,7 +55,8 @@ pub use databases::{bind_database, create_database};
 pub use ephemeral::{cancel_ephemeral, release_ephemeral, renew_ephemeral};
 pub use images::lookup_image;
 pub use ingress::{
-    claim_hostname, publish, verify_hostname, withdraw_hostname, withdraw_publication,
+    claim_hostname, publish, published, verify_hostname, withdraw_hostname, withdraw_publication,
+    Published,
 };
 pub use live::{Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};

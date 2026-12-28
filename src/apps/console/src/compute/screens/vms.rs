@@ -4,6 +4,8 @@
 //! creates one from a form or from JSON. It says what the API does not offer
 //! yet, where a person would look for it.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, PermanentVmConfigArchitecture, VmResource};
 use gpui_kit::{
     div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
@@ -12,8 +14,9 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Kind, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
+        look,
         route::Route,
         specs::{self, VmForm},
         text,
@@ -94,6 +97,35 @@ impl VmsScreen {
         cx.notify();
     }
 
+    /// "New virtual machine" for the bar above, once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        Some(MainAction {
+            id: "new-vm",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
+        })
+    }
+
+    /// "New from JSON" for the bar above, once a project is chosen.
+    pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
+        this.read(cx).chosen.as_ref()?;
+        let this = this.clone();
+        let from_json = kit::Tool {
+            id: "new-vm-json",
+            symbol: Symbol::Json,
+            label: shared::NEW_JSON,
+            on_press: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create_from_json(window, cx));
+            }),
+        };
+        Some(from_json.into_any_element())
+    }
+
     /// Opens the dialog that creates a virtual machine from its form.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((organisation, project)) = self.chosen.as_ref().map(|chosen| chosen.key) else {
@@ -140,62 +172,55 @@ impl VmsScreen {
             },
             move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
             |vms| {
-                let rows = vms
-                    .iter()
-                    .map(|vm| {
-                        let navigate = navigate.clone();
-                        let route = Route::Vm(organisation, project, vm.id);
-                        ListRow {
-                            main: vm.spec.name.clone(),
-                            beside: words::row_detail(vm),
-                            name: words::row_name(vm),
-                            current: false,
-                            actions: vec![kit::action(
-                                ElementId::Name(format!("open-{}", vm.id).into()),
-                                shared::OPEN,
-                                Some(words::open(vm)),
-                                true,
-                                move |_, window, cx| navigate(route, window, cx),
-                            )
-                            .into_any_element()],
-                        }
-                    })
-                    .collect();
-                kit::rows("vms", words::LIST, rows, cx).into_any_element()
+                let cards = vms.iter().map(|vm| {
+                    let navigate = navigate.clone();
+                    let route = Route::Vm(organisation, project, vm.id);
+                    card(
+                        vm,
+                        Rc::new(move |window, cx| navigate(route, window, cx)),
+                        cx,
+                    )
+                });
+                kit::cards("vms", words::LIST, cards.collect()).into_any_element()
             },
             cx,
         );
-        let actions = kit::row(
-            "vm-actions",
-            vec![
-                kit::action(
-                    "new-vm",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                )
-                .into_any_element(),
-                kit::action(
-                    "new-vm-json",
-                    shared::NEW_JSON,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
-                )
-                .into_any_element(),
-            ],
-        );
-        Some(
+        Some(list.into_any_element())
+    }
+}
+
+/// A virtual machine by its name, what it runs, how it does and how large it is.
+fn card(vm: &VmResource, open: OnSelect, cx: &App) -> AnyElement {
+    let (tone, state) = words::standing(vm);
+    let id = |part: &str| ElementId::Name(format!("{part}-{}", vm.id).into());
+    let kind = Symbol::Kind(look::Kind::Vm);
+    let sizes = words::sizes(vm).into_iter().map(|(name, size)| {
+        div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .child(kit::quiet(name, cx))
+            .child(div().text_sm().child(size))
+    });
+    kit::card(
+        id("open"),
+        words::card_name(vm),
+        Some(open),
+        vec![
+            kit::card_head(kind, vm.spec.name.clone(), words::runs(vm), cx).into_any_element(),
             div()
                 .flex()
-                .flex_col()
-                .gap_3()
-                .child(actions)
-                .child(list)
+                .flex_wrap()
+                .gap_x_6()
+                .gap_y_2()
+                .children(sizes)
                 .into_any_element(),
-        )
-    }
+            kit::status(id("state"), tone, state, cx)
+                .wraps()
+                .into_any_element(),
+        ],
+    )
+    .into_any_element()
 }
 
 /// What the form of a virtual machine holds when it opens.
@@ -313,7 +338,6 @@ impl Render for VmsScreen {
             .flex()
             .flex_col()
             .gap_6()
-            .max_w_128()
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .child(kit::section(
