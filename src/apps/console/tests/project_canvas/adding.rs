@@ -4,6 +4,7 @@
 use canaveral_console::screens::new_service::NewServiceScreen;
 use gpui_kit::{
     point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
+    ScrollDelta, ScrollEvent,
 };
 use serde_json::json;
 
@@ -233,6 +234,45 @@ async fn the_coming_block_can_be_moved_before_its_service_is_made(cx: &mut TestA
 
     create(cx, window, &fixture, &mut shop);
     assert_eq!(positions(cx, &screen), moved);
+}
+
+#[gpui_kit::test]
+async fn the_coming_block_is_brought_into_sight_beside_the_form(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), admin()).await;
+    let bounds = |cx: &mut TestAppContext, block| {
+        cx.update(|cx| {
+            let view = screen.read(cx).view().unwrap().read(cx);
+            view.block_bounds(BlockId(block)).unwrap()
+        })
+    };
+    // Someone looks at another part of the canvas, without any block.
+    let width = cx
+        .update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            let width = window.viewport_size().width;
+            let away = ScrollEvent {
+                position: point(width / 2., px(400.)),
+                delta: ScrollDelta::Pixels(point(width * 2., px(0.))),
+                ..Default::default()
+            };
+            window.dispatch_event(away.to_platform_input(), cx);
+            window.render_frame(cx);
+            width
+        })
+        .unwrap();
+    assert!(bounds(cx, 0).left() > width, "the blocks are out of sight");
+
+    click(cx, window, "add-service");
+    // The canvas glides there.
+    for _ in 0..10 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        spoken(cx, window);
+    }
+    let coming = bounds(cx, 3);
+    assert!(coming.left() > px(0.), "{coming:?}");
+    let form = px(360.);
+    assert!(coming.right() < width - form, "{coming:?} of {width:?}");
 }
 
 #[gpui_kit::test]

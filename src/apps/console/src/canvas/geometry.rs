@@ -126,6 +126,17 @@ impl Camera {
         )
     }
 
+    /// Where an area of the canvas is in the viewport.
+    pub fn project(self, area: Rect) -> Rect {
+        let start = self.to_view(point(area.x, area.y));
+        Rect {
+            x: start.x,
+            y: start.y,
+            width: area.width * self.zoom,
+            height: area.height * self.zoom,
+        }
+    }
+
     pub fn to_canvas(self, at: Place) -> Place {
         point(
             at.x / self.zoom + self.origin.x,
@@ -176,6 +187,15 @@ impl Camera {
                 center.y - viewport.y / zoom / 2.,
             ),
             zoom,
+        }
+    }
+
+    /// Shows this place in the middle.
+    pub fn centered(self, at: Place, viewport: Place) -> Self {
+        let (x, y) = (viewport.x / self.zoom, viewport.y / self.zoom);
+        Self {
+            origin: point(at.x - x / 2., at.y - y / 2.),
+            ..self
         }
     }
 

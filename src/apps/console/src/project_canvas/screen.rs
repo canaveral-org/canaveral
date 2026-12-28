@@ -154,11 +154,17 @@ impl ProjectCanvas {
         self.drawn.as_ref().map(|drawn| &drawn.view)
     }
 
-    /// Shows one thing selected on the canvas.
+    /// Shows one thing selected on the canvas, beside the panel that opens for
+    /// it.
     pub fn select(&mut self, thing: Thing, cx: &mut Context<Self>) {
         if let Some(drawn) = &self.drawn {
             let block = drawn.blocks.block(thing);
-            drawn.view.update(cx, |view, cx| view.select(block, cx));
+            drawn.view.update(cx, |view, cx| {
+                view.select(block, cx);
+                if let Some(block) = block {
+                    view.reveal(block, cx);
+                }
+            });
         }
     }
 

@@ -7,6 +7,7 @@ pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub mod gauge;
 pub mod hue;
 mod look;
 pub mod machine;
@@ -15,8 +16,10 @@ pub mod menu;
 pub mod meter;
 mod paint;
 pub mod ring;
+pub mod search;
 pub mod theme;
 pub mod tile;
+pub mod timeline;
 
 use std::rc::Rc;
 
@@ -32,14 +35,14 @@ use gpui_kit::{
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
-        WindowExt as _,
+        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
+        TitleBar, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
@@ -47,8 +50,8 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    side_panel_of, spoken, technical,
+    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
+    side_panel_of, spoken, technical, uneven_cards,
 };
 pub use charts::{chip, copies, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
@@ -212,6 +215,25 @@ pub fn action(
     )
 }
 
+/// A button that is only words until someone points at it, for what is seldom
+/// done and should not be done by mistake.
+pub fn quiet_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    // The words, not the edge of the button, line up with the rest.
+    div().flex().ml(px(-8.)).child(
+        Button::new(id)
+            .ghost()
+            .small()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// The button for what a form is for. A form has one, and its other buttons are
 /// an [`action`].
 pub fn main_action(
@@ -227,6 +249,53 @@ pub fn main_action(
             .disabled(!enabled)
             .on_click(on_click),
     )
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_main_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: String,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .primary()
+            .label(label)
+            .accessibility_label(name)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
+/// Three dots that open a menu of what is seldom done, such as removing.
+/// `name` says what the menu is about.
+pub fn more(
+    id: impl Into<ElementId>,
+    name: String,
+    enabled: bool,
+    entries: Vec<(String, OnSelect)>,
+) -> impl IntoElement {
+    let title = name.clone();
+    Button::new(id)
+        .ghost()
+        .icon(Icon::Ellipsis)
+        .accessibility_label(name)
+        .disabled(!enabled)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            entries.iter().fold(
+                menu.accessibility_label(title.clone()),
+                |menu, (label, on_select)| {
+                    let on_select = on_select.clone();
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .on_click(move |_, window, cx| on_select(window, cx)),
+                    )
+                },
+            )
+        })
 }
 
 /// A one-line text field with a visible label, which is also its name for a
@@ -353,6 +422,7 @@ pub fn pressable(
         name: name.into(),
         surface,
         expanded: None,
+        focus: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -366,6 +436,7 @@ pub struct Pressable {
     name: SharedString,
     surface: Div,
     expanded: Option<bool>,
+    focus: Option<FocusHandle>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
@@ -374,6 +445,12 @@ impl Pressable {
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
+        self
+    }
+
+    /// Takes the focus with `handle`, for a screen that leads back to it.
+    pub fn focus(mut self, handle: FocusHandle) -> Self {
+        self.focus = Some(handle);
         self
     }
 
@@ -386,8 +463,9 @@ impl Pressable {
 
 impl RenderOnce for Pressable {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
-        let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
+        let own = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+        let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
+        let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
         self.surface
             .id(self.id)
@@ -559,17 +637,18 @@ pub fn section(
     wide_section(id, title, content, cx).max_w_128()
 }
 
-/// The same as wide as the screen, for cards.
+/// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(title.clone())
         .flex()
         .flex_col()
         .gap_3()
