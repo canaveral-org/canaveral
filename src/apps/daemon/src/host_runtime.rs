@@ -56,7 +56,7 @@ impl HostRuntime {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "installer"))]
 pub(crate) use linux::suitable;
 
 #[cfg(target_os = "linux")]
@@ -390,6 +390,7 @@ mod linux {
     /// Refuse a machine that cannot run containers, and have the runtime
     /// ready before anything on it changes. A setup that is taken over
     /// brings its disk for images along.
+    #[cfg(feature = "installer")]
     pub(crate) fn suitable(brings_images: bool) -> Result<(), Failure> {
         check(Path::new(STATE), brings_images)?;
         fetch(Path::new(STATE)).map(|_| ())
