@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packageRoot } from './ci-discovery.mjs';
+import { changedMembers } from './ci-inputs.mjs';
 import { classify, config, diffPaths, globalPath, matches, rustAreas } from './ci-plan.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, {
@@ -25,10 +26,30 @@ function assertCheckout(cwd, head) {
   }
 }
 
+const crateManifest = path => path.endsWith('/Cargo.toml') && !path.startsWith(consoleDir + '/');
+
+// Whether a change outside the crates can change how each of them builds: the
+// compiler, Cargo's settings, or a dependency, feature or profile of the
+// workspace. A new or removed member only counts for itself. A crate that asks
+// for another dependency changes the lockfile too, and is checked itself. A
+// lockfile that changes alone brings other versions to crates nobody edited.
+function changesEveryCrate(cwd, start, head, paths, before, files) {
+  if (paths.some(path => /^(?:rust-toolchain(?:\.toml)?|\.cargo\/.*)$/.test(path))) return true;
+  if (paths.includes('Cargo.toml')) {
+    if (!before.has('Cargo.toml') || !files.has('Cargo.toml')) return true;
+    const [old, current] = [start, head].map(commit => git(cwd, 'show', commit + ':Cargo.toml'));
+    if (old !== current && !changedMembers(old, current)) return true;
+  }
+  return paths.includes('Cargo.lock') && !paths.some(crateManifest);
+}
+
 function editedPackages(cwd, start, head, paths, files) {
   const before = treePaths(cwd, start);
   const roots = new Set(paths.flatMap(path =>
     [before, files].map(tree => packageRoot(path, manifest => tree.has(manifest))).filter(Boolean)));
+  if (changesEveryCrate(cwd, start, head, paths, before, files)) {
+    for (const path of files) if (crateManifest(path)) roots.add(posix.dirname(path) + '/');
+  }
   return [...roots].sort().flatMap(root => {
     const manifest = root + 'Cargo.toml';
     if (root === consoleDir + '/' || !files.has(manifest)) return [];

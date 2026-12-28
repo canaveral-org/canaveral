@@ -370,8 +370,12 @@ impl Fixture {
 }
 
 async fn ready(stream: &mut TcpStream) {
+    ready_within(LIMIT, stream).await;
+}
+
+async fn ready_within(limit: Duration, stream: &mut TcpStream) {
     let mut reply = [0; 5];
-    tokio::time::timeout(LIMIT, stream.read_exact(&mut reply))
+    tokio::time::timeout(limit, stream.read_exact(&mut reply))
         .await
         .unwrap()
         .unwrap();
@@ -568,7 +572,10 @@ async fn shared_https_serves_a_burst_after_clients_that_say_nothing() {
         let status = fixture.engine.https_status().await.unwrap();
         assert_eq!(status.unattributed, BTreeMap::new());
     }
-    let mut visitor = fixture.admitted(APP).await;
+    // From the address of the silent clients, it waits until two groups of
+    // them have run out of time: four seconds, and more on a busy machine.
+    let mut visitor = fixture.request(&hello(APP, true)).await;
+    ready_within(LIMIT * 4, &mut visitor).await;
     echo(&mut visitor).await;
     for client in &mut silent {
         closed_stream(client).await;
