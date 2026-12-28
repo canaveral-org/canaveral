@@ -60,7 +60,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
+    pub(super) fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
         let copy = self.copy();
         let pending = copy.dispatch.unwrap();
         self.on_host(

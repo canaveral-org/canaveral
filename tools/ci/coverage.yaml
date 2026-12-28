@@ -4803,6 +4803,8 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_host_that_used_later_permits_accepts_the_restored_ones
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_restore_lets_go_of_a_replica_that_control_had_just_settled
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_starts_again_beside_its_disk
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_restored_linux_vm_that_was_turned_off_stays_off
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_restored_lease_ends_although_its_node_saw_it_renewed
           - canaveral_store::backup::tests::a_restored_node_continues_past_everything_the_lost_one_did
           - canaveral_store::backup::tests::an_image_holds_applied_state_only
@@ -8889,6 +8891,7 @@ coverage:
           - services::a_service_with_a_volume_stays_at_one_copy
           - services::a_service_is_stopped_and_started_again
           - services::a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before
+          - services::a_service_stays_on_screen_when_it_is_read_again_twice
           - services::a_change_is_sent_on_the_newest_version_with_the_same_settings
           - services::a_change_of_a_service_of_a_stack_says_what_it_does_to_the_stack
           - services::what_copies_with_other_settings_wrote_is_not_shown

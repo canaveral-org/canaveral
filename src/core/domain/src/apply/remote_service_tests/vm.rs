@@ -336,3 +336,62 @@ fn a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk() {
     assert!(next.permit.id > first.permit.id);
     assert_eq!(f.copy(), disk);
 }
+
+#[test]
+fn a_restored_linux_vm_starts_again_beside_its_disk() {
+    use super::restored_control::{offer_again, restore, MARGIN};
+    let (mut f, first) = running_vm();
+    let vm = f.service;
+    let disk = f.copy();
+    let superseded = restore(&mut f.tx);
+    assert_eq!((superseded.executions, superseded.volumes), (1, 1));
+    assert!(retired_lease(&f.tx, first));
+    // A host that ran a later edit refuses it unless its generation is higher.
+    let raised = first.permit.generation + MARGIN;
+    let value = permanent::row(&f.tx, vm).ok().unwrap();
+    assert_eq!(value.generation, raised);
+    let released = f.copy();
+    assert_eq!((released.attachment, released.dispatch), (None, None));
+    assert!(released.epoch >= disk.epoch + MARGIN);
+    assert_eq!(released.id, disk.id);
+
+    attest(&mut f.tx, HOST);
+    attest(&mut f.tx, SECOND);
+    let permit = offer_again(&mut f.tx, vm).unwrap();
+    let next = work(&f.tx, vm, 0);
+    assert_eq!((next.permit, next.node()), (permit, SECOND));
+    assert!(next.permit.id > first.permit.id + MARGIN);
+    assert_eq!(next.permit.generation, raised);
+    let grant = Mutation::GrantVolumeAttachments { work: next };
+    assert_eq!(f.on_host(20, grant), Applied::Empty);
+    let exposure = VolumeExposure::Path;
+    let attach = f.begin(21, VolumeOperation::Attach { exposure });
+    let Applied::VolumeDispatch(attach) = attach else {
+        panic!("{attach:?}")
+    };
+    assert!(attach.epoch > disk.epoch + MARGIN);
+    assert_eq!(attach.consumer, Some(next));
+    assert!(matches!(
+        f.report_volume(22, VolumeEvent::Attached),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    attest(&mut f.tx, SECOND);
+    assert_eq!(dispatch(&f.tx, SECOND, None).0.unwrap().work, next);
+}
+
+#[test]
+fn a_restored_linux_vm_that_was_turned_off_stays_off() {
+    use super::restored_control::restore;
+    let (mut f, first) = running_vm();
+    let vm = f.service;
+    stop(&mut f.tx, f.owner, vm, 50);
+    assert_eq!(restore(&mut f.tx).executions, 1);
+    assert!(retired_lease(&f.tx, first));
+    attest(&mut f.tx, SECOND);
+    drive(&mut f.tx, vm);
+    assert_eq!(assigned(&f.tx, vm, 0), None);
+    assert_eq!(
+        only(&shown(&f.tx, f.owner, vm)).kind,
+        PermanentConditionType::Stopped
+    );
+}
