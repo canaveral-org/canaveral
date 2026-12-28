@@ -33,6 +33,18 @@ pub const ACCOUNT_ID_INVALID: Wording = w(
     "Enter the account ID you got at setup.",
 );
 
+/// The account may not see the services of a project.
+pub const SERVICES_FOR_ADMINS: Wording = w(
+    "Only admins of this project see its services.",
+    "Ask an admin of the project to make you an admin too.",
+);
+
+/// The account may see a service, and not what its containers wrote.
+pub const OUTPUT_FOR_ADMINS: Wording = w(
+    "Only admins of this project read what a service wrote.",
+    "Ask an admin of the project what went wrong, or to make you an admin too.",
+);
+
 /// A new account without a name.
 pub const DISPLAY_NAME_MISSING: Wording = w(
     "The new account needs a name.",
@@ -147,6 +159,103 @@ pub const NOTHING_CHANGED: Wording = w(
     "Nothing was changed.",
     "Change the name, the roles or a budget.",
 );
+
+/// A change of a service that changes nothing.
+pub const SERVICE_NOT_CHANGED: Wording = w("Nothing was changed.", "Change something, or cancel.");
+
+/// A number of copies that is not one the contract takes.
+pub const COPIES_INVALID: Wording = w(
+    "The number of copies must be a whole number from 1 to 32.",
+    "Enter how many copies to run.",
+);
+
+/// No copies at all, which would stop the service.
+pub const COPIES_ZERO: Wording = w(
+    "A service always runs at least one copy.",
+    "The installation cannot stop a service yet. Remove it if you no longer need it.",
+);
+
+/// More than one copy of a service that writes to a volume.
+pub const COPIES_WITH_VOLUME: Wording = w(
+    "This service uses a volume, and only one copy can write to it.",
+    "Keep it at one copy.",
+);
+
+/// A container that asks for nothing.
+pub const AMOUNTS_ZERO: Wording = w(
+    "A container has to ask for something.",
+    "Enter the CPU and the memory that it needs.",
+);
+
+/// Ports that are not a name and a number each.
+pub const PORTS_INVALID: Wording = w(
+    "The ports are not in the expected form.",
+    "Write a name and a number for each of at most 8 ports, separated by commas, such as http 8080, metrics 9090. A name has lowercase letters, digits and hyphens.",
+);
+
+/// A port that the service already has.
+pub const PORTS_TWICE: Wording = w(
+    "Two ports of this service have the same name or number.",
+    "Give each port its own. The containers of a service share their ports.",
+);
+
+/// A health check of a port that the container does not have.
+pub const CHECK_PORT_UNKNOWN: Wording = w(
+    "The health check needs one of the ports above.",
+    "Enter the name of that port, or leave it empty for no health check.",
+);
+
+/// Numbers of a health check outside the contract's bounds.
+pub const CHECK_INVALID: Wording = w(
+    "The numbers of the health check are not possible.",
+    "Check every 1 to 3600 seconds, wait no longer than that for an answer, and count 1 to 20 in a row.",
+);
+
+/// A change of a service that lost to another one. The reports of its nodes
+/// count as changes too.
+pub const SERVICE_MOVED: Wording = w(
+    "The service changed just before this arrived, so nothing was done.",
+    "Try again. The Console has read it again, and says so if someone changed its settings.",
+);
+
+/// A change of a service by someone who is not an admin of its project.
+pub const SERVICE_CHANGE_FOR_ADMINS: Wording = w(
+    "Only admins of this project change its services.",
+    "Ask an admin of the project to make the change, or to make you an admin too.",
+);
+
+/// The removal of a service that a database is connected to.
+pub const SERVICE_HAS_DATABASE: Wording = w(
+    "A database is still connected to this service.",
+    "Disconnect it on the Databases screen, then remove the service.",
+);
+
+/// The removal of a service that is not under direct management.
+pub const SERVICE_MANAGED: Wording = w(
+    "Something else manages this service.",
+    "Change its management to direct changes first, then remove it.",
+);
+
+/// The text for a failed change of a service.
+pub fn describe_service_change(error: &Error) -> Wording {
+    match error.code() {
+        // One that may have been made before says so.
+        Some(ErrorCode::VersionConflict) if !matches!(error, Error::UncertainMutation(_)) => {
+            SERVICE_MOVED
+        }
+        Some(ErrorCode::Forbidden) => SERVICE_CHANGE_FOR_ADMINS,
+        _ => describe_change(error),
+    }
+}
+
+/// The text for a failed removal of a service.
+pub fn describe_service_removal(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::ParentNotEmpty) => SERVICE_HAS_DATABASE,
+        Some(ErrorCode::PermanentManagementConflict) => SERVICE_MANAGED,
+        _ => describe_service_change(error),
+    }
+}
 
 /// A new node identity without its mesh public key.
 pub const MESH_KEY_MISSING: Wording = w(
@@ -385,6 +494,22 @@ pub fn describe_project_deletion(error: &Error) -> Wording {
     match error.code() {
         Some(ErrorCode::ParentNotEmpty) => PROJECT_NOT_EMPTY,
         _ => describe_change(error),
+    }
+}
+
+/// The text for a failed read of a project's services.
+pub fn describe_services(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => SERVICES_FOR_ADMINS,
+        _ => describe(error),
+    }
+}
+
+/// The text for a failed read of what the containers of a service wrote.
+pub fn describe_service_output(error: &Error) -> Wording {
+    match error.code() {
+        Some(ErrorCode::Forbidden) => OUTPUT_FOR_ADMINS,
+        _ => describe(error),
     }
 }
 
@@ -848,6 +973,15 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
         ),
+        // Models.
+        ModelNotFound => w(
+            "The publisher does not offer this model and revision.",
+            "Check the name and the full commit.",
+        ),
+        ModelPublisherUnavailable => w(
+            "The model publisher did not give a usable answer.",
+            TRY_AGAIN,
+        ),
         // Volumes.
         VolumeSizeInvalid => w("This is not a valid volume size.", "Choose another size."),
         VolumeShrink => w(
@@ -1177,6 +1311,7 @@ mod tests {
             FIRST_OWNER_INVALID,
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
+            SERVICE_MOVED,
             CHANGE_UNCERTAIN,
             CHOICE_MISSING,
             CREDENTIAL_UNAVAILABLE,

@@ -27,6 +27,7 @@
     "src/core/compute/domain": "library compute",
     "src/core/compute/environments": "library environment",
     "src/core/compute/images": "library storage",
+    "src/core/compute/stack": "library compute",
     "src/core/compute/supervisor": "library compute",
     "src/core/domain": "library mixed",
     "src/core/foundation": "library foundation",

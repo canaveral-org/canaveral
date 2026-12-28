@@ -171,28 +171,6 @@ async fn legacy_viewer_uses_member_access_without_invalidating_its_watch() {
     let mut admin_watch = server.watch(&watch_path("project", &f), admin).await;
     assert_eq!(frame(&mut admin_watch).await["type"], "checkpoint");
 
-    for role in ["owner", "viewer"] {
-        server
-            .send(
-                Method::PATCH,
-                &path,
-                admin,
-                Some(json!({"role": role})),
-                Some(1),
-            )
-            .await
-            .code(ErrorCode::InvalidRequest);
-        server
-            .send(
-                Method::PUT,
-                &format!("{base}/members/{}", id(1200)),
-                admin,
-                Some(json!({"organisationMemberId": id(9), "role": role})),
-                None,
-            )
-            .await
-            .code(ErrorCode::InvalidRequest);
-    }
     let operation = Uuid::new_v4();
     for _ in 0..2 {
         let reply = server
@@ -439,5 +417,86 @@ async fn role_history_lists_committed_changes_for_project_admins_only() {
         first_admin["changedBy"]["organisationMemberId"],
         json!(id(1))
     );
+    server.stop().await;
+}
+
+/// Requests from before the roles were renamed keep working. An earlier
+/// client may still call an admin an owner and a member a viewer.
+#[tokio::test]
+async fn earlier_role_words_grant_the_current_roles() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("organisation_owner");
+    let scope = ProjectScope {
+        organisation_id: f.org,
+        project_id: id(1060),
+    };
+    let project = format!("/organisations/{}/projects/{}", f.org, scope.project_id);
+    let create = json!({"name": "Earlier client", "firstOwnerId": id(1061)});
+    server
+        .send(Method::PUT, &project, owner, Some(create), None)
+        .await
+        .assert_status(201);
+
+    let member = format!("{project}/members/{}", id(1062));
+    let grant = json!({"organisationMemberId": id(9), "role": "viewer"});
+    let granted = server
+        .send(Method::PUT, &member, owner, Some(grant), None)
+        .await;
+    granted.assert_status(201);
+    assert_eq!(granted.json()["role"], "member");
+    // The API shows a stored viewer as a member too, so look at the store.
+    let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    let stored =
+        f.s.read(Query {
+            actor: Actor::Session(verifier(CredentialKind::Session, token)),
+            at: time(),
+            kind: QueryKind::Get(Subject::Object(Object {
+                collection: Collection::ProjectMembers { project: scope },
+                id: id(1062),
+            })),
+        })
+        .await
+        .unwrap()
+        .unwrap()
+        .value;
+    assert!(
+        matches!(&stored, View::Resource(Resource::ProjectMember(value)) if value.role == ProjectRole::Member),
+        "{stored:?}"
+    );
+
+    for (version, asked, given) in [(1, "owner", "admin"), (2, "viewer", "member")] {
+        let edit = json!({"role": asked});
+        let edited = server
+            .send(Method::PATCH, &member, owner, Some(edit), Some(version))
+            .await;
+        edited.assert_status(200);
+        assert_eq!(edited.json()["role"], given, "{asked}");
+    }
+    for unknown in ["auditor", "Admin"] {
+        let edit = json!({"role": unknown});
+        server
+            .send(Method::PATCH, &member, owner, Some(edit), Some(3))
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    let history = server
+        .send(
+            Method::GET,
+            &format!("{project}/role-changes"),
+            owner,
+            None,
+            None,
+        )
+        .await
+        .json();
+    for change in history["items"].as_array().unwrap() {
+        for role in [&change["from"], &change["to"]] {
+            assert!(
+                role.is_null() || role == "admin" || role == "member",
+                "{change}"
+            );
+        }
+    }
     server.stop().await;
 }

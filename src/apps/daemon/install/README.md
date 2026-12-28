@@ -113,6 +113,11 @@ only. It cannot keep a mixed group available or coordinate rollback across
 nodes. A rolling upgrade across a replication protocol change, such as
 database schema 60 to 61, is unsupported. Plan for loss of quorum.
 
+One control node with host-only workers: only the control node holds the
+cluster's database, and workers do not use the replication protocol, so there
+is no quorum to lose. The installer compares releases without looking at the
+node's role: give `--allow-state-format-change` on the workers too.
+
 ## Uninstall
 
 To remove the service and keep its state and account:

@@ -327,6 +327,8 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
+    ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
+    ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),
     Unavailable => ("unavailable", 503, "Store unavailable"),
     VoterRequired => ("voter_required", 503, "Send the request to a control voter"),

@@ -30,6 +30,8 @@ mod ingress_client;
 mod installation;
 #[path = "mcp/mod.rs"]
 mod mcp;
+#[path = "storage/model.rs"]
+mod model;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
@@ -164,6 +166,9 @@ enum Operation {
     },
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
+    ///
+    /// The comparison only holds for v0.10.0-rc.1. On a later build, members
+    /// and viewers may already have lost the rights it lists.
     UpgradePreview {
         #[arg(long)]
         organisation: Option<Uuid>,
@@ -196,6 +201,11 @@ enum Operation {
         project: Uuid,
         #[command(subcommand)]
         command: apps::Command,
+    },
+    /// Look up AI models for this installation.
+    Model {
+        #[command(subcommand)]
+        command: model::Command,
     },
     /// Manage project databases and their service connections.
     Database {
@@ -330,6 +340,8 @@ impl fmt::Display for Refusal {
 pub enum Failure {
     Api(Refusal),
     LastProjectAdmin(Refusal),
+    /// A daemon from before the role was renamed does not know `admin`.
+    AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
     CurrentVersion {
         refusal: Refusal,
@@ -356,6 +368,7 @@ impl Failure {
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
+            | Self::AdminRoleRefused(refusal)
             | Self::CurrentVersion { refusal, .. } => match refusal.status {
                 401 | 403 => 3,
                 404 | 410 => 4,
@@ -369,7 +382,9 @@ impl Failure {
 
     pub fn json(&self) -> Value {
         match self {
-            Self::Api(refusal) | Self::LastProjectAdmin(refusal) => refusal.json(),
+            Self::Api(refusal)
+            | Self::LastProjectAdmin(refusal)
+            | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
@@ -405,6 +420,10 @@ impl fmt::Display for Failure {
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
                 refusal.code
+            ),
+            Self::AdminRoleRefused(refusal) => write!(
+                out,
+                "{refusal}. A daemon that is not upgraded yet does not know the admin role. Until you upgrade it, make this change with the CLI of its own release."
             ),
             Self::CurrentVersion { refusal, version } => {
                 write!(out, "{refusal}. Current ETag: \"{version}\"")
@@ -826,6 +845,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::Model { command } => command.run(&api).await?,
         Operation::Database {
             organisation,
             project,

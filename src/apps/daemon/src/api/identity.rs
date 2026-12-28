@@ -209,10 +209,14 @@ input!(StatePatch {
 input!(OrgRole {
     role: OrganisationRole
 });
+/// A client from before the roles were renamed may still say `owner` and
+/// `viewer`. A viewer is a member, and no more than that.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ProjectRoleInput {
+    #[serde(alias = "owner")]
     Admin,
+    #[serde(alias = "viewer")]
     Member,
 }
 
