@@ -589,7 +589,7 @@ paths:
       summary: Set who manages a volume
       x-authorization:
         - action: manage_permanent
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []

@@ -6,7 +6,7 @@ use canaveral_sdk::types::Me;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role,
+    KeyBindingContextPredicate, Menu, MenuItem, ParentElement as _, Render, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
@@ -107,6 +107,7 @@ pub struct Shell {
     /// Whether the menu is made for an operator, while someone is signed in.
     menus_for: Option<bool>,
     _appearance: Subscription,
+    _focus: Subscription,
     _session: Subscription,
 }
 
@@ -158,6 +159,12 @@ impl Shell {
             leads_home: home,
             menus_for: None,
             _appearance: kit::theme::follow_system(window, cx),
+            // What had the focus can go away, such as the button that opened
+            // another screen. Without a focus no key would reach the window.
+            _focus: cx.on_focus_lost(window, |shell, window, cx| {
+                let nearest = window.focus_lost_restore_target(cx);
+                window.focus(nearest.as_ref().unwrap_or(&shell.content), cx);
+            }),
             _session: observing,
         }
     }
@@ -224,7 +231,9 @@ impl Shell {
         }
         // The workload screens open on the project someone came from, each
         // time they come from it.
-        if let Route::Project(organisation, project) = self.route() {
+        if let Route::ProjectCanvas(organisation, project) | Route::Project(organisation, project) =
+            self.route()
+        {
             ProjectChoice::shared(cx).update(cx, |choice, cx| {
                 choice.choose_organisation(organisation, cx);
                 choice.choose_project(project, cx);
@@ -393,14 +402,15 @@ impl Shell {
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
             self.notice(cx),
+            self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
         )
     }
 
-    fn screen(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn screen(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let route = self.route();
         // The screen is made first: the bar above it shows its name.
-        let content = self.content(route, cx);
+        let content = self.content(route, window, cx);
         div()
             .id("main")
             .test_support()
@@ -424,11 +434,19 @@ impl Shell {
                     .aria_label(route.title())
                     // Below the bars, so the first stop for Tab is on the screen.
                     .track_focus(&self.content)
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_6()
-                    .child(content),
+                    .child(match route {
+                        // A canvas reaches the edges and moves by itself.
+                        Route::ProjectCanvas(..) => content,
+                        _ => kit::scrolling(
+                            SharedString::from(format!("{route:?}")),
+                            div().p_6().child(content),
+                        )
+                        .into_any_element(),
+                    }),
             )
             .child(kit::announcement("screen", route.title()))
     }
@@ -436,8 +454,8 @@ impl Shell {
 
 impl Shell {
     /// What the current screen shows below its title.
-    fn content(&mut self, route: Route, cx: &mut Context<Self>) -> AnyElement {
-        self.screens.content(route, cx)
+    fn content(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.screens.content(route, window, cx)
     }
 }
 
@@ -446,6 +464,7 @@ impl Render for Shell {
         div()
             .size_full()
             .flex()
+            .flex_col()
             .key_context(CONTEXT)
             .on_action(cx.listener(|shell, GoTo(route), window, cx| {
                 // The key of a place opens it where its button does, and does
@@ -471,8 +490,15 @@ impl Render for Shell {
                     shell.go_forward(window, cx);
                 }))
             })
-            .child(self.navigation(window, cx))
-            .child(self.screen(window, cx))
+            .children(kit::title_bar(text::APP_NAME, window))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.navigation(window, cx))
+                    .child(self.screen(window, cx)),
+            )
     }
 }
 

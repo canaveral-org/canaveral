@@ -1,6 +1,7 @@
 use crate::{
     Bucket, EphemeralCapacity, ErrorCode, HostPlatform, HostRole, Node, NodeTenancy, Object,
-    PlacementRequest, ProjectScope, Resources, ServiceSpec, Version, VmSpec, WorkloadKind,
+    PlacementRequest, ProjectScope, Resources, ServiceSpec, Timestamp, Version, VmSpec,
+    WorkloadKind,
 };
 pub use canaveral_domain_foundation::PermanentKind;
 // Cluster's execution-permit contract, at its pre-move paths.
@@ -49,6 +50,10 @@ pub enum PermanentConditionType {
     ManagementDrift,
     DeletionPending,
     ScalingDown,
+    /// The service is stopped and some of its replicas are not gone yet.
+    Stopping,
+    /// The service is stopped and no replica of it is left.
+    Stopped,
     /// Derived when a service is read; never stored.
     PlacementBlocked,
 }
@@ -63,6 +68,8 @@ pub struct PermanentCondition {
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
 }
 
 impl PermanentConditionType {
@@ -79,6 +86,8 @@ impl PermanentConditionType {
             Self::ManagementDrift => "manager_changed",
             Self::DeletionPending => "removal_unconfirmed",
             Self::ScalingDown => "replica_retirement_pending",
+            Self::Stopping => "replicas_stopping",
+            Self::Stopped => "stopped_on_request",
             Self::PlacementBlocked => PlacementBlockReason::NoEligibleHost.reason(),
         };
         PermanentCondition {
@@ -86,6 +95,7 @@ impl PermanentConditionType {
             reason: reason.into(),
             message: None,
             choices: Vec::new(),
+            since: None,
         }
     }
 }
@@ -142,6 +152,19 @@ pub struct PermanentResource {
     pub ingress_routes: Vec<crate::IngressStatus>,
 }
 
+impl PermanentResource {
+    /// The slots control walks. The last one confirms a deletion, so a
+    /// deleting resource keeps one even when none should run.
+    pub(crate) fn visited_slots(&self) -> u16 {
+        let desired = self.spec.replica_count();
+        if self.state == PermanentState::Deleting {
+            desired.max(1)
+        } else {
+            desired
+        }
+    }
+}
+
 /// The public steps of one service replica slot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,6 +208,7 @@ pub enum PlacementBlockReason {
     HostFenced,
     HostDraining,
     HostNotEnrolled,
+    HostOutdated,
     MeshAdmissionMissing,
     ProjectNetworkPoolExhausted,
     ProjectHostSlicesExhausted,
@@ -201,7 +225,7 @@ pub enum PlacementBlockReason {
 }
 
 impl PlacementBlockReason {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::NoEligibleHost,
         Self::TenancyNotDedicated,
         Self::PlatformUnsupported,
@@ -211,6 +235,7 @@ impl PlacementBlockReason {
         Self::HostFenced,
         Self::HostDraining,
         Self::HostNotEnrolled,
+        Self::HostOutdated,
         Self::MeshAdmissionMissing,
         Self::ProjectNetworkPoolExhausted,
         Self::ProjectHostSlicesExhausted,
@@ -237,6 +262,7 @@ impl PlacementBlockReason {
             Self::HostFenced => "host_fenced",
             Self::HostDraining => "host_draining",
             Self::HostNotEnrolled => "host_not_enrolled",
+            Self::HostOutdated => "host_outdated",
             Self::MeshAdmissionMissing => "mesh_admission_missing",
             Self::VolumeHostMismatch => "volume_host_mismatch",
             Self::CapacityHeld => "capacity_held",
@@ -336,19 +362,34 @@ impl PermanentSpec {
         }
     }
 
+    /// The replicas that should run now, none for a stopped service.
     pub fn replica_count(&self) -> u16 {
         match &self.workload {
-            PermanentConfig::Service(service) => service.replicas,
+            PermanentConfig::Service(service) => service.desired_replicas(),
             _ => 1,
         }
     }
 
+    pub fn stopped(&self) -> bool {
+        matches!(&self.workload, PermanentConfig::Service(service) if service.stopped)
+    }
+
+    /// The same settings with `replicas` running.
     pub(crate) fn with_replica_count(&self, replicas: u16) -> Self {
         let mut spec = self.clone();
         if let PermanentConfig::Service(service) = &mut spec.workload {
             service.replicas = replicas;
+            service.stopped = false;
         }
         spec
+    }
+
+    /// The charge of the service once it runs, also while it is stopped.
+    fn declared_charge(&self) -> EphemeralCapacity {
+        match &self.workload {
+            PermanentConfig::Service(service) => self.with_replica_count(service.replicas).charge(),
+            _ => self.charge(),
+        }
     }
 
     pub(crate) fn replica_resources(&self) -> Resources {
@@ -391,7 +432,7 @@ impl PermanentSpec {
 
     /// Reject unknown write fields while allowing response readers to ignore
     /// additive fields. Deserialize validates the types of known fields.
-    pub fn decode_write(value: serde_json::Value) -> Result<Self, ErrorCode> {
+    pub fn decode_write(mut value: serde_json::Value) -> Result<Self, ErrorCode> {
         fn known_fields(input: &serde_json::Value, typed: &serde_json::Value) -> bool {
             match (input, typed) {
                 (serde_json::Value::Object(input), serde_json::Value::Object(typed)) => {
@@ -406,6 +447,14 @@ impl PermanentSpec {
                     .zip(typed)
                     .all(|(value, typed)| known_fields(value, typed)),
                 _ => true,
+            }
+        }
+        // `false` is how a patch starts a service. A running service is stored
+        // without the field.
+        if value["workload"]["kind"] == "service" && value["workload"]["config"]["stopped"] == false
+        {
+            if let Some(config) = value["workload"]["config"].as_object_mut() {
+                config.remove("stopped");
             }
         }
         let spec: Self =
@@ -479,7 +528,7 @@ impl PermanentSpec {
         };
         if !valid
             || resources != resources.min_wire_limit()
-            || self.charge().resources != self.charge().resources.min_wire_limit()
+            || self.declared_charge().resources != self.declared_charge().resources.min_wire_limit()
             || (self.kind() != PermanentKind::Route && resources == Resources::default())
         {
             return Err(ErrorCode::InvalidRequest);

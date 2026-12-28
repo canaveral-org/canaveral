@@ -698,6 +698,7 @@ mod tests {
             managed_by: Default::default(),
             drift: None,
             usage: None,
+            restored_from: None,
             id: Uuid::from_u128(1),
             project: ProjectScope {
                 organisation_id: Uuid::from_u128(2),

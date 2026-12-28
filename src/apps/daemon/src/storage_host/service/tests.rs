@@ -152,6 +152,7 @@ impl Fixture {
                         architecture: "aarch64".into(),
                         replicas: 1,
                         containers: vec![],
+                        stopped: false,
                     }),
                 },
                 version: 1,
@@ -299,6 +300,7 @@ impl Store for Fixture {
                     managed_by: Default::default(),
                     drift: None,
                     usage: None,
+                    restored_from: None,
                     id: object.id,
                     project: object.collection.project().unwrap(),
                     spec: VolumeSpec {

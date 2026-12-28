@@ -58,6 +58,7 @@ pub(super) async fn run(
         false,
         controller,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some(images),
