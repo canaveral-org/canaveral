@@ -1486,6 +1486,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
+        QueryKind::NodeModels { node, after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::Page(storage::models::on_node(
+                reader,
+                node,
+                after,
+                page_size(limit)?,
+            )?)
+        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1503,6 +1512,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             View::ContainerFenceFloor(crate::cluster_records::protected::container_fence_floor(
                 reader, node, executions,
             )?)
+        }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
         }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
@@ -1844,6 +1857,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at)?)
         }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
+        }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
             View::EphemeralExpiry(environment::scan_expiry(reader, at, cursor)?)
@@ -2154,6 +2175,8 @@ fn list(
                 permanent::strip_retired_conditions(permanent);
                 // The rows can come from the index of live services.
                 let object = obj(collection, permanent.id);
+                container::readiness::project_silence(reader, object, permanent)
+                    .map_err(projection_failure)?;
                 container::placement::project_expected_holds(reader, object, permanent)
                     .map_err(projection_failure)?;
             }

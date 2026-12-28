@@ -31,10 +31,10 @@ esac
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-curl --fail --silent --show-error --location --retry 3 -o "$work/kernel" \
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors -o "$work/kernel" \
   "https://s3.amazonaws.com/spec.ccfc.min/firecracker-ci/20261202-5d68cf7f7993-0/$arch/vmlinux-6.18.62"
 printf '%s  %s\n' "$kernel_sha" "$work/kernel" | sha256sum --check --quiet
-curl --fail --silent --show-error --location --retry 3 -o "$work/root.tar.gz" \
+curl --fail --silent --show-error --location --retry 3 --retry-all-errors -o "$work/root.tar.gz" \
   "https://dl-cdn.alpinelinux.org/alpine/v${alpine%.*}/releases/$arch/alpine-minirootfs-$alpine-$arch.tar.gz"
 printf '%s  %s\n' "$root_sha" "$work/root.tar.gz" | sha256sum --check --quiet
 

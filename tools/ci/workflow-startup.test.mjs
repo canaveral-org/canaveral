@@ -275,22 +275,23 @@ function toolchains(folder) {
   return [folder.startsWith(consoleFolder) ? consoleFolder : '.'];
 }
 function singleDownloads(workflows) {
-  const download = String.raw`(?:sudo )?(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b(?!.*\.deb)`;
-  const once = new RegExp(String.raw`(?<!retry\.sh"? (?:sudo )?)\b` + download);
-  const other = new RegExp(String.raw`retry\.sh"? (?!${download})`);
+  const once = /\b(?:rustup (?:toolchain install|target add)|apt-get (?:update|install)|go install)\b(?!.*\.deb)/;
+  // Whole lines, so that no other spelling or a second command gets by.
+  const repeated = /^(?:(?:\.\.\/)*tools\/ci\/retry\.sh|"\$GITHUB_WORKSPACE\/tools\/ci\/retry\.sh") (?:rustup toolchain install|rustup target add [\w-]+|sudo apt-get update|sudo apt-get install -y --no-install-recommends (?:"\$\{packages\[@\]\}"|[a-z][a-z\d+-]*(?: [a-z][a-z\d+-]*)*)|go install [\w./-]+@v[\d.]+)$/;
   const cargo = /^\s*(?:cargo |bash tools\/build\/linux-agent|npm run check:(?!no-python)|node tools\/ci\/round\.mjs run)/m;
   const consoleBuild = /^\s*node tools\/release\/console-(?:app|deb)\.mjs build/m;
   return Object.entries(workflows).flatMap(([file, { jobs }]) => Object.entries(jobs).flatMap(([id, { steps = [], defaults }]) => {
-    const issues = steps.flatMap(({ run = '' }) => run.split('\n'))
-      .flatMap(line => [
-        ...once.test(line) || /\bcurl\b/.test(line) && !line.includes('--retry-all-errors') ? [`${file} job ${id} downloads only once: ${line.trim()}`] : [],
-        ...other.test(line) ? [`${file} job ${id} repeats more than a download: ${line.trim()}`] : [],
-      ]);
+    const issues = steps.flatMap(({ run = '' }) => run.replace(/\\\n\s*/g, ' ').split('\n')).map(line => line.trim())
+      .flatMap(line => {
+        if (/\bretry\.sh\b/.test(line)) return repeated.test(line) ? [] : [`${file} job ${id} repeats something else than one download: ${line}`];
+        return once.test(line) || /\bcurl\b/.test(line) && !line.includes('--retry-all-errors') ? [`${file} job ${id} downloads only once: ${line}`] : [];
+      });
     const installed = new Set(), missing = new Set();
     for (const step of steps) {
       const { run = '' } = step, own = toolchains(step['working-directory'] ?? defaults?.run?.['working-directory'] ?? '.');
       if (!step.if && /^\S*tools\/ci\/retry\.sh"? rustup toolchain install$/.test(run)) own.forEach(name => installed.add(name));
       const uses = consoleBuild.test(run) ? [consoleFolder] : cargo.test(run) ? own : [];
+      if (uses.length && /^\s*(?:cd|pushd) /m.test(run)) issues.push(`${file} job ${id} changes the folder before Cargo: use working-directory`);
       uses.filter(name => !installed.has(name)).forEach(name => missing.add(name));
     }
     return [...issues, ...[...missing].map(name => `${file} job ${id} starts Cargo in ${name} before it installs the toolchain`)];
@@ -305,7 +306,10 @@ test('a lost connection does not end a required job or a round', () => {
   assert.equal(issues(install, 'cargo clippy', 'tools/ci/retry.sh sudo apt-get update'), 0);
   for (const runs of [['cargo clippy'], ['cargo clippy', install], ['rustup toolchain install'], ['sudo apt-get update'],
     ['set -e\n  rustup target add x'], ['go install x@v1'], ['curl --fail --retry 3 -o a b'],
-    [install, 'tools/ci/retry.sh cargo clippy'], ['tools/ci/retry.sh sudo apt-get install ./a.deb'],
+    [install, 'tools/ci/retry.sh cargo clippy'], ["'tools/ci/retry.sh' cargo test"], ['tools/ci/retry.sh\tcargo test'], ['again=tools/ci/retry.sh'],
+    ['tools/ci/retry.sh go install x@v1 && node a.mjs'], ['tools/ci/retry.sh sudo apt-get install -y --no-install-recommends ./a.deb'],
+    ['tools/ci/retry.sh sudo apt-get install \\\n  ./a.deb'], ['tools/ci/retry.sh sudo apt-get install -y --no-install-recommends "$package"'],
+    ['sudo apt-get install \\\n  jq'], [install, 'cd src/apps/console\ncargo clippy'],
     [{ run: install, if: 'false' }, 'cargo clippy'], [install, { run: 'cargo clippy', 'working-directory': consoleFolder }],
     [{ run: install, 'working-directory': consoleFolder }, 'cargo clippy'],
     [install, 'node tools/release/console-app.mjs build --output a']]) assert.equal(issues(...runs), 1, JSON.stringify(runs));
