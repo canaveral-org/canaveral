@@ -240,7 +240,11 @@ impl Evidence {
                 .saturating_add(WITHDRAW_NS)
                 .min(progress.0.saturating_add(WINDOW_NS)),
         );
-        self.until = if version == (revision, clock) {
+        // A clock that has not moved since the cut proves nothing about the rows
+        // either, so this host keeps answering for its own replicas alone.
+        let unmoved = version == (revision, clock);
+        self.cut_off = returning && unmoved;
+        self.until = if unmoved {
             self.until.map(|previous| previous.min(until))
         } else {
             self.sampled = Some(sent);
@@ -1001,13 +1005,26 @@ mod tests {
         assert_eq!(ask(&evidence, 10_200), own_only);
         evidence.set(shared(12, 3, true), time(10_800), time(10_801));
         assert_eq!(ask(&evidence, 10_900), own_only);
+        // The next one is read before the clock moves again.
+        evidence.set(shared(12, 3, true), time(11_500), time(11_501));
+        assert_eq!(ask(&evidence, 11_600), own_only);
         // The clock is seen to run: the other replica is back as well.
-        evidence.set(shared(13, 4, true), time(11_500), time(11_501));
+        evidence.set(shared(13, 4, true), time(12_200), time(12_201));
         let remote = Ipv4Addr::new(10, 128, 0, 66);
         assert_eq!(
-            ask(&evidence, 11_600),
+            ask(&evidence, 12_300),
             (Some((vec![3], vec![remote])), Ok(()))
         );
+
+        // The clock may not have moved at all since the cut.
+        let mut still = returned();
+        for sent in [10_800, 11_500, 12_200] {
+            still.set(shared(11, 2, true), time(sent), time(sent + 1));
+            assert_eq!(ask(&still, sent + 100), own_only);
+        }
+        still.set(shared(12, 3, true), time(12_900), time(12_901));
+        still.set(shared(13, 4, true), time(13_600), time(13_601));
+        assert_eq!(ask(&still, 13_700), (Some((vec![3], vec![remote])), Ok(())));
 
         // Without a cut before it, the same reply withdraws the name.
         let mut answering = Evidence::default();
