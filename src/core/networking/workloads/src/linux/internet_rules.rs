@@ -255,9 +255,15 @@ pub(crate) fn host_table(
 /// The mesh namespace's side, beside each project's own table. Only project
 /// bridges use the link, and only towards public addresses. Node and control
 /// addresses are denied here, not in the project tables, so a change of node
-/// addresses never touches a project that did not ask for the internet.
-pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr]) -> String {
+/// addresses never touches a project that did not ask for the internet. The
+/// namespace itself sends only queries to the public resolvers.
+pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr], resolvers: &[Ipv4Addr]) -> String {
     let set = denied_set(denied);
+    let (mut asked, mut answered) = (String::new(), String::new());
+    for resolver in resolvers {
+        asked += &format!("    oifname \"{LINK}\" ip daddr {resolver} meta l4proto {{ udp, tcp }} th dport 53 counter accept\n");
+        answered += &format!("    iifname \"{LINK}\" ip saddr {resolver} meta l4proto {{ udp, tcp }} th sport 53 ct state established counter accept\n");
+    }
     format!(
         "table inet {TABLE} {{
   comment \"{owner}\"
@@ -273,11 +279,11 @@ pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr]) -> String {
   }}
   chain own_input {{
     type filter hook input priority -105; policy accept;
-    iifname \"{LINK}\" counter drop
+{answered}    iifname \"{LINK}\" counter drop
   }}
   chain own_output {{
     type filter hook output priority -105; policy accept;
-    oifname \"{LINK}\" counter drop
+{asked}    oifname \"{LINK}\" counter drop
   }}
 }}
 "
@@ -545,7 +551,7 @@ mod tests {
 
     #[test]
     fn the_mesh_side_opens_the_link_only_for_project_bridges() {
-        let table = mesh_table("owner", &[Ipv4Addr::new(203, 0, 113, 7)]);
+        let table = mesh_table("owner", &[Ipv4Addr::new(203, 0, 113, 7)], &[]);
         assert!(table.contains(", 203.0.113.7 }; }"));
         assert!(table.contains(concat!(
             "    type filter hook forward priority -105; policy accept;\n",
@@ -559,6 +565,13 @@ mod tests {
         for own in [
             "input priority -105; policy accept;\n    iifname \"cvl-wan\" counter drop\n  }",
             "output priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n  }",
+        ] {
+            assert!(table.contains(own), "{own}");
+        }
+        let table = mesh_table("owner", &[], &[Ipv4Addr::new(203, 0, 113, 53)]);
+        for own in [
+            "accept;\n    iifname \"cvl-wan\" ip saddr 203.0.113.53 meta l4proto { udp, tcp } th sport 53 ct state established counter accept\n    iifname \"cvl-wan\" counter drop\n  }",
+            "accept;\n    oifname \"cvl-wan\" ip daddr 203.0.113.53 meta l4proto { udp, tcp } th dport 53 counter accept\n    oifname \"cvl-wan\" counter drop\n  }",
         ] {
             assert!(table.contains(own), "{own}");
         }

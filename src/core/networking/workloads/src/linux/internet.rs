@@ -101,12 +101,14 @@ impl InternetPath {
     }
 
     /// Create or repair the connection and decide again where it may lead.
-    /// `probes` are the public addresses the way out is decided for, and
-    /// `denied` the node and control addresses no workload may reach. A
+    /// `resolvers` are the public DNS resolvers, such as
+    /// [`crate::PUBLIC_RESOLVERS`]: the way out is decided for their
+    /// addresses, and the mesh namespace itself reaches nothing else.
+    /// `denied` are the node and control addresses no workload may reach. A
     /// connection that is not open forwards nothing, also after an error
     /// other than [`Error::InternetNotClosed`].
-    pub fn open(&mut self, probes: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
-        self.reconcile(probes, denied)
+    pub fn open(&mut self, resolvers: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
+        self.reconcile(resolvers, denied)
             .map_err(|error| self.close().map_or(Error::InternetNotClosed, |()| error))
     }
 
@@ -173,7 +175,11 @@ impl InternetPath {
         Ok(())
     }
 
-    fn reconcile(&mut self, probes: &[Ipv4Addr], denied: &[Ipv4Addr]) -> Result<Internet, Error> {
+    fn reconcile(
+        &mut self,
+        resolvers: &[Ipv4Addr],
+        denied: &[Ipv4Addr],
+    ) -> Result<Internet, Error> {
         let ruleset = self.host_ruleset()?;
         self.owned_table(&ruleset)?;
         self.owned_table(&self.mesh_ruleset()?)?;
@@ -185,25 +191,25 @@ impl InternetPath {
                 let routes = self.tools.ip.run(&crate::range::ROUTE_LIST, None)?;
                 let handoff = Handoff::free(&routes)?;
                 // Both sides drop everything before the link exists.
-                self.install_mesh(denied)?;
+                self.install_mesh(denied, resolvers)?;
                 self.install_host(handoff, None, denied, false)?;
                 self.create_link(handoff)?;
                 handoff
             }
         };
-        self.install_mesh(denied)?;
+        self.install_mesh(denied, resolvers)?;
         // Without this the kernel answers no route question for the link.
         write_setting(&forwarding(HOST_LINK), "1")?;
-        let answers: Vec<_> = probes
+        let answers: Vec<_> = resolvers
             .iter()
-            .map(|probe| {
-                let probe = probe.to_string();
+            .map(|resolver| {
+                let resolver = resolver.to_string();
                 let from = handoff.inside().to_string();
                 self.tools
                     .ip
                     .run(
                         &[
-                            "-j", "-4", "route", "get", &probe, "from", &from, "iif", HOST_LINK,
+                            "-j", "-4", "route", "get", &resolver, "from", &from, "iif", HOST_LINK,
                         ],
                         None,
                     )
@@ -343,11 +349,14 @@ impl InternetPath {
                 && route["dev"] == LINK);
         let rules = self.mesh_rules()?;
         Ok(default
-            && rules.len() == 2
+            && rules.len() == 3
             && rules
                 .iter()
                 .any(|rule| rule["src"] == "10.128.0.0" && rule["srclen"] == 12)
-            && rules.iter().any(|rule| rule["oif"] == LINK))
+            && rules.iter().any(|rule| rule["oif"] == LINK)
+            && rules
+                .iter()
+                .any(|rule| rule["src"] == handoff.inside().to_string()))
     }
 
     /// The mesh namespace's routing rules that lead to the link.
@@ -390,10 +399,14 @@ impl InternetPath {
         run(&["-4", "addr", "add", &format!("{host}/30"), "dev", HOST_LINK])?;
         self.mesh_ip(&["-4", "addr", "add", &format!("{inside}/30"), "dev", LINK])?;
         // After the main table, which has no default route: everything the
-        // mesh namespace knows a route for never reaches these rules.
+        // mesh namespace knows a route for never reaches these rules. A
+        // query to a resolver is bound to the link, and its answer is
+        // checked against the route from the link's own address.
+        let own = format!("{inside}/32");
         for (priority, selector) in [
             ("32800", ["from", "10.128.0.0/12"]),
             ("32801", ["oif", LINK]),
+            ("32802", ["from", &own]),
         ] {
             let mut rule = vec!["-4", "rule", "add", "priority", priority];
             rule.extend(selector);
@@ -438,8 +451,8 @@ impl InternetPath {
         Ok(())
     }
 
-    fn install_mesh(&mut self, denied: &[Ipv4Addr]) -> Result<(), Error> {
-        let rules = mesh_table(&self.owner, denied);
+    fn install_mesh(&mut self, denied: &[Ipv4Addr], resolvers: &[Ipv4Addr]) -> Result<(), Error> {
+        let rules = mesh_table(&self.owner, denied, resolvers);
         let previous = self.mesh_rules.take();
         let run = |args: &[&str], input: Option<&[u8]>| self.mesh_run(&self.tools.nft, args, input);
         let installed = install(rules, previous, run)?;

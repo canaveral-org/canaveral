@@ -640,7 +640,7 @@ impl Worker {
             conntrack: settings.conntrack.network()?,
             uplink: None,
             denied: Vec::new(),
-            upstream: None,
+            upstream: Vec::new(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {

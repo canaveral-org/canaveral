@@ -3161,9 +3161,9 @@ fn project_dns_answers_by_querier_zone_and_name() {
         }
     }
 
-    // A public A or AAAA question goes upstream only for an outbound member
-    // with an upstream configured; any other public question is refused.
-    for kind in [A, AAAA] {
+    // A public question goes upstream only for an outbound member with an
+    // upstream configured. ANY is refused for everyone.
+    for kind in [A, AAAA, TXT] {
         assert_eq!(
             ask(&driver, a, client_address, "example.com", kind, true),
             Answered::Forwarded(client)
@@ -3189,7 +3189,7 @@ fn project_dns_answers_by_querier_zone_and_name() {
         );
     }
     assert_eq!(
-        ask(&driver, a, client_address, "example.com", TXT, true),
+        ask(&driver, a, client_address, "example.com", 255, true),
         refused
     );
 
@@ -3447,7 +3447,7 @@ fn project_answers_keep_possible_names_unavailable_and_impossible_ones_absent() 
         };
         if tcp {
             querier?;
-            match resolve_tcp(&query, |name| answer(&view, network, name, now(1))) {
+            match resolve_tcp(&query, false, |name| answer(&view, network, name, now(1))) {
                 DnsAction::Reply(reply) => Some(decode(&query, reply)),
                 other => panic!("{name} over TCP: {other:?}"),
             }

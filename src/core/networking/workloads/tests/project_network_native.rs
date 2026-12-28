@@ -292,9 +292,9 @@ mod linux {
             return;
         }
         socket
-            .set_read_timeout(Some(Duration::from_millis(1200)))
+            .set_read_timeout(Some(Duration::from_secs(4)))
             .unwrap();
-        let mut reply = [0; 512];
+        let mut reply = [0; 1232];
         let count = socket.recv(&mut reply).unwrap();
         assert!(count >= question_length);
         assert_eq!(reply[..2], question[..2]);
@@ -708,7 +708,7 @@ mod linux {
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
             denied: vec![CONTROL.parse().unwrap()],
-            upstream: Some(SocketAddrV4::new(PUBLIC.parse().unwrap(), UPSTREAM)),
+            upstream: vec![SocketAddrV4::new(PUBLIC.parse().unwrap(), UPSTREAM)],
             dns_port: DNS,
         })
         .unwrap();
@@ -1422,6 +1422,7 @@ mod linux {
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
             [mode] if mode == "--serve" => internet::serve(),
+            [mode] if mode == "--resolvers" => internet::resolve(),
             [mode, address, count] if mode == "--flows" => {
                 internet::flows(address.parse().unwrap(), count.parse().unwrap())
             }

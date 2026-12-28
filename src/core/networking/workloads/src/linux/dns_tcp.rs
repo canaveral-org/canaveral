@@ -1,3 +1,4 @@
+use crate::forwarder::{Pending, FORWARD_WINDOW};
 use crate::{resolver::MAX_QUERY, AttachmentHandle};
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
@@ -13,6 +14,13 @@ const NETWORK_CONNECTIONS: usize = CLIENT_CONNECTIONS * crate::MAX_ENDPOINTS;
 const ACCEPT_PER_POLL: usize = 8;
 const TIMEOUT: Duration = Duration::from_millis(500);
 
+/// What the resolver has for one query over TCP.
+pub(crate) enum Answer {
+    Reply(Vec<u8>),
+    /// A public resolver was asked. The connection waits for its answer.
+    Later(Pending),
+}
+
 pub(crate) struct Listener {
     socket: TcpListener,
     active: Vec<Connection>,
@@ -25,6 +33,7 @@ struct Connection {
     since: Instant,
     buffer: [u8; 2 + MAX_QUERY],
     used: usize,
+    pending: Option<Pending>,
 }
 
 impl Listener {
@@ -40,34 +49,40 @@ impl Listener {
     pub(crate) fn poll(
         &mut self,
         mut authenticate: impl FnMut(Ipv4Addr) -> Option<AttachmentHandle>,
-        mut lookup: impl FnMut(AttachmentHandle, Ipv4Addr, &[u8]) -> Option<Vec<u8>>,
+        mut lookup: impl FnMut(AttachmentHandle, Ipv4Addr, &[u8]) -> Option<Answer>,
     ) -> usize {
         let now = Instant::now();
         let mut served = 0;
         self.active.retain_mut(|connection| {
-            if now.duration_since(connection.since) >= TIMEOUT
+            let timeout = match connection.pending {
+                Some(_) => FORWARD_WINDOW,
+                None => TIMEOUT,
+            };
+            if now.duration_since(connection.since) >= timeout
                 || authenticate(connection.source) != Some(connection.client)
             {
                 return false;
             }
             let (client, source) = (connection.client, connection.source);
+            if let Some(pending) = &connection.pending {
+                let Some(reply) = pending.poll(&connection.buffer[2..connection.used]) else {
+                    return true;
+                };
+                served += usize::from(connection.send(&reply));
+                return false;
+            }
             match connection.receive() {
                 Ok(Some(query)) => {
-                    let Some(reply) = lookup(client, source, query) else {
-                        return false;
+                    let reply = match lookup(client, source, query) {
+                        Some(Answer::Reply(reply)) => reply,
+                        Some(Answer::Later(pending)) => {
+                            connection.pending = Some(pending);
+                            connection.since = now;
+                            return true;
+                        }
+                        None => return false,
                     };
-                    let mut frame = Vec::with_capacity(reply.len() + 2);
-                    frame.extend_from_slice(&(reply.len() as u16).to_be_bytes());
-                    frame.extend_from_slice(&reply);
-                    // A partial write closes the connection. A later poll
-                    // never completes a response based on stale evidence.
-                    if connection
-                        .stream
-                        .write(&frame)
-                        .is_ok_and(|written| written == frame.len())
-                    {
-                        served += 1;
-                    }
+                    served += usize::from(connection.send(&reply));
                     false
                 }
                 Ok(None) => true,
@@ -103,6 +118,7 @@ impl Listener {
                 since: now,
                 buffer: [0; 2 + MAX_QUERY],
                 used: 0,
+                pending: None,
             });
         }
         served
@@ -110,6 +126,18 @@ impl Listener {
 }
 
 impl Connection {
+    /// A partial write closes the connection. A later poll never completes a
+    /// response based on stale evidence.
+    fn send(&mut self, reply: &[u8]) -> bool {
+        let Ok(length) = u16::try_from(reply.len()) else {
+            return false;
+        };
+        let frame = [&length.to_be_bytes(), reply].concat();
+        self.stream
+            .write(&frame)
+            .is_ok_and(|written| written == frame.len())
+    }
+
     fn receive(&mut self) -> io::Result<Option<&[u8]>> {
         match self.stream.read(&mut self.buffer[self.used..]) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
@@ -173,7 +201,7 @@ mod tests {
         while served < CLIENT_CONNECTIONS && Instant::now() < deadline {
             served += listener.poll(
                 |source| (source == Ipv4Addr::LOCALHOST).then_some(client),
-                |handle, _, query| (handle == client).then(|| query.to_vec()),
+                |handle, _, query| (handle == client).then(|| Answer::Reply(query.to_vec())),
             );
             std::thread::sleep(Duration::from_millis(5));
         }

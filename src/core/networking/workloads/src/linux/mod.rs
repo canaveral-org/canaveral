@@ -1,9 +1,12 @@
 mod ingress;
 mod internet;
 mod routed;
+mod upstream;
 
 pub use internet::{Internet, InternetPath, InternetTools};
 
+use crate::dns_tcp::Answer;
+use crate::forwarder::Pending;
 use crate::link::Link;
 use crate::policy::{self, Filter, Port};
 use crate::resolver::{Lookup, Rotation};
@@ -173,8 +176,8 @@ impl NetNamespace {
 /// In local mode the uplink is an operator-prepared WAN interface. Supply
 /// all additional host, mesh and control IPv4 addresses that must be excluded
 /// from that link. In routed mode the only uplink is the link of an
-/// [`InternetPath`], which denies those addresses itself, and `upstream` must
-/// be absent.
+/// [`InternetPath`], which denies those addresses itself, and queries for
+/// public names leave through that link as well.
 pub struct LinuxConfig {
     pub ip: Tool,
     pub nft: Tool,
@@ -182,7 +185,9 @@ pub struct LinuxConfig {
     pub conntrack: Tool,
     pub uplink: Option<String>,
     pub denied: Vec<Ipv4Addr>,
-    pub upstream: Option<SocketAddrV4>,
+    /// Public resolvers, asked in this order for workloads with
+    /// [`Egress::Outbound`]. Without one, public names are refused.
+    pub upstream: Vec<SocketAddrV4>,
     pub dns_port: u16,
 }
 
@@ -190,6 +195,7 @@ pub struct Linux {
     config: LinuxConfig,
     boot: Uuid,
     sockets: Arc<Mutex<Sockets>>,
+    upstream: upstream::Upstream,
     routed: Option<routed::RoutedNamespace>,
 }
 
@@ -198,7 +204,7 @@ pub struct Linux {
 #[derive(Default)]
 struct Sockets {
     resolvers: BTreeMap<Network, Listener>,
-    forwarder: crate::forwarder::Forwarder<DnsClient, UdpSocket>,
+    forwarder: crate::forwarder::Forwarder<DnsClient>,
 }
 
 struct DnsClient {
@@ -305,7 +311,8 @@ impl Linux {
                     || name == "lo"
                     || policy::reserved_uplink(name)
             })
-            || config.upstream.is_some_and(|address| {
+            || config.upstream.len() > upstream::MAX_RESOLVERS
+            || config.upstream.iter().any(|address| {
                 address.port() == 0
                     || !policy::public(*address.ip())
                     || config.denied.contains(address.ip())
@@ -327,10 +334,15 @@ impl Linux {
         config.nsenter.verify()?;
         config.conntrack.verify()?;
         let boot = boot_id()?;
+        let upstream = upstream::Upstream {
+            resolvers: config.upstream.clone(),
+            link: None,
+        };
         Ok(Self {
             config,
             boot,
             sockets: Arc::default(),
+            upstream,
             routed: None,
         })
     }
@@ -362,11 +374,15 @@ impl Linux {
         interface: String,
         fixture: bool,
     ) -> Result<Self, Error> {
-        policy::check_routed_egress(config.uplink.as_deref(), config.upstream)?;
+        policy::check_routed_egress(config.uplink.as_deref(), &config.upstream)?;
         // The checks in `new` are about an uplink in the host's namespace.
         let uplink = config.uplink.take();
         let mut engine = Self::new(config)?;
         engine.config.uplink = uplink;
+        engine.upstream.link = Some((
+            Arc::new(NetNamespace(namespace.0.try_clone()?)),
+            internet_rules::LINK,
+        ));
         let routed = routed::RoutedNamespace::new(namespace, interface, fixture)?;
         routed.enter(|| {
             if std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1" {
@@ -1441,7 +1457,7 @@ impl ProjectNetworks<Linux> {
     pub fn dns_server(&self) -> DnsServer {
         DnsServer {
             boot: self.engine.boot,
-            upstream: self.engine.config.upstream,
+            upstream: self.engine.upstream.clone(),
             sockets: self.engine.sockets.clone(),
             snapshot: self.dns(),
         }
@@ -1461,7 +1477,7 @@ impl ProjectNetworks<Linux> {
 #[derive(Clone)]
 pub struct DnsServer {
     boot: Uuid,
-    upstream: Option<SocketAddrV4>,
+    upstream: upstream::Upstream,
     sockets: Arc<Mutex<Sockets>>,
     snapshot: DnsSnapshot,
 }
@@ -1516,6 +1532,15 @@ impl DnsServer {
         })
     }
 
+    fn exchange(
+        &self,
+        query: &[u8],
+        tcp: bool,
+    ) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
+        let (upstream, query) = (self.upstream.clone(), query.to_vec());
+        move || upstream.exchange(&query, tcp)
+    }
+
     fn poll_using(
         &self,
         mut lookup: impl FnMut(&DnsView, Network, &ProjectName, Deadline) -> Lookup,
@@ -1557,15 +1582,23 @@ impl DnsServer {
                     if endpoint.handle != handle {
                         return None;
                     }
-                    match crate::resolver::resolve_tcp(query, |name| {
+                    let outbound = endpoint.spec.egress == Egress::Outbound
+                        && !self.upstream.resolvers.is_empty();
+                    match crate::resolver::resolve_tcp(query, outbound, |name| {
                         rotation.answer(
                             handle.attachment(),
                             &name.label,
                             lookup(&view, *network, name, clock),
                         )
                     }) {
-                        DnsAction::Reply(reply) => Some(reply),
-                        _ => None,
+                        DnsAction::Reply(reply) => Some(Answer::Reply(reply)),
+                        DnsAction::Forward => {
+                            Some(match Pending::start(self.exchange(query, true)) {
+                                Ok(pending) => Answer::Later(pending),
+                                Err(_) => Answer::Reply(crate::resolver::failure(query)),
+                            })
+                        }
+                        DnsAction::Drop => None,
                     }
                 },
             );
@@ -1603,7 +1636,7 @@ impl DnsServer {
                     *source.ip(),
                     query,
                     now,
-                    self.upstream.is_some(),
+                    !self.upstream.resolvers.is_empty(),
                     |view, network, name, clock| {
                         rotation.answer(client, &name.label, lookup(view, network, name, clock))
                     },
@@ -1620,12 +1653,21 @@ impl DnsServer {
                         }
                     }
                     DnsServe::Forward(handle) => {
-                        if let Some(upstream) = self.upstream {
-                            let client = DnsClient {
-                                handle,
-                                address: source,
-                            };
-                            let _ = forwarder.start(upstream, query, client, Instant::now());
+                        let client = DnsClient {
+                            handle,
+                            address: source,
+                        };
+                        let accepted = forwarder.enqueue(
+                            query,
+                            client,
+                            |other| other.handle == handle,
+                            Instant::now(),
+                            || Pending::start(self.exchange(query, false)),
+                        );
+                        if !accepted {
+                            let _ = listener
+                                .socket
+                                .send_to(&crate::resolver::failure(query), source);
                         }
                     }
                     DnsServe::Drop => {}

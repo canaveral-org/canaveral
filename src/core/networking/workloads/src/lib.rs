@@ -582,6 +582,10 @@ struct State {
     fences: BTreeMap<OperationId, (Network, AssignmentId)>,
 }
 
+/// The resolvers that answer public names for workloads with internet
+/// access. The machine's own resolver is never asked instead.
+pub const PUBLIC_RESOLVERS: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)];
+
 const MAX_PROJECTS: usize = 64;
 const MAX_ENDPOINTS: usize = 64;
 const MAX_RECEIPTS: usize = 256;

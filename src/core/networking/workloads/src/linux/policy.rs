@@ -51,12 +51,13 @@ pub(crate) fn uplink_placeholder_taken<'a>(links: impl IntoIterator<Item = &'a s
 
 pub(crate) fn check_routed_egress(
     uplink: Option<&str>,
-    upstream: Option<SocketAddrV4>,
+    upstream: &[SocketAddrV4],
 ) -> Result<(), Error> {
-    // The mesh gate refuses routes through any other link. The forwarder
-    // opens upstream sockets in the polling thread's namespace, so upstream
-    // DNS stays closed until it can use the same isolated path.
-    if uplink.is_some_and(|uplink| uplink != crate::internet_rules::LINK) || upstream.is_some() {
+    // The mesh gate refuses routes through any other link, and queries to a
+    // public resolver leave through that link as well.
+    if uplink.map_or(!upstream.is_empty(), |uplink| {
+        uplink != crate::internet_rules::LINK
+    }) {
         return Err(Error::RoutedEgressUnavailable);
     }
     Ok(())
@@ -308,13 +309,14 @@ mod tests {
 
     #[test]
     fn routed_egress_configuration_requires_an_isolated_uplink_and_dns_path() {
-        let dns = Some(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53));
-        assert!(check_routed_egress(None, None).is_ok());
-        assert!(check_routed_egress(Some("cvl-wan"), None).is_ok());
+        let dns = &[SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53)][..];
+        let none = &[][..];
+        assert!(check_routed_egress(None, none).is_ok());
+        assert!(check_routed_egress(Some("cvl-wan"), none).is_ok());
+        assert!(check_routed_egress(Some("cvl-wan"), dns).is_ok());
         for (uplink, upstream) in [
             (None, dns),
-            (Some("cvl-wan"), dns),
-            (Some("wan0"), None),
+            (Some("wan0"), none),
             (Some("wan0"), dns),
             (Some("mesh0"), dns),
             (Some("fixturewan"), dns),

@@ -35,6 +35,7 @@ pub struct DnsQuestion {
     r#type: u16,
     name: Option<ProjectName>,
     project_zone: bool,
+    local: bool,
 }
 
 impl DnsQuestion {
@@ -61,7 +62,7 @@ impl DnsQuestion {
             let label = query.get(position..position + count)?;
             if !label
                 .iter()
-                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
             {
                 return None;
             }
@@ -101,8 +102,39 @@ impl DnsQuestion {
             r#type,
             name,
             project_zone,
+            local: local_name(&labels),
         })
     }
+}
+
+/// Record types a workload may look up on the internet: addresses, aliases,
+/// mail, text, services and certificates, zones and reverse names.
+const PUBLIC_TYPES: [u16; 12] = [1, 2, 5, 6, 12, 15, 16, 28, 33, 64, 65, 257];
+
+/// Names that only mean something on a local network. A public resolver
+/// cannot know them, and must not learn them.
+fn local_name(labels: &[Vec<u8>]) -> bool {
+    let labels: Vec<&[u8]> = labels.iter().map(Vec::as_slice).collect();
+    match labels.as_slice() {
+        [_] => true,
+        [.., b"local" | b"localhost" | b"lan" | b"internal" | b"home" | b"corp" | b"intranet"
+        | b"private" | b"onion"]
+        | [.., b"home", b"arpa"]
+        | [.., b"ip6", b"arpa"] => true,
+        [address @ .., b"in-addr", b"arpa"] => {
+            reverse_address(address).is_none_or(|address| !crate::policy::public(address))
+        }
+        _ => false,
+    }
+}
+
+/// The address a full reverse name stands for.
+fn reverse_address(labels: &[&[u8]]) -> Option<Ipv4Addr> {
+    let [a, b, c, d] = labels else {
+        return None;
+    };
+    let octet = |label: &[u8]| std::str::from_utf8(label).ok()?.parse::<u8>().ok();
+    Some(Ipv4Addr::new(octet(d)?, octet(c)?, octet(b)?, octet(a)?))
 }
 
 fn valid_opt(opt: &[u8]) -> bool {
@@ -189,9 +221,10 @@ pub(crate) fn resolve_checked(
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn resolve_tcp(
     query: &[u8],
+    outbound: bool,
     lookup: impl FnOnce(&ProjectName) -> Option<Vec<Ipv4Addr>>,
 ) -> DnsAction {
-    resolve_with_limit(query, false, MAX_TCP_REPLY, lookup)
+    resolve_with_limit(query, outbound, MAX_TCP_REPLY, lookup)
 }
 
 fn resolve_with_limit(
@@ -210,8 +243,13 @@ fn resolve_with_limit(
         reply[3] = 1;
         return DnsAction::Reply(reply);
     };
-    if !question.project_zone && outbound && matches!(question.r#type, 1 | 28) {
-        return DnsAction::Forward;
+    if !question.project_zone && outbound {
+        if question.local {
+            return DnsAction::Reply(short_reply(query, question.end, 3, false));
+        }
+        if PUBLIC_TYPES.contains(&question.r#type) {
+            return DnsAction::Forward;
+        }
     }
     let addresses = question
         .name
@@ -248,13 +286,52 @@ fn resolve_with_limit(
     DnsAction::Reply(answer)
 }
 
+/// A reply that holds only the question.
+fn short_reply(query: &[u8], end: usize, code: u8, truncated: bool) -> Vec<u8> {
+    let mut reply = query[..end].to_vec();
+    reply[2] = 0x80 | (query[2] & 1) | if truncated { 2 } else { 0 };
+    reply[3] = code;
+    reply[6..HEADER].fill(0);
+    reply
+}
+
+/// SERVFAIL for a query that was accepted before.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn failure(query: &[u8]) -> Vec<u8> {
+    let end = DnsQuestion::parse(query).map_or(HEADER, |question| question.end);
+    let mut reply = short_reply(query, end, 2, false);
+    if end == HEADER {
+        reply[4..6].fill(0);
+    }
+    reply
+}
+
+/// The reply as the client can take it over UDP. One that is larger than the
+/// client announced, or than fits a packet on any network, is cut to the
+/// question, so the client asks again over TCP.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn fit(query: &[u8], reply: &[u8]) -> Vec<u8> {
+    const MAX_DATAGRAM: usize = 1232;
+    let Some(question) = DnsQuestion::parse(query) else {
+        return failure(query);
+    };
+    let announced = match &query[question.end..] {
+        [_, _, _, high, low, ..] => usize::from(u16::from_be_bytes([*high, *low])),
+        _ => 0,
+    };
+    if reply.len() <= announced.clamp(MAX_QUERY, MAX_DATAGRAM) {
+        reply.to_vec()
+    } else {
+        short_reply(query, question.end, 0, true)
+    }
+}
+
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn matching_response(query: &[u8], reply: &[u8]) -> bool {
     let Some(question) = DnsQuestion::parse(query) else {
         return false;
     };
     reply.len() >= question.end
-        && reply.len() <= MAX_QUERY
         && reply[..2] == query[..2]
         && reply[2] & 0xf8 == 0x80
         && reply[4..6] == [0, 1]
@@ -289,7 +366,7 @@ mod tests {
         assert_eq!(udp[2] & 0x02, 0x02);
         assert_eq!(&udp[6..8], &[0, 0]);
         assert!(udp.len() <= MAX_QUERY);
-        let DnsAction::Reply(tcp) = resolve_tcp(&query, |_| Some(addresses.clone())) else {
+        let DnsAction::Reply(tcp) = resolve_tcp(&query, false, |_| Some(addresses.clone())) else {
             panic!("expected TCP answer");
         };
         assert_eq!(tcp[2] & 0x02, 0);
@@ -327,6 +404,80 @@ mod tests {
             panic!("expected REFUSED")
         };
         assert_eq!(denied[3], 5);
+    }
+
+    #[test]
+    fn local_names_never_leave_the_host() {
+        let refused = |labels: &[&str]| {
+            let DnsAction::Reply(reply) = resolve(&query(labels, 1), true, |_| unreachable!())
+            else {
+                panic!("{labels:?} was forwarded");
+            };
+            assert_eq!(reply[3], 3, "{labels:?}");
+            assert_eq!(reply[12..], query(labels, 1)[12..]);
+        };
+        refused(&["printer"]);
+        for zone in [
+            "local",
+            "LAN",
+            "internal",
+            "home",
+            "corp",
+            "localhost",
+            "onion",
+        ] {
+            refused(&["nas", zone]);
+        }
+        refused(&["nas", "home", "arpa"]);
+        refused(&["1", "0", "ip6", "arpa"]);
+        for reverse in [
+            &["1", "1", "168", "192"][..],
+            &["9", "0", "0", "10"],
+            &["5", "0", "64", "100"],
+            &["168", "192"],
+            &["x", "1", "1", "1"],
+        ] {
+            refused(&[reverse, &["in-addr", "arpa"]].concat());
+        }
+        let forwarded = |labels: &[&str], kind| {
+            assert_eq!(
+                resolve(&query(labels, kind), true, |_| unreachable!()),
+                DnsAction::Forward,
+                "{labels:?}"
+            );
+        };
+        forwarded(&["34", "216", "184", "93", "in-addr", "arpa"], 12);
+        forwarded(&["_dmarc", "example", "com"], 16);
+        forwarded(&["example", "com"], 65);
+        // Any other type, such as ANY, is refused as before.
+        let any = query(&["example", "com"], 255);
+        let DnsAction::Reply(any) = resolve(&any, true, |_| unreachable!()) else {
+            panic!("ANY was forwarded");
+        };
+        assert_eq!(any[3], 5);
+    }
+
+    #[test]
+    fn a_public_answer_fits_what_the_client_announced() {
+        let plain = query(&["example", "com"], 16);
+        let mut edns = plain.clone();
+        edns[11] = 1;
+        edns.extend([0, 0, 41, 0x10, 0, 0, 0, 0, 0, 0, 0]);
+        let reply = |length: usize| {
+            let mut reply = plain.clone();
+            reply[2] = 0x81;
+            reply.resize(length, 7);
+            reply
+        };
+        assert!(matching_response(&plain, &reply(4000)));
+        for (query, largest) in [(&plain, 512), (&edns, 1232)] {
+            assert_eq!(fit(query, &reply(largest)), reply(largest));
+            let cut = fit(query, &reply(largest + 1));
+            assert_eq!((cut.len(), cut[2] & 2, cut[3]), (plain.len(), 2, 0));
+            assert!(matching_response(query, &cut));
+        }
+        assert_eq!(failure(&edns)[3], 2);
+        assert_eq!(failure(&edns)[4..12], [0, 1, 0, 0, 0, 0, 0, 0]);
     }
 
     #[test]

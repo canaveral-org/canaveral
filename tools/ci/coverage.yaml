@@ -13398,6 +13398,19 @@ coverage:
       - job: core/project-network-native
         tests: [project_network_native::internet_access_packets]
   - capabilities:
+      - feature:internet-dns-asks-only-the-configured-resolvers-over-the-link
+      - feature:internet-dns-keeps-local-names-on-the-host
+      - feature:internet-dns-fails-at-once-without-an-answer
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::resolver::tests::local_names_never_leave_the_host
+          - canaveral_network::resolver::tests::a_public_answer_fits_what_the_client_announced
+          - canaveral_network::forwarder::tests::a_query_without_an_answer_fails_at_once
+          - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
+      - job: core/project-network-native
+        tests: [project_network_native::internet_access_packets]
+  - capabilities:
       - feature:mesh-gate-admits-only-the-owned-internet-link
     checks:
       - job: core/mesh-control
@@ -16609,7 +16622,7 @@ unhosted:
 
 uncovered:
   - capability: feature:project-network-routed-internet-egress
-    reason: The isolated link and its packet tests exist. A DNS path over that link, repeated verification and the host executor that offers it to services are still open.
+    reason: The isolated link, DNS over it and their packet tests exist. Repeated verification and the host executor that offers it to services are still open.
   # These packages remain gated in the lease acceptance table.
   - capability: feature:lease-promises
     reason: Fixed two-voter mixed safety at fixed rate extremes and probe/retry progress from stabilization pass in the models. The authenticated follower-solicited proof, durable retry interface and three-voter and joint composition still need actual transport integration.
