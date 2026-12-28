@@ -233,7 +233,7 @@ impl InternetPath {
         self.owned_table(&self.mesh_ruleset()?)?;
         // The host's rules refuse its own addresses by their kind. The mesh
         // side names them as well, for when the host's rules are gone.
-        let (own, broadcasts): (Vec<_>, Vec<_>) = self.host_addresses()?.into_iter().unzip();
+        let (own, broadcasts) = self.host_addresses()?;
         let named: BTreeSet<Ipv4Addr> = denied.iter().chain(&own).copied().collect();
         let denied = &named.into_iter().collect::<Vec<_>>()[..];
         let links = self.host_links()?;
@@ -411,26 +411,32 @@ impl InternetPath {
         )
     }
 
-    /// Every IPv4 address of the machine but the loopback ones, each with the
-    /// broadcast address of its network. A network of one or two addresses
-    /// has none, and repeats the address.
-    fn host_addresses(&self) -> Result<Vec<(Ipv4Addr, Ipv4Addr)>, Error> {
+    /// Every IPv4 address of the machine but the loopback ones, and the
+    /// broadcast addresses of their networks. A network of one or two
+    /// addresses has none, and neither has a card that is off.
+    fn host_addresses(&self) -> Result<(Vec<Ipv4Addr>, Vec<Ipv4Addr>), Error> {
         let interfaces: Vec<Value> =
             parse(&self.tools.ip.run(&["-j", "-4", "addr", "show"], None)?)?;
-        Ok(interfaces
-            .iter()
-            .filter_map(|interface| interface["addr_info"].as_array())
-            .flatten()
-            .filter_map(|entry| {
-                let address: Ipv4Addr = entry["local"].as_str()?.parse().ok()?;
-                let hosts = match entry["prefixlen"].as_u64()? {
-                    prefix @ 0..=30 => u32::MAX >> prefix,
-                    _ => 0,
+        let (mut own, mut broadcasts) = (Vec::new(), Vec::new());
+        for interface in &interfaces {
+            let up = interface["flags"]
+                .as_array()
+                .is_some_and(|flags| flags.iter().any(|flag| flag == "UP"));
+            for entry in interface["addr_info"].as_array().into_iter().flatten() {
+                let address = entry["local"].as_str().and_then(|text| text.parse().ok());
+                let (Some(address), Some(prefix)) = (address, entry["prefixlen"].as_u64()) else {
+                    continue;
                 };
-                Some((address, Ipv4Addr::from(u32::from(address) | hosts)))
-            })
-            .filter(|(address, _)| !address.is_loopback())
-            .collect())
+                if Ipv4Addr::is_loopback(&address) {
+                    continue;
+                }
+                own.push(address);
+                if up && prefix <= 30 {
+                    broadcasts.push(Ipv4Addr::from(u32::from(address) | (u32::MAX >> prefix)));
+                }
+            }
+        }
+        Ok((own, broadcasts))
     }
 
     /// The /30 the host's end of the link has an address in.
