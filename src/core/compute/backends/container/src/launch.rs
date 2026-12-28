@@ -386,7 +386,7 @@ mod tests {
         };
         let own = mount(crate::MODEL_DIRECTORY, true);
         let replica = launch(&web, &[("web", own.clone())]).unwrap();
-        assert_eq!(replica.containers[0].volumes, [own.clone()]);
+        assert_eq!(replica.containers[0].volumes, std::slice::from_ref(&own));
         for (member, bound) in [
             (&web, vec![]),
             (&web, vec![("other", own.clone())]),
