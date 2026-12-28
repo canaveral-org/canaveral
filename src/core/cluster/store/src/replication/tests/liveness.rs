@@ -1087,3 +1087,72 @@ async fn a_departing_leader_hands_over_to_a_voter_that_stays() {
     );
     group.close().await;
 }
+
+/// A new voter wins the election while the change is halfway. It has no voter
+/// authority before the final step, so a voter of both lists has to take over.
+#[tokio::test(start_paused = true)]
+async fn a_joining_leader_hands_over_to_a_voter_that_stays() {
+    let group = Group::start_config(565, 4, 3, GateMode::Test, true).await;
+    let leaving = group.node(0);
+    let stable = leaving.view().await.unwrap().committed.revision.unwrap();
+    let target = group.ids(&[1, 2, 3]);
+    let intent = MembershipIntent {
+        operation_id: Uuid::from_u128(4_801),
+        expected_revision: stable,
+        change: MembershipChange::Transition {
+            voters: target.clone(),
+            departing: [(group.id(0), DepartingVoter::Remove)].into(),
+        },
+    };
+    let staying = [1, 2];
+    for index in staying {
+        group.gates[index]
+            .postpone_campaign
+            .store(true, Ordering::Release);
+    }
+    leaving.prepare_membership(intent.clone()).await.unwrap();
+    assert!(matches!(
+        leaving.apply_membership(intent.operation_id, stable).await,
+        Err(MembershipError::CheckpointRequired(_))
+    ));
+
+    assert_eq!(group.leader(0).await, 3);
+    let joining = group.node(3);
+    assert!(joining.leader_barrier().await.is_err());
+    let led = joining.health().await.unwrap().last_applied.unwrap();
+    for index in 0..3 {
+        group.applied(index, led).await;
+    }
+    for index in staying {
+        group.gates[index]
+            .postpone_campaign
+            .store(false, Ordering::Release);
+    }
+
+    let index = group.leader(3).await;
+    assert!(staying.contains(&index));
+    let successor = group.node(index);
+    let joint = successor.view().await.unwrap().committed.revision.unwrap();
+    let (mut stage, mut barrier) = (String::new(), None);
+    let finished = tokio::time::timeout(
+        TEST_TIMEOUT,
+        apply_served_membership(
+            successor,
+            intent.operation_id,
+            joint,
+            &mut stage,
+            &mut barrier,
+        ),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("stuck at {stage}; last barrier {barrier:?}"))
+    .unwrap();
+    for index in 1..4 {
+        group.applied(index, finished.position.index).await;
+    }
+    assert_eq!(
+        successor.view().await.unwrap().committed.voter_sets,
+        vec![target]
+    );
+    group.close().await;
+}
