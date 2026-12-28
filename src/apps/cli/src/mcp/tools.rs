@@ -1105,4 +1105,14 @@ mod tests {
         assert!(!valid(buttons, &json!(0x80)));
         assert!(!valid(buttons, &json!(255)));
     }
+
+    #[test]
+    fn a_latitude_is_a_place_on_earth() {
+        for place in [json!(-90), json!(52.5), json!(90)] {
+            assert!(valid(&degrees(90), &place), "{place}");
+        }
+        for nowhere in [json!(-90.5), json!(91), json!("52.5")] {
+            assert!(!valid(&degrees(90), &nowhere), "{nowhere}");
+        }
+    }
 }
