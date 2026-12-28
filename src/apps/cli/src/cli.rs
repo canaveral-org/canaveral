@@ -582,7 +582,7 @@ pub enum Failure {
         /// another one, because a rollback changes which are kept.
         to: Option<u64>,
         /// Where it was, when the command gave no ID for that.
-        led: Led,
+        led: Box<Led>,
     },
     /// Mistakes in a stack file: each line, and the message with its place.
     StackFile {
@@ -630,7 +630,7 @@ impl Failure {
     /// The same failure of a change in the place that names led to.
     fn within(mut self, place: Led) -> Self {
         if let Self::Uncertain { led, .. } = &mut self {
-            *led = place;
+            *led = Box::new(place);
         }
         self
     }
@@ -1033,7 +1033,7 @@ impl From<Error> for Failure {
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
-                    led: Led::default(),
+                    led: Box::default(),
                     version: None,
                     to: None,
                 };
