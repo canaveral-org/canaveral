@@ -245,12 +245,19 @@ impl Shop {
         let request = request.expect("a service is created");
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
-        let container = "/workload/config/containers/0/image";
         let mut service = Self::new(1).services.remove(0);
         service["id"] = json!(id);
         service["spec"]["name"] = asked["name"].clone();
-        *service["spec"].pointer_mut(container).unwrap() =
-            asked.pointer(container).unwrap().clone();
+        for field in ["containers/0/image", "replicas"] {
+            let field = format!("/workload/config/{field}");
+            let asked = asked.pointer(&field).unwrap().clone();
+            *service["spec"].pointer_mut(&field).unwrap() = asked;
+        }
+        let copies = service["spec"]["workload"]["config"]["replicas"].as_u64();
+        for field in ["observed", "replicaSteps"] {
+            let all = service[field].as_array_mut().unwrap();
+            all.truncate(copies.unwrap() as usize);
+        }
         self.services.push(service.clone());
         self.answer(fixture);
         self.answer_panel(fixture, self.services.len() - 1);
