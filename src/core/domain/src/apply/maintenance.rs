@@ -175,26 +175,33 @@ pub(super) fn admit(
     Ok(count(tx, budget)? < u64::from(quota))
 }
 
-/// What [`admit`] would answer, without pruning anything.
+/// Whether [`admit`] would answer yes to this many `receipts` in a row,
+/// without pruning anything.
 pub(super) fn has_room(
     reader: &(impl Reader + ?Sized),
     budget: ReceiptBudget,
     at: Timestamp,
+    receipts: u16,
 ) -> StorageResult<bool> {
     let Some(quota) = quota(budget) else {
         return Ok(true);
     };
     let queue = receipt_queue(reader, budget)?;
-    if queue.len() < u64::from(quota) {
+    let excess = (queue.len() + u64::from(receipts)).saturating_sub(u64::from(quota));
+    if excess == 0 {
         return Ok(true);
     }
-    // Pruning one receipt makes room only in a budget that is exactly full.
-    let oldest = RecordKey::BudgetReceipt(budget, queue.head);
-    let Some(Record::BudgetReceipt { at: issued, .. }) = reader.get(&oldest)? else {
+    // Each admission to a full budget prunes one receipt, so as many of the
+    // oldest must have expired as do not fit. A budget over its quota admits
+    // nothing.
+    if receipts > quota || queue.len() > u64::from(quota) {
+        return Ok(false);
+    }
+    let last = RecordKey::BudgetReceipt(budget, queue.head + excess - 1);
+    let Some(Record::BudgetReceipt { at: issued, .. }) = reader.get(&last)? else {
         return Err(StoreError::Corrupt);
     };
-    let expired = issuer_deadline(issued, window(budget)).is_some_and(|deadline| at >= deadline);
-    Ok(expired && queue.len() == u64::from(quota))
+    Ok(issuer_deadline(issued, window(budget)).is_some_and(|deadline| at >= deadline))
 }
 
 /// Accounts a receipt the command just wrote: prunes up to
