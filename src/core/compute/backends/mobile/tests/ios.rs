@@ -1035,7 +1035,11 @@ fn a_removal_takes_what_macos_kept_about_its_simulator() {
             report("Hello-4.ips", &format!("studio.example.{udid}")),
             report("Hello-5.txt", &simulator(udid)),
             logs(&other).join("system.log"),
+            // One that nobody may read does not hold up the removal.
+            report("Hello-6.ips", &simulator(&other)),
         ];
+        let nobody = std::os::unix::fs::PermissionsExt::from_mode(0);
+        fs::set_permissions(others.last().unwrap(), nobody).unwrap();
         if resumed {
             lab.world.state().delete = Tool::Uncertain;
             assert_eq!(code(lab.remove(&mine)), Code::RemovalIncomplete);
