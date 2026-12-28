@@ -28,6 +28,7 @@ mod operators;
 pub(crate) mod project_roles;
 pub(crate) mod recovery_key;
 mod replay;
+mod volume_moves;
 
 const AT: u64 = 10;
 const PASSWORD: &str = "Canaveral fixture password / never used outside this test";

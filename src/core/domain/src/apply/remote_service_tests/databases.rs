@@ -897,6 +897,13 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         object: volume,
         manager: PermanentManager::Direct,
     };
+    let relocate = Mutation::StartVolumeMove {
+        object: volume,
+        id: id(1_801),
+        copy_id: id(1_802),
+        node_id: HOST.node_id,
+        keep_seconds: 60,
+    };
     let bind = Mutation::BindDatabase {
         object: f.database,
         service_id: Some(service.id),
@@ -910,6 +917,7 @@ fn the_server_and_data_of_a_database_change_only_through_it() {
         (1, grow),
         (1, rename),
         (1, manage),
+        (1, relocate),
         (1, Mutation::DeleteVolume { object: volume }),
         (1, bind),
     ] {

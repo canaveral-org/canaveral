@@ -1576,7 +1576,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 76 knows settings. An earlier version cannot read the entry.
+    // Schema 77 knows settings. An earlier version cannot read the entry.
     Settings {
         settings: RuleCommand,
     },

@@ -164,9 +164,12 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::FailEphemeral { .. }
         | Mutation::DestroyEphemeral { .. }
         | Mutation::ReportPermanent { .. } => Some(RelayAuthority::OwnNode),
-        Mutation::AllocateVolume { .. } => Some(RelayAuthority::Voter),
+        Mutation::AllocateVolume { .. } | Mutation::AdvanceVolumeMove { .. } => {
+            Some(RelayAuthority::Voter)
+        }
         Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeMove { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. } => Some(RelayAuthority::OwnNode),
@@ -291,6 +294,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AllocateVolume { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::ReportVolumeUsage { .. }
         | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. }
@@ -363,6 +368,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::ClearVolumeHold { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
         | Mutation::SetHostnameLimits { .. }
         | Mutation::SetSharedWebListeners { .. }
         | Mutation::ClaimHostname { .. }
