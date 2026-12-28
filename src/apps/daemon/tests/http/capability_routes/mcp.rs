@@ -746,10 +746,7 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
     let full = agent
         .call("files_upload", write_args(&scope, 11, to(&here)))
         .await;
-    assert_eq!(
-        full["structuredContent"]["code"],
-        "capability_limit_exceeded"
-    );
+    assert_eq!(full["structuredContent"]["code"], "limit_exceeded");
     assert_eq!(full["structuredContent"]["nextMutation"], 15);
     assert_eq!(steps().last(), Some(&step(14, "files.upload abort")));
     assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
