@@ -112,13 +112,14 @@ pub(super) enum Command {
     },
 }
 
-static SERVICES: Listing = Listing {
+pub(super) static SERVICES: Listing = Listing {
     columns: &[
         ("NAME", |service| Cell::of(&service["spec"]["name"])),
         ("READY", |service| {
             let (ready, wanted) = copies(service);
             let tone = match ready {
                 _ if ready == wanted => Tone::Good,
+                _ if status(service) == Cell::new("stopped") => Tone::Plain,
                 0 => Tone::Bad,
                 _ => Tone::Waiting,
             };
@@ -236,7 +237,7 @@ fn ready_cell() -> Cell {
 }
 
 /// What a resource does now, or why it does not run yet.
-fn status(resource: &Value) -> Cell {
+pub(super) fn status(resource: &Value) -> Cell {
     if resource["state"] == "deleting" {
         return Cell::toned("deleting", Tone::Waiting);
     }
@@ -248,6 +249,11 @@ fn status(resource: &Value) -> Cell {
     if let Some(blocked) = blocked {
         let why = why_blocked(blocked["reason"].as_str().unwrap_or("unknown"));
         return Cell::toned(format!("waits: {why}"), Tone::Bad);
+    }
+    // Someone asked for this, so it is no fault and nothing waits.
+    let mut kinds = conditions.into_iter().flatten().map(|it| &it["type"]);
+    if kinds.any(|kind| kind == "stopped") {
+        return Cell::new("stopped");
     }
     if let Some(condition) = conditions.and_then(|conditions| conditions.first()) {
         return Cell::toned(render::words(&condition["type"]), Tone::Waiting);
@@ -470,7 +476,7 @@ impl Command {
 /// stored records only, and just a single read says where a route is served
 /// or why nothing can be placed. The rows are for a person: a script gets the
 /// page as the API sent it.
-async fn explain(
+pub(super) async fn explain(
     api: &Api,
     page: &mut Value,
     org: Uuid,

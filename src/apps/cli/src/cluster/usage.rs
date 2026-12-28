@@ -67,18 +67,16 @@ impl Usage {
                 )
                 .await
             }
-            Some(Of::Service {
-                id,
-                place,
-                points,
-            }) => {
+            Some(Of::Service { id, place, points }) => {
                 let scope = place.resolve(api).await?;
                 let (step, since) = points.split();
                 let options = GetServiceMetricsOptions { step, since };
-                api.send(
-                    api.client
-                        .get_service_metrics(scope.organisation, scope.project, id, options),
-                )
+                api.send(api.client.get_service_metrics(
+                    scope.organisation,
+                    scope.project,
+                    id,
+                    options,
+                ))
                 .await
             }
         }

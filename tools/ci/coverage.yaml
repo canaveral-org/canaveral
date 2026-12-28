@@ -44,6 +44,13 @@ coverage:
           - canaveral-bin::cli::context::tests::a_remembered_project_is_used_only_in_its_own_organisation
           - canaveral-bin::cli::context::tests::a_name_that_fits_two_things_is_never_guessed
   - capabilities:
+      - feature:cli-status-overview
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::overview::tests::status_shows_ready_copies_and_why_the_rest_waits
+          - canaveral-bin::cli::overview::tests::a_member_sees_their_services_without_the_machines
+  - capabilities:
       - feature:cli-readable-output
     checks:
       - job: core/foundation

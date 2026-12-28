@@ -253,6 +253,8 @@ pub enum View {
     Listing(&'static Listing),
     /// One sentence about the result, when it has the expected shape.
     Sentence(fn(&Value) -> Option<String>),
+    /// A text of its own, which escapes the names in it.
+    Text(fn(&Value, Style) -> String),
     /// A document that people save or pass on, so it stays JSON.
     Document,
 }
@@ -268,6 +270,7 @@ impl View {
         };
         let listed = match self {
             Self::Listing(listing) => listing.render(value, style),
+            Self::Text(text) => Some(text(value, style)),
             Self::Sentence(sentence) => sentence(value).map(|text| safe(&text) + "\n"),
             _ => None,
         };

@@ -235,7 +235,8 @@ pub async fn project_id(
     }
 }
 
-async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failure> {
+/// Every organisation that the account can see.
+pub async fn organisations(api: &Api) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_organisations(ListOptions {
@@ -244,10 +245,11 @@ async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failu
         })
     })
     .await?;
-    pick("organisation", "canaveral org list", all.items, wanted)
+    named(all.items)
 }
 
-async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Result<Named, Failure> {
+/// Every project of an organisation that the account can see.
+pub async fn projects(api: &Api, organisation: Uuid) -> Result<Vec<Named>, Failure> {
     let client = api.client.with_credentials(api.session()?);
     let all = collect_pages(move |cursor| {
         client.list_projects(
@@ -259,17 +261,29 @@ async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Resu
         )
     })
     .await?;
-    pick("project", "canaveral project list", all.items, wanted)
+    named(all.items)
+}
+
+fn named(items: Vec<Value>) -> Result<Vec<Named>, Failure> {
+    let items = items.into_iter().map(serde_json::from_value);
+    items
+        .collect::<Result<_, _>>()
+        .map_err(|_| Failure::Network)
+}
+
+async fn find_organisation(api: &Api, wanted: &Reference) -> Result<Named, Failure> {
+    let all = organisations(api).await?;
+    pick("organisation", "canaveral org list", &all, wanted)
+}
+
+async fn find_project(api: &Api, organisation: Uuid, wanted: &Reference) -> Result<Named, Failure> {
+    let all = projects(api, organisation).await?;
+    pick("project", "canaveral project list", &all, wanted)
 }
 
 /// The one item with this ID or name. An exact name wins over one that
 /// differs in upper and lower case only. Two that match are never guessed.
-fn pick(what: &str, list: &str, items: Vec<Value>, wanted: &Reference) -> Result<Named, Failure> {
-    let items: Vec<Named> = items
-        .into_iter()
-        .map(serde_json::from_value)
-        .collect::<Result<_, _>>()
-        .map_err(|_| Failure::Network)?;
+fn pick(what: &str, list: &str, items: &[Named], wanted: &Reference) -> Result<Named, Failure> {
     let matching = |test: &dyn Fn(&Named) -> bool| -> Vec<Named> {
         items.iter().filter(|item| test(item)).cloned().collect()
     };
@@ -399,17 +413,18 @@ mod tests {
 
     #[test]
     fn a_name_that_fits_two_things_is_never_guessed() {
-        let items = |named: &[(u128, &str)]| -> Vec<Value> {
-            named
-                .iter()
-                .map(|(number, name)| json!({"id": id(*number), "name": name}))
-                .collect()
+        let items = |named: &[(u128, &str)]| -> Vec<Named> {
+            let named = named.iter().map(|(number, name)| Named {
+                id: id(*number),
+                name: (*name).into(),
+            });
+            named.collect()
         };
         let find = |named: &[(u128, &str)], wanted: &str| {
             pick(
                 "project",
                 "canaveral project list",
-                items(named),
+                &items(named),
                 &wanted.parse().unwrap(),
             )
         };
