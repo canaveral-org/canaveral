@@ -1,0 +1,241 @@
+//! How a service gets a volume in its panel, and loses it.
+
+use canaveral_console::model::errors;
+use canaveral_sdk::testing::FakeRequest;
+use common::{NODE_ONE, NODE_TWO, UPLOADS};
+use gpui_kit::test::TestWindowExt as _;
+
+use super::*;
+
+const GB: u64 = 1 << 30;
+const FREE: &str = "7a000000-0000-4000-8000-000000000003";
+
+/// example-api with one copy on Node One, and these volumes.
+fn one_copy(volumes: Value) -> Value {
+    let copies = vec![common::copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![common::placed(0, NODE_ONE)]);
+    let mut service = common::running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
+}
+
+/// A volume of 10 GB, once its machine has made it.
+fn volume(id: &str, node: &str, made: bool) -> Value {
+    let mut volume = common::volumes()["items"][0].clone();
+    volume["id"] = json!(id);
+    volume["spec"]["placement"]["nodeId"] = json!(node);
+    volume["observed"]["attached"] = json!(false);
+    if !made {
+        volume["observed"] = Value::Null;
+        volume["conditions"] = json!(["provision_pending"]);
+    }
+    volume
+}
+
+fn listed(volumes: &[Value]) -> FakeResponse {
+    let page = json!({ "items": volumes, "nextCursor": null, "watchCursor": "v1" });
+    FakeResponse::new(200, page)
+}
+
+/// The machines, of which these take volumes.
+fn machines(holding: &[&str]) -> Value {
+    let mut nodes = common::nodes();
+    for node in nodes["items"].as_array_mut().unwrap() {
+        if holding.iter().any(|id| node["id"] == *id) {
+            node["cluster"]["roles"]["host"] = json!(["container", "volume"]);
+        }
+    }
+    nodes
+}
+
+/// The panel of `service` in a project that has `volumes`.
+async fn with_volumes(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    (service, volumes): (Value, &[Value]),
+    machines: Value,
+) -> AnyWindowHandle {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    fixture.api.reply("listVolumes", listed(volumes));
+    answer("listServices", services(&service));
+    answer("listNodes", machines);
+    // Read again and again while the panel is open.
+    for _ in 0..8 {
+        answer("getServiceMetrics", common::no_use());
+    }
+    beside_project(cx, fixture, service).await.0
+}
+
+/// The services of the project: this one, and one that uses the uploads.
+fn services(service: &Value) -> Value {
+    let mut services = common::service_resources();
+    let mut one = service.clone();
+    one.as_object_mut().unwrap().remove("replicaSteps");
+    services["items"][0] = one;
+    services["items"][1]["spec"]["workload"]["config"]["containers"][0]["volumes"] =
+        json!([{ "id": UPLOADS, "destination": "/uploads" }]);
+    services
+}
+
+/// Types over what the field with the focus has.
+fn typed(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str) {
+    press(cx, window, &["secondary-a"]);
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input(text, cx);
+    })
+    .unwrap();
+}
+
+fn sent(fixture: &Fixture, operation: &str) -> Vec<FakeRequest> {
+    let mut requests = fixture.api.requests();
+    requests.retain(|request| request.operation == operation);
+    requests
+}
+
+/// Sends the change in the dialog, which makes the service into this.
+fn change(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    fixture: &Fixture,
+    (service, volumes): (Value, &[Value]),
+) -> FakeRequest {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("editService", service.clone());
+    answer("getService", service.clone());
+    answer("listServices", services(&service));
+    fixture.api.reply("listVolumes", listed(volumes));
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    sent(fixture, "editService").pop().unwrap()
+}
+
+fn volumes_of(edit: &FakeRequest) -> &Value {
+    &edit.body["spec"]["workload"]["config"]["containers"][0]["volumes"]
+}
+
+#[gpui_kit::test]
+async fn a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let service = one_copy(json!([]));
+    let taken = volume(UPLOADS, NODE_ONE, true);
+    let nodes = machines(&[NODE_ONE, NODE_TWO]);
+    let read = (service.clone(), &[taken.clone()][..]);
+    let window = with_volumes(cx, &fixture, read, nodes).await;
+    let tree = said(cx, window);
+    expect(&tree, &[volume_words::NONE, volume_words::NEW]);
+    assert!(!tree.contains(volume_words::USE), "{tree}");
+
+    click(cx, window, "new-volume");
+    expect(
+        &said(cx, window),
+        &["It goes on Node One, where the service is."],
+    );
+    typed(cx, window, "0");
+    click(cx, window, "submit");
+    assert!(sent(&fixture, "createVolume").is_empty());
+    expect(&said(cx, window), &[&errors::VOLUME_SIZE_INVALID.what]);
+    typed(cx, window, "20");
+    let made = FakeResponse::new(201, volume(FREE, NODE_ONE, false));
+    fixture.api.reply("createVolume", made);
+    let waiting = [taken.clone(), volume(FREE, NODE_ONE, false)];
+    fixture.api.reply("listVolumes", listed(&waiting));
+    click(cx, window, "submit");
+    let create = sent(&fixture, "createVolume").pop().unwrap();
+    let place = json!({ "kind": "local", "nodeId": NODE_ONE });
+    assert_eq!(
+        create.body,
+        json!({ "sizeBytes": 20 * GB, "placement": place })
+    );
+    let id = create.path.rsplit('/').next().unwrap().to_owned();
+
+    // Then it is given to the service, which asks where the app finds it.
+    let tree = said(cx, window);
+    expect(&tree, &["20 GB, on Node One", volume_words::GIVE_INTRO]);
+    assert!(!tree.contains(volume_words::FOLLOWS), "{tree}");
+    typed(cx, window, "/etc");
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::FOLDER_OF_SYSTEM.what]);
+
+    // The copy that runs stays until the machine has made the volume.
+    typed(cx, window, "/uploads");
+    let ready = [taken, volume(&id, NODE_ONE, true)];
+    fixture.api.reply("listVolumes", listed(&ready));
+    click(cx, window, "submit");
+    expect(&said(cx, window), &[&errors::VOLUME_NOT_FREE.what]);
+    assert!(sent(&fixture, "editService").is_empty());
+
+    let given = json!([{ "id": id, "destination": "/uploads" }]);
+    let after = (one_copy(given.clone()), &ready[..]);
+    let edit = change(cx, window, &fixture, after);
+    assert_eq!(edit.expected_version, Some(6));
+    assert_eq!(volumes_of(&edit), &given);
+    // What this Console does not know of the settings stays.
+    assert_eq!(edit.body["spec"]["future"], "kept");
+    let tree = said(cx, window);
+    expect(&tree, &["/uploads", "10 GB", "Take away: /uploads"]);
+    assert!(!tree.contains(volume_words::NONE), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn a_volume_of_the_project_is_given_and_taken_away(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let volumes = [
+        volume(UPLOADS, NODE_ONE, true),
+        volume(FREE, NODE_TWO, true),
+    ];
+    let nodes = machines(&[NODE_ONE, NODE_TWO]);
+    let read = (one_copy(json!([])), &volumes[..]);
+    let window = with_volumes(cx, &fixture, read, nodes).await;
+    click(cx, window, "use-volume");
+    // Only the one that nothing uses, and it is on another machine.
+    let tree = said(cx, window);
+    let offer = "volume-000000000003, 10 GB, on Node Two";
+    expect(&tree, &[offer, volume_words::FOLLOWS, volume_words::HIDES]);
+    assert!(!tree.contains("volume-000000000001"), "{tree}");
+    let given = json!([{ "id": FREE, "destination": "/data" }]);
+    let after = (one_copy(given.clone()), &volumes[..]);
+    let edit = change(cx, window, &fixture, after);
+    assert_eq!(volumes_of(&edit), &given);
+
+    click(cx, window, "take");
+    expect(
+        &said(cx, window),
+        &["/data", volume_words::TAKE_INTRO, volume_words::KEPT],
+    );
+    let after = (one_copy(json!([])), &volumes[..]);
+    let edit = change(cx, window, &fixture, after);
+    assert_eq!(volumes_of(&edit), &json!([]));
+    expect(&said(cx, window), &[volume_words::NONE]);
+    assert!(sent(&fixture, "deleteVolume").is_empty());
+}
+
+#[gpui_kit::test]
+async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext) {
+    // Node One runs the service and takes no volumes.
+    let fixture = Fixture::signed_in();
+    let read = (one_copy(json!([])), &[][..]);
+    let window = with_volumes(cx, &fixture, read, machines(&[NODE_TWO])).await;
+    click(cx, window, "new-volume");
+    click(cx, window, "submit");
+    assert!(sent(&fixture, "createVolume").is_empty());
+    expect(&said(cx, window), &[&errors::MACHINE_MISSING.what]);
+    common::choose(cx, window, "volume-machine", "Node Two");
+    let made = FakeResponse::new(201, volume(FREE, NODE_TWO, false));
+    fixture.api.reply("createVolume", made);
+    fixture.api.reply("listVolumes", listed(&[]));
+    click(cx, window, "submit");
+    let create = sent(&fixture, "createVolume").pop().unwrap();
+    assert_eq!(create.body["placement"]["nodeId"], NODE_TWO);
+    expect(&said(cx, window), &[volume_words::FOLLOWS]);
+
+    let fixture = Fixture::signed_in();
+    let read = (one_copy(json!([])), &[][..]);
+    let window = with_volumes(cx, &fixture, read, machines(&[])).await;
+    let tree = said(cx, window);
+    expect(&tree, &[&errors::NO_MACHINE_HOLDS.what]);
+    assert!(!tree.contains(volume_words::NEW), "{tree}");
+}

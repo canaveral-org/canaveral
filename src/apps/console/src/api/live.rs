@@ -1039,6 +1039,11 @@ pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<V
     )
 }
 
+/// Reads the volumes of a project again.
+pub fn reload_volumes(organisation: Id, project: Id, cx: &mut App) {
+    reload_project_list::<VolumeResource>(organisation, project, cx);
+}
+
 /// One route: `getRoute`.
 pub fn route(
     organisation: Id,

@@ -74,13 +74,14 @@ fn expect(tree: &str, texts: &[&str]) {
     }
 }
 
-/// The project has no routes and nothing measures its services, however often
-/// a screen reads them.
+/// The project has no routes and no volumes, and nothing measures its services,
+/// however often a screen reads them.
 fn no_routes(fixture: &Fixture) {
     for _ in 0..3 {
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
-        fixture.api.reply("listRoutes", ok(none));
+        fixture.api.reply("listRoutes", ok(none.clone()));
+        fixture.api.reply("listVolumes", ok(none));
     }
 }
 
