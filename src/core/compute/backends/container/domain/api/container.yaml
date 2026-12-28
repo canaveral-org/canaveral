@@ -645,7 +645,9 @@ components:
         changedAt:
           description: When the current settings were made. Absent for settings from before versions were kept.
           $ref: "#/components/schemas/Timestamp"
-        changedBy: { $ref: "#/components/schemas/ServiceChangeActor" }
+        changedBy:
+          description: Who made the current settings. Absent when nobody is known, and for a project key when it was a person.
+          $ref: "#/components/schemas/ServiceChangeActor"
         wasReady: { type: boolean, description: "Whether every copy is ready with the current settings, or was when the service was last stopped or scaled." }
         versions:
           description: The earlier settings, newest first.
@@ -660,7 +662,9 @@ components:
         changedAt:
           description: When these settings were made. Absent for settings from before versions were kept.
           $ref: "#/components/schemas/Timestamp"
-        changedBy: { $ref: "#/components/schemas/ServiceChangeActor" }
+        changedBy:
+          description: Who made these settings. Absent when nobody is known, and for a project key when it was a person.
+          $ref: "#/components/schemas/ServiceChangeActor"
         wasReady: { type: boolean, description: "Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that." }
         spec: { $ref: "#/components/schemas/ServiceSpec" }
         missingVolumes:

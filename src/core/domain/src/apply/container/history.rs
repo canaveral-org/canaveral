@@ -104,6 +104,8 @@ pub(in crate::apply) fn restore(
     Ok(version)
 }
 
+/// The kept versions as `identity` may see them. A project key may not read
+/// who the people of a project are, so it does not learn who made a change.
 pub(in crate::apply) fn versions(
     reader: &impl Reader,
     identity: Identity,
@@ -118,7 +120,15 @@ pub(in crate::apply) fn versions(
     ServiceView::of(object).ok_or(ErrorCode::NotFound)?;
     let value = permanent::row(reader, object)?;
     let history = history(reader, object)?;
-    let mut change = history.current;
+    let visible = |mut change: ServiceChange| {
+        if matches!(identity, Identity::Key { .. }) {
+            change.changed_by = change
+                .changed_by
+                .filter(|by| !matches!(by, ServiceChangeActor::Person { .. }));
+        }
+        change
+    };
+    let mut change = visible(history.current);
     change.was_ready |= ready(&value);
     Ok(ServiceVersions {
         generation: value.generation,
@@ -130,7 +140,7 @@ pub(in crate::apply) fn versions(
             .map(|version| {
                 Ok(ServiceVersion {
                     generation: version.generation,
-                    change: version.change,
+                    change: visible(version.change),
                     missing_volumes: missing_volumes(reader, value.project, &version.spec)?,
                     spec: version.spec,
                 })

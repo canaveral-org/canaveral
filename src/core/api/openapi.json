@@ -9261,7 +9261,8 @@
             "description": "When these settings were made. Absent for settings from before versions were kept."
           },
           "changedBy": {
-            "$ref": "#/components/schemas/ServiceChangeActor"
+            "$ref": "#/components/schemas/ServiceChangeActor",
+            "description": "Who made these settings. Absent when nobody is known, and for a project key when it was a person."
           },
           "generation": {
             "$ref": "#/components/schemas/Version"
@@ -9298,7 +9299,8 @@
             "description": "When the current settings were made. Absent for settings from before versions were kept."
           },
           "changedBy": {
-            "$ref": "#/components/schemas/ServiceChangeActor"
+            "$ref": "#/components/schemas/ServiceChangeActor",
+            "description": "Who made the current settings. Absent when nobody is known, and for a project key when it was a person."
           },
           "generation": {
             "$ref": "#/components/schemas/Version",

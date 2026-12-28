@@ -52,6 +52,12 @@ pub(super) async fn run(
                 serde_json::from_value(api.send(call).await?).map_err(|_| Failure::Network)?;
             let versions = versions(api, org, project, id).await?;
             let target = choose(&versions, to)?;
+            // The number of copies stays, and a volume has one writer.
+            if has_volumes(&target.spec) && current.spec.workload.config.replicas > 1 {
+                return Err(crate::local(
+                    "this version uses a volume, which only one copy can use; set the service to one copy first",
+                ));
+            }
             if !data_stays && (has_volumes(&current.spec) || has_volumes(&target.spec)) {
                 return Err(crate::local(
                     "the data in the service's volumes does not go back, only its settings do; add --data-stays to go back anyway",
@@ -225,6 +231,17 @@ mod tests {
         };
         assert!(matches!(sent(case(false)).await, Err(Failure::Local(_))));
         assert_eq!(sent(case(true)).await.unwrap().1, Some(7));
+        let mut mounted = kept(8, true, json!([]));
+        mounted["spec"] = spec(volume.clone());
+        let copies = Case {
+            volumes: json!([]),
+            versions: json!([mounted]),
+            options: options(None, true),
+        };
+        let Err(Failure::Local(problem)) = sent(copies).await else {
+            panic!("two copies cannot share a volume");
+        };
+        assert!(problem.contains("one copy first"), "{problem}");
         let gone = Case {
             volumes: json!([]),
             versions: json!([kept(8, true, json!([Uuid::from_u128(4)]))]),

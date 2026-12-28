@@ -121,6 +121,60 @@ fn a_bad_release_goes_back_to_the_settings_and_images_that_worked() {
 }
 
 #[test]
+fn a_project_key_does_not_learn_who_changed_a_service() {
+    let (mut tx, object, owner) = status_fixture(&[HOST], 1);
+    let mut keys = [
+        (60, vec![KeyAction::ProjectRead]),
+        (61, vec![KeyAction::ProjectRead, KeyAction::PermanentWrite]),
+    ]
+    .map(|(mark, actions)| {
+        let verifier = verifier(mark);
+        let create = Mutation::CreateProjectKey {
+            project: object.collection.project().unwrap(),
+            key_id: id(u128::from(mark)),
+            name: "Test key".into(),
+            actions,
+            verifier,
+        };
+        let created = at_committed_clock(&mut tx, command(owner, mark.into(), None, create));
+        assert!(matches!(
+            created,
+            Applied::Resource(Resource::ProjectKey(_))
+        ));
+        Actor::ProjectKey(verifier)
+    })
+    .into_iter();
+    let (reader, writer) = (keys.next().unwrap(), keys.next().unwrap());
+    rename(&mut tx, owner, object, 62, "by-a-person");
+    rename(&mut tx, writer, object, 63, "by-a-key");
+    rename(&mut tx, owner, object, 64, "by-a-person-again");
+
+    let who = |actor| {
+        let kept = versions(&tx, actor, object);
+        let earlier = kept.versions.into_iter().map(|version| version.change);
+        std::iter::once(kept.change)
+            .chain(earlier)
+            .map(|change| change.changed_by)
+            .collect::<Vec<_>>()
+    };
+    let by_key = Some(ServiceChangeActor::ProjectKey { key_id: id(61) });
+    let all = who(owner);
+    assert_eq!(all.len(), 4);
+    assert_eq!(all[1], by_key);
+    assert!([0, 2, 3]
+        .iter()
+        .all(|&index| matches!(all[index], Some(ServiceChangeActor::Person { .. }))));
+    for key in [reader, writer] {
+        assert_eq!(who(key), [None, by_key.clone(), None, None]);
+    }
+    // Everything else is the same for both.
+    assert_eq!(
+        generations(&tx, reader, object),
+        generations(&tx, owner, object)
+    );
+}
+
+#[test]
 fn copies_and_a_stop_are_no_part_of_a_version() {
     let (mut tx, object, owner, _) = running();
     let scale = serde_json::json!({"replicas": 4});
