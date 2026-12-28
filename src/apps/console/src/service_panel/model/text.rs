@@ -4,7 +4,12 @@
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
 use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
-use crate::model::{format, ingress::Open, services::CopyState, text::services as words};
+use crate::model::{
+    format,
+    ingress::Open,
+    services::{CopyState, Rest},
+    text::services as words,
+};
 
 pub const CLOSE: &str = "Close";
 pub const OWN_SCREEN: &str = "Open on its own screen";
@@ -56,6 +61,8 @@ pub fn restarts(count: u64) -> Option<String> {
 pub fn glance(glance: &Glance) -> String {
     match glance {
         Glance::Removing => "Being removed".into(),
+        Glance::Rest(Rest::Stopping) => words::STOPPING.into(),
+        Glance::Rest(Rest::Stopped(_)) => words::STOPPED.into(),
         Glance::Partly(state) => match state {
             CopyState::Starting | CopyState::Waiting | CopyState::Replacing => {
                 "Working, more copies on the way".into()
@@ -68,6 +75,14 @@ pub fn glance(glance: &Glance) -> String {
             CopyState::Broken => "Broken".into(),
             state => words::copy_state(state),
         },
+    }
+}
+
+/// Since when the service is stopped, where the API says so.
+pub fn since(rest: Rest) -> Option<String> {
+    match rest {
+        Rest::Stopping => None,
+        Rest::Stopped(since) => since.map(|since| format!("Since {}", format::moment(since))),
     }
 }
 

@@ -2,7 +2,8 @@ use crate::{Error, State};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use sha2::{Digest, Sha256};
 use std::fs::{File, OpenOptions};
-use std::path::Path;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 
 const WATERMARK: &str = ".network-watermark.sqlite";
 pub(crate) const CHECKPOINT: &str = ".network.sqlite";
@@ -14,6 +15,7 @@ pub(crate) enum Boundary {
     StageCommitted,
     WatermarkCommitted,
     CheckpointCommitted,
+    RenewalKept,
     Dispatch,
 }
 
@@ -21,6 +23,12 @@ pub(crate) struct Journal {
     _lock: File,
     checkpoint: Connection,
     watermark: Connection,
+    /// The digest of the durable state.
+    pinned: Vec<u8>,
+    /// A file in memory for a state that is ahead of the durable one only by
+    /// lease renewals. It names the durable state it follows, so it counts
+    /// for nothing after any other change, and a reboot removes it.
+    live: Option<PathBuf>,
     healthy: bool,
     #[cfg(test)]
     pub(crate) trace: Vec<Boundary>,
@@ -56,8 +64,26 @@ fn digest(bytes: &[u8]) -> Vec<u8> {
     Sha256::digest(bytes).to_vec()
 }
 
+fn encode(state: &State) -> Result<Vec<u8>, Error> {
+    let mut bytes = FORMAT.to_vec();
+    serde_json::to_writer(&mut bytes, state).map_err(|_| Error::Journal)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Journal);
+    }
+    Ok(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Result<State, Error> {
+    let payload = bytes.strip_prefix(FORMAT).ok_or(Error::Journal)?;
+    serde_json::from_slice(payload).map_err(|_| Error::Journal)
+}
+
 impl Journal {
-    pub(crate) fn open(root: &Path, initial: State) -> Result<(Self, State), Error> {
+    pub(crate) fn open(
+        root: &Path,
+        live: Option<&Path>,
+        initial: State,
+    ) -> Result<(Self, State), Error> {
         if !root.is_absolute() || root.canonicalize()? != root || !root.symlink_metadata()?.is_dir()
         {
             return Err(Error::PrivateRoot);
@@ -111,6 +137,8 @@ impl Journal {
             _lock: lock,
             checkpoint,
             watermark,
+            pinned: Vec::new(),
+            live: live.map(Path::to_owned),
             healthy: true,
             #[cfg(test)]
             trace: Vec::new(),
@@ -135,9 +163,44 @@ impl Journal {
                 staged
             }
         };
-        let payload = bytes.strip_prefix(FORMAT).ok_or(Error::Journal)?;
-        let state = serde_json::from_slice(payload).map_err(|_| Error::Journal)?;
+        let state = decode(&bytes)?;
+        journal.pinned = pin;
+        let state = journal.renewed().unwrap_or(state);
         Ok((journal, state))
+    }
+
+    /// The state in memory, if it follows the durable one. Without it the
+    /// durable state names deadlines older than the installed ones, and the
+    /// audit at recovery holds those projects.
+    fn renewed(&self) -> Option<State> {
+        let mut bytes = Vec::new();
+        File::open(self.live.as_deref()?)
+            .ok()?
+            .take((MAX_BYTES + self.pinned.len()) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        decode(bytes.strip_prefix(self.pinned.as_slice())?).ok()
+    }
+
+    /// Keeps a state that differs from the saved one only by the deadline of
+    /// a lease renewal. Deadlines only count in this boot, so losing one with
+    /// the power loses nothing. The file still outlives this process, which a
+    /// restart needs to recognise what is installed.
+    pub(crate) fn save_renewal(&mut self, state: &State) -> Result<(), Error> {
+        self.healthy()?;
+        if self.keep(state).is_ok() {
+            return self.boundary(Boundary::RenewalKept);
+        }
+        self.save(state)
+    }
+
+    fn keep(&self, state: &State) -> Result<(), Error> {
+        let live = self.live.as_deref().ok_or(Error::Journal)?;
+        let mut bytes = self.pinned.clone();
+        bytes.extend(encode(state)?);
+        let staged = live.with_extension("new");
+        std::fs::write(&staged, bytes)?;
+        Ok(std::fs::rename(staged, live)?)
     }
 
     fn read(&self, slot: u8) -> Result<Option<Vec<u8>>, Error> {
@@ -183,13 +246,11 @@ impl Journal {
     }
 
     fn publish(&mut self, state: &State) -> Result<(), Error> {
-        let mut bytes = FORMAT.to_vec();
-        serde_json::to_writer(&mut bytes, state).map_err(|_| Error::Journal)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(Error::Journal);
-        }
+        let bytes = encode(state)?;
+        let hash = digest(&bytes);
         self.stage(&bytes)?;
-        self.pin(&digest(&bytes))?;
+        self.pin(&hash)?;
+        self.pinned = hash;
         self.promote()
     }
 
@@ -299,7 +360,7 @@ fn rejects_previous_checkpoint_format() {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
-        let (mut journal, _) = Journal::open(&root, initial.clone()).unwrap();
+        let (mut journal, _) = Journal::open(&root, None, initial.clone()).unwrap();
         let mut bytes = journal.read(0).unwrap().unwrap();
         assert_eq!(&bytes[..FORMAT.len()], b"CNVNET04");
         bytes[..FORMAT.len()].copy_from_slice(predecessor);
@@ -308,7 +369,7 @@ fn rejects_previous_checkpoint_format() {
         journal.promote().unwrap();
         drop(journal);
         assert!(matches!(
-            Journal::open(&root, initial.clone()),
+            Journal::open(&root, None, initial.clone()),
             Err(Error::Journal)
         ));
     }

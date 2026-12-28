@@ -32,8 +32,8 @@ async fn create(token: String, owner: Uuid) -> Result<(), Box<dyn std::error::Er
 }
 ```
 
-The address is HTTPS, with the installation's CA certificate, or HTTP on
-loopback. The [API reference](../../../docs/api-reference.md) lists every
+The address is HTTPS or, on loopback, HTTP. For HTTPS pass the installation's
+CA certificate, or none when a public authority signed its certificate. The [API reference](../../../docs/api-reference.md) lists every
 operation.
 
 ## Typed calls and raw bodies

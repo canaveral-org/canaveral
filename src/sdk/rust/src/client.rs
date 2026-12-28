@@ -45,9 +45,25 @@ impl ApiOrigin {
         &self.0
     }
 
-    /// An HTTPS origin needs [`ClientOptions::ca_certificate`].
+    /// An HTTPS origin trusts [`ClientOptions::ca_certificate`].
     pub fn is_https(&self) -> bool {
         self.0.scheme() == "https"
+    }
+
+    /// Whether the address reaches only the computer that uses it.
+    pub fn is_this_computer(&self) -> bool {
+        match self.0.host() {
+            Some(url::Host::Domain(name)) => {
+                let name = name.trim_end_matches('.');
+                name == "localhost" || name.ends_with(".localhost")
+            }
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback() || ip.is_unspecified(),
+            Some(url::Host::Ipv6(ip)) => {
+                let ip = IpAddr::V6(ip).to_canonical();
+                ip.is_loopback() || ip.is_unspecified()
+            }
+            None => true,
+        }
     }
 }
 
@@ -61,7 +77,6 @@ impl fmt::Display for ApiOrigin {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigError {
     InvalidOrigin,
-    CaCertificateRequired,
     InvalidCaCertificate,
     /// The TLS library refused its configuration.
     Unavailable,
@@ -71,7 +86,6 @@ impl fmt::Display for ConfigError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         out.write_str(match self {
             Self::InvalidOrigin => "API address must be an HTTPS origin or a loopback HTTP origin",
-            Self::CaCertificateRequired => "HTTPS requires a CA certificate",
             Self::InvalidCaCertificate => "invalid HTTPS CA certificate",
             Self::Unavailable => "could not configure the HTTPS client",
         })
@@ -85,8 +99,9 @@ impl std::error::Error for ConfigError {}
 pub struct ClientOptions {
     pub origin: ApiOrigin,
     pub credentials: Credentials,
-    /// The PEM certificate authority to trust for HTTPS. No other authority is
-    /// trusted, including those of the system.
+    /// The PEM certificate authority to trust for HTTPS, and no other one.
+    /// Without it the system's public authorities are trusted, as in a
+    /// browser.
     pub ca_certificate: Option<Vec<u8>>,
     /// Limit of one HTTP exchange or one request on a capability stream.
     /// Defaults to 30 seconds.
@@ -683,11 +698,10 @@ mod tests {
     }
 
     #[test]
-    fn https_trusts_only_the_given_authority() {
+    fn an_invalid_authority_is_refused() {
         let origin = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
         let mut options = ClientOptions::new(origin, Credentials::anonymous());
         let error = |options: &ClientOptions| CanaveralClient::new(options.clone()).unwrap_err();
-        assert_eq!(error(&options), ConfigError::CaCertificateRequired);
         options.ca_certificate =
             Some(b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_vec());
         assert!(matches!(

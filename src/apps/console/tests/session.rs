@@ -32,7 +32,7 @@ use canaveral_sdk::{
     stored::{Profile, ProfileName, SessionStore},
     testing::FakeResponse,
     types::OrganisationListItem,
-    ApiOrigin, Body, ClientOptions, ConfigError, CredentialKind, Credentials, Error, ErrorCode,
+    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
 };
 use common::{open, settle, Fixture};
 use gpui_kit::{
@@ -118,8 +118,7 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     for expected in [
         "Signed in as Ada Example",
         "Ada Example",
-        "15 December 2025",
-        text::OPERATOR,
+        "Account made on 15 December 2025",
         "Example Lab, Owner",
         "Example Works, Member",
     ] {
@@ -127,6 +126,16 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     }
     let notice = common::notice(cx, window);
     assert_eq!(notice, None, "nothing needs attention");
+
+    // An organisation opens from here.
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture.answer_owner_reads();
+    common::click(cx, window, format!("open-{}", common::LAB));
+    let route = cx.update(|cx| shell.read(cx).route());
+    assert_eq!(route, Route::Organisation(common::LAB.parse().unwrap()));
 }
 
 #[gpui_kit::test]
@@ -279,10 +288,11 @@ fn save_profile(fixture: &Fixture, name: &str, origin: &str, ca_certificate: Opt
     fixture
         .profiles
         .save(&Profile {
-            name: ProfileName::new(name).unwrap(),
-            origin: ApiOrigin::new(origin.parse().unwrap()).unwrap(),
-            account: None,
             ca_certificate: ca_certificate.map(<[u8]>::to_vec),
+            ..Profile::new(
+                ProfileName::new(name).unwrap(),
+                ApiOrigin::new(origin.parse().unwrap()).unwrap(),
+            )
         })
         .unwrap();
 }
@@ -388,13 +398,11 @@ async fn the_settings_choose_origin_and_ca_in_order(cx: &mut TestAppContext) {
                 errors::store(canaveral_sdk::stored::StoreError::UnreadableCaCertificate).unwrap(),
             )),
         ),
-        // Without either, an https address cannot be used.
+        // Without either, the public authorities decide.
         (
             named("bare"),
-            "http://127.0.0.1:8080",
-            model::Session::SignedOut(SignedOut::Unusable(errors::config(
-                ConfigError::CaCertificateRequired,
-            ))),
+            "https://canaveral.example",
+            model::Session::SignedOut(SignedOut::NotSignedIn),
         ),
     ];
     for (settings, shown, expected) in cases {

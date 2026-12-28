@@ -1,5 +1,11 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 63 gates operator invitations, the removal of an operator and the
+//! password change. An earlier reader knows neither the commands nor their rows.
+//!
+//! Schema 62 gates stopped services. An earlier reader would drop the field on
+//! a typed create, reject it on a raw edit and place the service again.
+//!
 //! Schema 61 gates service images named by digest, service environment
 //! variables and the features a node reports. An earlier reader would refuse
 //! the image, and lose the variables and features, so its rows would differ.
@@ -15,13 +21,30 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 61;
+pub(crate) const SCHEMA_VERSION: u32 = 63;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_operator_accounts {
+    pub(crate) const SCHEMA_VERSION: u32 = 62;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP50";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/38";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/38-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
+#[cfg(test)]
+pub(crate) mod before_service_stop {
+    pub(crate) const SCHEMA_VERSION: u32 = 61;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/37-vm-dispatch";
+}
 
 #[cfg(test)]
 pub(crate) mod before_service_inputs {
