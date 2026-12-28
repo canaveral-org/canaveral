@@ -37,6 +37,7 @@ canaveral-domain = { path = "../../core/domain" }
 canaveral-domain-access = { path = "../../core/access" }
 canaveral-mesh = { path = "../../core/cluster/mesh" }
 canaveral-mobile = { path = "../../core/compute/backends/mobile" }
+canaveral-mobile-control = { path = "../../core/compute/backends/mobile/control" }
 canaveral-mobile-native = { path = "../../core/compute/backends/mobile/native" }
 canaveral-store = { path = "../../core/cluster/store" }
 curve25519-dalek = { version = "5.1.0", default-features = false }
