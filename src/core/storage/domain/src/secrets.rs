@@ -1,0 +1,144 @@
+//! Named values a project keeps for its services.
+//!
+//! The replicated state holds a secret's name, its revision and a sealed
+//! value. No type here can hold the value itself: the control node that
+//! receives it seals it before it proposes anything.
+
+use crate::{Object, ProjectScope, Version};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use uuid::Uuid;
+
+/// The largest value a secret may hold, before sealing.
+pub const MAX_SECRET_VALUE_BYTES: usize = 32 * 1024;
+/// A value is padded to a multiple of this before sealing, so the size of a
+/// sealed one tells apart only values that differ by about this much.
+pub const SECRET_PADDING_BYTES: usize = 1024;
+/// How many secrets one project may keep.
+pub const MAX_PROJECT_SECRETS: u64 = 256;
+
+/// What anybody may read back about a secret. The value is not part of it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Secret {
+    pub id: Uuid,
+    pub project: ProjectScope,
+    pub name: String,
+    /// Rises with every new value. The current one was sealed for it.
+    pub version: Version,
+}
+
+pub const fn secret_object(project: ProjectScope, id: Uuid) -> Object {
+    Object {
+        collection: crate::Collection::Secrets { project },
+        id,
+    }
+}
+
+/// Names the key that sealed a value. It is derived one way from the key and
+/// says nothing about it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretsKeyId(pub [u8; 32]);
+
+/// A sealed value: a format version, the identifier of the key that sealed
+/// it, a nonce, the ciphertext and its authentication tag.
+#[derive(Clone, Eq, PartialEq)]
+pub struct SealedSecret(Vec<u8>);
+
+impl SealedSecret {
+    pub const FORMAT: u8 = 1;
+    pub const KEY_ID_BYTES: usize = 32;
+    pub const NONCE_BYTES: usize = 12;
+    pub const HEADER_BYTES: usize = 1 + Self::KEY_ID_BYTES + Self::NONCE_BYTES;
+    pub const TAG_BYTES: usize = 16;
+    /// The value's length, in front of the value and its padding.
+    pub const LENGTH_BYTES: usize = 4;
+    pub const MAX_PADDED_BYTES: usize =
+        (MAX_SECRET_VALUE_BYTES + Self::LENGTH_BYTES).next_multiple_of(SECRET_PADDING_BYTES);
+
+    /// `None` unless `envelope` has this format and could hold a value within
+    /// the limit.
+    pub fn new(envelope: Vec<u8>) -> Option<Self> {
+        let padded = envelope
+            .len()
+            .checked_sub(Self::HEADER_BYTES + Self::TAG_BYTES)?;
+        (envelope.first() == Some(&Self::FORMAT)
+            && padded.is_multiple_of(SECRET_PADDING_BYTES)
+            && (1..=Self::MAX_PADDED_BYTES).contains(&padded))
+        .then_some(Self(envelope))
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    pub fn key_id(&self) -> SecretsKeyId {
+        let mut id = [0; Self::KEY_ID_BYTES];
+        id.copy_from_slice(&self.0[1..1 + Self::KEY_ID_BYTES]);
+        SecretsKeyId(id)
+    }
+}
+
+impl std::fmt::Debug for SealedSecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SealedSecret([redacted])")
+    }
+}
+
+impl Serialize for SealedSecret {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(&self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for SealedSecret {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let encoded = String::deserialize(deserializer)?;
+        STANDARD
+            .decode(encoded)
+            .ok()
+            .and_then(Self::new)
+            .ok_or_else(|| serde::de::Error::custom("invalid sealed secret"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn envelope(padded: usize) -> Vec<u8> {
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + SealedSecret::TAG_BYTES + padded];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    }
+
+    #[test]
+    fn a_sealed_secret_has_one_format_and_a_bounded_size() {
+        for size in [SECRET_PADDING_BYTES, SealedSecret::MAX_PADDED_BYTES] {
+            let sealed = SealedSecret::new(envelope(size)).unwrap();
+            assert_eq!(sealed.key_id(), SecretsKeyId([7; 32]));
+            assert_eq!(format!("{sealed:?}"), "SealedSecret([redacted])");
+            let stored = serde_json::to_string(&sealed).unwrap();
+            assert_eq!(
+                serde_json::from_str::<SealedSecret>(&stored).unwrap(),
+                sealed
+            );
+        }
+        for size in [
+            0,
+            1,
+            SECRET_PADDING_BYTES - 1,
+            SealedSecret::MAX_PADDED_BYTES + SECRET_PADDING_BYTES,
+        ] {
+            assert!(SealedSecret::new(envelope(size)).is_none(), "{size}");
+        }
+        assert!(SealedSecret::new(Vec::new()).is_none());
+        let mut later = envelope(SECRET_PADDING_BYTES);
+        later[0] = 2;
+        assert!(SealedSecret::new(later.clone()).is_none());
+        for refused in [STANDARD.encode(later), "not base64".into(), String::new()] {
+            assert!(serde_json::from_value::<SealedSecret>(refused.into()).is_err());
+        }
+    }
+}

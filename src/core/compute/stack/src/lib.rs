@@ -7,25 +7,28 @@
 //! This crate reads a file ([`read`]), compares it with what a project runs
 //! ([`plan`]) and writes the file of a running app ([`write`]). It talks to
 //! nothing, so the CLI, the Console and GitOps in the daemon can share it.
-//! The caller reads the project and carries out the plan.
+//! The caller reads the project, as [`Live::from_api`] takes it, and sends the
+//! bodies of the plan's steps ([`create_body`], [`change_body`]).
 
 mod file;
 mod live;
 mod model;
 mod plan;
+mod wire;
 mod write;
 mod yaml;
 
 pub use file::{read, File};
-pub use live::{resource_id, stack_id, Kind, Live, Manager, Resource};
+pub use live::{resource_id, stack_id, Kind, Live, Manager, Resource, ATTEMPTS};
 pub use model::{
     Architecture, Audience, Bytes, Container, Cpu, Health, Image, Listener, Restart, Route,
     Service, Stack, Volume,
 };
 pub use plan::{
-    plan, Action, Blocker, Change, Choices, Item, Plan, Reason, Released, State, Step, Support,
-    Text,
+    plan, Action, Blocker, Change, Choices, Consent, Item, Plan, Reason, Released, State, Step,
+    Support,
 };
+pub use wire::{change_body, create_body, Ids};
 pub use write::{export, write, Exported};
 
 use std::fmt;
