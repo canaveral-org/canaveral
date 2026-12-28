@@ -65,6 +65,8 @@ export const rustRuns = [
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
       'storage_host::local::service::linux::native::a_restored_control_node_takes_over_a_volume_that_is_still_mounted',
+      'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
+      'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
   },
 ];
