@@ -190,6 +190,7 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceLogs,
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
@@ -635,7 +636,7 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::ServiceConnection => Collection::Permanent {
+            Self::ServiceLogs | Self::ServiceConnection => Collection::Permanent {
                 project: ids.project()?,
                 resource_kind: PermanentKind::Service,
             },
@@ -695,6 +696,7 @@ impl Endpoint {
             | Self::SealSecret
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
+            | Self::ServiceLogs
             | Self::ServiceConnection => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
@@ -1638,6 +1640,7 @@ mod tests {
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceLogs",
                     "getServiceMetrics",
                     "listServices",
                     "lookupImage",

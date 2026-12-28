@@ -37,4 +37,4 @@ axum = { version = "0.8", features = ["ws"] }
 canaveral-domain = { path = "../../core/domain" }
 canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "testing"] }
 tempfile = "3"
-tokio = { version = "1", features = ["io-util", "net", "process"] }
+tokio = { version = "1", features = ["io-util", "net", "process", "test-util"] }
