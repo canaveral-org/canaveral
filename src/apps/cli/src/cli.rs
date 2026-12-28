@@ -185,8 +185,12 @@ enum Operation {
         #[command(subcommand)]
         command: backup::Backup,
     },
+    /// Sign in to an account.
+    #[command(after_help = "Example:\n  canaveral login")]
     Login {
-        account_id: Uuid,
+        /// The ID that `setup` printed [default: the account that this profile
+        /// signed in to last, at the same address]
+        account_id: Option<Uuid>,
         #[arg(long)]
         password_file: Option<PathBuf>,
     },
@@ -1085,6 +1089,15 @@ impl Signing {
         };
         Ok((url, signing))
     }
+
+    /// The account that the profile signed in to last. Another address is
+    /// another cluster, where that account does not exist.
+    fn last_account(&self, origin: &ApiOrigin) -> Result<Option<Uuid>, Failure> {
+        let saved = self.profiles.get(&self.name)?;
+        Ok(saved
+            .filter(|saved| saved.origin == *origin)
+            .and_then(|saved| saved.account))
+    }
 }
 
 impl Api {
@@ -1213,6 +1226,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
+    let elsewhere = args.api.is_some() || args.session_file.is_some() || args.profile.is_some();
     let (mut api, signing) = open(
         args.api,
         args.session_file,
@@ -1283,13 +1297,34 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                     other => other,
                 }
             };
-            result?
+            let account = result?;
+            if api.person && !accept {
+                let options = if elsewhere {
+                    ", with the same --api, --profile or --session-file"
+                } else {
+                    ""
+                };
+                eprintln!("Next, sign in{options}: canaveral login {account_id}");
+            }
+            account
         }
         Operation::Login {
             account_id,
             password_file,
         } => {
-            let password = secret(password_file.as_deref(), "Password: ")?;
+            let (account_id, prompt) = match account_id {
+                Some(id) => (id, "Password: ".to_owned()),
+                None => {
+                    let last = signing
+                    .as_ref()
+                    .map_or(Ok(None), |it| it.last_account(client.origin()))?
+                    .ok_or(local(
+                        "this profile has not signed in here before. Give the account ID that `canaveral setup` printed",
+                    ))?;
+                    (last, format!("Password of account {last}: "))
+                }
+            };
+            let password = secret(password_file.as_deref(), &prompt)?;
             let body = json!({
                 "accountId": account_id, "password": password.expose(), "delivery": "bearer",
             });
