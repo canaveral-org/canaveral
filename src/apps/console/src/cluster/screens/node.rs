@@ -353,7 +353,7 @@ fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
         .id(ElementId::Name(text.clone()))
         .role(Role::Status)
         .aria_label(text.clone())
-        .text_size(px(12.))
+        .text_size(kit::points(12.))
         .text_color(kit::colors(cx).quiet)
         .child(text)
 }
@@ -406,7 +406,7 @@ impl NodeScreen {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(kit::points(12.))
                             .text_color(colors.quiet)
                             .child(map::unbroken(&about)),
                     ),
@@ -425,11 +425,15 @@ impl NodeScreen {
                 .min_w_0()
                 .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
                 .child(
-                    div().min_w_0().text_size(px(12.)).child(name).child(
-                        div()
-                            .text_color(colors.quiet)
-                            .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
-                    ),
+                    div()
+                        .min_w_0()
+                        .text_size(kit::points(12.))
+                        .child(name)
+                        .child(
+                            div()
+                                .text_color(colors.quiet)
+                                .children(amounts.drawn.iter().map(|line| map::unbroken(line))),
+                        ),
                 )
         };
         // Nothing is ever reserved on a machine that only runs the cluster.
@@ -472,7 +476,7 @@ impl NodeScreen {
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .text_size(px(12.))
+                    .text_size(kit::points(12.))
                     .child(
                         div()
                             .flex()
@@ -582,8 +586,8 @@ impl NodeScreen {
     fn runs(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let quiet = kit::colors(cx).quiet;
         let Fills { apps, rest } = fills::fills(machine, &self.uses);
-        let column = || div().flex_none().w(px(BAR));
-        let line = || div().flex().items_center().gap(px(12.));
+        let column = || div().flex_none().w(kit::points(BAR));
+        let line = || div().flex().items_center().gap(kit::points(12.));
         let bars = |takes: &Takes| {
             let bar = |of: Gauge, color| {
                 let part = |share: Option<Share>| share.map(Share::fraction);
@@ -594,9 +598,9 @@ impl NodeScreen {
                     .map_or("–".into(), |share| format!("{}%", share.percent()));
                 let number = div()
                     .flex_none()
-                    .w(px(32.))
+                    .w(kit::points(32.))
                     .text_right()
-                    .text_size(px(11.))
+                    .text_size(kit::points(11.))
                     .text_color(quiet)
                     .child(number);
                 column()
@@ -613,7 +617,7 @@ impl NodeScreen {
         let heads = (!apps.is_empty()).then(|| {
             let head = |text: &'static str| column().child(text);
             line()
-                .text_size(px(11.))
+                .text_size(kit::points(11.))
                 .text_color(quiet)
                 .child(div().flex_1())
                 .child(head(map::PROCESSOR))
@@ -647,11 +651,15 @@ impl NodeScreen {
         // Without apps it is all there is, and the rings say that.
         let known = !rows.is_empty() && rest != Takes::default();
         let rest = known.then(|| {
-            let name = div().flex_1().min_w_0().pl(px(10.)).text_color(quiet);
+            let name = div()
+                .flex_1()
+                .min_w_0()
+                .pl(kit::points(10.))
+                .text_color(quiet);
             item("runs-rest".into(), map::takes(map::REST.into(), &rest)).child(
                 line()
-                    .h(px(26.))
-                    .text_size(px(12.))
+                    .h(kit::points(26.))
+                    .text_size(kit::points(12.))
                     .child(name.truncate().child(map::REST))
                     .children(bars(&rest)),
             )
@@ -662,7 +670,7 @@ impl NodeScreen {
             div()
                 .flex()
                 .flex_wrap()
-                .gap(px(4.))
+                .gap(kit::points(4.))
                 .children(others.into_iter().map(|(place, tile)| {
                     item(place.clone(), map::tile_name(tile))
                         .max_w_full()
@@ -696,7 +704,7 @@ impl NodeScreen {
                     // The edge of each tile, so that the first is where the
                     // heading is.
                     .ml(px(-1.))
-                    .gap(px(4.))
+                    .gap(kit::points(4.))
                     .when(machine.condition.is_gone(), |this| this.opacity(0.75))
                     .children(heads)
                     .children(rows)
