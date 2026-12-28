@@ -1182,12 +1182,26 @@ async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
             group.network.cut(group.id(2), group.id(index), cut);
         }
     };
-    cut_off(true);
-    tokio::time::sleep(2 * ELECTION_MIN).await;
-    assert!(matches!(
-        leaving.apply_membership(intent.operation_id, stable).await,
-        Err(MembershipError::CheckpointRequired(_))
-    ));
+    // It answers when the change checks every voter that stays, and is gone
+    // before the joint step is stored.
+    let pause = Pause::default();
+    let cluster = leaving.replication.as_ref().unwrap();
+    *cluster.pause_membership_submission.lock().unwrap() = Some(pause.clone());
+    let (halfway, ()) = tokio::join!(
+        leaving.apply_membership(intent.operation_id, stable),
+        async {
+            tokio::time::timeout(TEST_TIMEOUT, pause.entered.notified())
+                .await
+                .unwrap();
+            cut_off(true);
+            tokio::time::sleep(2 * ELECTION_MIN).await;
+            pause.resume.notify_one();
+        }
+    );
+    assert!(
+        matches!(halfway, Err(MembershipError::CheckpointRequired(_))),
+        "{halfway:?}"
+    );
     let term = || leaving.raft.metrics().borrow_watched().current_term;
     let led = term();
     tokio::time::sleep(20 * ELECTION_MIN).await;

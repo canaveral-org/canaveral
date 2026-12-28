@@ -169,6 +169,7 @@ use openraft::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     future::Future,
     io,
     net::SocketAddr,
@@ -827,10 +828,12 @@ impl Replication {
                 // A voter that joins or leaves answers no client until the
                 // change is final. Only a managed change waits here for its
                 // caller. The leader of another one finishes the change itself.
-                let finishers = Some(effective)
-                    .filter(|_| control::trusted(effective) && !admission::voter(local, effective))
-                    .map(voters_of_every_set)
-                    .unwrap_or_default();
+                let waits = control::trusted(effective) && !admission::voter(local, effective);
+                let finishers = if waits {
+                    voters_of_every_set(effective)
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = state
                     .vote_ref()
                     .is_committed()
@@ -848,9 +851,11 @@ impl Replication {
                 let led = state.cluster_committed().is_some_and(|id| {
                     *id.committed_leader_id() == state.vote_ref().leader_id().to_committed()
                 });
-                let finishers = Some(finishers)
-                    .filter(|_| led && committed.log_id() == effective.log_id())
-                    .unwrap_or_default();
+                let finishers = if led && committed.log_id() == effective.log_id() {
+                    finishers
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = leader.filter(|id| *id != local.node_id).map(|id| {
                     effective
                         .get_node(&id)
@@ -2392,7 +2397,7 @@ fn behind_seed(seed: Option<Revision>, committed: &crate::raft::Membership) -> b
 
 /// The voters that `admission::voter` accepts, so those that can finish a
 /// change.
-fn voters_of_every_set(membership: &crate::raft::Membership) -> std::collections::BTreeSet<Uuid> {
+fn voters_of_every_set(membership: &crate::raft::Membership) -> BTreeSet<Uuid> {
     let mut sets = membership.get_joint_config().iter();
     let mut voters = sets.next().cloned().unwrap_or_default();
     for set in sets {
