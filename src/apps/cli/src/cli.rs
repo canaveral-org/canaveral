@@ -38,8 +38,12 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/service_image.rs"]
+mod service_image;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
+#[path = "cluster/usage.rs"]
+mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
 
@@ -229,6 +233,11 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    #[command(
+        about = "Show what machines and services really use, now and in the last hour",
+        args_conflicts_with_subcommands = true
+    )]
+    Usage(usage::Usage),
     Permanent {
         #[arg(long)]
         organisation: Uuid,
@@ -344,6 +353,8 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// The image can't run as asked. Says what to do about it.
+    Image(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -359,7 +370,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) => 2,
+            Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -433,6 +444,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Image(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Certificate(problem) => out.write_str(match problem {
                 CertificateProblem::Untrusted => {
@@ -916,6 +928,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         } => command.run(&api, organisation, project).await?,
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
             organisation,
             project,

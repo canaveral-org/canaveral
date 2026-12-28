@@ -590,6 +590,12 @@ impl Session {
         self.state.me().map(|_| self.epoch)
     }
 
+    /// Whether the API only stopped answering. The same person goes on when it
+    /// answers again, so a screen may keep what they saw until then.
+    pub fn is_reconnecting(&self) -> bool {
+        self.client.is_some() && matches!(self.state, model::Session::ConnectionLost(_))
+    }
+
     /// Retry the retained session, or reread saved credentials if it ended.
     pub fn retry_connection(&mut self, cx: &mut Context<Self>) {
         if self.client.is_some() {

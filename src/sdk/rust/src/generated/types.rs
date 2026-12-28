@@ -2397,6 +2397,22 @@ impl Fits for EnrolmentProblem {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EnvironmentVariable {
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "value")]
+    pub value: String,
+}
+
+impl Fits for EnvironmentVariable {
+    fn fits(&self) -> bool {
+        true
+            && self.name.fits()
+            && self.value.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EphemeralCapacity {
     #[serde(rename = "count")]
     pub count: u64,
@@ -3331,6 +3347,92 @@ impl Fits for HostnameVerificationVerifier {
 pub type Id = uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageLookup {
+    #[serde(rename = "image")]
+    pub image: RegistryImageRef,
+    #[serde(rename = "platforms")]
+    pub platforms: Vec<ImagePlatform>,
+}
+
+impl Fits for ImageLookup {
+    fn fits(&self) -> bool {
+        true
+            && self.image.fits()
+            && self.platforms.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImagePlatform {
+    #[serde(rename = "architecture")]
+    pub architecture: ImagePlatformArchitecture,
+    #[serde(rename = "args")]
+    pub args: Vec<String>,
+    #[serde(rename = "available")]
+    pub available: bool,
+    #[serde(rename = "command")]
+    pub command: Vec<String>,
+    #[serde(rename = "downloadBytes")]
+    pub download_bytes: u64,
+    #[serde(rename = "ports")]
+    pub ports: Vec<u64>,
+    #[serde(rename = "problems")]
+    pub problems: Vec<ImageProblem>,
+}
+
+impl Fits for ImagePlatform {
+    fn fits(&self) -> bool {
+        true
+            && self.architecture.fits()
+            && self.args.fits()
+            && self.available.fits()
+            && self.command.fits()
+            && self.download_bytes.fits()
+            && self.ports.fits()
+            && self.problems.fits()
+    }
+}
+
+string_enum! {
+    ImagePlatformArchitecture {
+        Aarch64 => "aarch64",
+        X8664 => "x86_64",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImageProblem {
+    #[serde(rename = "blocking")]
+    pub blocking: bool,
+    #[serde(rename = "code")]
+    pub code: ImageProblemCode,
+    #[serde(rename = "detail")]
+    pub detail: String,
+}
+
+impl Fits for ImageProblem {
+    fn fits(&self) -> bool {
+        true
+            && self.blocking.fits()
+            && self.code.fits()
+            && self.detail.fits()
+    }
+}
+
+string_enum! {
+    ImageProblemCode {
+        RunsAsRoot => "runs_as_root",
+        PrivilegedPort => "privileged_port",
+        WorkingDirectory => "working_directory",
+        ImageVolumes => "image_volumes",
+        HealthCheck => "health_check",
+        StartCommand => "start_command",
+        Environment => "environment",
+        TooLarge => "too_large",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ImageRef {
     #[serde(rename = "id")]
     pub id: Id,
@@ -3884,6 +3986,86 @@ impl Fits for Me {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricsPoints {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: Vec<Option<u64>>,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<Vec<Option<u64>>>,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: Vec<Option<u64>>,
+    #[serde(rename = "networkReceiveBytesPerSecond")]
+    pub network_receive_bytes_per_second: Vec<Option<u64>>,
+    #[serde(rename = "networkSendBytesPerSecond")]
+    pub network_send_bytes_per_second: Vec<Option<u64>>,
+    #[serde(rename = "start")]
+    pub start: Timestamp,
+    #[serde(rename = "stepSeconds")]
+    pub step_seconds: u64,
+}
+
+impl Fits for MetricsPoints {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+            && self.network_receive_bytes_per_second.fits()
+            && self.network_send_bytes_per_second.fits()
+            && self.start.fits()
+            && self.step_seconds.fits()
+    }
+}
+
+string_enum! {
+    MetricsReason {
+        Starting => "starting",
+        NotMeasured => "not_measured",
+        UnsupportedPlatform => "unsupported_platform",
+        Unreachable => "unreachable",
+        NotReceived => "not_received",
+        NotRunning => "not_running",
+        WrongClock => "wrong_clock",
+        NotPlaced => "not_placed",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MetricsSample {
+    #[serde(rename = "at")]
+    pub at: Timestamp,
+    #[serde(rename = "cpuMillicores", default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u64>,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(rename = "memoryBytes", default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+    #[serde(rename = "networkReceiveBytesPerSecond", default, skip_serializing_if = "Option::is_none")]
+    pub network_receive_bytes_per_second: Option<u64>,
+    #[serde(rename = "networkSendBytesPerSecond", default, skip_serializing_if = "Option::is_none")]
+    pub network_send_bytes_per_second: Option<u64>,
+}
+
+impl Fits for MetricsSample {
+    fn fits(&self) -> bool {
+        true
+            && self.at.fits()
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+            && self.network_receive_bytes_per_second.fits()
+            && self.network_send_bytes_per_second.fits()
+    }
+}
+
+string_enum! {
+    MetricsState {
+        Current => "current",
+        Outdated => "outdated",
+        None => "none",
+    }
+}
+
 pub type ModelCommit = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -4357,6 +4539,8 @@ pub struct NodeInventory {
     pub architecture: String,
     #[serde(rename = "disk", default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<NodeInventoryDisk>,
+    #[serde(rename = "features", default, skip_serializing_if = "Option::is_none")]
+    pub features: Option<Vec<String>>,
     #[serde(rename = "gpuMemoryBytes", default, skip_serializing_if = "Option::is_none")]
     pub gpu_memory_bytes: Option<u64>,
     #[serde(rename = "health", default, skip_serializing_if = "Option::is_none")]
@@ -4382,6 +4566,7 @@ impl Fits for NodeInventory {
         true
             && self.architecture.fits()
             && self.disk.fits()
+            && self.features.fits()
             && self.gpu_memory_bytes.fits()
             && self.health.fits()
             && self.logical_cpus.fits()
@@ -4455,6 +4640,72 @@ impl Fits for NodeInventoryVirtualisation {
             && self.nested.fits()
             && self.windows_uefi.fits()
             && self.windows_vtpm.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetrics {
+    #[serde(rename = "capacity")]
+    pub capacity: NodeMetricsCapacity,
+    #[serde(rename = "latest", default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+    #[serde(rename = "points", default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    #[serde(rename = "state")]
+    pub state: MetricsState,
+}
+
+impl Fits for NodeMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.capacity.fits()
+            && self.latest.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.now.fits()
+            && self.points.fits()
+            && self.reason.fits()
+            && self.state.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetricsCapacity {
+    #[serde(rename = "cpuMillicores")]
+    pub cpu_millicores: u64,
+    #[serde(rename = "diskBytes", default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(rename = "memoryBytes")]
+    pub memory_bytes: u64,
+}
+
+impl Fits for NodeMetricsCapacity {
+    fn fits(&self) -> bool {
+        true
+            && self.cpu_millicores.fits()
+            && self.disk_bytes.fits()
+            && self.memory_bytes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMetricsList {
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<NodeMetrics>,
+}
+
+impl Fits for NodeMetricsList {
+    fn fits(&self) -> bool {
+        true
+            && self.nodes.fits()
     }
 }
 
@@ -4820,6 +5071,8 @@ pub struct PermanentCondition {
     pub message: Option<String>,
     #[serde(rename = "reason")]
     pub reason: String,
+    #[serde(rename = "since", default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Timestamp>,
     #[serde(rename = "type")]
     pub r#type: PermanentConditionType,
 }
@@ -4830,6 +5083,7 @@ impl Fits for PermanentCondition {
             && self.choices.fits()
             && self.message.fits()
             && self.reason.fits()
+            && self.since.fits()
             && self.r#type.fits()
     }
 }
@@ -4847,6 +5101,8 @@ string_enum! {
         ManagementDrift => "management_drift",
         DeletionPending => "deletion_pending",
         ScalingDown => "scaling_down",
+        Stopping => "stopping",
+        Stopped => "stopped",
         PlacementBlocked => "placement_blocked",
     }
 }
@@ -4857,10 +5113,12 @@ pub struct PermanentContainer {
     pub args: Option<Vec<String>>,
     #[serde(rename = "command", default, skip_serializing_if = "Option::is_none")]
     pub command: Option<Vec<String>>,
+    #[serde(rename = "environment", default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Vec<EnvironmentVariable>>,
     #[serde(rename = "healthCheck", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
     pub health_check: Option<Option<PermanentHealthCheck>>,
     #[serde(rename = "image")]
-    pub image: ImageRef,
+    pub image: ServiceImage,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "ports")]
@@ -4880,6 +5138,7 @@ impl Fits for PermanentContainer {
         true
             && self.args.fits()
             && self.command.fits()
+            && self.environment.fits()
             && self.health_check.fits()
             && self.image.fits()
             && self.name.fits()
@@ -5231,6 +5490,8 @@ pub struct PermanentServiceConfig {
     pub containers: Vec<PermanentContainer>,
     #[serde(rename = "replicas")]
     pub replicas: u64,
+    #[serde(rename = "stopped", default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
 }
 
 impl Fits for PermanentServiceConfig {
@@ -5239,6 +5500,7 @@ impl Fits for PermanentServiceConfig {
             && self.architecture.fits()
             && self.containers.fits()
             && self.replicas.fits()
+            && self.stopped.fits()
     }
 }
 
@@ -5426,6 +5688,7 @@ string_enum! {
         HostFenced => "host_fenced",
         HostDraining => "host_draining",
         HostNotEnrolled => "host_not_enrolled",
+        HostOutdated => "host_outdated",
         MeshAdmissionMissing => "mesh_admission_missing",
         ProjectNetworkPoolExhausted => "project_network_pool_exhausted",
         ProjectHostSlicesExhausted => "project_host_slices_exhausted",
@@ -6043,6 +6306,28 @@ impl Fits for RecoveryKeyStatus {
 
 pub type RecoveryPublicKey = String;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RegistryImageRef {
+    #[serde(rename = "digest")]
+    pub digest: String,
+    #[serde(rename = "registry")]
+    pub registry: String,
+    #[serde(rename = "repository")]
+    pub repository: String,
+    #[serde(rename = "tag", default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+}
+
+impl Fits for RegistryImageRef {
+    fn fits(&self) -> bool {
+        true
+            && self.digest.fits()
+            && self.registry.fits()
+            && self.repository.fits()
+            && self.tag.fits()
+    }
+}
+
 union! {
     RemotePlacementStep {
         Pending(RemotePlacementStepPending),
@@ -6245,6 +6530,44 @@ impl Fits for SecretRef {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceCopyMetrics {
+    #[serde(rename = "latest", default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(rename = "message", default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "points", default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    #[serde(rename = "replica")]
+    pub replica: u64,
+    #[serde(rename = "state")]
+    pub state: MetricsState,
+}
+
+impl Fits for ServiceCopyMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.latest.fits()
+            && self.message.fits()
+            && self.node_id.fits()
+            && self.points.fits()
+            && self.reason.fits()
+            && self.replica.fits()
+            && self.state.fits()
+    }
+}
+
+union! {
+    ServiceImage {
+        RegistryImageRef(RegistryImageRef),
+        ImageRef(ImageRef),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceMemberOutput {
     #[serde(rename = "member")]
     pub member: String,
@@ -6260,6 +6583,22 @@ impl Fits for ServiceMemberOutput {
             && self.member.fits()
             && self.stderr.fits()
             && self.stdout.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceMetrics {
+    #[serde(rename = "copies")]
+    pub copies: Vec<ServiceCopyMetrics>,
+    #[serde(rename = "now")]
+    pub now: Timestamp,
+}
+
+impl Fits for ServiceMetrics {
+    fn fits(&self) -> bool {
+        true
+            && self.copies.fits()
+            && self.now.fits()
     }
 }
 
@@ -7765,6 +8104,7 @@ pub fn round_trip(
         "EditServiceResponse" => again::<EditServiceResponse>(value),
         "EditVmResponse" => again::<EditVmResponse>(value),
         "EnrolmentProblem" => again::<EnrolmentProblem>(value),
+        "EnvironmentVariable" => again::<EnvironmentVariable>(value),
         "EphemeralCapacity" => again::<EphemeralCapacity>(value),
         "EphemeralGeneration" => again::<EphemeralGeneration>(value),
         "EphemeralGenerationNumber" => again::<EphemeralGenerationNumber>(value),
@@ -7825,6 +8165,11 @@ pub fn round_trip(
         "HostnameVerificationResult" => again::<HostnameVerificationResult>(value),
         "HostnameVerificationVerifier" => again::<HostnameVerificationVerifier>(value),
         "Id" => again::<Id>(value),
+        "ImageLookup" => again::<ImageLookup>(value),
+        "ImagePlatform" => again::<ImagePlatform>(value),
+        "ImagePlatformArchitecture" => again::<ImagePlatformArchitecture>(value),
+        "ImageProblem" => again::<ImageProblem>(value),
+        "ImageProblemCode" => again::<ImageProblemCode>(value),
         "ImageRef" => again::<ImageRef>(value),
         "IngressAddress" => again::<IngressAddress>(value),
         "IngressAddresses" => again::<IngressAddresses>(value),
@@ -7859,6 +8204,10 @@ pub fn round_trip(
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "Me" => again::<Me>(value),
+        "MetricsPoints" => again::<MetricsPoints>(value),
+        "MetricsReason" => again::<MetricsReason>(value),
+        "MetricsSample" => again::<MetricsSample>(value),
+        "MetricsState" => again::<MetricsState>(value),
         "ModelCommit" => again::<ModelCommit>(value),
         "ModelFile" => again::<ModelFile>(value),
         "ModelListing" => again::<ModelListing>(value),
@@ -7894,6 +8243,9 @@ pub fn round_trip(
         "NodeInventoryHealth" => again::<NodeInventoryHealth>(value),
         "NodeInventoryPlatform" => again::<NodeInventoryPlatform>(value),
         "NodeInventoryVirtualisation" => again::<NodeInventoryVirtualisation>(value),
+        "NodeMetrics" => again::<NodeMetrics>(value),
+        "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
+        "NodeMetricsList" => again::<NodeMetricsList>(value),
         "NodePage" => again::<NodePage>(value),
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
@@ -7988,6 +8340,7 @@ pub fn round_trip(
         "RecoveryKeyRotation" => again::<RecoveryKeyRotation>(value),
         "RecoveryKeyStatus" => again::<RecoveryKeyStatus>(value),
         "RecoveryPublicKey" => again::<RecoveryPublicKey>(value),
+        "RegistryImageRef" => again::<RegistryImageRef>(value),
         "RemotePlacementStep" => again::<RemotePlacementStep>(value),
         "RemotePlacementStepBlocked" => again::<RemotePlacementStepBlocked>(value),
         "RemotePlacementStepPending" => again::<RemotePlacementStepPending>(value),
@@ -7999,7 +8352,10 @@ pub fn round_trip(
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
         "SecretRef" => again::<SecretRef>(value),
+        "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
+        "ServiceImage" => again::<ServiceImage>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
+        "ServiceMetrics" => again::<ServiceMetrics>(value),
         "ServicePage" => again::<ServicePage>(value),
         "ServiceReplicaOutput" => again::<ServiceReplicaOutput>(value),
         "ServiceReplicaOutputVariant1" => again::<ServiceReplicaOutputVariant1>(value),

@@ -28,6 +28,7 @@ fn view() -> ServiceSlot<Vec<PermanentRun>> {
         generation: 3,
         replicas: 2,
         retiring_replica: None,
+        stopped: false,
         permit: None,
         reservation: None,
         runs: Vec::new(),
@@ -212,6 +213,32 @@ fn a_scaled_down_slot_cleans_up_its_permit_then_releases() {
             withdrawing: true,
         }
     );
+}
+
+#[test]
+fn a_stopped_service_withdraws_every_slot_but_ends_the_span_from_the_top() {
+    let mut view = view();
+    view.replicas = 0;
+    view.retiring_replica = Some(1);
+    assert_eq!(slot_withdrawing(&view, 0), None);
+    view.stopped = true;
+    for replica in [0, 1] {
+        assert_eq!(slot_withdrawing(&view, replica), Some(true));
+    }
+    assert_eq!(slot_withdrawing(&view, 2), None);
+    assert_eq!(plan_visit(&view, None, 0), VisitAction::Done);
+    assert_eq!(
+        plan_visit(&view, None, 1),
+        VisitAction::Release { withdrawing: true }
+    );
+    // The room of a lower slot goes back at once.
+    view.reservation = Some(reservation(3));
+    assert_eq!(
+        plan_visit(&view, None, 0),
+        VisitAction::Release { withdrawing: true }
+    );
+    view.retiring_replica = None;
+    assert_eq!(slot_withdrawing(&view, 0), None);
 }
 
 #[test]
