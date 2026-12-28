@@ -1034,6 +1034,29 @@ pub fn healthy_service() -> Value {
     ))
 }
 
+/// example-api after someone stopped it, with a copy on a node that does not
+/// answer.
+pub fn stopping_service() -> Value {
+    let mut service = healthy_service();
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    service.as_object_mut().unwrap().remove("replicaSteps");
+    service["observed"] = json!([copy_report(0, "ready", 0, 0)]);
+    service["conditions"] = json!([{ "type": "stopping", "reason": "host_unreachable",
+        "since": 1_765_756_800,
+        "message": "1 copy still has to stop. Waiting for contact with its node to confirm it." }]);
+    service
+}
+
+/// example-api after its last copy stopped.
+pub fn stopped_service() -> Value {
+    let mut service = stopping_service();
+    service["observed"] = json!([]);
+    service["conditions"] = json!([{ "type": "stopped", "reason": "stopped_on_request",
+        "since": 1_765_756_800,
+        "message": "Stopped on request. Its settings and volumes are kept." }]);
+    service
+}
+
 /// example-api just after it was created.
 pub fn starting_service() -> Value {
     let copies = vec![copy_report(0, "starting", 0, 0)];
@@ -1290,5 +1313,48 @@ impl Fixture {
             volumes.push(going);
         }
         reply("listVolumes", page(volumes));
+    }
+}
+
+impl Fixture {
+    /// Every read of every screen, `times` over, for Ada Example as an
+    /// operator who owns Example Lab. A test that goes through all the
+    /// screens needs no more than this.
+    pub fn answer_every_read(&self, times: usize) {
+        for _ in 0..times {
+            self.answer_operator();
+            self.answer_machines();
+            self.answer_joining(Value::Null);
+            self.answer_node();
+            self.answer_owner_reads();
+            // The map of the cluster reads each service of each project.
+            for _ in 0..8 {
+                self.api
+                    .reply("getService", FakeResponse::new(200, api_service_output()));
+            }
+            self.answer_project();
+            self.answer_vms();
+            self.answer_queue(true);
+            self.answer_routes();
+            for (operation, body) in [
+                ("getOrganisation", organisation()),
+                ("getSetupAudit", setup_audit()["items"][0].clone()),
+                ("getProjectKey", project_keys()["items"][0].clone()),
+                ("listDatabases", databases()),
+                ("listServices", service_resources()),
+                ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getVm", builder()),
+                ("getRoute", web()),
+                ("getHostname", hostname()),
+                ("getIngressPublication", publication()),
+                ("getEphemeral", waiting_request()),
+                (
+                    "explainEphemeral",
+                    json!({ "fits": false, "reason": "ephemeral_quota" }),
+                ),
+            ] {
+                self.api.reply(operation, FakeResponse::new(200, body));
+            }
+        }
     }
 }
