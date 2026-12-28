@@ -3,7 +3,7 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_hostname_backends, before_secrets, before_service_inputs,
+    before_client_ports, before_hostname_backends, before_service_inputs,
     before_service_models as before_gate, before_service_stop, before_volume_destinations, ALPN,
     RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
@@ -149,6 +149,7 @@ async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {
         container.ports = vec![canaveral_domain::ServicePort {
             name: "http".into(),
             port: 8080,
+            clients: None,
         }];
         container.health_check = Some(canaveral_domain::HealthCheck {
             port: "http".into(),

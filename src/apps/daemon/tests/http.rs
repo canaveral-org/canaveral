@@ -7110,6 +7110,94 @@ async fn model_cli_adds_follows_and_removes_a_model() {
     server.stop().await;
 }
 
+/// An operator gives one project a model with `model serve`. The API accepts
+/// the service that the client writes.
+#[tokio::test]
+async fn model_cli_serves_a_model_to_a_project() {
+    let f = Fixture::build().await;
+    secret_cases::register_key(&f).await;
+    // The operator is a member of this organisation.
+    let project = ProjectScope {
+        organisation_id: f.foreign_org,
+        project_id: id(30),
+    };
+    let owner = session_actor(f.auth("foreign_organisation_owner"));
+    project_member(&f.s, owner, project, 23, ProjectRole::Admin).await;
+    let server = f.serve().await;
+    let model = id(940).to_string();
+    server
+        .send(
+            Method::PUT,
+            &format!("/models/{model}"),
+            f.auth("operator"),
+            Some(model_body(f.node)),
+            None,
+        )
+        .await
+        .assert_status(201);
+
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let value = directory.path().join("value");
+    private_test_file(&value, "synthetic-value");
+    let (organisation, scope) = (
+        project.organisation_id.to_string(),
+        project.project_id.to_string(),
+    );
+    let of_project = ["--organisation", &organisation, "--project", &scope];
+    let (key, service) = (id(941).to_string(), id(942).to_string());
+    let create = ["create", "chat-key", "--id", &key, "--file"];
+    let secret = [
+        &["secret"],
+        &of_project[..],
+        &create,
+        &[value.to_str().unwrap()],
+    ]
+    .concat();
+    cli(&server, &session, &secret).await;
+
+    let serve = |model: &str, key: &str| {
+        let words = ["model", "serve", model, "--name", "chat", "--key", key];
+        [&words[..], &of_project, &["--id", &service]]
+            .concat()
+            .into_iter()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let missing = id(999).to_string();
+    for (model, key) in [(&model, &missing), (&missing, &key)] {
+        let words = serve(model, key);
+        let words: Vec<_> = words.iter().map(String::as_str).collect();
+        let refused = cli_output(&server, &session, &words).await;
+        assert!(!refused.status.success());
+        assert!(String::from_utf8_lossy(&refused.stderr).contains("not_found"));
+    }
+    let words = serve(&model, &key);
+    let words: Vec<_> = words.iter().map(String::as_str).collect();
+    let served = cli(&server, &session, &words).await;
+    assert_eq!(served["id"], service);
+    let config = &served["spec"]["workload"]["config"];
+    // As the machine that keeps the model reported it.
+    assert_eq!(config["architecture"], std::env::consts::ARCH);
+    let engine = &config["containers"][0];
+    assert_eq!(engine["model"], json!({"id": model}));
+    assert_eq!(engine["secrets"], json!([{"id": key}]));
+    assert_eq!(engine["healthCheck"]["path"], "/health");
+
+    let path = format!("/organisations/{organisation}/projects/{scope}/secrets/{key}");
+    server
+        .send(Method::DELETE, &path, f.auth("operator"), None, Some(1))
+        .await
+        .code(ErrorCode::SecretInUse);
+    server.stop().await;
+}
+
 /// A publisher on this machine that offers one model without any file bytes.
 async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

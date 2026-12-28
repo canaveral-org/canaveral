@@ -74,7 +74,7 @@ impl Serve {
         for id in &self.keys {
             let call = api.client.get_secret(self.organisation, self.project, *id);
             let secret: SecretResource = read(api.send(call).await?)?;
-            keys.push((*id, String::from(secret.name)));
+            keys.push((*id, secret.name));
         }
         let spec = self.spec(&model.spec, &architecture, &keys)?;
         // Without --id the service takes the operation's ID, so a repeat with
@@ -102,9 +102,7 @@ impl Serve {
     async fn architecture(&self, api: &Api, model: &ModelResource) -> Result<String, Failure> {
         let mut found = BTreeSet::new();
         for copy in model.copies.iter().filter(|copy| !copy.removing) {
-            let node = String::from(copy.node_id.clone());
-            let node = node.parse().map_err(|_| Failure::Network)?;
-            let node = api.send(api.client.get_node(node)).await?;
+            let node = api.send(api.client.get_node(copy.node_id)).await?;
             let architecture = node["inventory"]["architecture"].as_str();
             found.insert(architecture.ok_or(Failure::Network)?.to_owned());
         }
@@ -123,7 +121,7 @@ impl Serve {
             "--model".to_owned(),
             format!("/run/model/{file}"),
             "--alias".into(),
-            String::from(model.repository.clone()),
+            model.repository.clone(),
             "--ctx-size".into(),
             CONTEXT.to_string(),
             // Without these the engine starts a thread for every core of the
