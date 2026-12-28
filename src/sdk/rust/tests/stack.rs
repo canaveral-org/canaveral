@@ -3,7 +3,8 @@
 
 use canaveral_sdk::{
     stack::{
-        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Kind, StackProject,
+        read, resource_id, stack_id, Action, ApplyFailure, Choices, Done, File, Finish, Kind,
+        StackProject,
     },
     testing::{FakeApi, FakeRequest, FakeResponse},
     Uuid,
@@ -293,7 +294,7 @@ async fn a_removal_that_was_begun_is_finished_when_it_is_named() {
         .reply("deleteService", FakeResponse::problem(503, "unavailable"));
     let plan = on.plan(&shop(), &Choices::default());
     let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
-    assert!(error.released, "{error:?}");
+    assert_eq!(error.released, Some(Finish::ByName));
 
     let (service, route) = created().await;
     let mut old = service.clone();
@@ -422,6 +423,135 @@ async fn an_error_says_when_the_service_may_be_stopped() {
         assert!(error.stopped);
         assert_eq!(fixture.sent().len(), 1);
     }
+}
+
+/// An app with a volume, or without one, as its data is no longer wanted.
+fn notes(size: Option<&str>) -> File {
+    let mount = size.map_or("", |_| "        volumes: { uploads: /data }\n");
+    let volumes = size.map_or(String::new(), |size| {
+        format!("volumes:\n  uploads: {{ size: {size} }}\n")
+    });
+    read(&format!(
+        "stack: shop\nservices:\n  web:\n    architecture: aarch64\n    containers:\n      web:\n        \
+         image: ghcr.io/example/web:1.4@{DIGEST}\n        memory: 256MiB\n{mount}{volumes}"
+    ))
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_volume_is_created_grown_and_adopted_and_its_data_deleted_only_by_name() {
+    async fn project(fixture: &Fixture, volumes: Vec<Value>, services: Vec<Value>) -> StackProject {
+        let contract = json!({"components": {"schemas": {
+            "RegistryImageRef": {},
+            "VolumeSpec": {"properties": {"name": {}}},
+            "VolumeResource": {"properties": {"managedBy": {}}},
+        }}});
+        let api = &fixture.api;
+        api.reply("getOpenApi", FakeResponse::new(200, contract));
+        for (operation, items) in [
+            ("listServices", services),
+            ("listRoutes", vec![]),
+            ("listVolumes", volumes),
+        ] {
+            let page = json!({"items": items, "nextCursor": null, "watchCursor": null});
+            api.reply(operation, FakeResponse::new(200, page));
+        }
+        let client = api.client();
+        client.stack_project(ORGANISATION, PROJECT).await.unwrap()
+    }
+    let answer = |status, version: u64| FakeResponse::new(status, json!({"version": version}));
+
+    // The volume comes first, because the service refers to it.
+    let fixture = Fixture::new();
+    let on = project(&fixture, vec![], vec![]).await;
+    fixture.api.reply("createVolume", answer(201, 1));
+    fixture.api.reply("createService", answer(201, 1));
+    let (_, result) = apply(&on, &notes(Some("1GiB"))).await;
+    result.unwrap();
+    let sent = fixture.sent();
+    assert_eq!(
+        sent[0].body,
+        json!({
+            "name": "uploads", "sizeBytes": 1 << 30, "placement": {"kind": "scheduled"},
+            "manager": owner(),
+        })
+    );
+    let uploads = id(Kind::Volume, "uploads", 0);
+    let config = &sent[1].body["spec"]["workload"]["config"];
+    assert_eq!(config["containers"][0]["volumes"][0]["id"], json!(uploads));
+
+    let service = resource(id(Kind::Service, "web", 0), 3, &sent[1].body);
+    let volume = |manager: Value| {
+        let spec =
+            json!({"name": "uploads", "sizeBytes": 1 << 30, "placement": {"kind": "scheduled"}});
+        resource(uploads, 3, &json!({"spec": spec, "manager": manager}))
+    };
+    let fixture = Fixture::new();
+    let on = project(&fixture, vec![volume(owner())], vec![service.clone()]).await;
+    assert!(on.plan(&notes(Some("1GiB")), &Choices::default()).matches());
+    // A host that works on it at that moment is waited for.
+    let busy = FakeResponse::problem(409, "volume_writer_busy");
+    fixture.api.reply("editVolume", busy);
+    fixture.api.reply("editVolume", answer(200, 4));
+    let (_, result) = apply(&on, &notes(Some("2GiB"))).await;
+    result.unwrap();
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[1].body,
+        json!({"sizeBytes": 2_u64 << 30, "manager": owner()})
+    );
+
+    // One that a person made is taken over as it is.
+    let fixture = Fixture::new();
+    let direct = volume(json!({"kind": "direct"}));
+    let on = project(&fixture, vec![direct], vec![service.clone()]).await;
+    let choices = Choices {
+        take_over: ["volume/uploads".parse().unwrap()].into(),
+        ..Choices::default()
+    };
+    let plan = on.plan(&notes(Some("1GiB")), &choices);
+    fixture.api.reply("manageVolume", answer(200, 4));
+    on.apply(&notes(Some("1GiB")), &plan, |_| ()).await.unwrap();
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].body, json!({"manager": owner()}));
+
+    // It left the file. Its data stays, until somebody names it.
+    let fixture = Fixture::new();
+    let on = project(&fixture, vec![volume(owner())], vec![service]).await;
+    let plan = on.plan(&notes(None), &Choices::default());
+    assert_eq!((plan.steps.len(), plan.kept_volumes.len()), (1, 1));
+    let choices = Choices {
+        delete_volumes: ["uploads".to_owned()].into(),
+        ..Choices::default()
+    };
+    let plan = on.plan(&notes(None), &choices);
+    fixture.api.reply("editService", answer(200, 4));
+    fixture.api.reply("manageVolume", answer(200, 4));
+    fixture.api.reply("deleteVolume", answer(200, 5));
+    let mut done = Vec::new();
+    on.apply(&notes(None), &plan, |change| done.push(change.clone()))
+        .await
+        .unwrap();
+    assert_eq!((done[1].action, done[1].id), (Action::Remove, uploads));
+    let sent = fixture.sent();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[1].body, json!({"manager": {"kind": "direct"}}));
+
+    // The next run cannot know one that was adopted, so the error has its ID.
+    let fixture = Fixture::new();
+    let mut adopted = volume(owner());
+    adopted["id"] = json!(Uuid::from_u128(5));
+    let on = project(&fixture, vec![adopted], vec![]).await;
+    let plan = on.plan(&notes(None), &choices);
+    fixture.api.reply("createService", answer(201, 1));
+    fixture.api.reply("manageVolume", answer(200, 4));
+    fixture.api.disconnect("deleteVolume");
+    let failed = FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("deleteVolume", failed);
+    let error = on.apply(&notes(None), &plan, |_| ()).await.unwrap_err();
+    assert_eq!(error.released, Some(Finish::ById(Uuid::from_u128(5))));
 }
 
 #[tokio::test]
