@@ -20,7 +20,7 @@ use crate::model::palette::{Appearance, Palette, Rgb};
 /// Below this zoom a block shows only its name and state, larger.
 const OVERVIEW: f32 = 0.55;
 /// Below this zoom a name would be too small to read.
-const NAMELESS: f32 = 0.3;
+pub(super) const NAMELESS: f32 = 0.3;
 
 const RADIUS: f32 = 10.;
 const BEND: f32 = 10.;
@@ -646,8 +646,12 @@ impl Pen<'_> {
                 &[shadow(1., 2., 0.05), shadow(4., 12., 0.05)],
             );
         }
-        if selected {
-            let ring = colors.ink.opacity(if view.focused { 0.16 } else { 0.08 });
+        // The keys go on from this block, also when it was taken out of the
+        // selection.
+        let current = view.focused && view.current == Some(node.id);
+        if selected || current {
+            let strong = view.focused && selected;
+            let ring = colors.ink.opacity(if strong { 0.16 } else { 0.08 });
             self.fill(area.grown(4.), radius + 4., ring);
         }
         // From far away, trouble shows on the edge as well.
@@ -657,7 +661,7 @@ impl Pen<'_> {
             (1.5, colors.ink)
         } else if let Some(state) = alarm {
             (1.5, colors.tone(state.tone))
-        } else if view.hovered == Some(node.id) || node.visual.draft {
+        } else if current || view.hovered == Some(node.id) || node.visual.draft {
             (1., colors.strong)
         } else {
             (1., colors.edge)

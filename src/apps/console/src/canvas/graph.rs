@@ -30,11 +30,15 @@ pub struct BlockPosition {
 }
 
 impl BlockPosition {
+    /// Further out, places would no longer be exact enough to draw.
+    const FURTHEST: f32 = 1_000_000.;
+
     fn validate(self) -> Result<(), Refusal> {
-        if self.x.is_finite() && self.y.is_finite() {
+        // A number that is not finite is not within it either.
+        if [self.x, self.y].iter().all(|at| at.abs() <= Self::FURTHEST) {
             Ok(())
         } else {
-            Err(Refusal::new("This block position is not finite."))
+            Err(Refusal::new("This place is too far away for a block."))
         }
     }
 }

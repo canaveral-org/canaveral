@@ -8149,6 +8149,22 @@ coverage:
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-app-bundle
+    checks:
+      - job: core/console-app
+        tests:
+          - console-app::a bundle is complete, signed with the hardened runtime and runs
+          - console-app::a bundle that would not run on a supported Mac is refused
+          - console-app::a changed bundle is refused
+      - job: core/tools
+        tests:
+          - release::the Console version is a plain version of its own
+          - release::the build number counts the commits of main
+          - release::Info.plist escapes what it is given
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
+  - capabilities:
       - feature:release-reproducible-packages
     checks:
       - job: core/tools
@@ -8301,6 +8317,7 @@ coverage:
           - ci-scoping::unchanged-input events neither cancel the full run nor leave the head without ci-required
           - ci-scoping::a carried run reads only the newest full run for its head
           - ci-scoping::a carried run waits for the full run and fails closed
+          - ci-scoping::a cancelled carried run ends for the newer one that waits behind it
           - ci-scoping::a carried run never carries another pull request's or an earlier base's run for the same commit
           - ci-scoping::the actual gate re-reads the pull request base on ready pull requests
           - ci-scoping::a finished run is judged by its jobs, not by an author-controlled title
@@ -12564,6 +12581,12 @@ coverage:
           - canaveral_container::runtime::tests::restoring_checkpoint_or_removing_it_refuses_reopen
           - canaveral_container::runtime::tests::flushes_precede_each_effect_and_receipt
   - capabilities:
+      - feature:container-unchanged-observation-writes-nothing
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::an_observation_that_changes_nothing_writes_nothing
+  - capabilities:
       - feature:containerd-runc-native-lifecycle
       - feature:containerd-private-socket-and-pinned-artifacts
       - feature:containerd-cgroup-stop-proof
@@ -16398,6 +16421,10 @@ coverage:
           - canaveral_console::canvas::tests::view::a_drawn_line_lights_what_fits_and_becomes_a_draft_on_the_drop
           - canaveral_console::canvas::tests::view::answers_that_change_while_drawing_take_effect_at_once
           - canaveral_console::canvas::tests::view::everything_works_with_only_the_keyboard
+          - canaveral_console::canvas::tests::view::from_far_away_a_press_beside_a_port_is_for_the_block
+          - canaveral_console::canvas::tests::view::a_block_that_is_hidden_while_selecting_stays_out_of_it
+          - canaveral_console::canvas::tests::view::keys_select_any_of_the_blocks_and_move_them_together
+          - canaveral_console::canvas::tests::view::keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice
           - canaveral_console::canvas::tests::view::a_block_that_breaks_or_is_unknown_leaves_the_rest_working
           - canaveral_console::canvas::tests::view::a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone
           - canaveral_console::canvas::tests::view::only_what_shows_is_drawn

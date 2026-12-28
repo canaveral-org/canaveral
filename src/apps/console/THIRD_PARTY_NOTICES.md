@@ -1,9 +1,9 @@
 # Canaveral Console: third-party notices
 
 The application ships these notices. They cover what needs more than the
-licence file a Rust package was published with. When the Console has a release
-archive or bundle, it also carries the generated list of every linked package
-and its licence, as the daemon's archives do.
+licence file a Rust package was published with. The app bundle also carries the
+generated list of every linked package and its licence, as the daemon's
+archives do.
 
 ## option-ext 0.2.0
 
@@ -49,6 +49,45 @@ The MIT License (MIT) (for the icons listed above)
 
 Copyright (c) 2013-present Cole Bemis
 
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Rust packages published without a licence file
+
+The application contains these packages, unmodified, under the MIT licence
+below.
+
+| Package | Copyright |
+| --- | --- |
+| [block2 0.6.2] | Mads Marquart |
+| [objc-sys 0.3.5] | Steven Sheldon and Mads Marquart |
+| [objc2 0.5.3] | Steven Sheldon and Mads Marquart |
+| [objc2 0.6.5] | Mads Marquart |
+| [objc2-app-kit 0.2.2] | Steven Sheldon and Mads Marquart |
+| [objc2-encode 4.1.0] | Mads Marquart |
+| [objc2-foundation 0.2.2] | Steven Sheldon and Mads Marquart |
+| [objc2-foundation 0.3.2] | Mads Marquart |
+| [rust-i18n-support 4.2.4] | 2021 Longbridge |
+| [seahash 4.1.0] | ticki and Tom Almeida |
+| [taffy 0.16.1] | 2018 Visly Inc., 2026 Taffy Authors |
+
+```text
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
