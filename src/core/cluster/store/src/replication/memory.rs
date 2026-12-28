@@ -46,6 +46,8 @@ struct Links {
     replay_append_prefix: HashMap<Direction, Vec<crate::raft::Entry>>,
     #[cfg(test)]
     latency: HashMap<Direction, Duration>,
+    #[cfg(test)]
+    without_entries: HashSet<Direction>,
 }
 
 #[cfg(test)]
@@ -180,6 +182,18 @@ impl MemoryNetwork {
         self.0.network.lock().unwrap().observed
     }
 
+    /// While set, drops every append from `from` to `to` that carries log
+    /// entries. Heartbeats still arrive, so `to` answers and stores nothing.
+    #[cfg(test)]
+    pub(super) fn withhold_entries(&self, from: Uuid, to: Uuid, withhold: bool) {
+        let mut network = self.0.network.lock().unwrap();
+        if withhold {
+            network.without_entries.insert((from, to));
+        } else {
+            network.without_entries.remove(&(from, to));
+        }
+    }
+
     /// Delivers every later frame from `from` to `to` `latency` after it is
     /// sent, in order and without holding back the frames behind it, like a
     /// link with a fixed one-way delay. A cut still drops a frame at send.
@@ -291,6 +305,12 @@ impl Transport for Endpoint {
     }
 }
 
+#[cfg(test)]
+fn carries_entries(frame: &[u8]) -> bool {
+    let request = wire::Envelope::parse(frame).and_then(|it| it.request(frame.to_vec()));
+    matches!(request, Ok(wire::Request::Append(append, _)) if !append.entries.is_empty())
+}
+
 struct SendMemory {
     vm_dispatch: bool,
     network: MemoryNetwork,
@@ -307,6 +327,10 @@ impl SendMemory {
         let mut links = self.network.0.network.lock().unwrap();
         self.ordinal += 1;
         if links.cuts.contains(&self.direction) {
+            return Some(FaultAction::Drop);
+        }
+        #[cfg(test)]
+        if links.without_entries.contains(&self.direction) && carries_entries(frame) {
             return Some(FaultAction::Drop);
         }
         if let Some(rules) = links.rules.get_mut(&self.direction) {
