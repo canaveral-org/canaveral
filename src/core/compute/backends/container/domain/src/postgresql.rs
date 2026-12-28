@@ -100,6 +100,7 @@ pub fn postgresql_launch() -> DatabaseLaunch {
         port: ServicePort {
             name: "postgresql".into(),
             port: 5432,
+            clients: None,
         },
         data: "/data".into(),
     }

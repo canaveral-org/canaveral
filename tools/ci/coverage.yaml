@@ -36,6 +36,20 @@ coverage:
           - durable::version_is_a_standalone_probe
           - client_binary::version_uses_the_installed_command_name
   - capabilities:
+      - feature:cli-readable-output
+    checks:
+      - job: core/foundation
+        tests:
+          - client_binary::a_pipe_gets_json_unless_it_asks_for_a_table
+          - canaveral-bin::cli::render::tests::only_a_terminal_or_a_request_gets_tables
+          - canaveral-bin::cli::render::tests::tables_align_cut_long_texts_and_never_cut_an_id
+          - canaveral-bin::cli::render::tests::color_is_added_only_on_request_and_does_not_move_columns
+          - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
+          - canaveral-bin::cli::render::tests::fields_show_every_value
+          - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
+          - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
+          - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+  - capabilities:
       - feature:openapi-probe
     checks:
       - job: core/foundation
@@ -2489,6 +2503,11 @@ coverage:
           - canaveral_store::tests::foreign_or_newer_store_refused
           - canaveral_store::tests::existing_store_refuses_missing_and_empty_files
           - canaveral_store::tests::corrupt_store_refused
+          - canaveral_store::tests::store_opens_after_an_interrupted_checkpoint
+          - canaveral_store::tests::store_that_its_log_cannot_repair_is_refused_unchanged
+          - canaveral_store::tests::empty_store_keeps_its_log
+          - canaveral_store::tests::store_opens_beside_a_log_that_sqlite_ignores
+          - canaveral_store::tests::newer_store_is_refused_without_touching_its_log
           - canaveral_store::tests::current_layout_can_snapshot_and_restore
           - canaveral_store::tests::replay::golden_formats_are_the_first_release_formats
           - canaveral_store::tests::replay::first_release_records_are_stable
@@ -7260,6 +7279,18 @@ coverage:
           - ci-scoping::a generated output selects every check its generator selects
           - ci-scoping::a contract change selects the contract, Rust, SDK and documentation checks
           - coverage-checker::a change to a boundary input always runs boundary enforcement
+  - capabilities:
+      - feature:ci-shared-test-round
+    checks:
+      - job: validate
+        tests:
+          - ci-scoping::the round runs each planned check once and builds started programs first
+          - ci-scoping::the parts of a divided suite run every test once
+          - ci-scoping::test results name each failure and notice a program that stopped
+          - ci-scoping::a failed test runs five more times and never counts as a clean pass
+          - ci-scoping::the summary fails on missing results and says when tests were repeated
+          - ci-scoping::the round can cost nothing and reaches no key or shared cache
+          - coverage-checker::every workflow job runs on a free standard runner
   - capabilities:
       - feature:ci-required-gate
     checks:
@@ -13051,6 +13082,7 @@ coverage:
         tests:
           - canaveral_volume::local::snapshot::tests::room_promised_to_volumes_is_not_used_for_snapshots
           - canaveral_volume::local::snapshot::tests::a_plan_uses_the_speed_the_last_snapshot_measured
+          - canaveral_volume::local::snapshot::tests::space_that_a_volume_only_holds_is_not_copied
       - job: core/storage-native
         tests:
           - snapshot_native::a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume
@@ -13852,6 +13884,7 @@ coverage:
           - canaveral_image_cache::download::tests::damaged_earlier_bytes_cost_one_fresh_start
           - canaveral_image_cache::download::tests::a_server_without_ranges_starts_over
           - canaveral_image_cache::download::tests::cancelling_keeps_the_bytes_and_discard_removes_them
+          - canaveral_image_cache::download::tests::an_unreliable_server_gets_as_many_tries_after_a_fresh_start
   - capabilities:
       - feature:download-checksum
     checks:
@@ -13859,6 +13892,7 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::a_changed_file_is_refused_and_not_kept
           - canaveral_image_cache::download::tests::checksums_read_back_as_they_print
+          - canaveral_image_cache::download::tests::a_file_that_moved_while_waiting_is_not_taken_for_the_download
   - capabilities:
       - feature:download-limits
     checks:
@@ -13866,8 +13900,42 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::sizes_and_room_are_checked_before_the_disk_fills
           - canaveral_image_cache::download::tests::a_server_that_keeps_failing_is_given_up
+          - canaveral_image_cache::download::tests::a_server_cannot_keep_a_download_going_for_ever
+          - canaveral_image_cache::download::tests::a_trickle_is_given_up
           - canaveral_image_cache::download::tests::a_wrong_range_is_never_appended
           - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
+
+  - capabilities:
+      - feature:image-qcow2-reader
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::qcow2::tests::a_disk_comes_out_exactly_as_it_was_packed
+          - canaveral_image_cache::qcow2::tests::a_file_that_names_other_files_or_unknown_features_is_refused
+          - canaveral_image_cache::qcow2::tests::a_damaged_part_is_an_error_and_not_zeros
+  - capabilities:
+      - feature:node-image-folder
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::system::node::tests::a_listed_image_is_fetched_once_and_shared_as_a_plain_disk
+          - canaveral_image_cache::system::node::tests::an_image_in_use_stays_across_a_restart_and_goes_when_unused
+          - canaveral_image_cache::system::node::tests::an_own_image_is_invisible_to_other_projects
+          - canaveral_image_cache::system::node::tests::a_new_image_takes_the_room_of_unused_ones_only
+          - canaveral_image_cache::system::node::tests::an_unusable_file_says_why_and_is_not_fetched_in_a_loop
+          - canaveral_image_cache::system::node::tests::a_checksum_gives_a_project_nothing_of_another_project
+          - canaveral_image_cache::system::node::tests::a_slow_server_of_one_project_holds_up_nobody_else
+          - canaveral_image_cache::system::node::tests::a_project_at_its_own_limit_removes_nothing_of_others
+          - canaveral_image_cache::system::node::tests::an_unused_image_that_cannot_go_yet_is_passed_over
+          - canaveral_image_cache::system::node::tests::room_is_made_oldest_first_and_only_when_it_is_enough
+          - canaveral_image_cache::system::node::tests::unpacking_leaves_the_kept_room_alone
+          - canaveral_image_cache::system::node::tests::a_damaged_note_does_not_hide_a_hold
+  - capabilities:
+      - feature:listed-system-images
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::system::listed::tests::every_listed_image_is_pinned_to_one_dated_build
 
   - capabilities:
       - feature:publisher-image-catalog
@@ -14364,6 +14432,52 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_limits_and_duplicate_ports_are_pinned
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_rejects_repeated_writable_volume_ids_on_create_and_edit
           - canaveral_domain::apply::cluster_tests::permanent_tests::writable_volume_prevents_service_create_and_scale_above_one_replica
+  - capabilities:
+      - query:ClientTarget
+      - feature:client-ports
+      - feature:client-connect-key-action
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::project_role_tests::a_key_may_have_every_action_but_none_twice
+          - contract_lint::a_key_may_have_every_action_of_the_contract
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::a_port_is_closed_to_clients_until_it_says_otherwise
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::opening_a_port_keeps_the_running_copies
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::only_people_and_keys_that_may_use_the_project_reach_the_port
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::access_ends_with_the_membership_the_key_or_the_service
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::only_healthy_copies_on_usable_hosts_are_offered
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::client_targets::a_stopped_service_offers_no_copy
+          - canaveral_store::tests::old_readers::client_port_edits_replay_the_rule_of_the_original_entry
+  - capabilities:
+      - api:connectService
+      - error:client_port_closed
+      - error:client_no_healthy_copy
+      - error:client_host_unreachable
+      - error:client_copy_lost
+      - error:client_connection_refused
+      - error:client_connection_limit
+      - feature:client-connections
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::api::container::connect::tests::bytes_pass_both_ways_and_each_side_ends_its_own_direction
+          - canaverald::api::container::connect::tests::a_refusal_is_a_plain_problem_before_the_upgrade
+          - canaverald::api::container::connect::tests::the_connection_ends_when_access_the_port_the_service_or_the_copy_goes
+          - canaverald::api::container::connect::tests::sending_more_than_the_credit_ends_the_connection
+          - canaverald::api::container::connect::tests::one_caller_has_a_limited_number_of_connections
+          - canaverald::api::container::connect::tests::another_copy_is_tried_when_one_does_not_take_the_connection
+          - canaverald::api::container::connect::tests::a_short_store_outage_is_survived_and_a_longer_one_is_not
+          - canaverald::client_stream::tests::an_offer_reaches_only_the_host_it_names
+          - canaverald::client_stream::tests::a_silent_host_and_a_full_queue_are_told_apart
+          - canaverald::client_stream::tests::connections_are_limited_per_caller_service_organisation_and_node
+          - canaverald::client_stream::tests::one_projects_bytes_are_spread_over_time
+          - canaverald-bin::node_enrolment::control::renewal_tests::client_stream_tests::a_client_connection_reaches_only_the_dedicated_host_it_is_for
+      - job: core/sdk
+        tests:
+          - transport::a_service_connection_needs_no_request_and_a_refusal_is_an_api_error
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
   - capabilities:
       - feature:service-volume-guest-destination
     checks:
@@ -17259,20 +17373,78 @@ coverage:
           - canaveral_store::tests::sealed_hostname_keys_survive_snapshot_without_plaintext
   - capabilities:
       - feature:service-secret-value-custody
+      - feature:service-secret-leak-test
+      - command:RegisterSecretsKey
+      - query:SecretsKey
+      - error:secrets_key_unavailable
+      - error:secrets_single_control
     checks:
       - job: core/foundation
         tests:
           - canaverald-bin::service_secrets::tests::sealed_values_round_trip_after_key_reload
+          - canaverald-bin::service_secrets::tests::a_sealed_size_tells_apart_only_buckets_of_lengths
           - canaverald-bin::service_secrets::tests::exact_record_and_envelope_are_authenticated
-          - canaverald-bin::service_secrets::tests::missing_or_mismatched_key_fails_closed
           - canaverald-bin::service_secrets::tests::key_file_requires_exact_purpose_length_and_permissions
+          - canaverald-bin::service_secrets::tests::a_fingerprint_names_the_request_and_confirms_no_guess
+          - canaverald-bin::service_secrets::tests::the_first_secret_makes_one_key_and_a_lost_one_fails_closed
+          - canaverald-bin::service_secrets::tests::a_key_left_by_a_killed_daemon_is_synced_before_it_is_committed
+          - canaverald-bin::service_secrets::tests::no_value_reaches_the_store_its_logs_or_its_snapshots
+          - canaverald::control_renewal::tests::the_secrets_key_needs_a_sole_voter_and_its_leader
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - durable::three_daemons_grow_and_fence_lost_quorum
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::secret_tests::the_first_key_stays_and_only_its_values_are_stored
+          - canaveral_domain_storage::secrets::tests::a_sealed_secret_has_one_format_and_a_bounded_size
+          - canaveral_store::snapshot::a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot
   - capabilities:
-      - feature:service-secret-files
+      - api:listSecrets
+      - api:getSecret
+      - api:createSecret
+      - api:replaceSecret
+      - api:deleteSecret
+      - command:CreateSecret
+      - command:ReplaceSecret
+      - command:DeleteSecret
+      - error:secret_quota
+      - error:secret_in_use
+      - error:secret_unresolved
     checks:
       - job: core/foundation
         tests:
-          - canaverald-bin::service_secrets::tests::materialized_secret_is_anonymous_read_only_and_redacted
-          - canaverald-bin::service_secrets::tests::file_materialization_refuses_a_mismatched_project_or_nonprivate_directory
+          - http::tenant_matrix
+          - http::secret_cases::a_secret_value_goes_in_once_and_never_comes_back
+          - http::secret_cases::only_a_caller_who_may_write_secrets_reaches_the_key
+          - http::secret_cases::a_service_names_only_secrets_of_its_project_and_holds_them
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+          - command_roundtrip::command_roundtrip
+          - canaveral_domain_identity::permissions::policy::tests::only_the_secret_actions_reach_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
+          - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_project_keeps_a_bounded_number_of_secrets
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_service_that_names_a_secret_needs_its_own_permission
+          - canaveral_domain::apply::cluster_tests::secret_tests::a_reference_stays_inside_its_project_and_holds_the_secret
+          - canaveral_domain::apply::cluster_tests::secret_tests::an_entry_logged_before_secrets_existed_keeps_its_result
+  - capabilities:
+      - cli:secret
+      - cli:secret create
+      - cli:secret list
+      - cli:secret show
+      - cli:secret replace
+      - cli:secret delete
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::secrets::a_secret_leaves_no_trace_of_its_value
+          - canaveral-bin::cli::secret::tests::a_value_is_sent_byte_for_byte_and_a_repeat_names_the_same_secret
+          - canaveral-bin::cli::secret::tests::an_unusable_value_is_refused_here_and_not_repeated
+          - canaveral-bin::cli::secret::tests::a_value_is_never_an_argument
+      - job: core/sdk
+        tests:
+          - types::a_write_only_field_is_sent_but_not_printed
   - capabilities:
       - feature:ingress-http01-challenge-projection
     checks:
