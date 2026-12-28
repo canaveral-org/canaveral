@@ -276,6 +276,20 @@ impl LocalVolumes {
         Ok((entry, file))
     }
 
+    /// Who uses this copy, used it last or, before that, made it.
+    pub fn latest(&self, volume: VolumeId, copy: CopyId, floors: &Floors) -> Result<Identity> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, _) = self.current_journal(floors)?;
+        journal
+            .entries
+            .iter()
+            .find(|entry| {
+                !entry.deleted && (entry.identity.volume, entry.identity.copy) == (volume, copy)
+            })
+            .map(|entry| entry.current())
+            .ok_or(SnapshotError::Refused(Refusal::Missing))
+    }
+
     /// Open the volume for a snapshot. `id` names its latest writer, or its
     /// provision when it was restored and not used since.
     ///

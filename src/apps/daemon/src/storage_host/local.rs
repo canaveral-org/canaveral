@@ -9,6 +9,7 @@
 use super::{VolumeCall, VolumeDriver, VolumeEffect, VolumeFault};
 use canaveral_domain::{VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeRefusal};
 use canaveral_volume::{
+    snapshot::{SnapshotError, Snapshots, Source, Target},
     ConsumerId, CopyFloor, CopyId, Error, Floors, Identity, Limits, LocalVolumes, Outcome, Refusal,
     Request, VolumeId, VolumeState,
 };
@@ -19,7 +20,7 @@ use uuid::Uuid;
 #[cfg(any(target_os = "linux", test))]
 pub mod service;
 #[cfg(target_os = "linux")]
-pub(super) use service::{unpin, ServiceMount, ServiceVolume};
+pub(super) use service::{unpin, MountedAt, ServiceMount, ServiceVolume};
 
 pub struct LocalVolumeDriver {
     root: PathBuf,
@@ -45,6 +46,53 @@ impl LocalVolumeDriver {
             engine: None,
         }
     }
+
+    fn opened(&self) -> Result<&LocalVolumes, SnapshotError> {
+        self.engine
+            .as_ref()
+            .ok_or(SnapshotError::Volume(Error::Busy))
+    }
+
+    /// The volume with whatever writer it has now, for a snapshot. Only this
+    /// needs the engine. The copy itself goes on beside it.
+    pub(super) fn snapshot_source(
+        &self,
+        floor: &VolumeEngineFloor,
+    ) -> Result<Source, SnapshotError> {
+        let engine = self.opened()?;
+        let held = |_| SnapshotError::Volume(Error::Busy);
+        let floors = floors(std::slice::from_ref(floor)).map_err(held)?;
+        let (volume, copy) = (floor.volume_id.try_into()?, floor.copy_id.try_into()?);
+        let writer = engine.latest(volume, copy, &floors)?;
+        engine.snapshot_source(writer, &floors)
+    }
+
+    /// The volume that `call` made, if nothing has used it since.
+    pub(super) fn restore_target(
+        &self,
+        call: &VolumeCall,
+        floor: &VolumeEngineFloor,
+    ) -> Result<Target, SnapshotError> {
+        let held = |_| SnapshotError::Volume(Error::Busy);
+        let floors = floors(std::slice::from_ref(floor)).map_err(held)?;
+        self.opened()?
+            .restore_target(identity(call).map_err(held)?, &floors)
+    }
+}
+
+/// The snapshots beside the volumes under `root`.
+pub(super) fn snapshots(root: &std::path::Path) -> Result<Snapshots, SnapshotError> {
+    Snapshots::open(root, LIMITS)
+}
+
+fn identity(call: &VolumeCall) -> Result<Identity, VolumeFault> {
+    Ok(Identity {
+        volume: VolumeId::try_from(call.volume).map_err(fault)?,
+        copy: CopyId::try_from(call.copy).map_err(fault)?,
+        generation: nonzero(call.generation)?,
+        epoch: nonzero(call.epoch)?,
+        consumer: ConsumerId::try_from(call.consumer).map_err(fault)?,
+    })
 }
 
 fn diverged(what: impl std::fmt::Debug) -> VolumeFault {
@@ -148,13 +196,7 @@ impl VolumeDriver for LocalVolumeDriver {
     ) -> Result<VolumeEvent, VolumeFault> {
         let engine = self.engine.as_ref().ok_or(VolumeFault::Closed)?;
         let floors = floors(&[floor])?;
-        let identity = Identity {
-            volume: VolumeId::try_from(call.volume).map_err(fault)?,
-            copy: CopyId::try_from(call.copy).map_err(fault)?,
-            generation: nonzero(call.generation)?,
-            epoch: nonzero(call.epoch)?,
-            consumer: ConsumerId::try_from(call.consumer).map_err(fault)?,
-        };
+        let identity = identity(&call)?;
         let request = Request {
             operation: nonzero(call.operation_id)?,
             identity,

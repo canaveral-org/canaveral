@@ -63,9 +63,15 @@ pub(super) struct Intent {
 pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(),
         true,
     )
+}
+
+/// The spec features, and what this executor can do with a volume.
+#[cfg(any(target_os = "linux", test))]
+fn features() -> Vec<&'static str> {
+    [&SERVICE_FEATURES[..], &[VOLUME_SNAPSHOT_FEATURE]].concat()
 }
 
 #[cfg(any(target_os = "linux", test))]

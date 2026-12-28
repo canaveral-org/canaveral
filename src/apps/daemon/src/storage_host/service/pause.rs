@@ -1,0 +1,87 @@
+//! Hold back a service's writes while a snapshot takes its last look.
+//!
+//! The kernel cannot kill a process that waits to write to a paused
+//! filesystem. So whoever stops a service ends its pause first, and that
+//! gives up the snapshot instead of the stop.
+use crate::storage_host::local::MountedAt;
+use canaveral_domain::PermanentWork;
+use canaveral_volume::{linux, snapshot::Freeze};
+use std::{
+    fs::File,
+    io,
+    os::fd::AsFd,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, PoisonError,
+    },
+};
+
+pub struct Pause {
+    pub(super) work: PermanentWork,
+    mounted: MountedAt,
+    stop: Arc<AtomicBool>,
+    /// The mount while its writes wait.
+    paused: Mutex<Option<File>>,
+}
+
+impl Pause {
+    pub(super) fn new(work: PermanentWork, mounted: MountedAt, stop: Arc<AtomicBool>) -> Self {
+        Self {
+            work,
+            mounted,
+            stop,
+            paused: Mutex::default(),
+        }
+    }
+
+    /// Let the writes continue and give up the snapshot. A pause that is
+    /// starting is waited for, and ended.
+    pub(super) fn end(&self) {
+        self.stop.store(true, Ordering::Release);
+        if let Err(error) = self.resume() {
+            tracing::error!(%error, "could not resume a volume before its service is stopped");
+        }
+    }
+
+    /// True when it was paused.
+    fn resume(&self) -> io::Result<bool> {
+        let mut paused = self.paused.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(directory) = paused.as_ref() else {
+            return Ok(false);
+        };
+        linux::thaw(directory.as_fd())?;
+        *paused = None;
+        Ok(true)
+    }
+}
+
+impl Freeze for Pause {
+    fn flush(&self) -> io::Result<()> {
+        Ok(rustix::fs::syncfs(self.mounted.open()?)?)
+    }
+
+    fn freeze(&self) -> io::Result<()> {
+        let mut paused = self.paused.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.stop.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
+        let directory = self.mounted.open()?;
+        linux::freeze(directory.as_fd())?;
+        *paused = Some(directory);
+        Ok(())
+    }
+
+    fn thaw(&self) -> io::Result<()> {
+        match self.resume()? {
+            true => Ok(()),
+            // `end` was first, so the copy can hold later writes.
+            false => Err(io::ErrorKind::Interrupted.into()),
+        }
+    }
+}
+
+impl Drop for Pause {
+    fn drop(&mut self) {
+        let _ = self.resume();
+    }
+}

@@ -1441,6 +1441,8 @@ impl Host {
                 execution,
                 clock: BootClock::open().ok_or_else(crypto_error)?,
                 runtime: Arc::clone(&self.runtime),
+                writers: self.writers.clone(),
+                work: intent.dispatch.work,
                 owner,
                 watchdog: Mutex::new(None),
                 phase: Mutex::new(Phase::Empty),
@@ -2397,6 +2399,9 @@ impl Cleanup<'_> {
 
 impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_tasks(&mut self, need_proof: bool) -> Result<bool, Failure> {
+        if let Some(writers) = &self.host.writers {
+            writers.let_go(self.intent.dispatch.work);
+        }
         let mut runtime = self.host.runtime.try_lock().map_err(engine_unavailable)?;
         // Stop and destroy receipts allow replay after the cgroup is gone.
         // A refusal still needs fresh positive containment and inventory proof.

@@ -20,6 +20,8 @@ pub(super) struct ContainerDriver {
     pub(super) execution: containers::Execution,
     pub(super) clock: BootClock,
     pub(super) runtime: Arc<Mutex<containers::Runtime>>,
+    pub(super) writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    pub(super) work: PermanentWork,
     pub(super) owner: SupervisorToken,
     pub(super) watchdog: Mutex<Option<Arc<containers::StopWatchdog>>>,
     pub(super) phase: Mutex<Phase>,
@@ -61,6 +63,9 @@ impl ContainerDriver {
     }
 
     pub(super) fn fence(&self) {
+        if let Some(writers) = &self.writers {
+            writers.let_go(self.work);
+        }
         self.forced.store(true, Ordering::Release);
         self.armed_until.store(0, Ordering::Release);
         if let Ok(guard) = self.watchdog.lock() {

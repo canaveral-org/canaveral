@@ -4,19 +4,24 @@
 use super::{StorageHostError, StorageStep, VolumeAuthority, VolumeCall, FLOOR_PAGE};
 use canaveral_domain::{
     volume_engine_id, ErrorCode, LocalVolumeCursor, NodeActor, Object, PlacementTime, QueryKind,
-    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumePlacement,
+    Store, Version, View, VolumeEngineFloor, VolumeEvent, VolumePlacement, VolumeSnapshotReport,
+    VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
+mod copies;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod disk;
+mod snapshots;
 #[cfg(target_os = "linux")]
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
 mod writer;
 pub use super::service::WriterJob;
+pub use snapshots::{SnapshotTask, SnapshotWork};
 pub use writer::WriterReceipt;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -37,6 +42,13 @@ pub enum Request {
         call: VolumeCall,
         event: VolumeEvent,
     },
+    Snapshot {
+        after: Option<Uuid>,
+    },
+    SnapshotReport {
+        id: Uuid,
+        report: VolumeSnapshotReport,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -55,6 +67,10 @@ pub enum Reply {
         next_after: Option<Uuid>,
         job: Option<Box<WriterJob>>,
     },
+    Snapshot {
+        next_after: Option<Uuid>,
+        work: Option<Box<SnapshotWork>>,
+    },
     Reported,
 }
 
@@ -63,6 +79,9 @@ pub enum Reply {
 pub struct Work {
     call: VolumeCall,
     floor: VolumeEngineFloor,
+    /// The snapshot that a new volume is filled from before it is reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    restore: Option<Uuid>,
 }
 
 /// Constructed by the placement handler after authenticating the peer.
@@ -117,6 +136,10 @@ impl Member<'_> {
                 return self
                     .writer(store, after, receipt.as_deref(), now, notify)
                     .await;
+            }
+            Request::Snapshot { after } => return self.snapshot(store, after).await,
+            Request::SnapshotReport { id, report } => {
+                return self.report_snapshot(store, id, report, notify).await;
             }
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
@@ -196,6 +219,8 @@ impl Member<'_> {
             return Err(ErrorCode::VolumeReportAuthority);
         }
         self.admitted(store, now()?, None).await?;
+        // One that is being deleted is not worth the copy.
+        let wanted = candidate.volume.state == VolumeState::Desired;
         let Ok(job) = owner
             .dispatch(store, candidate)
             .await
@@ -212,6 +237,7 @@ impl Member<'_> {
                 Ok(Reply::Next {
                     next_after,
                     work: Some(Box::new(Work {
+                        restore: job.dispatch.restore.filter(|_| wanted),
                         call: job.call,
                         floor: job.floor,
                     })),

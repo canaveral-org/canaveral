@@ -58,6 +58,10 @@ impl Sweep {
         if self.job.as_ref().is_some_and(|job| job.is_finished()) {
             self.disk = self.job.take().unwrap().join().ok().flatten();
         }
+        if stopping && self.idle() {
+            // Ends a snapshot that is being made, and its pause.
+            self.disk = None;
+        }
         let now = std::time::Instant::now();
         if stopping || !self.idle() || self.next.is_some_and(|next| now < next) {
             return Ok(());

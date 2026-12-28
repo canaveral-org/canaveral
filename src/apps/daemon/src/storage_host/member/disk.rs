@@ -2,15 +2,19 @@
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
     local::{LocalVolumeDriver, LIMITS},
-    VolumeDriver, FLOOR_PAGE,
+    VolumeDriver, VolumeEffect, FLOOR_PAGE,
 };
-use super::{Reply, Request, Work};
-use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
+use super::{
+    copies::{Copies, Filling},
+    Reply, Request, Work,
+};
+use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor, VolumeEvent, VolumeRefusal};
 use std::path::PathBuf;
 use uuid::Uuid;
 
 pub struct MemberDisk {
     driver: LocalVolumeDriver,
+    copies: Copies,
     recovery: Option<Recovery>,
     after: Option<Uuid>,
     #[cfg(target_os = "linux")]
@@ -28,6 +32,7 @@ struct Recovery {
 impl MemberDisk {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            copies: Copies::new(root.clone()),
             driver: LocalVolumeDriver::new(root, LIMITS),
             recovery: Some(Recovery::default()),
             after: None,
@@ -39,8 +44,9 @@ impl MemberDisk {
     }
 
     /// With the optional mount port installed, alternate disk work and
-    /// writer work. Never use a partial recovery snapshot or hold a
-    /// runtime lock while waiting for the controller.
+    /// writer work. Snapshots go beside the disk work. Never use a partial
+    /// recovery snapshot or hold a runtime lock while waiting for the
+    /// controller.
     #[cfg(target_os = "linux")]
     pub async fn worker_step(
         &mut self,
@@ -48,13 +54,16 @@ impl MemberDisk {
         runtime: &std::sync::Mutex<canaveral_container::Runtime>,
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
-        let Some(writers) = writers.filter(|_| self.recovery.is_none()) else {
-            return self.step(exchange).await;
-        };
-        self.writer_turn = !self.writer_turn;
-        if !self.writer_turn {
+        if self.recovery.is_some() {
             return self.step(exchange).await;
         }
+        self.writer_turn = writers.is_some() && !self.writer_turn;
+        let Some(writers) = writers.filter(|_| self.writer_turn) else {
+            let disk = self.step(&mut exchange).await;
+            let pause = |floor: &_, stop: &_| writers?.pause(floor, stop);
+            let copies = self.copies.step(&self.driver, pause, exchange).await;
+            return disk.and(copies);
+        };
         let after = self.writer_after;
         let Reply::Writer { next_after, job } = exchange(Request::Writer {
             after,
@@ -129,7 +138,11 @@ impl MemberDisk {
             self.after = next_after;
             return Ok(());
         };
-        let Work { call, floor } = *work;
+        let Work {
+            call,
+            floor,
+            restore,
+        } = *work;
         if Some(call.volume) != next_after
             || floor.volume_id != call.volume
             || floor.copy_id != call.copy
@@ -140,7 +153,11 @@ impl MemberDisk {
         {
             return Err(held);
         }
-        let event = match self.driver.call(call, floor) {
+        if self.copies.filling(call.volume, restore.is_none()) {
+            self.after = next_after;
+            return Ok(());
+        }
+        let mut event = match self.driver.call(call, floor) {
             Ok(event) => event,
             Err(_) => {
                 self.recovery = Some(Recovery::default());
@@ -148,6 +165,23 @@ impl MemberDisk {
                 return Err(held);
             }
         };
+        if let (Some(snapshot), VolumeEffect::Provision { size_bytes }) = (restore, call.effect) {
+            match self.copies.fill(&self.driver, &call, &floor, snapshot)? {
+                Filling::Done => event = VolumeEvent::Provisioned { size_bytes },
+                Filling::Refused => {
+                    event = VolumeEvent::Refused {
+                        reason: VolumeRefusal::Rejected,
+                    };
+                }
+                // The refusal says why there is no such volume.
+                Filling::Absent if matches!(event, VolumeEvent::Refused { .. }) => {}
+                Filling::Absent => return Err(held),
+                Filling::Running => {
+                    self.after = next_after;
+                    return Ok(());
+                }
+            }
+        }
         // A refused delete can stay pending indefinitely. Let later copies
         // progress even when a report is held or lost. The next pass replays
         // the engine receipt unless control already applied it.

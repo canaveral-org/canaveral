@@ -11,6 +11,8 @@ use uuid::Uuid;
 mod bindings;
 #[cfg(target_os = "linux")]
 pub(super) mod enrolled;
+#[cfg(target_os = "linux")]
+mod pause;
 #[cfg(any(test, target_os = "linux"))]
 pub use bindings::{
     ServiceVolumeAdmission, ServiceVolumeRuns, ServiceVolumeScan, ServiceVolumeSet,

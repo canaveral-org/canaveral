@@ -1,7 +1,8 @@
 //! Keep the executor's live writers across independent control exchanges.
 //! The launch path receives attachment identities, never a worker-supplied path.
 use super::{
-    bindings::destinations, ServiceVolumeAction, ServiceVolumeSlot, WriterJob, WriterState,
+    bindings::destinations, pause::Pause, ServiceVolumeAction, ServiceVolumeSlot, WriterJob,
+    WriterState,
 };
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
@@ -11,12 +12,12 @@ use crate::storage_host::{
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
     volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec,
-    VolumeOperation,
+    VolumeEngineFloor, VolumeOperation,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{atomic::AtomicBool, Arc, Mutex, PoisonError, Weak},
 };
 use uuid::Uuid;
 
@@ -27,6 +28,8 @@ pub struct ServiceWriters {
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
     held: Mutex<BTreeMap<Uuid, VolumeHold>>,
+    /// Of the one snapshot that is being made, if a service uses its volume.
+    pause: Mutex<Weak<Pause>>,
 }
 
 impl ServiceWriters {
@@ -50,12 +53,40 @@ impl ServiceWriters {
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
+            pause: Mutex::default(),
         })
     }
 
     /// Let writes to volumes that a lost executor left paused continue.
     pub fn resume_left(root: &Path) -> std::io::Result<()> {
         ServiceMount::resume_left(root)
+    }
+
+    /// Lets a snapshot hold back the writes of the service that has the
+    /// volume mounted now. `stop` is set when the service has to go first.
+    pub(crate) fn pause(
+        &self,
+        floor: &VolumeEngineFloor,
+        stop: &Arc<AtomicBool>,
+    ) -> Option<Arc<dyn canaveral_volume::snapshot::Freeze + Send + Sync>> {
+        let slots = self.slots.lock().ok()?;
+        let slot = slots.get(&floor.volume_id)?;
+        let writer = slot.writer.as_ref().filter(|writer| {
+            writer.state == WriterState::Mounted && writer.copy.0 == floor.copy_id
+        })?;
+        let mounted = writer.holder.mounted_at()?;
+        let pause = Arc::new(Pause::new(slot.work, mounted, Arc::clone(stop)));
+        *self.pause.lock().unwrap_or_else(PoisonError::into_inner) = Arc::downgrade(&pause);
+        Some(pause)
+    }
+
+    /// Call this before anything that waits for the service to end.
+    pub fn let_go(&self, work: PermanentWork) {
+        let pause = self.pause.lock().unwrap_or_else(PoisonError::into_inner);
+        let pause = pause.upgrade().filter(|pause| pause.work == work);
+        if let Some(pause) = pause {
+            pause.end();
+        }
     }
 
     /// Control only learns that the volume is held. Say why here, once for

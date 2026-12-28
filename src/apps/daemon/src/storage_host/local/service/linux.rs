@@ -445,6 +445,15 @@ impl ServiceVolume {
             .map_err(diverged)
     }
 
+    pub(crate) fn mounted_at(&self) -> Option<MountedAt> {
+        let mount = self.mount.as_ref()?;
+        Some(MountedAt {
+            path: mount.path.clone(),
+            id: mount.mount_id?,
+            device: fs::fstat(&mount.device).ok()?.st_rdev,
+        })
+    }
+
     fn unmount(&mut self) -> io::Result<()> {
         let Some(mount) = self.mount.as_ref() else {
             return Ok(());
@@ -479,6 +488,23 @@ impl Mount {
             || actual.st_dev != expected.st_rdev
             || actual.st_uid != GUEST_ID
         {
+            return Err(invalid("service volume mount identity changed"));
+        }
+        Ok(directory)
+    }
+}
+
+/// Names a mounted volume without holding it back from being unmounted.
+pub(crate) struct MountedAt {
+    path: PathBuf,
+    id: u64,
+    device: u64,
+}
+
+impl MountedAt {
+    pub(crate) fn open(&self) -> io::Result<File> {
+        let directory = open_directory(&self.path)?;
+        if mount_id(&directory)? != self.id || fs::fstat(&directory)?.st_dev != self.device {
             return Err(invalid("service volume mount identity changed"));
         }
         Ok(directory)
