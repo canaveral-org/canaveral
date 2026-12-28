@@ -148,22 +148,59 @@ pub enum Shown {
     Port(u64),
 }
 
-/// Whether other services of the project find this one by `name`: it has to
-/// be a DNS label that starts with a letter.
-fn answers_to(name: &str) -> bool {
-    name.len() <= 63
+/// Whether other services of the project find this one by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NameUse {
+    Works,
+    /// Another service has it too, so it leads to neither.
+    Shared,
+    /// It is no name that can be looked up.
+    Unfit,
+    /// Canaveral keeps names like it for itself.
+    Reserved,
+    /// The other services are not read.
+    Unknown,
+}
+
+/// The rules are those of the project's DNS: a label that starts with a
+/// letter, is not reserved, and is of one service. `services` is every service
+/// of the project, once read.
+pub fn name_use(service: &ServiceResource, services: Option<&[ServiceResource]>) -> NameUse {
+    let name = service.spec.name.as_str();
+    let fit = name.len() <= 63
         && name.starts_with(|first: char| first.is_ascii_lowercase())
         && !name.ends_with('-')
         && name
             .chars()
-            .all(|one| one.is_ascii_lowercase() || one.is_ascii_digit() || one == '-')
-        // The technical names of services have this form.
-        && !name.starts_with("svc-")
+            .all(|one| one.is_ascii_lowercase() || one.is_ascii_digit() || one == '-');
+    // The technical names of services start with their ID.
+    let technical = name.strip_prefix("svc-").and_then(|rest| rest.get(..36));
+    let technical = technical.is_some_and(|id| id.parse::<Id>().is_ok());
+    let shared = |services: &[ServiceResource]| {
+        let mut others = services.iter().filter(|other| other.id != service.id);
+        others.any(|other| other.spec.name == name)
+    };
+    match services {
+        _ if !fit => NameUse::Unfit,
+        _ if technical || name == "canaveral-ingress" => NameUse::Reserved,
+        None => NameUse::Unknown,
+        Some(services) if shared(services) => NameUse::Shared,
+        Some(_) => NameUse::Works,
+    }
+}
+
+pub fn has_port(service: &ServiceResource) -> bool {
+    let containers = &service.spec.workload.config.containers;
+    containers.iter().any(|one| !one.ports.is_empty())
 }
 
 /// Where a service is reached: from outside by its routes, then from its own
-/// project by its ports.
-pub fn addresses(service: &ServiceResource, routes: &[RouteResource]) -> Vec<Address> {
+/// project by its ports, when its name works there.
+pub fn addresses(
+    service: &ServiceResource,
+    routes: &[RouteResource],
+    name: NameUse,
+) -> Vec<Address> {
     let mut addresses = Vec::new();
     for route in routes {
         let config = &route.spec.workload.config;
@@ -186,8 +223,8 @@ pub fn addresses(service: &ServiceResource, routes: &[RouteResource]) -> Vec<Add
             open: status.map(|status| status.state == IngressStatusState::Serving),
         });
     }
-    let name = &service.spec.name;
-    if answers_to(name) {
+    if name == NameUse::Works {
+        let name = &service.spec.name;
         let containers = &service.spec.workload.config.containers;
         let ports = containers.iter().flat_map(|container| &container.ports);
         let several = ports.clone().count() > 1;
@@ -403,7 +440,7 @@ mod tests {
             route(tcp, ONE, Some(false)),
             route(https, TWO, Some(true)),
         ];
-        let found = addresses(&service("web-api", "desired"), &routes);
+        let found = addresses(&service("web-api", "desired"), &routes, NameUse::Works);
         let found: Vec<_> = found
             .into_iter()
             .map(|address| (address.shown, address.open))
@@ -416,10 +453,34 @@ mod tests {
                 (Shown::Whole("web-api:8080".into()), None),
             ]
         );
-        // The project's DNS does not answer to these.
-        for name in ["Example API", "1web", "web-", "svc-web", ""] {
-            assert_eq!(addresses(&service(name, "desired"), &[]), [], "{name}");
+        assert_eq!(
+            addresses(&service("web", "desired"), &[], NameUse::Unknown),
+            []
+        );
+    }
+
+    #[test]
+    fn a_name_is_an_address_when_the_project_answers_to_it() {
+        let named = |id: &str, name: &str| {
+            let mut other = service(name, "desired");
+            other.id = id.parse().unwrap();
+            other
+        };
+        let of = |name: &str| name_use(&named(ONE, name), Some(&[named(ONE, name)]));
+        for name in ["web", "svc-web", "a1-b"] {
+            assert_eq!(of(name), NameUse::Works, "{name}");
         }
+        for name in ["Example API", "2fauth", "web-", "", "wéb"] {
+            assert_eq!(of(name), NameUse::Unfit, "{name}");
+        }
+        for name in ["canaveral-ingress", &format!("svc-{ONE}")] {
+            assert_eq!(of(name), NameUse::Reserved, "{name}");
+        }
+        let web = named(ONE, "web");
+        assert_eq!(name_use(&web, None), NameUse::Unknown);
+        let others = [named(ONE, "web"), named(TWO, "web")];
+        assert_eq!(name_use(&web, Some(&others)), NameUse::Shared);
+        assert_eq!(name_use(&web, Some(&[named(TWO, "api")])), NameUse::Works);
     }
 
     #[test]

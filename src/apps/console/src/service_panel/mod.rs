@@ -20,7 +20,7 @@ mod view;
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::{RouteResource, VolumeResource};
+use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
 };
@@ -57,6 +57,8 @@ pub struct ServicePanel {
     service: Entity<ServiceScreen>,
     /// The routes of its project, of which some may lead to it.
     routes: Entity<Live<Vec<RouteResource>>>,
+    /// The services of its project, of which another may have its name.
+    services: Entity<Live<Vec<ServiceResource>>>,
     /// The volumes of its project, once the service turns out to use one.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
     /// How it closes, when it is beside a canvas.
@@ -88,14 +90,17 @@ impl ServicePanel {
         };
         let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
         let routes = live::routes(organisation, project, cx);
+        let services = live::service_resources(organisation, project, cx);
         Self {
             _observing: vec![
                 cx.observe(&service, |this, _, cx| this.follow(cx)),
                 cx.observe(&routes, |_, _, cx| cx.notify()),
+                cx.observe(&services, |_, _, cx| cx.notify()),
             ],
             place,
             service,
             routes,
+            services,
             volumes: None,
             beside,
             navigate,

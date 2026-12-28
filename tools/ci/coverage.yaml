@@ -8104,9 +8104,13 @@ coverage:
           - service_panel::escape_closes_a_dialog_before_the_panel
           - service_panel::removing_the_service_closes_the_panel
           - service_panel::a_service_without_volumes_does_not_read_them
+          - service_panel::a_name_that_two_services_have_is_no_address
+          - service_panel::what_could_not_be_read_is_said_and_read_again
+          - canaveral_console::model::text::services::tests::a_condition_of_a_copy_has_the_number_that_the_copy_has_on_screen
           - canaveral_console::service_panel::model::facts::tests::a_service_does_as_its_worst_copy_unless_another_is_healthy
           - canaveral_console::service_panel::model::facts::tests::copies_are_grouped_by_the_node_they_are_on
           - canaveral_console::service_panel::model::facts::tests::a_service_is_reached_by_its_routes_and_its_name
+          - canaveral_console::service_panel::model::facts::tests::a_name_is_an_address_when_the_project_answers_to_it
           - canaveral_console::service_panel::model::facts::tests::a_volume_does_as_the_worst_that_is_said_of_it
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop

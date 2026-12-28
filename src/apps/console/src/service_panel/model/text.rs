@@ -3,7 +3,7 @@
 
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
-use super::facts::{Glance, Reach, Shown, Volume, VolumeHealth, Where};
+use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
 use crate::model::{format, services::CopyState, text::services as words};
 
 pub const CLOSE: &str = "Close";
@@ -22,6 +22,10 @@ pub const COPIES_CHANGE: &str = "Number of copies";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
+pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
+pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
+pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
+pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
 pub const LAST_WORDS: &str = "It wrote last:";
 
 pub fn copies_now(count: u64) -> String {
@@ -80,6 +84,22 @@ pub fn place(place: Where, nodes: &[Node]) -> String {
             .map_or_else(|| format!("Node {}", short(id)), |node| node.name.clone()),
         Where::Nowhere => "Without a node".into(),
         Where::Unsaid => "Node not known".into(),
+    }
+}
+
+/// Why other services cannot use the name of this one.
+pub fn no_name(name: NameUse) -> Option<&'static str> {
+    match name {
+        NameUse::Works | NameUse::Unknown => None,
+        NameUse::Shared => {
+            Some("Other services cannot use its name: another service of this project has it too.")
+        }
+        NameUse::Unfit => Some(
+            "Other services cannot use its name. That takes a name of small letters, digits and hyphens that starts with a letter.",
+        ),
+        NameUse::Reserved => {
+            Some("Other services cannot use its name: Canaveral keeps it for itself.")
+        }
     }
 }
 

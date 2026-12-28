@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::{
     look::{self, colors, said, Kind},
     model::{
-        facts::{self, Glance, Tone, VolumeHealth, Where},
+        facts::{self, Glance, NameUse, Tone, VolumeHealth, Where},
         text as words,
     },
     ServicePanel,
@@ -22,7 +22,7 @@ use crate::{
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState},
-        text::{permanent as shared, services as list_words},
+        text::{permanent as shared, services as list_words, TRY_AGAIN},
     },
     screens,
 };
@@ -35,6 +35,16 @@ const NODE_CARD: f32 = 156.;
 const COLUMN: f32 = 300.;
 
 type Act = fn(&mut ServicePanel, &mut Window, &mut Context<ServicePanel>);
+type Reload = fn(&mut ServicePanel, &mut Context<ServicePanel>);
+
+/// The items of a list that was read, also when there are none.
+fn answered<T>(state: &LiveState<Vec<T>>) -> Option<&[T]> {
+    match state {
+        LiveState::Loaded(items) => Some(items),
+        LiveState::Empty => Some(&[]),
+        _ => None,
+    }
+}
 
 impl ServicePanel {
     fn act(
@@ -306,16 +316,68 @@ impl ServicePanel {
         Some(look::part("last-error", title, None, content, cx))
     }
 
-    /// Where the service is reached, each to copy.
-    fn addresses(&self, service: &ServiceResource, cx: &App) -> AnyElement {
+    /// Something that could not be read, with Try again.
+    fn unread(
+        &self,
+        id: &'static str,
+        text: &'static str,
+        reload: Reload,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.))
+            .child(
+                said("text", text)
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .text_color(colors(cx).quiet),
+            )
+            .child(kit::button(
+                "again",
+                TRY_AGAIN,
+                cx.listener(move |this, _, _, cx| reload(this, cx)),
+            ))
+            .into_any_element()
+    }
+
+    /// Where the service is reached, each to copy, and why it is not reached
+    /// otherwise.
+    fn addresses(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
-        let routes = self.routes.read(cx).state().loaded();
-        let addresses = facts::addresses(service, routes.map_or(&[], Vec::as_slice));
-        let content = if addresses.is_empty() {
-            said("no-address", words::NO_ADDRESS)
+        let has_port = facts::has_port(service);
+        let routes = self.routes.read(cx).state();
+        let services = self.services.read(cx).state();
+        let name = facts::name_use(service, answered(services));
+        let addresses = facts::addresses(service, answered(routes).unwrap_or(&[]), name);
+        let unread = |state: &'static str, text, live: Reload| self.unread(state, text, live, cx);
+        let mut notes = Vec::new();
+        if matches!(routes, LiveState::Failed(_)) {
+            let reload: Reload = |this, cx| this.routes.update(cx, |live, cx| live.reload(cx));
+            notes.push(unread("routes-unread", words::ROUTES_UNREAD, reload));
+        }
+        if has_port && name == NameUse::Unknown && matches!(services, LiveState::Failed(_)) {
+            let reload: Reload = |this, cx| this.services.update(cx, |live, cx| live.reload(cx));
+            notes.push(unread("name-unread", words::NAME_UNREAD, reload));
+        }
+        let quiet = |id: &'static str, text: &'static str| {
+            said(id, text)
+                .text_size(px(12.))
                 .text_color(colors.quiet)
                 .into_any_element()
-        } else {
+        };
+        if has_port {
+            notes.extend(words::no_name(name).map(|text| quiet("no-name", text)));
+        } else if addresses.is_empty() {
+            notes.push(quiet("no-address", words::NO_ADDRESS));
+        }
+        if addresses.is_empty() && notes.is_empty() {
+            notes.push(quiet("addresses-loading", words::ADDRESSES_LOADING));
+        }
+        let rows = (!addresses.is_empty()).then(|| {
             let rows = addresses.into_iter().enumerate().map(|(index, address)| {
                 let shown = words::address(&address.shown);
                 let reach = words::reach(&address.reach, address.open);
@@ -340,18 +402,20 @@ impl ServicePanel {
                     })
             });
             self.listed("address-rows", words::ADDRESSES, rows.collect(), cx)
-        };
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(rows)
+            .children(notes);
         look::part("addresses", words::ADDRESSES, None, content, cx)
     }
 
-    fn volumes(&self, service: &ServiceResource, cx: &App) -> Option<AnyElement> {
-        let read = self.volumes.as_ref();
-        let read = read.and_then(|volumes| match volumes.read(cx).state() {
-            LiveState::Loaded(volumes) => Some(volumes.as_slice()),
-            LiveState::Empty => Some(&[][..]),
-            _ => None,
-        });
-        let volumes = facts::volumes(service, read);
+    fn volumes(&self, service: &ServiceResource, cx: &Context<Self>) -> Option<AnyElement> {
+        let state = self.volumes.as_ref();
+        let state = state.map(|volumes| volumes.read(cx).state());
+        let volumes = facts::volumes(service, state.and_then(answered));
         if volumes.is_empty() {
             return None;
         }
@@ -375,7 +439,21 @@ impl ServicePanel {
             ended(index, Kind::Volume, text, size, cx)
         });
         let rows = self.listed("volume-rows", words::VOLUMES, rows.collect(), cx);
-        Some(look::part("volumes", words::VOLUMES, None, rows, cx))
+        let unread = matches!(state, Some(LiveState::Failed(_))).then(|| {
+            let reload: Reload = |this, cx| {
+                if let Some(volumes) = &this.volumes {
+                    volumes.update(cx, |live, cx| live.reload(cx));
+                }
+            };
+            self.unread("volumes-unread", words::VOLUMES_UNREAD, reload, cx)
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(rows)
+            .children(unread);
+        Some(look::part("volumes", words::VOLUMES, None, content, cx))
     }
 
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {

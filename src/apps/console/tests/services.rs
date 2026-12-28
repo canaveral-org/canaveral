@@ -39,6 +39,7 @@ async fn on_service(
 ) -> (AnyWindowHandle, Entity<Shell>) {
     fixture.answer_me();
     no_routes(fixture);
+    answer_list(fixture);
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     for answer in answers {
@@ -68,6 +69,12 @@ fn no_routes(fixture: &Fixture) {
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
         fixture.api.reply("listRoutes", ok(none));
     }
+}
+
+/// The services of the project, for the panel of one or after a change.
+fn answer_list(fixture: &Fixture) {
+    let services = ok(common::service_resources());
+    fixture.api.reply("listServices", services);
 }
 
 /// Opens what can be changed of the service, and picks `what` of it.
@@ -218,6 +225,7 @@ async fn an_operator_reads_the_names_of_the_nodes(cx: &mut TestAppContext) {
     settle(cx);
     let healthy = vec![copy_report(0, "ready", 0, 0)];
     let steps = Some(vec![placed(0, NODE_ONE)]);
+    answer_list(&fixture);
     fixture.api.reply(
         "getService",
         ok(running_service(SERVICE, "example-api", 1, healthy, steps)),
@@ -499,6 +507,7 @@ async fn the_number_of_copies_is_changed_on_the_version_read(cx: &mut TestAppCon
     );
     fixture.api.reply("editService", ok(newer.clone()));
     fixture.api.reply("getService", ok(newer));
+    answer_list(&fixture);
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
 
@@ -692,12 +701,14 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     fill(cx, window, &open, 0, &spec.to_string());
     fixture.api.reply("editService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
+    answer_list(&fixture);
     click(cx, window, "submit");
     assert_eq!(sent(&fixture, "editService")[0].body["spec"], spec);
 
     click_far(cx, window, "manage");
     fixture.api.reply("manageService", ok(healthy()));
     fixture.api.reply("getService", ok(healthy()));
+    answer_list(&fixture);
     click(cx, window, "submit");
     assert_eq!(
         sent(&fixture, "manageService")[0].body,
@@ -722,13 +733,12 @@ async fn a_service_is_created_edited_and_managed_as_json(cx: &mut TestAppContext
     fixture
         .api
         .reply("createService", FakeResponse::new(201, healthy()));
-    fixture
-        .api
-        .reply("listServices", ok(common::service_resources()));
+    answer_list(&fixture);
+    let read = sent(&fixture, "listServices").len();
     click(cx, window, "submit");
     assert_eq!(
         sent(&fixture, "createService")[0].body,
         json!({ "spec": spec })
     );
-    assert_eq!(sent(&fixture, "listServices").len(), 2);
+    assert_eq!(sent(&fixture, "listServices").len(), read + 1);
 }

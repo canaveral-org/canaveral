@@ -7,7 +7,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use canaveral_console::{
     model::route::Route,
-    service_panel::{self, model::text as words},
+    service_panel::{
+        self,
+        model::{facts::NameUse, text as words},
+    },
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
@@ -35,6 +38,19 @@ async fn beside(
     fixture: &Fixture,
     service: Value,
 ) -> (AnyWindowHandle, Asked) {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    beside_project(cx, fixture, service).await
+}
+
+/// The same, in a project whose lists have their answers already.
+async fn beside_project(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    service: Value,
+) -> (AnyWindowHandle, Asked) {
     fixture.answer_operator();
     open(cx, fixture.connection()).await;
     settle(cx);
@@ -43,10 +59,9 @@ async fn beside(
             .api
             .reply("getService", FakeResponse::new(200, answer));
     }
-    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
-    answer("listNodes", common::nodes());
-    answer("listRoutes", common::routes());
-    answer("listVolumes", common::volumes());
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::new(200, common::nodes()));
     let asked = Asked::default();
     let (closed, went_to) = (asked.closed.clone(), asked.went_to.clone());
     let opened = cx.update(|cx| {
@@ -186,6 +201,10 @@ async fn removing_the_service_closes_the_panel(cx: &mut TestAppContext) {
             .api
             .reply(operation, FakeResponse::new(200, leaving.clone()));
     }
+    fixture.api.reply(
+        "listServices",
+        FakeResponse::new(200, common::service_resources()),
+    );
     click(cx, window, "remove");
     click(cx, window, "submit");
     assert_eq!(*asked.closed.borrow(), 1);
@@ -210,4 +229,63 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
     assert!(!operations(&fixture)
         .iter()
         .any(|sent| sent == "listVolumes"));
+}
+
+#[gpui_kit::test]
+async fn a_name_that_two_services_have_is_no_address(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer(
+        "listRoutes",
+        json!({ "items": [], "nextCursor": null, "watchCursor": "r" }),
+    );
+    answer("listVolumes", common::volumes());
+    let mut services = common::service_resources();
+    services["items"][1]["spec"]["name"] = json!("example-api");
+    answer("listServices", services);
+    let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    let tree = said(cx, window);
+    expect(&tree, &[words::no_name(NameUse::Shared).unwrap()]);
+    for wrong in ["example-api:8080", words::NO_ADDRESS] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    for operation in ["listRoutes", "listVolumes", "listServices"] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::problem(403, "forbidden"));
+    }
+    let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    let tree = said(cx, window);
+    let unread = [
+        words::ROUTES_UNREAD,
+        words::NAME_UNREAD,
+        words::VOLUMES_UNREAD,
+    ];
+    expect(&tree, &unread);
+    // The volumes are in what the service asks for, so they are shown.
+    expect(&tree, &["/var/lib/uploads"]);
+    for wrong in ["example-api:8080", words::NO_ADDRESS] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    for part in ["routes-unread", "name-unread", "volumes-unread"] {
+        click_within(cx, window, ElementId::from(part), "again");
+    }
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &["https://app.example.com", "example-api:8080", "10 GiB"],
+    );
+    for gone in unread {
+        assert!(!tree.contains(gone), "shows {gone}: {tree}");
+    }
 }

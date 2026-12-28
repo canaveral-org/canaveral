@@ -428,7 +428,26 @@ fn uncertain(condition: &PermanentCondition) -> String {
             number(replica),
             condition.reason
         ),
-        _ => permanent::condition(condition),
+        _ => self::condition(condition),
+    }
+}
+
+/// A condition in a sentence. The API starts what it says of one copy with
+/// the number that it gives the copy.
+fn condition(condition: &PermanentCondition) -> String {
+    let of_copy = condition.message.as_deref().and_then(|message| {
+        let rest = message.strip_prefix("Replica ")?;
+        let end = rest.find(|one: char| !one.is_ascii_digit());
+        let (replica, rest) = rest.split_at(end.unwrap_or(rest.len()));
+        let copy = number(replica.parse().ok()?);
+        Some(format!("Copy {copy}{}", rest.trim_end_matches('.')))
+    });
+    match of_copy {
+        Some(message) => permanent::condition(&PermanentCondition {
+            message: Some(message),
+            ..condition.clone()
+        }),
+        None => permanent::condition(condition),
     }
 }
 
@@ -454,7 +473,7 @@ pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<St
         })
         .map(|condition| match condition.r#type {
             HostUncertain => uncertain(condition),
-            _ => permanent::condition(condition),
+            _ => self::condition(condition),
         })
         .collect();
     (!others.is_empty()).then(|| others.join(" "))
@@ -505,4 +524,33 @@ pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
         (permanent::ID, service.id.to_string()),
     ]);
     details
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_condition_of_a_copy_has_the_number_that_the_copy_has_on_screen() {
+        let said = |message: &str| {
+            let read = serde_json::from_value(serde_json::json!({
+                "type": "volume_not_ready", "reason": "node_unreachable", "message": message,
+            }));
+            condition(&read.unwrap())
+        };
+        assert_eq!(
+            said("Replica 0 is waiting for contact with the node that holds its volume."),
+            "A volume is not ready (node_unreachable): Copy 1 is waiting for contact with the node that holds its volume."
+        );
+        assert_eq!(
+            said("Replica 9, permit 2"),
+            "A volume is not ready (node_unreachable): Copy 10, permit 2."
+        );
+        for other in ["Replica sets are full", "The disk of Replica 1 is full"] {
+            assert_eq!(
+                said(other),
+                format!("A volume is not ready (node_unreachable): {other}.")
+            );
+        }
+    }
 }
