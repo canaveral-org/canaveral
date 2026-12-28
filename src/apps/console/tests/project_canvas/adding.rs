@@ -124,9 +124,20 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     let name = cx.update(|cx| form.read(cx).fields()[0].clone());
     retype(cx, window, &name, "blog");
     let tree = spoken(cx, window);
-    let block = "blog, nginx:1.29, Not created yet";
-    assert!(tree.contains(block), "lacks {block}: {tree}");
     assert!(!tree.contains("On the canvas"), "drawn twice: {tree}");
+    // The block follows what is typed. A screen reader heard it when it was
+    // selected, and hears the field now.
+    let coming = cx.update(|cx| {
+        let view = screen.read(cx).view().unwrap().read(cx);
+        view.canvas().view(BlockId(3), Zoom::Normal)
+    });
+    let Some(BlockView::Known(coming)) = coming else {
+        panic!("the coming block is not known: {coming:?}");
+    };
+    assert_eq!(coming.label, "blog");
+    assert_eq!(coming.detail.as_deref(), Some("nginx:1.29"));
+    assert_eq!(coming.state.unwrap().text, "Not created yet");
+    assert!(coming.draft);
 
     create(cx, window, &fixture, &mut shop);
 

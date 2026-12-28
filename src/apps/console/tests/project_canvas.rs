@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use canaveral_console::{
     api::Session,
-    canvas::{BlockId, BlockPosition},
+    canvas::{BlockId, BlockPosition, BlockView, Zoom},
     model::route::Route,
     project_canvas::{map::Thing, screen::ProjectCanvas},
     shell::Shell,
