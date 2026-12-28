@@ -299,7 +299,20 @@ fn a_restored_linux_vm_starts_again_beside_its_disk() {
     assert_eq!((next.permit, next.node()), (permit, SECOND));
     assert!(next.permit.id > first.permit.id + MARGIN);
     assert_eq!(next.permit.generation, raised);
-    f.attach_to(next);
+    let grant = Mutation::GrantVolumeAttachments { work: next };
+    assert_eq!(f.on_host(20, grant), Applied::Empty);
+    let exposure = VolumeExposure::Path;
+    let attach = f.begin(21, VolumeOperation::Attach { exposure });
+    let Applied::VolumeDispatch(attach) = attach else {
+        panic!("{attach:?}")
+    };
+    assert!(attach.epoch > disk.epoch + MARGIN);
+    assert_eq!(attach.consumer, Some(next));
+    assert!(matches!(
+        f.report_volume(22, VolumeEvent::Attached),
+        Applied::Resource(Resource::Volume(_))
+    ));
+    attest(&mut f.tx, SECOND);
     assert_eq!(dispatch(&f.tx, SECOND, None).0.unwrap().work, next);
 }
 
