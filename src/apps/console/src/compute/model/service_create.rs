@@ -329,17 +329,9 @@ fn millicores(text: &str) -> Option<u64> {
         .then_some(millicores)
 }
 
-/// Memory that a person typed, such as "256 MB". The form says MB and GB as a
-/// machine does, for what the units with an "i" say too.
+/// Memory that a person typed, such as "256 MB".
 fn memory_bytes(text: &str) -> Option<u64> {
-    let text = text.trim().to_ascii_uppercase();
-    let known = ["MB", "GB", "TB"].into_iter().find_map(|unit| {
-        let number = text.strip_suffix(unit)?;
-        format::parse_bytes(&format!("{number}{}IB", &unit[..1]))
-    });
-    known
-        .or_else(|| format::parse_bytes(&text))
-        .filter(|bytes| *bytes > 0)
+    format::parse_bytes(text).filter(|bytes| *bytes > 0)
 }
 
 /// A command that a person typed: the program and what it gets, separated by
