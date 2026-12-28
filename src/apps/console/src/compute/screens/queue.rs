@@ -307,7 +307,8 @@ fn card(request: &EphemeralRequest, open: OnSelect, cx: &App) -> AnyElement {
         .gap_x_3()
         .gap_y_1()
         .child(kit::status(id("state"), tone, state, cx).wraps())
-        .children(words::until(request).map(|until| kit::quiet(until, cx)));
+        // Large text needs more than one line for it.
+        .children(words::until(request).map(|until| div().min_w_0().child(kit::quiet(until, cx))));
     let parts = [head.into_any_element()]
         .into_iter()
         .chain(sizes)

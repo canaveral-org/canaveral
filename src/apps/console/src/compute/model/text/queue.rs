@@ -27,7 +27,8 @@ pub const EARLIER: &str = "Earlier";
 pub const POLICY_SECTION: &str = "Limits";
 pub const PROJECT_POLICY: &str = "This project";
 pub const ORGANISATION_POLICY: &str = "The whole organisation";
-pub const CEILING: &str = "The organisation, set by the operator";
+/// What the organisation may allow itself at most.
+pub const CEILING: &str = "Set by the operator";
 pub const POLICY_LOADING: &str = "Loading the limits…";
 pub const POLICY_READ_ONLY: &str = "Services and virtual machines count in what runs at once too. The limits cannot be changed from here yet.";
 /// How many requests wait, of how many that may.
@@ -377,13 +378,25 @@ pub fn waiting_now(policy: &EphemeralPolicy, waiting: Option<usize>) -> (String,
 pub fn each(policy: &EphemeralPolicy) -> String {
     let runs = format::duration(policy.max_lifetime_seconds);
     let waits = format::duration(policy.max_queue_seconds);
-    let size = sizes(&policy.max_size).into_iter();
-    let size: Vec<_> = size
-        .map(|(name, size)| format!("{} {size}", name.to_lowercase()))
-        .collect();
+    let size = &policy.max_size;
+    let mut most = vec![match size.cpu_millicores {
+        format::MAX_AMOUNT => "any number of CPUs".into(),
+        cpu => format::cpu(cpu),
+    }];
+    for (amount, of, always) in [
+        (size.memory_bytes, "memory", true),
+        (size.disk_bytes, "disk", false),
+        (size.gpu_memory_bytes, "graphics memory", false),
+    ] {
+        match amount {
+            0 if !always => {}
+            format::MAX_AMOUNT => most.push(format!("any amount of {of}")),
+            amount => most.push(format!("{} of {of}", format::bytes(amount))),
+        }
+    }
     format!(
-        "Each request at most: {}. It waits up to {waits} and runs up to {runs}.",
-        size.join(", ")
+        "One request gets at most {}. It waits up to {waits} and runs up to {runs}.",
+        most.join(", ")
     )
 }
 
@@ -486,6 +499,11 @@ mod tests {
         assert_eq!(
             said(&at_once(&policy, true)),
             "Wait at once 4, Run at once 2, Processor 4 CPUs, Memory No limit"
+        );
+        assert_eq!(
+            each(&policy),
+            "One request gets at most 2 CPUs, any amount of memory. It waits up to 30 minutes and \
+             runs up to 2 hours."
         );
         policy.waiting.count = 0;
         assert_eq!(waiting_now(&policy, Some(0)), ("0 of 0".into(), None));
