@@ -15559,6 +15559,54 @@ coverage:
         tests:
           - mesh_linux_wire::enrolled_daemons_mesh_over_their_hosts_own_sockets
   - capabilities:
+      - daemon:host-keeper
+      - container-operation:StopWatchdog.group
+      - feature:host-keeper-ends-containers-without-an-executor
+      - feature:host-keeper-loss-ends-every-container
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::host_keeper::native::the_keeper_ends_a_replica_that_nobody_renews
+          - canaverald-bin::host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
+  - capabilities:
+      - container-keeper-call:Open
+      - container-keeper-call:Register
+      - container-keeper-call:Renew
+      - container-keeper-call:End
+      - container-keeper-call:Adopt
+      - container-keeper-call:Note
+      - container-keeper-call:List
+      - container-keeper-refusal:Malformed
+      - container-keeper-refusal:UnknownSession
+      - container-keeper-refusal:Superseded
+      - container-keeper-refusal:NotHolder
+      - container-keeper-refusal:UnknownGroup
+      - container-keeper-refusal:GroupMismatch
+      - container-keeper-refusal:AlreadyRegistered
+      - container-keeper-refusal:Expired
+      - container-keeper-refusal:EarlierDeadline
+      - container-keeper-refusal:NoteTooLong
+      - feature:host-keeper-versioned-protocol
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::keeper::tests::a_replica_is_stopped_from_its_deadline_until_its_group_is_gone
+          - canaveral_container::keeper::tests::only_a_later_deadline_that_comes_in_time_counts
+          - canaveral_container::keeper::tests::the_earliest_deadline_decides_when_to_look_again
+          - canaveral_container::keeper::tests::an_ended_replica_is_stopped_at_once_and_never_renewed
+          - canaveral_container::keeper::tests::a_replica_has_one_holder_and_a_later_executor_takes_it_over
+          - canaveral_container::keeper::tests::taking_over_does_not_bring_a_replica_back
+          - canaveral_container::keeper::tests::a_session_of_an_earlier_keeper_is_unknown
+          - canaveral_container::keeper::tests::a_repeated_registration_changes_nothing_and_another_is_refused
+          - canaveral_container::keeper::tests::a_new_group_of_the_same_name_replaces_the_one_that_is_gone
+          - canaveral_container::keeper::tests::a_note_is_kept_as_written_and_has_a_limit
+          - canaveral_container::keeper::tests::an_unknown_version_is_refused_before_its_call_is_read
+          - canaveral_container::keeper::tests::the_first_version_stays_readable
+  - capabilities:
       - daemon:host-network
       - feature:daemon-host-network-setup-and-removal
     checks:
