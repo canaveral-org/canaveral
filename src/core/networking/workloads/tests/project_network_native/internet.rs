@@ -923,6 +923,24 @@ pub(super) fn run() {
     assert_ne!(link_index(), index);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
 
+    // A link of the version before, which refused with a routing rule.
+    let index = link_index();
+    ip(&[
+        "-4",
+        "rule",
+        "add",
+        "priority",
+        "1001",
+        "iif",
+        "cvl-wan-host",
+        "unreachable",
+    ]);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_ne!(link_index(), index, "an old link was kept");
+    let rules = String::from_utf8(ip(&["rule", "show"]).stdout).unwrap();
+    assert!(!rules.contains("cvl-wan-host"), "{rules}");
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+
     // Someone else's link in place of ours, while our rules are still there.
     ip(&["link", "del", "cvl-wan-host"]);
     ip(&["link", "add", "cvl-wan-host", "type", "dummy"]);
@@ -1215,8 +1233,29 @@ pub(super) fn run() {
     iptables(&["-P", "FORWARD", "ACCEPT"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
-    // The machine's own public address, when the rules go while the link is
-    // open: others reach the machine there, a workload does not.
+    // Only the machine's rules go while the link is open, and it still takes
+    // packets: the other side alone refuses the machine, its networks and
+    // control. Others reach the machine at its public address.
+    super::nft(&["delete", "table", "inet", "cvl_internet"]);
+    assert_eq!(reached(Some(&router), &[HOST_PUBLIC]), [HOST_PUBLIC]);
+    let earlier = arrivals();
+    let refused = counted(Some(&mesh), "cvl_internet", "forward", "@denied");
+    let internal = [
+        HOST_PUBLIC,
+        "192.168.7.9",
+        "192.168.7.2",
+        "172.17.0.2",
+        CONTROL,
+    ];
+    assert_eq!(
+        reached(Some(&ask), &internal),
+        [""; 0],
+        "without the machine's rules"
+    );
+    assert_eq!(arrivals(), earlier, "without the machine's rules");
+    assert!(counted(Some(&mesh), "cvl_internet", "forward", "@denied") >= refused + 5);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    // Then all rules go.
     super::nft(&["flush", "ruleset"]);
     assert_eq!(reached(Some(&router), &[HOST_PUBLIC]), [HOST_PUBLIC]);
     assert_eq!(
