@@ -9,6 +9,7 @@ use std::{thread, time::Duration};
 #[cfg(feature = "daemon-integration")]
 pub mod daemon;
 mod fixture;
+pub mod shop;
 pub mod walk;
 
 pub use canaveral_console::window_options;

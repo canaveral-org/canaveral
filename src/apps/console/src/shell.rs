@@ -231,7 +231,9 @@ impl Shell {
         }
         // The workload screens open on the project someone came from, each
         // time they come from it.
-        if let Route::Project(organisation, project) = self.route() {
+        if let Route::ProjectCanvas(organisation, project) | Route::Project(organisation, project) =
+            self.route()
+        {
             ProjectChoice::shared(cx).update(cx, |choice, cx| {
                 choice.choose_organisation(organisation, cx);
                 choice.choose_project(project, cx);
@@ -400,6 +402,7 @@ impl Shell {
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
             self.notice(cx),
+            self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
         )
     }
@@ -435,10 +438,15 @@ impl Shell {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .child(kit::scrolling(
-                        SharedString::from(format!("{route:?}")),
-                        div().p_6().child(content),
-                    )),
+                    .child(match route {
+                        // A canvas reaches the edges and moves by itself.
+                        Route::ProjectCanvas(..) => content,
+                        _ => kit::scrolling(
+                            SharedString::from(format!("{route:?}")),
+                            div().p_6().child(content),
+                        )
+                        .into_any_element(),
+                    }),
             )
             .child(kit::announcement("screen", route.title()))
     }

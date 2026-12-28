@@ -72,6 +72,7 @@ pub fn identity(actor: NodeActor, issuer: &Issuer<'static, KeyPair>) -> (Node, N
             created_at: 0,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

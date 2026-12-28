@@ -60,6 +60,7 @@ an SSH port forward.
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |

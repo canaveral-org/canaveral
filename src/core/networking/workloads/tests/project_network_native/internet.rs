@@ -11,6 +11,7 @@ const OTHER_CARD: &str = "card1";
 const ON_LINK: &str = "198.51.100.9";
 const HOST_PUBLIC: &str = "198.51.100.2";
 const DOCKER_USER: &str = "DOCKER-USER";
+const TAKEOVERS: usize = 5;
 
 /// Answers every TCP connection to any address of its namespace.
 pub(super) fn serve() {
@@ -21,17 +22,30 @@ pub(super) fn serve() {
     }
 }
 
+/// Sends to `address` without a pause until it is stopped.
+pub(super) fn flood(address: Ipv4Addr) {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    println!("ready");
+    loop {
+        for port in 20_000..20_016 {
+            // An ICMP answer to an earlier packet shows up here.
+            let _ = socket.send_to(b"flood", (address, port));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 struct Server(Child);
 
 impl Server {
     fn start(guest: Option<&Guest>) -> Self {
+        Self::start_as(&["--serve"], guest)
+    }
+
+    fn start_as(mode: &[&str], guest: Option<&Guest>) -> Self {
         let here = std::env::current_exe().unwrap();
         let mut command = guest.map_or_else(|| Process::new(&here), |guest| guest.command(&here));
-        let mut child = command
-            .arg("--serve")
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
+        let mut child = command.args(mode).stdout(Stdio::piped()).spawn().unwrap();
         let mut ready = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut ready)
@@ -702,9 +716,10 @@ pub(super) fn run() {
     assert_eq!(arrivals(), earlier, "the guard did not return");
 
     // The default route moves. The kernel stops the traffic by itself, and
-    // only a new decision lets it flow again.
+    // only a new decision lets it flow again. The machine announces its IPv6
+    // groups on the VPN by itself, so of its own packets only IPv4 counts.
     super::nft(&[
-        "add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out oifname vpn0 counter",
+        "add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out oifname vpn0 meta nfproto ipv4 counter; add rule inet left out iifname cvl-wan-host oifname vpn0 counter; add chain inet left sent { type filter hook postrouting priority 301; policy accept; }; add rule inet left sent iifname cvl-wan-host oifname card1 counter",
     ]);
     default_route("192.168.8.1", OTHER_CARD);
     assert_eq!(reached(None, &[PUBLIC]), [PUBLIC]);
@@ -728,25 +743,44 @@ pub(super) fn run() {
     // Another gateway on the same card also needs a decision.
     default_route("192.168.8.9", OTHER_CARD);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "another gateway");
-    // A VPN takes over: as the default route, and as the two halves.
-    for routes in [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]] {
+    // A VPN takes over again and again, as the default route and as the two
+    // halves, while the workload never stops sending. Docker's drop policy
+    // would hide a leak.
+    iptables(&["-P", "FORWARD", "ACCEPT"]);
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let sent = || counted(None, "left", "sent", OTHER_CARD);
+    let takeovers = [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]];
+    let rounds = std::iter::repeat_n(takeovers, TAKEOVERS).flatten();
+    for (round, routes) in rounds.enumerate() {
         default_route("192.168.8.1", OTHER_CARD);
+        let before = sent();
         assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+        let opened = Instant::now();
+        while sent() == before {
+            assert!(opened.elapsed() < Duration::from_secs(2), "nothing sent");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         for route in routes {
             ip(&["route", "replace", route, "dev", "vpn0"]);
         }
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(
             path.open(&probes, &denied).unwrap(),
             Internet::Closed(InternetBlock::UnsupportedLink)
         );
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(counted(None, "left", "out", "vpn0"), 0);
         assert!(!iptables(&["-S"]).contains("canaveral-internet"));
         for route in routes {
             ip(&["route", "del", route, "dev", "vpn0"]);
         }
     }
+    drop(flood);
+    iptables(&["-P", "FORWARD", "DROP"]);
     default_route("192.168.7.1", CARD);
     assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
