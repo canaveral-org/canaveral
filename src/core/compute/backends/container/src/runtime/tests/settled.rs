@@ -110,7 +110,7 @@ fn a_host_full_of_finished_containers_starts_new_ones() {
 }
 
 /// The journal of a host that ran out before it could forget: both limits
-/// reached, with one service still up that found no room to stop either.
+/// reached, with one service still up that has to be able to stop.
 #[test]
 fn a_journal_full_to_both_limits_recovers_by_itself() {
     let (dir, fake, mut driver) = bound();
@@ -145,7 +145,8 @@ fn a_journal_full_to_both_limits_recovers_by_itself() {
     assert_eq!(driver.state.replicas.len(), 1024);
     assert_eq!(driver.state.receipts.len(), 4096);
     let stop = |driver: &mut Runtime| run(driver, Effect::Stop, step(1, 1, 3)).unwrap();
-    assert_eq!(stop(&mut driver), Outcome::Refused(Refusal::Capacity));
+    assert_eq!(stop(&mut driver), Outcome::Applied(Effect::Stop));
+    assert_eq!(driver.state.receipts.len(), 4097);
     drop(driver);
 
     let mut driver = reopen_bound(&dir, &fake);
