@@ -832,6 +832,101 @@ async fn only_an_offer_of_the_current_node_that_is_large_enough_counts() {
     );
 }
 
+/// A node that has no place for a new microVM still offers to start its paused
+/// ones: they already have a place.
+#[tokio::test]
+async fn a_paused_environment_starts_again_before_new_requests_and_only_on_its_node() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let paused = fixture.enqueue(project, 50).await;
+    fixture.offer_for(paused).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    let lease_id = fixture.request(paused).await.1.unwrap().id;
+    let EphemeralExpiryTarget {
+        project,
+        request_id,
+        generation,
+    } = paused;
+    for (actor, mutation) in [
+        (
+            Actor::Node(NODE),
+            Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            },
+        ),
+        (
+            operator_session(),
+            Mutation::PauseEphemeral {
+                project,
+                request_id,
+                generation,
+            },
+        ),
+        (
+            Actor::Node(NODE),
+            Mutation::PausedEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            },
+        ),
+        (
+            operator_session(),
+            Mutation::ResumeEphemeral {
+                project,
+                request_id,
+                generation,
+            },
+        ),
+    ] {
+        fixture.write(actor, None, mutation).await;
+    }
+    let next = fixture.enqueue(project, 51).await;
+
+    let offer = fixture.offers[0].clone();
+    let mut replaced = offer.clone();
+    replaced.node.incarnation += 1;
+    fixture.offers = Vec::new();
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoOffer
+    );
+    fixture.offers = vec![replaced];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(paused).await.0, EphemeralState::Resuming);
+
+    fixture.offers = vec![EphemeralOffer {
+        images: Default::default(),
+        ..offer.clone()
+    }];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Resumed
+    );
+    let (state, lease) = fixture.request(paused).await;
+    assert_eq!(state, EphemeralState::Admitted);
+    assert_eq!(lease.unwrap().id, lease_id);
+    assert_eq!(fixture.request(next).await.0, EphemeralState::Waiting);
+
+    fixture.offers = vec![offer];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    assert_eq!(fixture.request(next).await.0, EphemeralState::Admitted);
+}
+
 #[test]
 fn an_offer_counts_until_it_is_withdrawn_or_old() {
     let offer = EphemeralOffer {

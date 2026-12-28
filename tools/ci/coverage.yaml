@@ -9530,6 +9530,8 @@ coverage:
       - api:cancelEphemeral
       - api:renewEphemeral
       - api:releaseEphemeral
+      - api:pauseEphemeral
+      - api:resumeEphemeral
       - api:explainEphemeral
       - api:getOrganisationEphemeralPolicy
       - api:setOrganisationEphemeralPolicy
@@ -12499,6 +12501,8 @@ coverage:
       - cli:environment cancel
       - cli:environment renew
       - cli:environment release
+      - cli:environment pause
+      - cli:environment resume
       - cli:environment policy
       - cli:environment set-policy
       - cli:queue
@@ -17743,6 +17747,34 @@ coverage:
     checks:
       - job: core/microvm-native
         tests: [durable::microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm]
+  - capabilities:
+      - command:PauseEphemeral
+      - command:PausedEphemeral
+      - command:ResumeEphemeral
+      - command:AdmitResumedEphemeral
+      - state:EphemeralState.pausing
+      - state:EphemeralState.paused
+      - state:EphemeralState.resuming
+      - error:ephemeral_pause_unsupported
+      - error:ephemeral_paused_disk_full
+      - feature:linux-microvm-pause-and-resume
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_holds_only_its_disk_until_its_node_has_room_again
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_resumed_environment_that_cannot_start_keeps_its_files
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_environments_share_a_part_of_the_disk_of_their_node
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_ends_when_its_time_is_over_or_when_it_is_released
+          - command_roundtrip::command_roundtrip
+      - job: core/foundation
+        tests:
+          - canaverald::ephemeral_scheduler::tests::a_paused_environment_starts_again_before_new_requests_and_only_on_its_node
+          - canaverald::compute::microvm::tests::a_paused_microvm_keeps_its_disk_and_starts_again_after_its_first_deadline
+          - canaverald::compute::microvm::tests::a_resumed_microvm_that_does_not_start_keeps_its_disk
+          - canaverald::compute::microvm::tests::a_paused_microvm_is_removed_at_its_end_and_never_replaced_by_a_new_one
+      - job: core/microvm-native
+        tests: [durable::microvm_host::an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart]
   - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
