@@ -986,11 +986,14 @@ fn due_move(
                 .filter(|extra| !extra.leaving)
                 .map(|extra| ServiceMove::Retire { slot: extra.slot }),
             change::Due::Cover { home } => {
-                let mut covering = false;
+                // One that was told to stop still holds its room for a while.
+                let covering = moves
+                    .standins
+                    .values()
+                    .any(|copy| copy.reason == MoveReason::Drain);
                 let mut yields = false;
                 let mut covered = false;
                 for slot in live(MoveReason::Drain) {
-                    covering = true;
                     covered |= moves.standins[&slot].home == home
                         && reported(slot) == Some(ReplicaState::Ready);
                     yields |= reservation(slot)?.is_none() && fits(slot)?;
