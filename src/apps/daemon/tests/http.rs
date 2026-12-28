@@ -6153,7 +6153,7 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
         }
     }
     let logs = format!("{path}/logs");
-    for name in ["project_owner", "project_key"] {
+    for name in ["project_admin", "project_key"] {
         let reply = server
             .send(Method::GET, &logs, fixture.auth(name), None, None)
             .await
