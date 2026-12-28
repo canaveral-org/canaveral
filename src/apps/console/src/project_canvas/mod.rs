@@ -6,6 +6,7 @@
 //! [`outline`] tells in short what is in a project, for its card.
 //! [`screen`] shows it.
 
+mod adding;
 mod details;
 pub mod layout;
 pub mod map;
