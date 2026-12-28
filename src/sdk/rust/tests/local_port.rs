@@ -264,7 +264,8 @@ async fn a_port_of_a_target_carries_a_few_connections_at_a_time_until_the_lease_
     .unwrap();
     assert!(TcpStream::connect(port.address()).await.is_err());
 
-    api.accept_network().problem(503, "capability_channel_lost");
+    let lost = api.accept_network();
+    lost.problem(503, "capability_channel_lost");
     let refused = LocalPort::open_target(target(), 0).await;
     let Err(LocalPortError::Refused(error)) = refused else {
         panic!("expected a refusal");
