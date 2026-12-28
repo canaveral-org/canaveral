@@ -2610,8 +2610,10 @@ async fn volume_dispatch_and_ledger_survive_restart_and_snapshot() {
             7_002,
             None,
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object,
                 spec: VolumeSpec {
+                    name: String::new(),
                     size_bytes: 4096,
                     placement: VolumePlacement::Scheduled,
                 },
@@ -3154,7 +3156,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
-            engine: None,
             containers: vec![ServiceContainer {
                 name: "app".into(),
                 image: ImageRef {
@@ -3197,7 +3198,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
     let spec = DatabaseSpec {
         name: "watchlist".into(),
         engine: DatabaseEngine::Sqlite,
-        server: None,
     };
     let create_database = command(
         operator(),
@@ -3206,7 +3206,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         Mutation::CreateDatabase {
             object,
             spec: spec.clone(),
-            launch: None,
         },
     );
     let bind = command(
@@ -3225,19 +3224,8 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             version,
             spec: spec.clone(),
             service_id,
-            runtime: None,
-            status: None,
         }))
     };
-    let mut declared = desired(2, Some(service.id));
-    let Resource::Database(read) = &mut declared else {
-        unreachable!()
-    };
-    read.status = Some(canaveral_domain::DatabaseStatus {
-        phase: canaveral_domain::DatabasePhase::Declared,
-        reason: None,
-        address: None,
-    });
     let unbound = Outcome::from(Applied::Resource(desired(1, None)));
     let bound = Outcome::from(Applied::Resource(desired(2, Some(service.id))));
     assert_eq!(
@@ -3273,7 +3261,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
         let queries = [
             (
                 QueryKind::Get(Subject::Object(object)),
-                View::Resource(declared.clone()),
+                View::Resource(desired(2, Some(service.id))),
             ),
             (
                 QueryKind::Replay(Box::new(create_database.clone())),
@@ -3306,7 +3294,6 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
             let duplicate = Mutation::CreateDatabase {
                 object: database_object(project, Uuid::from_u128(713)),
                 spec: spec.clone(),
-                launch: None,
             };
             assert_eq!(
                 database

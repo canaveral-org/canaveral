@@ -838,14 +838,14 @@ async fn cooperative_vm_move_survives_a_leader_change_between_its_steps() {
     let (voters, stores, network, operator) = four_failover_vm_voters().await;
     let old = elected(&voters, &stores, None).await;
     let store = &stores[old];
-    tokio::time::timeout(DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while !store.enable_vm_dispatch().await.unwrap_or(false) {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
     .expect("the four voters did not certify cluster VM dispatch");
-    let checkpoint = control_proof::current(store).await.unwrap();
+    let checkpoint = settled_checkpoint(store).await;
     let controller = voters[old].subject.actor();
     let mut inventory = canaverald::inventory(voters[old].directory.path(), false)
         .await
@@ -901,7 +901,7 @@ async fn cooperative_vm_move_survives_a_leader_change_between_its_steps() {
     assert_eq!(execution(store, controller, object).await.reservation, None);
     let released = store.leader_barrier().await.unwrap().through.index;
     for replica in &stores {
-        tokio::time::timeout(DEADLINE, async {
+        tokio::time::timeout(SETTLE_LIMIT, async {
             while replica.health().await.unwrap().last_applied.unwrap() < released {
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
@@ -991,7 +991,7 @@ async fn cooperative_vm_move_survives_a_leader_change_between_its_steps() {
     // follower, its reconciler makes no placement change.
     split(&network, &voters, &[]);
     let through = successor.leader_barrier().await.unwrap().through.index;
-    tokio::time::timeout(2 * DEADLINE, async {
+    tokio::time::timeout(SETTLE_LIMIT, async {
         while store.health().await.unwrap().last_applied.unwrap() < through {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }

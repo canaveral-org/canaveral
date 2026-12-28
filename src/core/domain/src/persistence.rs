@@ -27,7 +27,8 @@ use uuid::Uuid;
 
 pub use crate::apply::compose::{
     lost_vm_needs_release, promote_rejoined_node, rejoin_node, release_lost_vm,
-    replace_stateless_vm, replacement_receipt, RejoinCertificate, RejoinCleanup, RejoinRequest,
+    replace_stateless_vm, replacement_receipt, supersede_predecessor, RejoinCertificate,
+    RejoinCleanup, RejoinRequest, Superseded,
 };
 pub use crate::apply::{
     PruneTarget, Reader, ReceiptBudget, ReceiptKey, ReceiptPrincipal, Record, RecordKey,
@@ -206,13 +207,6 @@ pub fn check_snapshot_row(
             && !id.is_nil()
             && database.version > 0
             && database.service_id.is_none_or(|id| !id.is_nil())
-            && database.status.is_none()
-            && database.runtime.as_ref().is_none_or(|runtime| {
-                database.spec.server.is_some()
-                    && !runtime.node_id.is_nil()
-                    && runtime.service_id
-                        == crate::database_service_id(crate::database_object(*project, *id))
-            })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
@@ -252,6 +246,11 @@ pub fn check_snapshot_row(
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {
             return Err("invalid database name row in snapshot");
+        }
+        (RecordKey::VolumeName(_, name), Record::VolumeName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::VolumeName(..), _) | (_, Record::VolumeName(_)) => {
+            return Err("invalid volume name row in snapshot");
         }
         (
             RecordKey::DatabaseService(Object {

@@ -83,7 +83,7 @@ mod tests {
                 )));
             }
         }
-        for system in ["ubuntu", "debian"] {
+        for system in ["ubuntu", "debian", "fedora"] {
             for architecture in ["x86_64", "aarch64"] {
                 assert!(current
                     .iter()

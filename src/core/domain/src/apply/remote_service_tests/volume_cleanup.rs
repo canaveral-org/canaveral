@@ -22,7 +22,7 @@ impl ServiceWithVolume {
         step.map(|step| *step)
     }
 
-    fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
+    pub(super) fn on_host(&mut self, seq: u64, mutation: Mutation) -> Applied {
         run(
             &mut self.tx,
             command(Actor::Node(SECOND), seq, None, mutation),
@@ -46,7 +46,7 @@ impl ServiceWithVolume {
         *copy
     }
 
-    fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
+    pub(super) fn begin(&mut self, seq: u64, operation: VolumeOperation) -> Applied {
         let copy = self.copy();
         self.on_host(
             seq,
@@ -80,7 +80,7 @@ impl ServiceWithVolume {
         )
     }
 
-    fn offer(&mut self) -> PermanentWork {
+    pub(super) fn offer(&mut self) -> PermanentWork {
         let object = self.service;
         resource_reply(remote(
             &mut self.tx,
@@ -133,7 +133,7 @@ impl ServiceWithVolume {
         );
     }
 
-    fn delete_service(&mut self) {
+    pub(super) fn delete_service(&mut self) {
         let version = permanent::row(&self.tx, self.service).ok().unwrap().version;
         resource_reply(run(
             &mut self.tx,
@@ -489,6 +489,45 @@ fn placed_service_explains_its_volume_wait_until_attachment_is_confirmed() {
     assert_volume_wait(&f, None);
 }
 
+/// A host with other replicas gets the volume work in its first request, in
+/// whatever order the runs are stored.
+#[test]
+fn replicas_without_volume_work_need_no_request_of_their_own() {
+    let mut f = service_with_volume();
+    let mut first = fixture_node(&f.tx, HOST);
+    first.cluster.budgets.permanent = Resources::default();
+    put_node(&mut f.tx, first);
+    let other = f.other_service;
+    resource_reply(remote(
+        &mut f.tx,
+        CONTROL,
+        RemotePlacement::ResolveImages {
+            failure: None,
+            object: other,
+            generation: 1,
+            images: Some(images()),
+        },
+    ));
+    assert_eq!(place_replica(&mut f.tx, other, 0), SECOND);
+    let page = |tx: &MemoryTransaction, after| {
+        let View::RemoteVolumeWork { step, next_after } = read_as(
+            tx,
+            Actor::Node(SECOND),
+            volume_page(after, HOST_KEY, SAMPLE),
+        )
+        .unwrap() else {
+            panic!("missing service volume page")
+        };
+        (step.map(|step| *step), next_after)
+    };
+    assert_eq!(page(&f.tx, None), (None, None), "one read covers the list");
+    let work = f.offer();
+    let (step, cursor) = page(&f.tx, None);
+    assert_eq!(step, Some(RemoteVolumeWork::Grant { work }));
+    assert!(cursor.is_some());
+    assert_eq!(page(&f.tx, cursor), (None, None));
+}
+
 #[test]
 fn service_volume_pages_require_the_enrolled_owner_and_fresh_admission() {
     let mut f = service_with_volume();
@@ -521,17 +560,18 @@ fn service_volume_pages_require_the_enrolled_owner_and_fresh_admission() {
         elapsed_nanos: SAMPLE.elapsed_nanos + 5_000_000_000,
         ..SAMPLE
     };
-    let Ok(View::RemoteVolumeWork {
-        step: None,
-        next_after: Some(cursor),
-    }) = read_as(&f.tx, host, volume_page(None, HOST_KEY, expired))
-    else {
-        panic!("expired admission should skip one run")
-    };
+    // Expired admission gives no step for the run, which is the last one.
     assert_eq!(
-        read_as(&f.tx, host, volume_page(Some(cursor), HOST_KEY, SAMPLE)),
+        read_as(&f.tx, host, volume_page(None, HOST_KEY, expired)),
         end
     );
+    assert!(matches!(
+        read_as(&f.tx, host, volume_page(None, HOST_KEY, SAMPLE)),
+        Ok(View::RemoteVolumeWork {
+            step: Some(_),
+            next_after: Some(_)
+        })
+    ));
     let mut node = fixture_node(&f.tx, SECOND);
     node.cluster.placement.fenced = true;
     put_node(&mut f.tx, node);
@@ -567,6 +607,51 @@ fn id_only_service_skips_new_grants_but_can_release_an_existing_one() {
     assert!(matches!(f.volume_work(), Some(RemoteVolumeWork::Release {
         work: owner, copies,
     }) if owner == work && copies.len() == 1 && copies[0].object == f.volume));
+}
+
+#[test]
+fn a_volume_grows_only_once_the_whole_set_of_its_service_is_attached() {
+    let mut f = service_with_destinations(&[Some("/data"), Some("/cache")]);
+    let work = f.offer();
+    let grant = Mutation::GrantVolumeAttachments { work };
+    assert_eq!(f.on_host(11, grant), Applied::Empty);
+    let attach = VolumeOperation::Attach {
+        exposure: VolumeExposure::Path,
+    };
+    let Some(RemoteVolumeWork::Prepare { copies, .. }) = f.volume_work() else {
+        panic!("no preparation after grant");
+    };
+    let [first, second] = copies[..] else {
+        panic!("expected both volumes")
+    };
+    f.apply_volume_step(12, first, attach);
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.budgets.volume_bytes *= 2;
+    put_node(&mut f.tx, host);
+    let kind = QueryKind::VolumeCopy {
+        object: first.object,
+    };
+    let Ok(View::VolumeCopy { volume, .. }) = read_as(&f.tx, Actor::Node(SECOND), kind) else {
+        panic!("missing volume")
+    };
+    let grow = Mutation::EditVolume {
+        object: first.object,
+        name: None,
+        size_bytes: Some(2 * volume.spec.size_bytes),
+        manager: PermanentManager::Direct,
+    };
+    let grown = run(&mut f.tx, command(f.owner, 14, Some(volume.version), grow));
+    assert!(matches!(grown, Applied::Resource(_)), "{grown:?}");
+
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Prepare { copies, .. }) if copies.len() == 2
+    ));
+    f.apply_volume_step(15, second, attach);
+    assert!(matches!(
+        f.volume_work(),
+        Some(RemoteVolumeWork::Grow { work: owner, .. }) if owner == work
+    ));
 }
 
 #[test]

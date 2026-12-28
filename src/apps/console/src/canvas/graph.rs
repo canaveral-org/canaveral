@@ -72,6 +72,12 @@ pub struct Endpoint {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct ConnectionId(u64);
 
+impl ConnectionId {
+    pub(super) fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// Only the submitting provider is handed the identifier used to resolve
 /// a busy connection. All canvases allocate from the same ID space.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

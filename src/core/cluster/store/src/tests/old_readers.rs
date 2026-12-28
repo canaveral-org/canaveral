@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_client_ports, before_database_servers, before_hostname_backends, before_service_inputs,
-    before_service_moves as before_gate, before_service_stop, before_volume_destinations, ALPN,
-    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_service_inputs,
+    before_service_moves as before_gate, before_service_stop, before_volume_destinations,
+    before_volume_names, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -334,59 +334,75 @@ async fn raw_edit_replays(
     updated.spec.workload.clone()
 }
 
-/// An entry from before databases had servers creates only the record, also
-/// when a later version replays it: every voter must still hold the same rows.
+/// Volumes had no name before schema 70. An entry from then must give the
+/// rows it gave, and the volume must read with the same name everywhere.
 #[tokio::test]
-async fn an_earlier_database_entry_still_only_declares_the_database() {
-    use super::project_roles::{copy_closed, keep_only_the_log, seed_project, set_schema};
-    use canaveral_domain::database_object;
-
-    let dir = tempdir().unwrap();
-    let path = |name| {
-        let parent = dir.path().join(name);
-        fs::create_dir(&parent).unwrap();
-        parent.join("store.db")
+async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
+    use super::project_roles::{copy_closed, keep_only_the_log, logged, seed_project, set_schema};
+    use canaveral_domain::{
+        default_volume_name, volume_object, PermanentManager, VolumePlacement, VolumeSpec,
     };
-    let (source, replay) = (path("source"), path("replay"));
+
+    const VOLUME: u128 = 851;
+    let dir = tempdir().unwrap();
+    let (source, lost) = (dir.path().join("source.db"), dir.path().join("lost.db"));
     let store = create(&source).await;
     bootstrap(&store).await;
     let project = seed_project(&store).await;
     let marker = store.marker();
     store.shutdown().await.unwrap();
-    copy_closed(&source, &replay);
+    copy_closed(&source, &lost);
 
-    let object = database_object(project, Uuid::from_u128(860));
-    // The encoding of schema 63, written out.
-    let mut entry =
-        serde_json::to_value(command(operator(), 8200, None, Mutation::SignOut)).expect("command");
-    entry["command"]["mutation"] = serde_json::json!({
-        "kind": "create_database",
-        "object": object,
-        "spec": {"name": "watchlist", "engine": "postgresql"},
-    });
-    let entry = serde_json::json!({"service_stop": {"command": entry}});
-    let store = SqliteStore::open(&source, marker).await.unwrap();
-    let prepared: crate::raft::Prepared = serde_json::from_value(entry.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&prepared).unwrap(), entry);
-    let outcome = store
-        .raft
-        .client_write(prepared)
-        .await
-        .unwrap()
-        .data
-        .unwrap();
-    let Outcome::V1(Applied::Resource(Resource::Database(database))) = outcome else {
-        panic!("database was refused: {outcome:?}")
+    let object = volume_object(project, Uuid::from_u128(VOLUME));
+    let create = |object, name: &str| Mutation::CreateVolume {
+        object,
+        spec: VolumeSpec {
+            name: name.into(),
+            size_bytes: 4096,
+            placement: VolumePlacement::Scheduled,
+        },
+        manager: PermanentManager::Direct,
     };
-    assert_eq!((database.runtime, database.spec.server), (None, None));
+    let volume = |outcome| match outcome {
+        Outcome::V1(Applied::Resource(Resource::Volume(volume))) => volume,
+        other => panic!("volume was refused: {other:?}"),
+    };
+    let store = SqliteStore::open(&source, marker).await.unwrap();
+    let earlier = command(operator(), 8200, None, create(object, ""));
+    let created = volume(store.propose(earlier).await.unwrap());
+    let name = default_volume_name(object.id);
+    assert_eq!(created.spec.name, name);
+    let grow = Mutation::GrowVolume {
+        object,
+        size_bytes: 8192,
+    };
+    let earlier = command(operator(), 8201, Some(created.version), grow);
+    let grown = volume(store.propose(earlier).await.unwrap());
+    assert_eq!((grown.spec.size_bytes, &grown.spec.name), (8192, &name));
     let rows = committed_rows(&store).await;
     store.shutdown().await.unwrap();
+    // The entry is what an earlier schema wrote: it knows no name and no manager.
+    let entry = logged(&source, VOLUME).unwrap();
+    assert!(
+        !entry.contains(r#""name""#) && !entry.contains("manager"),
+        "{entry}"
+    );
 
-    keep_only_the_log(&replay, &source);
-    set_schema(&replay, before_database_servers::SCHEMA_VERSION);
-    let store = SqliteStore::open(&replay, marker).await.unwrap();
+    keep_only_the_log(&lost, &source);
+    set_schema(&lost, before_volume_names::SCHEMA_VERSION);
+    let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rows);
+    // The derived name is taken, although no name row holds it.
+    let other = volume_object(project, Uuid::from_u128(VOLUME + 1));
+    let outcome = store
+        .propose(command(operator(), 8202, None, create(other, &name)))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        Applied::Rejected(ErrorCode::VolumeNameTaken).into()
+    );
     store.shutdown().await.unwrap();
 }
 

@@ -70,18 +70,6 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
-    /// Delete a database and its data.
-    ///
-    /// `deleteDatabase`: `DELETE /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}`
-    delete_database: DELETE_DATABASE
-        (organisation_id, project_id, resource_id) if_match [version]
-        -> serde_json::Value;
-    /// Start or stop a database.
-    ///
-    /// `setDatabaseRunning`: `PUT /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running`
-    set_database_running: SET_DATABASE_RUNNING
-        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseRunning]
-        -> crate::types::SetDatabaseRunningResponse;
     /// List secrets.
     ///
     /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
@@ -128,14 +116,14 @@ crate::operations::operations! {
     ///
     /// `createVolume`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
     create_volume: CREATE_VOLUME
-        (organisation_id, project_id, resource_id) json [body: crate::types::VolumeSpec]
+        (organisation_id, project_id, resource_id) json [body: crate::types::VolumeCreate]
         -> crate::types::CreateVolumeResponse;
-    /// Grow a volume.
+    /// Rename or grow a volume.
     ///
-    /// `growVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
-    grow_volume: GROW_VOLUME
-        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::VolumeGrow]
-        -> crate::types::GrowVolumeResponse;
+    /// `editVolume`: `PATCH /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
+    edit_volume: EDIT_VOLUME
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::VolumeEdit]
+        -> crate::types::EditVolumeResponse;
     /// Mark for deletion volume.
     ///
     /// `deleteVolume`: `DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}`
@@ -154,6 +142,12 @@ crate::operations::operations! {
     discard_volume_copy: DISCARD_VOLUME_COPY
         (organisation_id, project_id, resource_id) json [body: crate::types::VolumeRecoveryInput]
         -> ();
+    /// Set who manages a volume.
+    ///
+    /// `manageVolume`: `PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management`
+    manage_volume: MANAGE_VOLUME
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::PermanentManagement]
+        -> crate::types::VolumeResource;
     /// Read recovery status for a volume copy.
     ///
     /// `getVolumeRecovery`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery`

@@ -254,8 +254,8 @@ async fn schema_upgrade_reseals_the_first_release_snapshot() {
             crate::format::before_hostname_backends::SNAPSHOT_FORMAT,
             crate::format::before_client_ports::SNAPSHOT_FORMAT,
             crate::format::before_secrets::SNAPSHOT_FORMAT,
-            crate::format::before_database_servers::SNAPSHOT_FORMAT,
             crate::format::before_vm_settings::SNAPSHOT_FORMAT,
+            crate::format::before_volume_names::SNAPSHOT_FORMAT,
             crate::format::before_service_moves::SNAPSHOT_FORMAT,
         ]
         .map(|magic| {

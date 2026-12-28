@@ -35,7 +35,7 @@ export const rustRuns = [
   {
     job: foundation,
     command: 'cargo test -p canaverald -p canaveral-domain-access -p canaveral-cli --locked',
-    targets: ['canaverald', 'canaveral_domain_access', 'canaverald-bin', 'install_commands', 'installer', 'canaveral-bin', 'client_binary', 'profiles', 'http', 'durable', 'openapi', 'exchanges', 'generated_handler'],
+    targets: ['canaverald', 'canaveral_domain_access', 'canaverald-bin', 'install_commands', 'installer', 'canaveral-bin', 'client_binary', 'connect', 'profiles', 'http', 'durable', 'openapi', 'exchanges', 'generated_handler'],
     collectCli: true,
     localCheck: true,
   },
@@ -354,11 +354,19 @@ const computedRunners = {
   '${{ fromJSON(needs.plan.outputs.trial) }}': Object.values(TRIAL_RUNNERS),
 };
 
+// The organisation's check of the squash title, on a standard Linux machine.
+const sharedWorkflow = 'seventwo-studio/.github/.github/workflows/pr-message.yml@main';
+
 export function runnerIssues(workflows, computed = computedRunners) {
   const issues = [];
   for (const [file, workflow] of Object.entries(workflows)) {
     for (const [id, job] of Object.entries(workflow?.jobs ?? {})) {
-      if (job.uses) continue; // The called workflow is checked itself.
+      if (job.uses) {
+        // A workflow of this repository is checked itself, but nothing here can
+        // see which machine one from elsewhere asks for.
+        if (!workflowFile(job.uses) && job.uses !== sharedWorkflow) issues.push(`Job ${id} in ${file} must not call a workflow of another repository`);
+        continue;
+      }
       const key = /^\$\{\{ matrix\.(\w+) \}\}$/.exec(job['runs-on'])?.[1];
       const matrix = job.strategy?.matrix;
       const listed = [matrix?.[key] ?? []].flat();
@@ -781,8 +789,15 @@ function swiftInventory({ command, target, cwd, env }) {
   return { names: swiftTestNames(output, target, filter), skipped: [] };
 }
 
-export function checkSkippedTests({ quarantine, extended }, skipped, today) {
+const platforms = { Linux: 'linux', macOS: 'darwin' };
+
+/** Entries that name a platform count only there: elsewhere the test runs. */
+export function checkSkippedTests({ quarantine, extended: every }, skipped, today, platform = process.platform) {
   const declared = new Set();
+  const extended = every.filter(({ test, platform: name }) => {
+    if (name && !Object.hasOwn(platforms, name)) throw new Error(`Unknown platform ${name} for ${test}`);
+    return !name || platforms[name] === platform;
+  });
   const record = (test) => {
     if (declared.has(test) || !skipped.has(test)) throw new Error(`Duplicate or stale skipped test entry ${test}`);
     declared.add(test);

@@ -1988,20 +1988,21 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
-        | Mutation::SetDatabaseRunning { .. }
-        | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }
         | Mutation::DeleteSecret { .. }
         | Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
         | Mutation::CreatePermanent { .. }
@@ -2026,6 +2027,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SubmitEphemeral { .. }
         | Mutation::CancelEphemeral { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }
