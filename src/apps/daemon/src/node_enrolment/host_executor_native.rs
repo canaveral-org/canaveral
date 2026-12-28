@@ -3,7 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
-use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
@@ -431,17 +431,32 @@ fn owned_tasks(root: &Path, project: ProjectScope) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+fn server_pid(root: &Path, project: ProjectScope) -> u32 {
     let tasks = owned_tasks(root, project);
     let mut tasks = tasks.lines().skip(1);
     let server = tasks.next().expect("server task");
     assert!(tasks.next().is_none(), "client task still present");
-    let pid = server
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse::<u32>()
-        .unwrap();
+    server.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// Wait until the kernel holds the process in a write. No signal ends that.
+async fn wait_until_stuck(pid: u32) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        if stat.rsplit(')').next().unwrap().starts_with(" D ") {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the service does not wait: {stat}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+    let pid = server_pid(root, project);
     let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
     let group = membership
         .lines()
@@ -1049,15 +1064,24 @@ async fn run(case: Case) {
                     && confirmed_bytes == Some(asked_bytes)
                     && kill_after.is_some_and(holds)
                 {
+                    // As an executor that ends in the middle of a snapshot.
+                    let paused = case == Case::VolumeAfterRestart;
+                    if paused {
+                        let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
+                        canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
+                    }
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
+                    if paused {
+                        wait_until_stuck(server_pid(&root, project)).await;
+                    }
                     assert!(
                         mounted_volume(&root).unwrap().join("marker").exists(),
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
-                    println!("killed the executor of a running service with a mounted volume");
+                    println!("killed the executor of a running service, volume paused: {paused}");
                     if case == Case::VolumeGrowth {
                         let reply = grow(final_bytes).await;
                         assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");

@@ -627,6 +627,10 @@ impl Worker {
             return Err(local("host_executor_routed_network_needs_shared_account"));
         }
         let owner = own_queue(&self.queue)?;
+        // A service that waits to write to a paused volume cannot be killed.
+        if let Some(mount) = &settings.volume_mount {
+            mount.resume_left();
+        }
         let restart_cutoffs = settings
             .cgroups()
             .contain_on_restart()
