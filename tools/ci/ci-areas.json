@@ -48,6 +48,7 @@
       "src/core/storage/domain/api/",
       "tools/ci/coverage.yaml",
       "tools/ci/quarantine.yaml",
+      "tools/lab/mesh/test-restore-linux.sh",
       "deny.toml"
     ],
     "contract-probe": [],
@@ -562,6 +563,12 @@
       ],
       "reason": "Sources tools/lab/mesh/linux-links.sh beside it through \"$(dirname \"$0\")\". It runs ip, jq, nft and sysctl, and starts no Cargo command."
     },
+    "tools/lab/mesh/test-restore-linux.sh": {
+      "areas": [
+        "foundation"
+      ],
+      "reason": "Runs the daemon and the CLI from the directory it is given, which the step before it builds, and the containerd and runc releases pinned in src/core/compute/backends/container/runtime-pins.json, each in the namespaces of a machine through nsenter. It starts no Cargo command."
+    },
     "tools/lab/mesh/linux-links.sh": {
       "areas": [
         "linux-mesh-wire"
@@ -643,6 +650,9 @@
     "core/linux-mesh-wire": [
       "mesh",
       "linux-mesh-wire",
+      "foundation"
+    ],
+    "core/restore-linux": [
       "foundation"
     ],
     "core/linux-https-wire": [

@@ -785,6 +785,29 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_ring_on_its_way_already_says_the_new_number(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(2);
+    let (window, _) = on_map(cx, &fixture).await;
+    assert_spoken(&spoken(cx, window), &["Processor 74% in use"]);
+    let now = 1_765_756_800;
+    let looks = [(false, 75), (true, 90)];
+    for (_, used) in looks {
+        fixture.answer_metrics(vec![json!({
+            "nodeId": machine_id(1), "now": now, "state": "current",
+            "capacity": { "cpuMillicores": 100, "memoryBytes": 100 },
+            "latest": { "at": now, "cpuMillicores": used, "memoryBytes": 50 },
+        })]);
+    }
+    for (less, used) in looks {
+        cx.update(|cx| cx.set_reduce_motion(less));
+        fixture.answer_cluster(2);
+        let tree = next_look(cx, window);
+        assert_spoken(&tree, &[&format!("Processor {used}% in use")]);
+    }
+}
+
+#[gpui_kit::test]
 async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_cluster(2);

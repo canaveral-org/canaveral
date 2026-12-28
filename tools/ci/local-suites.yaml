@@ -96,6 +96,13 @@ core/linux-mesh-wire:
     - run: cargo test -p canaverald --locked --test mesh_linux_wire -- --ignored --nocapture
     - run: node tools/ci/check-coverage.mjs --job core/linux-mesh-wire
 
+core/restore-linux:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with conntrack, iproute2, jq and nftables, and mirror.gcr.io for an image. Takes about eight minutes.
+  steps:
+    - run: cargo build -p canaverald -p canaveral-cli --locked
+    - run: bash tools/lab/mesh/test-restore-linux.sh target/debug
+
 core/linux-https-wire:
   platforms: [ubuntu-24.04]
   requires: Disposable Linux guest with conntrack, Go, iproute2, Node, nftables and openssl. It downloads the pinned containerd and runc.
