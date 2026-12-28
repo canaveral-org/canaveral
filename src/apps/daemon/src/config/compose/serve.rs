@@ -730,13 +730,19 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 enrolment.enable_ordinary_renewal(&store, ordinary_renewal).await?;
             }
         }
-        let first_host = replica.as_ref().filter(|replica| {
-            replica.is_bootstrap()
-                && host
-                && ordinary_renewal.enabled()
-                && node_enrolment::executor::is_configured()
+        // Every control node can run containers through its host executor,
+        // also one that joined as a host and became a control node later.
+        let host_role = replica.as_ref().filter(|_| {
+            host && ordinary_renewal.enabled() && node_enrolment::executor::is_configured()
         });
-        let member_mesh = first_host.map(|_| {
+        // The volumes of a joined host belong to its executor. This process
+        // keeps serving the first voter's, and those of a joined host that an
+        // earlier version already served here.
+        let local_volumes = control
+            && host
+            && (host_role.is_none_or(node_enrolment::BootstrapReplica::is_bootstrap)
+                || state.join("volumes").exists());
+        let member_mesh = host_role.map(|_| {
             let member_mesh = mesh.clone().member();
             enrolment.set_local_placement_probe(member_mesh.probe.clone());
             member_mesh
@@ -746,7 +752,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let volumes = {
             let stop = stop_receiver.clone();
             async {
-                if control && host {
+                if local_volumes {
                     bootstrap.node.run_local_volumes(
                         Arc::clone(&store),
                         &state,
@@ -757,7 +763,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         #[cfg(not(target_os = "linux"))]
-        let volumes = std::future::ready(());
+        let volumes = {
+            let _ = local_volumes;
+            std::future::ready(())
+        };
         let output_relay = Arc::clone(&enrolment.output);
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
@@ -787,7 +796,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         }
 
         let inventory = async {
-            if host && first_host.is_none() {
+            if host && host_role.is_none() {
                 bootstrap
                     .node
                     .report(&*store, &state, change_signal.clone())
@@ -863,7 +872,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                         change_signal.as_ref(),
                     )
                 };
-                if let Some((replica, member_mesh)) = first_host.zip(member_mesh) {
+                if let Some((replica, member_mesh)) = host_role.zip(member_mesh) {
                     let enrolling =
                         enrol_bootstrap_host(async || replica.host_member(&state, &store).await);
                     tokio::pin!(enrolling);
@@ -889,13 +898,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                             tracing::error!(
                                 condition = "bootstrap_host_role_stopped",
                                 error = ?result.err(),
-                                "first voter host role stopped",
+                                "host role of this control node stopped",
                             );
                         }
                         Err(error) => {
                             tracing::error!(
                                 condition = "bootstrap_host_enrolment_stopped", %error,
-                                "first voter host enrolment stopped",
+                                "host role of this control node could not start",
                             );
                             drop(member_mesh);
                         }
@@ -905,7 +914,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     }
                 }
                 control_mesh().await;
-                if first_host.is_none() {
+                if host_role.is_none() {
                     return Err(local("local mesh supervision stopped"));
                 }
                 tracing::error!(

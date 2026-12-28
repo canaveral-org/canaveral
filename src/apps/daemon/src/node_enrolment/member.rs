@@ -311,6 +311,29 @@ impl MemberState {
         self.write(directory, replace)
     }
 
+    /// The saved host enrolment beside a control replica of this node. It
+    /// does not depend on which nodes vote now: the member follows them with
+    /// its own pins, as on a host without a replica.
+    pub(super) fn beside_replica(
+        directory: &Path,
+        subject: SubjectId,
+        key: &KeyPair,
+        epoch: u64,
+    ) -> Result<Option<Self>, Failure> {
+        let Some(state) = Self::read(directory)? else {
+            return Ok(None);
+        };
+        let (enrolled, saved_key) = state.local_identity()?;
+        if enrolled != subject
+            || public_key(&saved_key) != public_key(key)
+            || !state.accepts_epoch(Some(epoch))
+        {
+            return Err(local("member enrolment does not match this control node"));
+        }
+        Ok(Some(state))
+    }
+
+    /// Enrols the first voter as a host of its own control.
     pub(super) async fn bootstrap(
         directory: &Path,
         subject: SubjectId,
@@ -318,14 +341,7 @@ impl MemberState {
         checkpoint: Checkpoint,
     ) -> Result<Self, HostEnrolmentFailure> {
         let key = key_from_base64(private_key)?;
-        if let Some(state) = Self::read(directory)? {
-            let (enrolled, saved_key) = state.local_identity()?;
-            if enrolled != subject
-                || public_key(&saved_key) != public_key(&key)
-                || !state.accepts_checkpoint(&checkpoint)
-            {
-                return Err(local("member enrolment does not match the first voter").into());
-            }
+        if let Some(state) = Self::beside_replica(directory, subject, &key, checkpoint.epoch)? {
             return Ok(state);
         }
 
@@ -3289,7 +3305,7 @@ mod tests {
         assert!(matches!(
             MemberState::bootstrap(dir.path(), subject, &private_key, checkpoint).await,
             Err(HostEnrolmentFailure::Stop(Failure::Local(
-                "member enrolment does not match the first voter"
+                "member enrolment does not match this control node"
             )))
         ));
     }
