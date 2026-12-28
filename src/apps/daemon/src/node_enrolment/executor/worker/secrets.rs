@@ -158,15 +158,23 @@ fn names_a_file(name: &str) -> bool {
             .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
 }
 
+/// Nobody can write to these directories, so not everyone could empty them.
+fn remove_launchers(parent: &Path) -> std::io::Result<()> {
+    let entries = match fs::read_dir(parent) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let directory = open(entry?.path(), DIRECTORY, Mode::empty())?;
+        fchmod(&directory, Mode::RWXU)?;
+    }
+    fs::remove_dir_all(parent)
+}
+
 /// Remove the directories and the values in them. The caller has removed the
 /// containers and released their pins.
 pub(super) fn remove(private: &Path) -> Result<(), Failure> {
-    match fs::remove_dir_all(private.join(LAUNCHERS)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            return Err(engine_unavailable(error));
-        }
-        _ => {}
-    }
+    remove_launchers(&private.join(LAUNCHERS)).map_err(engine_unavailable)?;
     let path = private.join(NAME);
     match unmount(&path, UnmountFlags::NOFOLLOW) {
         // Not mounted: a reboot came in between, or the mount never succeeded.

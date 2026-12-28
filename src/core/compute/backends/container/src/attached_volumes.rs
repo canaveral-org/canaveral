@@ -284,16 +284,14 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            let secrets =
-                read_only && service_volume.is_none() && destination == crate::SECRETS_DIRECTORY;
-            if !secrets && !destination_valid(destination) {
+            let own = read_only
+                && service_volume.is_none()
+                && [crate::SECRETS_DIRECTORY, crate::LAUNCHER_DIRECTORY].contains(&destination);
+            if !own && !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
             let (pin, identity) = source_identity(source, read_only, self.session)?;
-            if secrets {
-                secrets_source(&pin)?;
-            }
             let mount = VolumeMount {
                 attachment: attachment(
                     root,
@@ -306,6 +304,7 @@ mod linux {
                 destination: destination.into(),
                 read_only,
             };
+            own_source(&mount, &pin)?;
             if recorded.is_some_and(|existing| existing != &mount) {
                 return Err(Error::PrivateDirectory);
             }

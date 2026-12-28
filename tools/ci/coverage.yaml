@@ -13936,6 +13936,7 @@ coverage:
       - container-operation:Runtime.bind_directory
       - container-operation:Runtime.bind_service_directory
       - container-operation:Runtime.bind_secrets_directory
+      - container-operation:Runtime.bind_launcher_directory
       - container-operation:Runtime.service_volume_mounts
       - container-operation:Runtime.discard_unused_directory_bindings
       - feature:container-directory-binding-loss-containment
