@@ -87,7 +87,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview) |
+| `connect` | Reach a private service, or an app that is shown to you, from this computer (preview) |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
