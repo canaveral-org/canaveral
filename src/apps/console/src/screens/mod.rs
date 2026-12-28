@@ -166,6 +166,10 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
+        {
+            nodes.update(cx, |nodes, cx| nodes.leave(cx));
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
@@ -420,7 +424,7 @@ impl Screens {
         let nodes = self
             .nodes
             .get_or_insert_with(|| cx.new(|cx| NodesScreen::new(navigate, cx)));
-        nodes.update(cx, |nodes, _| nodes.show(open));
+        nodes.update(cx, |nodes, cx| nodes.show(open, cx));
         nodes.clone().into_any_element()
     }
 
