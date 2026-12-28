@@ -47,6 +47,16 @@ pub struct ApplyError {
     /// The stack may have let go of the resource without deleting it. The next
     /// run removes it only when it is in [`Choices::remove`].
     pub released: bool,
+    /// The service may be stopped now, by this run or by one before it. The
+    /// next run that gets through starts it.
+    pub stopped: bool,
+}
+
+/// What a step that failed can leave behind.
+#[derive(Default)]
+struct Left {
+    released: bool,
+    stopped: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -197,19 +207,21 @@ impl StackProject {
                 },
                 cause: ApplyFailure::Refused,
                 released: false,
+                stopped: false,
             });
         }
         for step in &plan.steps {
-            let mut released = false;
+            let mut left = Left::default();
             let result = match step.action {
                 Action::Create => run.create(step).await,
-                Action::Update => run.update(step).await,
-                Action::Remove => run.remove(step, &mut released).await,
+                Action::Update => run.update(step, &mut left).await,
+                Action::Remove => run.remove(step, &mut left.released).await,
             };
             let change = result.map_err(|cause| ApplyError {
                 item: item(step),
                 cause,
-                released,
+                released: left.released,
+                stopped: left.stopped,
             })?;
             done(&change);
         }
@@ -321,9 +333,11 @@ impl Run<'_> {
         }
     }
 
-    async fn update(&mut self, step: &Step) -> Result<Done, ApplyFailure> {
+    async fn update(&mut self, step: &Step, left: &mut Left) -> Result<Done, ApplyFailure> {
         let item = item(step);
         let mut held = self.held(step)?;
+        let services = &self.on.live.services;
+        left.stopped = services.iter().any(|row| row.id == held.id && row.stopped);
         let owner = Manager::Stack(self.plan.stack_id);
         let mut resource = Value::Null;
         if step.take_over {
@@ -333,7 +347,9 @@ impl Run<'_> {
             let body = change_body(&self.file.stack, self.plan.stack_id, &item, &self.ids)
                 .ok_or(ApplyFailure::Refused)?;
             if step.stops {
-                self.edit(item.kind, &mut held, &self.stopped(true)).await?;
+                let stop = self.edit(item.kind, &mut held, &self.stopped(true)).await;
+                left.stopped = !matches!(&stop, Err(cause) if refused(cause));
+                stop?;
                 held.stopped = true;
             }
             // While the replicas stop, the API says that the service is busy.
@@ -341,7 +357,8 @@ impl Run<'_> {
             if step.stops && matches!(&edited, Err(cause) if refused(cause)) {
                 // It runs as before again. The refusal is what the person has
                 // to know about.
-                let _ = self.edit(item.kind, &mut held, &self.stopped(false)).await;
+                let start = self.edit(item.kind, &mut held, &self.stopped(false)).await;
+                left.stopped = start.is_err();
             }
             resource = edited?.data;
         }
