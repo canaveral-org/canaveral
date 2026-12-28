@@ -11926,6 +11926,28 @@ coverage:
         tests:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
+      - api:lookUpModel
+      - cli:model
+      - cli:model look-up
+      - error:model_not_found
+      - error:model_publisher_unavailable
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::a_model_is_looked_up_before_anything_is_downloaded
+  - capabilities:
+      - feature:model-publisher-listing
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::models::hub::tests::a_model_needs_its_published_name_and_a_full_commit
+          - canaveral_image_cache::models::hub::tests::a_lookup_shows_the_licence_and_only_checked_gguf_files
+          - canaveral_image_cache::models::hub::tests::a_redirect_is_refused_and_its_target_is_never_contacted
+          - canaveral_image_cache::models::hub::tests::unknown_models_and_unusable_answers_are_told_apart
+          - canaveral_image_cache::models::hub::tests::a_listing_for_other_files_or_unsafe_names_is_refused
+          - canaveral_image_cache::models::hub::tests::account_terms_and_the_publishers_own_licence_are_shown
+  - capabilities:
       - cli:database
       - cli:database list
       - cli:database show
