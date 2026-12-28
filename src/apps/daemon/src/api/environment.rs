@@ -67,7 +67,8 @@ input!(EphemeralSubmit {
     resources: Resources,
     duration_seconds: u32,
     access: std::collections::BTreeSet<NetworkAccess>,
-    priority: u8,
+    priority: Option<u8>,
+    level: Option<u16>,
     preemptible: bool,
     queue_ttl_seconds: Option<u32>,
 });
@@ -166,6 +167,9 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
     Ok(match endpoint {
         EphemeralRequest => {
             let input: EphemeralSubmit = body(request).await?;
+            if input.level == Some(0) || (input.level.is_some() && input.priority.is_some()) {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             timed(
                 input.queue_ttl_seconds,
                 Mutation::SubmitEphemeral {
@@ -180,7 +184,9 @@ async fn decode(endpoint: Endpoint, ids: &Ids, request: Request) -> ApiResult<Mu
                         resources: input.resources,
                         duration_seconds: input.duration_seconds,
                         access: input.access,
-                        priority: input.priority,
+                        priority: input.priority.unwrap_or_default(),
+                        // Without a number or a level: the default of its kind.
+                        level: input.priority.is_none().then(|| input.level.unwrap_or(0)),
                         preemptible: input.preemptible,
                         queue_deadline: 0,
                     },

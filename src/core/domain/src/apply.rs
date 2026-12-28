@@ -139,6 +139,7 @@ pub enum RecordKey {
     PermanentDrain(NodeActor),
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
+    VolumeName(ProjectScope, String),
     DatabaseService(Object),
     /// The sealed value, apart from the resource that anybody can list.
     SecretValue(Object),
@@ -155,6 +156,9 @@ pub enum RecordKey {
     VolumeConsumerStopped(storage::keys::ConsumerStoppedKey),
     VolumeUsage(storage::keys::VolumeUsageKey),
     VolumeOperationSequence(storage::keys::OperationSequenceKey),
+    VolumeSnapshotData(storage::keys::SnapshotDataKey),
+    /// The snapshot being made of a volume.
+    VolumeSnapshotActive(Object),
     PermanentRestart(Object, u16),
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
@@ -180,6 +184,9 @@ pub enum RecordKey {
     EphemeralHold(Uuid),
     EphemeralTrigger(Object),
     NodeDefaults,
+    PriorityLevels,
+    ProjectPriority(ProjectScope),
+    WaitingForRoom,
     JoinVerifier(Verifier),
     JoinBinding(Uuid),
     Subject(Subject),
@@ -371,6 +378,7 @@ fn is_zero(value: &u64) -> bool {
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Record {
     DatabaseName(Uuid),
+    VolumeName(Uuid),
     DatabaseServiceCount(u64),
     /// The revision it was sealed for, beside it: whoever delivers a value
     /// reads both in one snapshot.
@@ -431,6 +439,7 @@ pub enum Record {
     VolumeCopyOwner(Object),
     VolumeRecoveryAudit(VolumeRecoveryAudit),
     VolumeEngineFloor(VolumeEngineFloor),
+    VolumeSnapshotData(Box<VolumeSnapshotData>),
     VolumeBytes(u64),
     VolumeObjects(Vec<Object>),
     PermanentRestart(PermanentRestart),
@@ -465,6 +474,8 @@ pub enum Record {
     },
     EphemeralGeneration(u64),
     JoinBinding(Node),
+    ProjectPriority(Box<ProjectPriority>),
+    WaitingForRoom(Vec<WaitingSlot>),
     Resource(Resource),
     Tombstone,
     Pruned,
@@ -673,10 +684,13 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::VolumeSnapshots { .. } => route(OperationId::GetVolumeSnapshot),
             Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -707,12 +721,15 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::VolumeSnapshots { .. } => route(OperationId::ListVolumeSnapshots),
             Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
-            | Self::VolumeEngineFloors { .. } => return Action::Internal,
+            | Self::VolumeEngineFloors { .. }
+            | Self::LiveVolumeSnapshots { .. }
+            | Self::VolumeSnapshotWork { .. } => return Action::Internal,
             Self::PermanentLive { .. }
             | Self::PermanentRuns { .. }
             | Self::PermanentReconcile
@@ -880,12 +897,35 @@ pub enum CommandRules {
     VmSettings,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
+    /// Borrowed environments wait by priority level instead of by number.
+    LevelOrder,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
     /// Also keeps the earlier settings of a service.
     ServiceHistory,
 }
 
 impl CommandRules {
     pub const CURRENT: Self = Self::ServiceHistory;
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder => false,
+            Self::ServiceFolders | Self::ServiceHistory => true,
+        }
+    }
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -899,6 +939,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => true,
         }
     }
@@ -913,6 +955,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => true,
         }
     }
@@ -930,6 +974,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => true,
         }
     }
@@ -947,18 +993,49 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => true,
         }
     }
 
     /// Whether a drain accepts a host that runs more than VMs.
     fn drains_services(self) -> bool {
-        matches!(self, Self::HostDrain | Self::ServiceHistory)
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain | Self::LevelOrder | Self::ServiceFolders | Self::ServiceHistory => {
+                true
+            }
+        }
     }
 
     /// Whether an edit keeps the settings that it replaces.
     fn service_history(self) -> bool {
-        self == Self::ServiceHistory
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders => false,
+            Self::ServiceHistory => true,
+        }
     }
 
     fn route_redirects(self) -> bool {
@@ -974,6 +1051,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => true,
         }
     }
@@ -988,9 +1067,12 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceHistory => {
-                true
-            }
+            Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
+            | Self::ServiceHistory => true,
         }
     }
 
@@ -1005,7 +1087,28 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::ServiceHistory => true,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    fn level_order(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain => false,
+            Self::LevelOrder | Self::ServiceFolders | Self::ServiceHistory => true,
         }
     }
 
@@ -1021,6 +1124,8 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
@@ -1128,6 +1233,7 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
                 | Mutation::ConfirmControlSet { .. }
                 | Mutation::ObserveHost { .. }
                 | Mutation::IssueIngressProjection { .. }
+                | Mutation::NoteWaiting { .. }
         )
         && !matches!(
             (&command.mutation, identity),
@@ -1601,6 +1707,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 None,
             )?)
         }
+        QueryKind::WaitingToNote { observed_at } => {
+            View::WaitingToNote(compose::work_queue::unnoted(reader, identity, observed_at)?)
+        }
         QueryKind::WorkQueue => View::WorkQueue(Box::new(compose::work_queue::read(
             reader, identity, None, query.at,
         )?)),
@@ -1923,7 +2032,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         } => environment::explain(reader, identity, at, project, request_id)?,
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
-            View::EphemeralAdmission(environment::choose(reader, at)?)
+            View::EphemeralAdmission(environment::choose(reader, at, environment::Order::Levels)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
@@ -1941,6 +2050,29 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     .ok_or(ErrorCode::NotFound)?
                     .status(),
             )
+        }
+        QueryKind::PriorityLevels => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetPriorityLevels).action(),
+                Target::Installation,
+            )?;
+            View::Resource(Resource::PriorityLevels(Box::new(
+                mutation::levels::levels(reader)?,
+            )))
+        }
+        QueryKind::ProjectPriority(project) => {
+            check(
+                reader,
+                identity,
+                route(OperationId::GetProjectPriority).action(),
+                Target::Project(project),
+            )?;
+            let chosen = mutation::levels::project(reader, project)?;
+            View::ProjectPriority(Box::new(
+                mutation::levels::levels(reader)?.for_project(&chosen),
+            ))
         }
         QueryKind::NodeDefaults => {
             check(
@@ -2000,6 +2132,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::VolumeScan { after } => storage::volume_scan(reader, identity, after)?,
         QueryKind::VolumeEngineFloor { volume_id } => {
             storage::engine_floor(reader, identity, volume_id)?
+        }
+        QueryKind::VolumeSnapshotPreview { object } => {
+            storage::snapshots::preview(reader, identity, object)?
+        }
+        QueryKind::VolumeSnapshotWork { after } => {
+            storage::snapshots::work(reader, identity, after)?
         }
         QueryKind::VolumeEngineFloors { after, limit } => {
             storage::engine_floors(reader, identity, after, limit)?
@@ -2161,12 +2299,15 @@ fn list(
         | Collection::VolumeReferences { .. }
         | Collection::PermanentLive { .. }
         | Collection::VolumeEngineFloors { .. }
+        | Collection::LiveVolumeSnapshots { .. }
+        | Collection::VolumeSnapshotWork { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
         | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
+        | Collection::VolumeSnapshots { project }
         | Collection::Permanent { project, .. }
         | Collection::ProjectMembers { project }
         | Collection::ProjectKeys { project } => Some(WatchScope::Project { project }),
@@ -2189,6 +2330,7 @@ fn list(
     let mut last = None;
     let scan_collection = match collection {
         Collection::Volumes { project } => Collection::LiveVolumes { project },
+        Collection::VolumeSnapshots { project } => Collection::LiveVolumeSnapshots { project },
         Collection::Permanent {
             project,
             resource_kind: kind,

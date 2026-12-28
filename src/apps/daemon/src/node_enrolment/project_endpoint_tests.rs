@@ -42,6 +42,7 @@ async fn offer_service(
                 command: None,
                 args: None,
                 environment: None,
+                temporary_folders: None,
             }],
             engine: None,
             stopped: false,

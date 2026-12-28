@@ -58,6 +58,17 @@ pub enum Collection {
     VolumeEngineFloors {
         node_id: Uuid,
     },
+    VolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots of a project that are not deleted yet.
+    LiveVolumeSnapshots {
+        project: ProjectScope,
+    },
+    /// The snapshots that a node still has to make or remove.
+    VolumeSnapshotWork {
+        node_id: Uuid,
+    },
     PermanentReconcile,
     HostnameReconcile,
     PermanentRuns {
@@ -85,7 +96,7 @@ pub enum Collection {
     },
     EphemeralPriority {
         project: ProjectScope,
-        priority: u8,
+        priority: u16,
     },
     /// The accounts that run the installation, one row per invitation.
     Operators,
@@ -122,6 +133,7 @@ impl Collection {
         match self {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
@@ -146,6 +158,8 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -162,6 +176,8 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::VolumeSnapshots { project }
+            | Self::LiveVolumeSnapshots { project }
             | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
@@ -188,12 +204,17 @@ errors! {
     VolumeSizeInvalid => ("volume_size_invalid", 400, "Invalid logical volume size"),
     VolumeShrink => ("volume_shrink", 409, "A volume cannot shrink"),
     VolumeTopologyUnsupported => ("volume_topology_unsupported", 409, "Volume placement class is unsupported"),
+    VolumeNameTaken => ("volume_name_taken", 409, "Volume name is in use or reserved"),
     VolumeQuota => ("volume_quota", 409, "Volume logical quota exceeded"),
     VolumeContribution => ("volume_contribution", 409, "Node volume contribution exceeded"),
     VolumeReferenced => ("volume_referenced", 409, "Volume is referenced by a workload"),
     VolumeNotReady => ("volume_not_ready", 409, "A required volume is unready"),
     VolumeWriterBusy => ("volume_writer_busy", 409, "The volume already has a writer"),
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
+    VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
+    VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
+    VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
+    VolumeSnapshotUnsupported => ("volume_snapshot_unsupported", 409, "The volume's node cannot make snapshots"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
     SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
@@ -288,6 +309,7 @@ errors! {
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
     EphemeralClockUnavailable => ("ephemeral_clock_unavailable", 503, "Ephemeral clock unavailable"),
+    PriorityLevelNotAllowed => ("priority_level_not_allowed", 403, "Project may not choose this priority level"),
     EphemeralPolicyDenied => ("ephemeral_policy_denied", 409, "Request is outside ephemeral policy"),
     EphemeralUnsatisfiable => ("ephemeral_unsatisfiable", 409, "No configured node can fit an empty placement"),
     EphemeralAdmissionChanged => ("ephemeral_admission_changed", 409, "Fair admission candidate or revision changed"),

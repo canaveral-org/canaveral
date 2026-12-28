@@ -1576,7 +1576,16 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 72 keeps the settings that a service edit replaces.
+    // Schema 75 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
+    },
+    // Admits waiting environments by priority level.
+    LevelOrder {
+        level_order: RuleCommand,
+    },
+    // Schema 77 keeps the settings that a service edit replaces.
     ServiceHistory {
         service_history: RuleCommand,
     },
@@ -1665,6 +1674,16 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            },
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
             EncodedCommand::ServiceHistory { service_history } => Self::Command {
                 command: Box::new(service_history.command),
                 forwarded_by: service_history.forwarded_by,
@@ -1773,6 +1792,26 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,
