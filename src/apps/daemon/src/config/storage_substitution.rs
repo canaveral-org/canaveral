@@ -5,7 +5,7 @@
 use super::{local_storage_host, storage_host};
 use crate::storage_host::{
     fake::FakeVolumes, local::LocalVolumeDriver, StorageHost, StorageHostError, StorageScan,
-    StorageStep, VolumeCall, VolumeDriver, VolumeFault, VolumeHold,
+    StorageStep, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, VolumeHold,
 };
 use canaveral_domain::*;
 use std::sync::{
@@ -330,6 +330,20 @@ impl<S: Store> Fixture<S> {
         }
     }
 
+    async fn host(&self) -> Node {
+        let query = Query {
+            actor: Actor::Internal,
+            at: 0,
+            kind: QueryKind::LocalNode {
+                node_id: self.node.node_id,
+            },
+        };
+        match self.store.read(query).await.unwrap().unwrap().value {
+            View::Resource(Resource::Node(node)) => node,
+            _ => panic!("missing local node"),
+        }
+    }
+
     async fn volume(&self) -> (Volume, Option<(u64, Option<u64>, bool)>) {
         let View::VolumeCopy { volume, copy } = self
             .store
@@ -495,6 +509,20 @@ async fn drive_to_size<S: Store + 'static>(
     state: &std::path::Path,
     size: u64,
 ) -> Fixture<S> {
+    drive_until(f, state, |view| {
+        let Ok(View::VolumeCopy { copy, .. }) = view else {
+            panic!("missing volume view")
+        };
+        copy.is_some_and(|c| c.observed_bytes == Some(size))
+    })
+    .await
+}
+
+async fn drive_until<S: Store + 'static>(
+    f: Fixture<S>,
+    state: &std::path::Path,
+    done: impl Fn(Result<View, ErrorCode>) -> bool,
+) -> Fixture<S> {
     let store = Arc::new(f.store);
     let signal = crate::watch::ChangeSignal::default();
     let mut changes = signal.subscribe();
@@ -508,7 +536,7 @@ async fn drive_to_size<S: Store + 'static>(
     let observe = async {
         loop {
             changes.changed().await.unwrap();
-            let View::VolumeCopy { copy, .. } = store
+            let view = store
                 .read(Query {
                     actor: Actor::Node(f.node),
                     at: 1,
@@ -516,12 +544,8 @@ async fn drive_to_size<S: Store + 'static>(
                 })
                 .await
                 .unwrap()
-                .unwrap()
-                .value
-            else {
-                panic!("missing volume view")
-            };
-            if copy.is_some_and(|c| c.observed_bytes == Some(size)) {
+                .map(|reply| reply.value);
+            if done(view) {
                 stop.send(()).unwrap();
                 break;
             }
@@ -596,25 +620,41 @@ async fn control_host_provisions_its_pin_and_recovers_the_same_copy_to_grow() {
 }
 
 #[tokio::test]
+async fn control_host_without_a_budget_and_draining_still_deletes_its_volume() {
+    let state = Local::new();
+    let (f, scheduled) = pinned_fixture(MemoryStore::default()).await;
+    let f = drive_to_size(f, &state.path, BLOCK).await;
+    let configure = Mutation::ConfigureNode {
+        node: f.node,
+        name: None,
+        roles: None,
+        budgets: Some(NodeBudgets::default()),
+        tenancy: None,
+    };
+    let version = f.host().await.version;
+    commit(&f.store, f.owner, configure, Some(version)).await;
+    let drain = Mutation::SetPlacementHold {
+        node: f.node,
+        expected_revision: f.host().await.cluster.ledger_revision,
+        hold: PlacementHold {
+            fenced: false,
+            draining: true,
+        },
+    };
+    commit(&f.store, Actor::Node(f.node), drain, None).await;
+    f.delete().await;
+    let gone = |view: Result<View, _>| view.err() == Some(ErrorCode::NotFound);
+    let mut f = drive_until(f, &state.path, gone).await;
+    assert!(f.floor().await.unwrap().deleted);
+    f.object = scheduled;
+    assert!(f.volume().await.1.is_none());
+}
+
+#[tokio::test]
 async fn control_host_requires_its_current_role_and_a_private_root_before_allocating() {
     use super::worker;
     let (f, _) = pinned_fixture(MemoryStore::default()).await;
-    let View::Resource(Resource::Node(mut node)) = f
-        .store
-        .read(Query {
-            actor: Actor::Internal,
-            at: 0,
-            kind: QueryKind::LocalNode {
-                node_id: f.node.node_id,
-            },
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .value
-    else {
-        panic!("missing local node")
-    };
+    let mut node = f.host().await;
     assert!(worker::eligible(&node, f.node));
     let stale = NodeActor {
         incarnation: f.node.incarnation + 1,
@@ -622,16 +662,15 @@ async fn control_host_requires_its_current_role_and_a_private_root_before_alloca
     };
     assert!(!worker::eligible(&node, stale));
     let initial = node.cluster.clone();
+    // Without a budget or while draining it still finishes what it holds.
     node.cluster.budgets.volume_bytes = 0;
-    assert!(!worker::eligible(&node, f.node));
+    node.cluster.placement.draining = true;
+    assert!(worker::eligible(&node, f.node));
     node.cluster = initial.clone();
     node.cluster.roles.host.clear();
     assert!(!worker::eligible(&node, f.node));
     node.cluster = initial.clone();
     node.cluster.roles.control = false;
-    assert!(!worker::eligible(&node, f.node));
-    node.cluster = initial.clone();
-    node.cluster.placement.draining = true;
     assert!(!worker::eligible(&node, f.node));
     node.cluster = initial;
     node.cluster.placement.fenced = true;
@@ -987,6 +1026,95 @@ async fn lost_grow_and_delete_reports_replay_after_a_restart(root: impl Root) {
     assert!(f.floor().await.unwrap().deleted);
 }
 
+/// Its node is off while a volume is deleted, and a newer volume is made
+/// before it returns. The delete still happens, and neither it nor any other
+/// message about the old volume reaches the newer one.
+async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl Root) {
+    let mut f = Fixture::new().await;
+    let (mut host, calls) = root.counted(f.node);
+    f.provision(&mut host).await;
+    drop(host);
+    let before = f.floor().await.unwrap();
+
+    f.delete().await;
+    let ready = Some((2 * BLOCK, Some(2 * BLOCK), false));
+    let (volume, copy) = f.volume().await;
+    assert_eq!((volume.state, copy), (VolumeState::Deleting, ready));
+    let old = f.object;
+    f.object.id = Uuid::from_u128(21);
+    commit(
+        &f.store,
+        f.owner,
+        Mutation::CreateVolume {
+            object: f.object,
+            spec: VolumeSpec {
+                size_bytes: 2 * BLOCK,
+                placement: VolumePlacement::Scheduled,
+            },
+        },
+        None,
+    )
+    .await;
+
+    // The node returns and makes the newer volume first.
+    f.provision(&mut root.host(f.node)).await;
+    let kept = f.floor().await.unwrap();
+    let (mut host, deletes) = root.counted(f.node);
+    assert_eq!(
+        host.step(&f.store, old).await.unwrap(),
+        StorageStep::Reported {
+            operation: VolumeOperation::Delete,
+            event: VolumeEvent::Deleted,
+        }
+    );
+    assert_eq!(host.step(&f.store, old).await.unwrap(), StorageStep::Gone);
+    drop(host);
+
+    // Everything ever asked about the old volume arrives again, also with
+    // the floor from before its delete. The same operation only repeats its
+    // recorded answer. As a new one it makes nothing.
+    let newer = std::mem::replace(&mut f.object, old);
+    let retired = f.floor().await.unwrap();
+    f.object = newer;
+    assert!(retired.deleted && !kept.deleted);
+    let mut driver = root.driver();
+    driver.open(&[retired, kept]).unwrap();
+    let calls = [calls, deletes].map(|calls| calls.lock().unwrap().clone());
+    assert_eq!(calls.concat().len(), 2);
+    let mut operation_id = 100;
+    for call in calls.concat() {
+        for floor in [before, retired] {
+            let _ = driver.call(call, floor);
+            operation_id += 1;
+            let again = VolumeCall {
+                operation_id,
+                ..call
+            };
+            let reply = driver.call(again, floor);
+            let made = matches!(reply, Ok(VolumeEvent::Provisioned { .. }));
+            assert!(!made, "{reply:?}");
+            let look = VolumeCall {
+                effect: VolumeEffect::Observe,
+                ..call
+            };
+            assert_eq!(
+                driver.call(look, retired),
+                Ok(VolumeEvent::Observed {
+                    state: VolumeEngineState::Deleted,
+                    size_bytes: None,
+                })
+            );
+        }
+    }
+    let (volume, copy) = f.volume().await;
+    assert_eq!((volume.state, copy), (VolumeState::Desired, ready));
+    assert!(matches!(f.grow(3 * BLOCK).await, Applied::Resource(_)));
+    assert_eq!(
+        root.host(f.node).step(&f.store, newer).await.unwrap(),
+        grown(3 * BLOCK)
+    );
+}
+
 async fn out_of_date_dispatch_is_refused_before_the_engine(root: impl Root) {
     let f = Fixture::new().await;
     let (mut host, calls) = root.counted(f.node);
@@ -1268,6 +1396,7 @@ both!(
     a_rejected_first_provision_can_be_retired_without_repeated_deletes,
     lost_report_replays_the_recorded_answer,
     lost_grow_and_delete_reports_replay_after_a_restart,
+    a_delete_waits_for_its_node_and_never_reaches_a_newer_volume,
     out_of_date_dispatch_is_refused_before_the_engine,
     superseded_incarnation_cannot_step,
     a_root_behind_committed_floors_is_held,

@@ -78,7 +78,8 @@ use self::{
     node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
     organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
     projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
-    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
+    scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen, vm::VmScreen,
+    vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -167,7 +168,10 @@ impl Screens {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
                 .account
-                .get_or_insert_with(|| cx.new(AccountScreen::new))
+                .get_or_insert_with(|| {
+                    let navigate = self.navigate.clone();
+                    cx.new(|cx| AccountScreen::new(navigate, cx))
+                })
                 .clone()
                 .into_any_element(),
             Route::Installation => self
@@ -468,13 +472,38 @@ impl Screens {
         }
     }
 
+    /// Where a screen looks, such as the organisation and the project, to be
+    /// changed beside its title.
+    pub fn place(&self, route: Route, cx: &App) -> Vec<AnyElement> {
+        let choice = match route {
+            Route::Projects => self.projects().map(|screen| screen.read(cx).choice()),
+            Route::Services => self.services().map(|screen| screen.read(cx).choice()),
+            Route::VirtualMachines => self.vms().map(|screen| screen.read(cx).choice()),
+            Route::Queue => self.queue().map(|screen| screen.read(cx).choice()),
+            Route::Routes => self.routes().map(|screen| screen.read(cx).choice()),
+            Route::Databases => self.databases().map(|screen| screen.read(cx).choice()),
+            _ => None,
+        };
+        let signed_in = Session::global(cx).read(cx).state().me().is_some();
+        let choice = choice.filter(|_| signed_in);
+        // The projects are what the first screen lists, so it has no menu of them.
+        let with_project = route != Route::Projects;
+        choice.map_or_else(Vec::new, |choice| {
+            ProjectChoice::menus(choice, with_project, cx)
+        })
+    }
+
     /// What a screen puts beside its title.
     pub fn tools(&self, route: Route, cx: &mut App) -> Option<AnyElement> {
-        let Route::ProjectCanvas(organisation, project) = route else {
-            return None;
-        };
-        let screen = self.project_canvas(organisation, project)?.clone();
-        Some(screen.update(cx, |screen, cx| screen.tools(cx)))
+        match route {
+            Route::ProjectCanvas(organisation, project) => {
+                let screen = self.project_canvas(organisation, project)?.clone();
+                Some(screen.update(cx, |screen, cx| screen.tools(cx)))
+            }
+            Route::Services => ServicesScreen::tools(self.services()?, cx),
+            Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            _ => None,
+        }
     }
 
     /// The one thing that a screen is most often opened to do, for the bar
@@ -484,6 +513,7 @@ impl Screens {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
             Route::Services => ServicesScreen::main_action(self.services()?, cx),
+            Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
             _ => None,
         }
     }
