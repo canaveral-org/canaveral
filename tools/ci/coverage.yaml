@@ -8769,6 +8769,7 @@ coverage:
           - projects::a_project_opens_and_back_and_forward_work
           - projects::a_project_renamed_meanwhile_is_read_again
           - projects::a_project_that_is_not_empty_is_not_deleted
+          - projects::enter_twice_on_delete_deletes_nothing
           - projects::the_organisation_is_chosen_from_the_keyboard
           - projects::only_organisations_of_ones_own_are_offered
           - projects::the_other_screens_follow_the_project_that_was_opened
