@@ -408,14 +408,16 @@ async fn shared_https_ends_a_certificate_by_its_date() {
         not_before: 900_000,
         expires_at: 1_000_000,
     };
-    let refused = |fixture: &Fixture| {
+    let refused = async |fixture: &Fixture| {
         fixture
             .engine
             .reconcile(fixture.horizon(), fixture.projection.clone(), Vec::new())
+            .await
+            .is_err()
     };
-    assert!(refused(&fixture).await.is_err());
+    assert!(refused(&fixture).await);
     fixture.projection.certificate_clock = Some(1_000_000);
-    assert!(refused(&fixture).await.is_err());
+    assert!(refused(&fixture).await);
 
     let left = canaveral_domain::INGRESS_ACTIVATION_MARGIN_SECONDS + 4;
     fixture.projection.certificate_clock = Some(1_000_000 - left);
