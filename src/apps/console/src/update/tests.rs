@@ -326,6 +326,7 @@ fn make_app(app: &Path, number: u64, starts: &str) {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn the_newest_build_of_the_track_replaces_the_app() {
     let mac = Mac::new();
     mac.release(11, 11, STARTS);
@@ -340,6 +341,7 @@ fn the_newest_build_of_the_track_replaces_the_app() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn the_track_is_kept_on_the_app() {
     let mac = Mac::new();
     assert_eq!(mac.setup().installed.track(), Track::Stable);
@@ -348,6 +350,7 @@ fn the_track_is_kept_on_the_app() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn a_changed_archive_or_another_app_is_refused_and_the_app_stays() {
     let refused = |mac: &Mac, why: Problem| {
         assert_eq!(mac.update(), Err(why));
@@ -371,6 +374,7 @@ fn a_changed_archive_or_another_app_is_refused_and_the_app_stays() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn a_build_that_does_not_start_is_taken_back() {
     // One quits at once and one never opens its window.
     for starts in ["exit 1", "exec sleep 60"] {
@@ -383,6 +387,7 @@ fn a_build_that_does_not_start_is_taken_back() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn an_older_release_is_not_even_fetched() {
     let mac = Mac::new();
     mac.release(9, 9, STARTS);
@@ -392,6 +397,7 @@ fn an_older_release_is_not_even_fetched() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
 fn an_app_where_it_cannot_be_replaced_says_so() {
     let of = |path: &str| Installed::of(Path::new(path)).map(|installed| installed.app);
     assert_eq!(
@@ -483,6 +489,7 @@ mod panel {
     }
 
     #[gpui_kit::test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
     async fn nothing_is_installed_until_the_person_agrees(cx: &mut TestAppContext) {
         let mac = Mac::new();
         mac.release(11, 11, STARTS);
@@ -501,6 +508,7 @@ mod panel {
     }
 
     #[gpui_kit::test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
     async fn a_refused_build_says_why_and_can_be_asked_for_again(cx: &mut TestAppContext) {
         let mac = Mac::new();
         let archive = mac.release(11, 11, STARTS);

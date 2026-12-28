@@ -617,6 +617,7 @@
       "foundation"
     ],
     "core/console-app": [
+      "console",
       "console-app"
     ],
     "core/lease-proofs": [

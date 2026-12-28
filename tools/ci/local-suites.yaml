@@ -310,4 +310,6 @@ core/console:
 core/console-app:
   platforms: [macos-26]
   steps:
+    - working-directory: src/apps/console
+      run: cargo test --locked --lib update::tests
     - run: node tools/ci/check-coverage.mjs --job core/console-app

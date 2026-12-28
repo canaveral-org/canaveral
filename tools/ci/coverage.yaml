@@ -8182,10 +8182,12 @@ coverage:
   - capabilities:
       - feature:console-update-consent
     checks:
-      - job: core/console
+      - job: core/console-app
         tests:
           - canaveral_console::update::tests::panel::nothing_is_installed_until_the_person_agrees
           - canaveral_console::update::tests::panel::a_refused_build_says_why_and_can_be_asked_for_again
+      - job: core/console
+        tests:
           - canaveral_console::update::tests::panel::a_build_from_source_offers_no_updates
   - capabilities:
       - feature:console-update-refusals
@@ -8197,17 +8199,21 @@ coverage:
           - canaveral_console::update::tests::an_older_build_or_one_for_something_else_is_refused
           - canaveral_console::update::tests::a_build_for_a_later_macos_is_not_for_this_one
           - canaveral_console::update::tests::a_build_that_the_release_tooling_signed_is_accepted
+      - job: core/console-app
+        tests:
           - canaveral_console::update::tests::a_changed_archive_or_another_app_is_refused_and_the_app_stays
           - canaveral_console::update::tests::an_older_release_is_not_even_fetched
   - capabilities:
       - feature:console-update-keeps-a-working-app
     checks:
-      - job: core/console
+      - job: core/console-app
         tests:
           - canaveral_console::update::tests::the_newest_build_of_the_track_replaces_the_app
           - canaveral_console::update::tests::the_track_is_kept_on_the_app
           - canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
           - canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
+      - job: core/console
+        tests:
           - canaveral_console::update::tests::a_started_build_says_so_only_in_an_update_folder
   - capabilities:
       - feature:console-app-bundle
