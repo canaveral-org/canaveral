@@ -133,6 +133,7 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
 async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
+    fixture.answer_metrics(Vec::new());
     fixture
         .api
         .reply("listNodes", FakeResponse::problem(500, "internal"));
