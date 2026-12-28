@@ -5,7 +5,7 @@
 use super::{local_storage_host, storage_host};
 use crate::storage_host::{
     fake::FakeVolumes, local::LocalVolumeDriver, StorageHost, StorageHostError, StorageScan,
-    StorageStep, VolumeCall, VolumeDriver, VolumeFault, VolumeHold,
+    StorageStep, VolumeCall, VolumeDriver, VolumeEffect, VolumeFault, VolumeHold,
 };
 use canaveral_domain::*;
 use std::sync::{
@@ -1041,7 +1041,8 @@ async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl
     drop(host);
 
     // Everything ever asked about the old volume arrives again, also with
-    // the floor from before its delete.
+    // the floor from before its delete. The same operation only repeats its
+    // recorded answer. As a new one it makes nothing.
     let newer = std::mem::replace(&mut f.object, old);
     let retired = f.floor().await.unwrap();
     f.object = newer;
@@ -1050,11 +1051,29 @@ async fn a_delete_waits_for_its_node_and_never_reaches_a_newer_volume(root: impl
     driver.open(&[retired, kept]).unwrap();
     let calls = [calls, deletes].map(|calls| calls.lock().unwrap().clone());
     assert_eq!(calls.concat().len(), 2);
+    let mut operation_id = 100;
     for call in calls.concat() {
         for floor in [before, retired] {
-            let reply = driver.call(call, floor);
+            let _ = driver.call(call, floor);
+            operation_id += 1;
+            let again = VolumeCall {
+                operation_id,
+                ..call
+            };
+            let reply = driver.call(again, floor);
             let made = matches!(reply, Ok(VolumeEvent::Provisioned { .. }));
             assert!(!made, "{reply:?}");
+            let look = VolumeCall {
+                effect: VolumeEffect::Observe,
+                ..call
+            };
+            assert_eq!(
+                driver.call(look, retired),
+                Ok(VolumeEvent::Observed {
+                    state: VolumeEngineState::Deleted,
+                    size_bytes: None,
+                })
+            );
         }
     }
     let (volume, copy) = f.volume().await;
