@@ -8368,6 +8368,7 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::update::tests::panel::a_build_from_source_offers_no_updates
+          - canaveral_console::update::tests::panel::an_app_without_update_keys_looks_for_nothing_and_shows_no_error
   - capabilities:
       - feature:console-update-refusals
     checks:

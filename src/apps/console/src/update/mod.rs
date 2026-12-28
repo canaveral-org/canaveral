@@ -11,7 +11,12 @@ pub mod manifest;
 pub mod panel;
 pub mod source;
 
-use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    fmt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 
@@ -146,11 +151,16 @@ pub struct Setup {
 impl Setup {
     /// The running app, its keys and GitHub.
     fn built_in() -> Result<Self, Problem> {
-        let keys = Keys::built_in().ok_or(Problem::NotAnApp)?;
-        let number = Build::current().number.ok_or(Problem::NotAnApp)?;
         let executable = std::env::current_exe().map_err(|_| Problem::NotAnApp)?;
+        Self::of(Keys::built_in(), Build::current().number, &executable)
+    }
+
+    /// Without keys no update could be believed, so none is looked for.
+    fn of(keys: Option<Keys>, number: Option<u64>, executable: &Path) -> Result<Self, Problem> {
+        let keys = keys.ok_or(Problem::NotAnApp)?;
+        let number = number.ok_or(Problem::NotAnApp)?;
         Ok(Self {
-            installed: Installed::of(&executable)?,
+            installed: Installed::of(executable)?,
             number,
             keys,
             source: Arc::new(source::GitHub),
