@@ -15,6 +15,7 @@ const DOCKER_USER: &str = "DOCKER-USER";
 pub(super) const RESOLVERS: [&str; 2] = [PUBLIC, "93.184.216.53"];
 /// More records than one datagram carries.
 const MANY: u8 = 100;
+const TAKEOVERS: usize = 5;
 
 /// Answers every TCP connection to any address of its namespace.
 pub(super) fn serve() {
@@ -101,17 +102,30 @@ fn public_answer(resolver: u8, query: &[u8], tcp: bool) -> Option<Vec<u8>> {
     Some(reply)
 }
 
+/// Sends to `address` without a pause until it is stopped.
+pub(super) fn flood(address: Ipv4Addr) {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    println!("ready");
+    loop {
+        for port in 20_000..20_016 {
+            // An ICMP answer to an earlier packet shows up here.
+            let _ = socket.send_to(b"flood", (address, port));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 struct Server(Child);
 
 impl Server {
     fn start(guest: Option<&Guest>) -> Self {
-        Self::start_as("--serve", guest)
+        Self::start_as(&["--serve"], guest)
     }
 
-    fn start_as(mode: &str, guest: Option<&Guest>) -> Self {
+    fn start_as(mode: &[&str], guest: Option<&Guest>) -> Self {
         let here = std::env::current_exe().unwrap();
         let mut command = guest.map_or_else(|| Process::new(&here), |guest| guest.command(&here));
-        let mut child = command.arg(mode).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = command.args(mode).stdout(Stdio::piped()).spawn().unwrap();
         let mut ready = String::new();
         BufReader::new(child.stdout.take().unwrap())
             .read_line(&mut ready)
@@ -192,6 +206,14 @@ fn counted(guest: Option<&Guest>, table: &str, chain: &str, needle: &str) -> u64
         .sum()
 }
 
+fn wait_until(done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(2), "nothing sent");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Counts new connections that arrive for anything but a public address.
 fn watch(guest: Option<&Guest>, public: &str) {
     let rules = format!(
@@ -262,7 +284,7 @@ fn public_names(
     beside: &Guest,
     close: impl FnOnce(),
 ) {
-    let _resolvers = Server::start_as("--resolvers", Some(router));
+    let _resolvers = Server::start_as(&["--resolvers"], Some(router));
     routed::nft(
         router,
         &["add chain inet seen queries { type filter hook input priority 300; policy accept; }; add rule inet seen queries udp dport 53 counter; add rule inet seen queries tcp dport 53 tcp flags syn counter"],
@@ -911,9 +933,9 @@ pub(super) fn run() {
 
     // The default route moves. The kernel stops the traffic by itself, and
     // only a new decision lets it flow again. The machine announces its IPv6
-    // groups on the VPN, so of its own packets only IPv4 counts.
+    // groups on the VPN by itself, so of its own packets only IPv4 counts.
     super::nft(&[
-        "add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out oifname vpn0 meta nfproto ipv4 counter; add rule inet left out iifname cvl-wan-host oifname vpn0 counter",
+        "add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out oifname vpn0 meta nfproto ipv4 counter; add rule inet left out iifname cvl-wan-host oifname vpn0 counter; add chain inet left sent { type filter hook postrouting priority 301; policy accept; }; add rule inet left sent iifname cvl-wan-host oifname card1 counter",
     ]);
     default_route("192.168.8.1", OTHER_CARD);
     assert_eq!(reached(None, &[PUBLIC]), [PUBLIC]);
@@ -937,25 +959,42 @@ pub(super) fn run() {
     // Another gateway on the same card also needs a decision.
     default_route("192.168.8.9", OTHER_CARD);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "another gateway");
-    // A VPN takes over: as the default route, and as the two halves.
-    for routes in [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]] {
+    // A VPN takes over again and again, as the default route and as the two
+    // halves, while the workload never stops sending. The first time beside
+    // Docker's drop policy, then without it, because it would hide a leak.
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let sent = || counted(None, "left", "sent", OTHER_CARD);
+    let takeovers = [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]];
+    let rounds = std::iter::repeat_n(takeovers, TAKEOVERS).flatten();
+    for (round, routes) in rounds.enumerate() {
+        if round == takeovers.len() {
+            iptables(&["-P", "FORWARD", "ACCEPT"]);
+        }
         default_route("192.168.8.1", OTHER_CARD);
+        let before = sent();
         assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+        wait_until(|| sent() > before);
         for route in routes {
             ip(&["route", "replace", route, "dev", "vpn0"]);
         }
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(
             path.open(&resolvers, &denied).unwrap(),
             Internet::Closed(InternetBlock::UnsupportedLink)
         );
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(counted(None, "left", "out", "vpn0"), 0);
         assert!(!iptables(&["-S"]).contains("canaveral-internet"));
         for route in routes {
             ip(&["route", "del", route, "dev", "vpn0"]);
         }
     }
+    drop(flood);
+    iptables(&["-P", "FORWARD", "DROP"]);
     default_route("192.168.7.1", CARD);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
@@ -1047,8 +1086,11 @@ pub(super) fn run() {
     iptables(&["-P", "FORWARD", "ACCEPT"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
-    // Someone flushes everything while a VPN takes over: before the link
-    // noticed it, and afterwards together with the routing rules.
+    // Someone flushes everything while a VPN takes over and the workload
+    // never stops sending: before the link noticed the VPN, and afterwards
+    // together with the routing rules.
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let left = |link| counted(None, "left", "out", link);
     for noticed in [false, true] {
         ip(&["route", "replace", "default", "dev", "vpn0"]);
         if noticed {
@@ -1061,15 +1103,17 @@ pub(super) fn run() {
             }
         }
         super::nft(&[
-            "flush ruleset; add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out iifname cvl-wan-host oifname vpn0 counter",
+            "flush ruleset; add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out iifname cvl-wan-host oifname vpn0 counter; add rule inet left out iifname cvl-wan-host oifname card0 counter",
         ]);
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
-        assert_eq!(counted(None, "left", "out", "vpn0"), 0, "after a flush");
         default_route("192.168.7.1", CARD);
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "without rules");
+        assert_eq!((left("vpn0"), left(CARD)), (0, 0), "after a flush");
         assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+        wait_until(|| left(CARD) > 0);
         assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     }
+    drop(flood);
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
     // Closing affects only the workload that asked.

@@ -33,6 +33,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             installation_name: "Test installation".into(),
             node_name: "Ingress node".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,
@@ -129,7 +130,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
         replicas: 1,
         containers: vec![ServiceContainer {
             name: "web".into(),
-            image: ImageRef { id: id(1) },
+            image: ImageRef { id: id(1) }.into(),
             resources: Resources {
                 cpu_millicores: 100,
                 ..Default::default()
@@ -144,6 +145,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             secrets: vec![],
             command: None,
             args: None,
+            environment: None,
         }],
     });
     let route_spec = |port| {
@@ -488,7 +490,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             Mutation::EditProjectMember {
                 project,
                 member_id: project_member.id,
-                role: ProjectRole::Owner,
+                role: ProjectRole::Admin,
             }
         )
         .await,
@@ -515,7 +517,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
     );
     // Losing the owner role drops the permission, so a later owner role does
     // not bring it back.
-    for (seq, version, role) in [(676, 2, ProjectRole::Member), (677, 3, ProjectRole::Owner)] {
+    for (seq, version, role) in [(676, 2, ProjectRole::Member), (677, 3, ProjectRole::Admin)] {
         assert!(matches!(
             send(
                 store,

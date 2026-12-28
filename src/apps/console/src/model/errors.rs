@@ -479,7 +479,7 @@ pub fn describe_member_change(error: &Error) -> Wording {
 /// The text for a failed change to someone's project access.
 pub fn describe_project_access_change(error: &Error) -> Wording {
     match error.code() {
-        Some(ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
+        Some(ErrorCode::LastAdmin | ErrorCode::LastOwner) => LAST_PROJECT_ADMIN,
         _ => describe_change(error),
     }
 }
@@ -735,6 +735,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This still contains other things.",
             "Remove what it contains first.",
         ),
+        LastAdmin => LAST_PROJECT_ADMIN,
         LastOwner => w(
             "An organisation needs at least one owner.",
             "Make someone else an owner first.",
@@ -959,6 +960,24 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
         ),
+        // Images.
+        ImageNameInvalid => w(
+            "This is not the name of an image.",
+            "Check it. It looks like nginx:1.29 or ghcr.io/acme/app:v2.",
+        ),
+        ImageNotFound => w(
+            "The registry has no image with this name.",
+            "Check the name and the part after the colon.",
+        ),
+        ImageAccessDenied => w(
+            "This image does not exist, or needs a login.",
+            "Check the name. Canaveral only runs public images for now.",
+        ),
+        ImageUnsupported => w(
+            "This image has no version that Canaveral can run.",
+            "Choose an image for Linux on x86_64 or aarch64.",
+        ),
+        ImageRegistryUnavailable => w("The image's registry did not answer.", TRY_AGAIN),
         // Models.
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",
