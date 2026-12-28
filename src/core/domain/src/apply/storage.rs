@@ -1018,7 +1018,7 @@ fn create(
     }
     if let Some(snapshot) = restored_from {
         let snapshot = volume_snapshot_object(project, snapshot);
-        snapshots::claim(plan, reader, snapshot, object.id, &mut spec)?;
+        snapshots::claim(plan, reader, identity, snapshot, object.id, &mut spec)?;
     }
     publish_write(
         plan,
