@@ -102,8 +102,8 @@ impl ServiceCommand {
     }
 
     #[cfg_attr(
-        test,
-        allow(dead_code, reason = "The installer test runs no command line")
+        any(test, not(target_os = "linux")),
+        allow(dead_code, reason = "Only a Linux command line runs containers")
     )]
     pub(crate) fn runs_containers(
         &self,

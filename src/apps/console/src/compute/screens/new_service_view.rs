@@ -14,7 +14,7 @@ use super::{
     form, Image, NewServiceScreen, Stage,
 };
 use crate::{
-    canvas,
+    canvas::{self, BlockVisual},
     kit::{self, Symbol},
     model::{
         errors::{self, Wording},
@@ -490,9 +490,8 @@ impl NewServiceScreen {
             .into_any_element()
     }
 
-    /// The block as it will be on the canvas, drawn by the canvas. Without room
-    /// beside the form it is one line above it.
-    fn preview(&self, wide: bool, cx: &App) -> AnyElement {
+    /// What the service will be called, and its image once one is known.
+    fn named(&self, cx: &App) -> (String, Option<String>) {
         let name = self.name.value(cx);
         let name = match name.trim() {
             "" => words::NAMELESS,
@@ -502,8 +501,26 @@ impl NewServiceScreen {
             Image::Found { found, .. } if !self.renamed(cx) => Some(words::image(found).0),
             _ => None,
         };
-        let said = words::preview(name, image.as_deref(), self.sizing.copies());
-        let copies = usize::try_from(self.sizing.copies()).unwrap_or_default();
+        (name.into(), image)
+    }
+
+    /// The block as the form describes it now. There is none any more once the
+    /// service was made.
+    pub fn block(&self, cx: &App) -> Option<BlockVisual> {
+        let (name, image) = self.named(cx);
+        let copies = usize::try_from(self.copies()).unwrap_or_default();
+        self.made
+            .is_none()
+            .then(|| service_draft(&name, image, copies))
+    }
+
+    /// The block as it will be on the canvas, drawn by the canvas. Without room
+    /// beside the form it is one line above it.
+    fn preview(&self, wide: bool, cx: &App) -> AnyElement {
+        let (name, image) = self.named(cx);
+        let name = name.as_str();
+        let said = words::preview(name, image.as_deref(), self.copies());
+        let copies = usize::try_from(self.copies()).unwrap_or_default();
         let palette = kit::palette(cx);
         let preview = div()
             .id("preview")
@@ -732,7 +749,7 @@ impl Render for NewServiceScreen {
             .flex()
             .flex_col()
             .child(self.measure(cx))
-            .children((!wide).then(|| self.preview(false, cx)))
+            .children((self.pictured && !wide).then(|| self.preview(false, cx)))
             .child(kit::scrolling(
                 "form",
                 div()
@@ -741,7 +758,7 @@ impl Render for NewServiceScreen {
                     .gap_6()
                     .p_6()
                     .child(form)
-                    .children(wide.then(|| self.preview(true, cx))),
+                    .children((self.pictured && wide).then(|| self.preview(true, cx))),
             ))
             .child(self.footer(cx))
             .into_any_element()
