@@ -7,8 +7,8 @@ source tools/ci/container-fixture.sh
 test -e /dev/kvm || { echo "This host has no KVM" >&2; exit 1; }
 # Kept between runs where the caller gives folders: the image is large.
 images=${CNV_VM_IMAGES:-$fixture/system-images}
-engine=${CNV_VM_ENGINE:-$fixture/vm-engine}
-sudo install -d -m 0700 -- "$images" "$engine"
+machine_engine=${CNV_VM_ENGINE:-$fixture/vm-engine}
+sudo install -d -m 0700 -- "$images" "$machine_engine"
 
 cc -std=c17 -O2 -Wall -Wextra -Werror -static -o "$downloads/host-http" \
   src/core/compute/backends/container/tests/fixtures/host_http.c
@@ -35,7 +35,7 @@ sudo mount --make-private "$fixture/service-mounts"
 settings=(
   "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE"
   "CNV_VM_IMAGES=$images"
-  "CNV_VM_ENGINE=$engine"
+  "CNV_VM_ENGINE=$machine_engine"
   "CNV_QEMU_HELPER=$helper"
   # The whole case runs on one thread, whose usual 2 MiB is too little for it
   # without optimisation.
