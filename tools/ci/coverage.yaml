@@ -2469,6 +2469,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::local_status::tests::a_start_clears_files_that_a_killed_daemon_was_still_writing
           - durable::acknowledged_cli_writes_survive_sigkill
       - job: core/foundation-store
         tests:
