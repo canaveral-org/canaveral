@@ -842,31 +842,33 @@ impl DatabaseHost<'_> {
     }
 
     /// Tells control what this host's executor can run, once it says so.
+    /// Control ignores a report from the same second as the one before, and
+    /// this host may have enrolled in this very second.
     async fn report_features(&self, daemon: &Path) {
         let until = std::time::Instant::now() + Duration::from_secs(30);
-        let inventory = loop {
+        loop {
             assert!(!self.worker.is_finished(), "the database worker stopped");
             let inventory = canaverald::inventory(daemon, true).await.unwrap();
             if !inventory.features.is_empty() {
-                break inventory;
+                assert_eq!(inventory.features, all_features());
+                let report = Mutation::ReportInventory {
+                    node_id: self.subject.node_id,
+                    incarnation: self.subject.incarnation,
+                    inventory,
+                };
+                let actor = Actor::Node(self.subject);
+                match propose(self.store, None, actor, report, None)
+                    .await
+                    .unwrap()
+                {
+                    Applied::Resource(_) => return,
+                    Applied::Empty => {}
+                    other => panic!("control refused the report: {other:?}"),
+                }
             }
             assert!(std::time::Instant::now() < until, "no executor features");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
-        assert_eq!(inventory.features, all_features());
-        propose(
-            self.store,
-            None,
-            Actor::Node(self.subject),
-            Mutation::ReportInventory {
-                node_id: self.subject.node_id,
-                incarnation: self.subject.incarnation,
-                inventory,
-            },
-            None,
-        )
-        .await
-        .unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn check(
