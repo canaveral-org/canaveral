@@ -1,10 +1,16 @@
 //! What the Virtual machines screens say: the permanent virtual machines of a
 //! project, one of them, and what the API cannot do with them yet.
 
-use canaveral_sdk::types::{PermanentVmConfigArchitecture, VmResource};
+use canaveral_sdk::types::{
+    PermanentConditionType, PermanentReplicaState, PermanentState, PermanentVmConfigArchitecture,
+    PlacementBlockReason, VmResource,
+};
 
 use super::permanent;
-use crate::model::specs::{self, Platform};
+use crate::model::{
+    look::Tone,
+    specs::{self, Platform},
+};
 
 pub const LIST: &str = "Virtual machines";
 pub const LOADING: &str = "Loading virtual machines…";
@@ -99,6 +105,40 @@ pub fn boots(vm: &VmResource) -> String {
         Platform::Windows => format!("Windows from install media {image}"),
         platform => format!("{} from image {image}", self::platform(platform)),
     }
+}
+
+/// How a virtual machine does, in the words that a service has for the same.
+pub fn standing(vm: &VmResource) -> (Tone, String) {
+    if vm.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into());
+    }
+    let mut conditions = vm.conditions.iter();
+    let blocked =
+        conditions.find(|condition| condition.r#type == PermanentConditionType::PlacementBlocked);
+    if let Some(blocked) = blocked {
+        let reason = PlacementBlockReason::from(blocked.reason.as_str());
+        let reason = permanent::block_reason(&reason);
+        let mut letters = reason.chars();
+        let first = letters.next().into_iter().flat_map(char::to_uppercase);
+        return (Tone::Warning, first.chain(letters).collect());
+    }
+    let (tone, words) = match vm.observed.first().map(|report| &report.state) {
+        None => (Tone::Idle, permanent::NOT_REPORTED),
+        Some(PermanentReplicaState::Starting) => (Tone::Busy, "Starting"),
+        Some(PermanentReplicaState::Ready) => (Tone::Active, "Running"),
+        Some(PermanentReplicaState::NotReady) => (Tone::Warning, "Not ready yet"),
+        Some(PermanentReplicaState::Stopped) => (Tone::Danger, "Stopped"),
+        Some(PermanentReplicaState::Uncertain) => (Tone::Warning, "Its machine does not answer"),
+        Some(PermanentReplicaState::Unknown(other)) => {
+            return (Tone::Idle, format!("Other state ({other})"))
+        }
+    };
+    (tone, words.into())
+}
+
+/// What a virtual machine runs, such as "Linux".
+pub fn system(vm: &VmResource) -> &'static str {
+    platform(Platform::of(&vm.spec.workload.config.boot).0)
 }
 
 pub fn row_detail(vm: &VmResource) -> String {

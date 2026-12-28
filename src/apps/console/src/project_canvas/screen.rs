@@ -267,6 +267,8 @@ impl ProjectCanvas {
                 if let Some(service) = form.update(cx, |form, _| form.take_unseen()) {
                     canvas.finish(service, false, cx);
                     canvas.draw(cx);
+                } else if canvas.adding.give_up(cx) {
+                    canvas.draw(cx);
                 }
             });
             self.form_changed = Some(changed);
@@ -520,6 +522,7 @@ impl ProjectCanvas {
         };
         let mut map = Map::new(Answers {
             services: &things.services,
+            vms: &things.vms,
             volumes: &things.volumes,
             routes: &things.routes,
             hostnames: Some(&things.hostnames),
@@ -671,6 +674,7 @@ impl ProjectCanvas {
         match thing {
             Thing::Service(id) => Some(Route::Service(organisation, project, id)),
             Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
+            Thing::Vm(id) => Some(Route::Vm(organisation, project, id)),
             Thing::Volume(_) | Thing::New => None,
         }
     }
@@ -679,7 +683,7 @@ impl ProjectCanvas {
         let to = self.screen(thing)?;
         let navigate = self.navigate.clone();
         let id = match thing {
-            Thing::Route(id) | Thing::Service(id) | Thing::Volume(id) => id,
+            Thing::Route(id) | Thing::Service(id) | Thing::Vm(id) | Thing::Volume(id) => id,
             Thing::New => return None,
         };
         let button = kit::action(
@@ -883,6 +887,9 @@ impl ProjectCanvas {
             .children(part("services", words::SERVICES, |thing| {
                 matches!(thing, Thing::Service(_))
             }))
+            .children(part("vms", words::VMS, |thing| {
+                matches!(thing, Thing::Vm(_))
+            }))
             .children(part("volumes", words::VOLUMES, |thing| {
                 matches!(thing, Thing::Volume(_))
             }))
@@ -938,7 +945,7 @@ impl ProjectCanvas {
         self.known_details(selected?, cx)
     }
 
-    /// What the canvas itself knows of an address or a volume.
+    /// What the canvas itself knows of anything but a service.
     fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let map = self.map();
         let shown = map.blocks.get(&thing)?;

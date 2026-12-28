@@ -543,7 +543,7 @@ impl Fixture {
     /// Nothing is in the projects of [`projects`], as their cards read it once.
     pub fn answer_empty_projects(&self) {
         let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": "c1" });
-        for list in ["listRoutes", "listServices", "listVolumes"] {
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             for _ in 0..2 {
                 self.api
                     .reply(list, FakeResponse::new(200, nothing.clone()));
@@ -1486,6 +1486,7 @@ impl Fixture {
                 ("listDatabases", databases()),
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
+                ("listVms", json!({ "items": [], "nextCursor": null })),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),

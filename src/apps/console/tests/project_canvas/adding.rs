@@ -362,6 +362,79 @@ async fn a_service_made_while_nobody_looks_gets_its_spot(cx: &mut TestAppContext
     assert_eq!(selected, 0, "nobody asked for its details");
 }
 
+/// Closes the form while its service is on its way.
+fn close_unanswered(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    tap(cx, window, "create");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.press("escape", cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    assert!(!spoken(cx, window).contains("Look up"), "the form is open");
+}
+
+#[gpui_kit::test]
+async fn a_service_on_its_way_keeps_its_spot_after_the_form_closed(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    close_unanswered(cx, window);
+    assert_eq!(positions(cx, &screen), shown, "its block still stands");
+    shop.create(&fixture, answer);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert!(!tree.contains("Not created yet"), "{tree}");
+    assert_eq!(positions(cx, &screen), shown);
+}
+
+#[gpui_kit::test]
+async fn a_service_that_was_refused_after_the_form_closed_leaves_no_block(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(3), admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let answer = fixture.api.reply_later("createService");
+    close_unanswered(cx, window);
+    answer.send(FakeResponse::problem(403, "forbidden"));
+    settle(cx);
+    spoken(cx, window);
+    assert_eq!(positions(cx, &screen).len(), 3);
+    // The form still has what was typed, and why it did not work.
+    click(cx, window, "add-service");
+    let field = cx.update(|cx| form.read(cx).image().clone());
+    assert_eq!(value(cx, &field), "nginx:1.29");
+    assert_eq!(positions(cx, &screen).len(), 4);
+}
+
+/// The answer is there, and the form was not drawn since.
+#[gpui_kit::test]
+async fn a_service_made_in_the_moment_someone_leaves_gets_its_spot(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut shop = Shop::new(3);
+    let (window, _, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    click(cx, window, "add-service");
+    let form = form(cx, &screen);
+    name_image(cx, &fixture, window, &form);
+    let shown = positions(cx, &screen);
+    let answer = fixture.api.reply_later("createService");
+    tap(cx, window, "create");
+    shop.create(&fixture, answer);
+    settle(cx);
+    cx.update(|cx| screen.update(cx, |screen, cx| screen.leave(cx)));
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Look up"), "the form is open: {tree}");
+    assert_eq!(positions(cx, &screen), shown);
+}
+
 #[gpui_kit::test]
 async fn the_coming_block_is_brought_into_sight_beside_the_form(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
