@@ -38,6 +38,7 @@ const CALLERS: &[(&str, &str)] = &[
 /// empty project, which the people and keys of the other project cannot see.
 const ANSWERS: &str = "
 operation                         none  out   xkey  fown  fkey  gone  left  memb  admin owner oper  k0    kread kuse  kbld
+addModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 bindDatabase                      401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 cancelEphemeral                   401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
 changePassword                    401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
@@ -91,6 +92,7 @@ getInstallation                   401   401   401   403   403   403   403   403 
 getInstallationDiagnostics        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 getJoinMaterial                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 getMe                             401   401   401   ok    403   ok    ok    ok    ok    ok    ok    403   403   403   403
+getModel                          401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getNode                           401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 getNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 getNodeMetrics                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
@@ -102,6 +104,7 @@ getOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403 
 getOrganisationEphemeralPolicy    401   401   401   404   404   404   403   403   403   ok    403   404   404   404   404
 getOrganisationMember             401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404
 getProject                        401   401   401   404   404   404   404   ok    ok    ok    404   404   ok    404   404
+getProjectCanvas                  401   401   401   404   404   404   404   ok    ok    403   404   404   ok    404   404
 getProjectEphemeralPolicy         401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 getProjectKey                     401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404
 getProjectMember                  401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404
@@ -127,6 +130,7 @@ listDatabases                     401   401   401   404   404   404   404   ok  
 listEphemeral                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
 listGrantCandidates               404   404   404   404   404   404   404   404   ok    ok    404   404   404   404   404
 listJoinTokens                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
+listModels                        401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 listNodeMetrics                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 listNodes                         401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 listOperators                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
@@ -147,10 +151,12 @@ manageControlMembership           404   404   404   404   404   404   404   404 
 manageRoute                       401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 manageService                     401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
 manageVm                          401   401   401   404   404   404   404   403   ok    404   404   404   404   404   404
+placeCanvasBlocks                 401   401   401   404   404   404   404   403   ok    403   404   404   403   404   ok
 publishIngress                    401   401   401   404   404   404   404   403   ok    403   404   404   403   404   404
 redeemSetup                       401   401   401   ok    401   ok    ok    ok    ok    ok    ok    401   401   401   401
 registerRecoveryKey               401   401   401   403   403   403   403   403   403   403   ok    403   403   403   403
 releaseEphemeral                  401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
+removeModel                       401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 removeNode                        404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 removeOperator                    401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 renewEphemeral                    401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404
@@ -162,6 +168,7 @@ setIngressAddresses               401   401   401   404   404   404   404   404 
 setIngressDelegation              401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 setIngressLimits                  401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 setIngressPermission              401   401   401   404   404   404   404   404   ok    404   404   404   404   404   404
+setModelNodes                     401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404
 setNodeDefaults                   404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 setNodePlacement                  404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404
 setOrganisationEphemeralCeiling   401   401   401   404   404   404   403   403   403   403   ok    404   404   404   404
