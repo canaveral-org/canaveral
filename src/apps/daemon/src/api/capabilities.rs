@@ -31,7 +31,7 @@ use tokio::time::{timeout, timeout_at, Instant};
 use uuid::Uuid;
 
 const MAX_CAPABILITY_SOCKETS_PER_ORGANISATION: usize = 16;
-const MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION: usize = 64;
+const MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION: usize = 32;
 /// Sockets for files, commands, terminals and the display.
 const CALL_SOCKETS: SocketLimits = SocketLimits {
     total: 32,
@@ -40,7 +40,9 @@ const CALL_SOCKETS: SocketLimits = SocketLimits {
 };
 /// Sockets that each carry one TCP connection. They have places of their own,
 /// so that a website in a browser cannot take those of other work. The guest
-/// agent has 16 streams for a target, and four of them stay free.
+/// agent has 16 streams for a target, and four of them stay free. An
+/// organisation gets half of the connections that the API accepts from one
+/// address by default.
 const NETWORK_SOCKETS: SocketLimits = SocketLimits {
     total: 128,
     organisation: MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION,
@@ -593,17 +595,19 @@ mod tests {
         let full = |scope| assert_eq!(tunnel(scope).err().unwrap().0, ErrorCode::CapabilityBusy);
         let mut tunnels: Vec<_> = (0..12).map(|_| tunnel(scope(1, 1)).unwrap()).collect();
         full(scope(1, 1));
-        for lease in 2..=53 {
+        for lease in 2..=21 {
             tunnels.push(tunnel(scope(1, lease)).unwrap());
         }
-        full(scope(1, 54));
-        for lease in 1..=64 {
-            tunnels.push(tunnel(scope(2, lease)).unwrap());
+        full(scope(1, 22));
+        for organisation in 2..=4 {
+            for lease in 1..=32 {
+                tunnels.push(tunnel(scope(organisation, lease)).unwrap());
+            }
         }
-        full(scope(3, 1));
+        full(scope(5, 1));
         permits.clear();
         assert!(take(scope(1, 1)).is_ok());
-        full(scope(3, 1));
+        full(scope(5, 1));
         tunnels.clear();
         assert!(sockets.0.lock().unwrap().is_empty());
     }
