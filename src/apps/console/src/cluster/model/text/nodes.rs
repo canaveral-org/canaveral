@@ -415,11 +415,11 @@ pub fn about(node: &Node) -> String {
 pub const EMPTY: &str = "Empty this machine";
 pub const EMPTY_INTRO: &str =
     "Nothing new starts here. An app moves once another machine has room for it.";
-pub const MOVES: &str = "Moves and keeps working";
+pub const MOVES: &str = "Moves without stopping";
 pub const STOPS: &str = "Stops, because its data is here";
 pub const VMS_RESTART: &str = "Virtual machines here stop at once and start on another machine.";
 pub const USE_AGAIN: &str = "Use this machine again";
-pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts.";
+pub const USE_AGAIN_INTRO: &str = "New work can come here again. What stopped here starts again.";
 /// The installation did not say that it empties the machine. It never does
 /// while it can have protected virtual machines that not every control node can
 /// move.

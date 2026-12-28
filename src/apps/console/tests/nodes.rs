@@ -354,7 +354,8 @@ async fn a_machine_is_emptied_and_used_again(cx: &mut TestAppContext) {
             let reply = FakeResponse::new(200, node.clone());
             fixture.api.reply(operation, reply);
         }
-        let list = json!({ "items": [node], "nextCursor": null, "watchCursor": "n2" });
+        let mut list = common::nodes();
+        list["items"][0] = node;
         let reply = FakeResponse::new(200, list);
         fixture.api.reply("listNodes", reply);
         click(cx, window, "submit");
