@@ -8759,6 +8759,7 @@ coverage:
           - service_panel::volumes::a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready
           - service_panel::volumes::a_volume_of_the_project_is_given_and_taken_away
           - service_panel::volumes::the_machine_is_chosen_only_when_it_is_not_known
+          - service_panel::volumes::without_a_machine_for_volumes_the_panel_says_what_helps
           - service_panel::a_name_that_two_services_have_is_no_address
           - service_panel::what_could_not_be_read_is_said_and_read_again
           - service_panel::the_panel_charts_what_the_copies_use

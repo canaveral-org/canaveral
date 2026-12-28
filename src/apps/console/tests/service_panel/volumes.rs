@@ -52,7 +52,7 @@ async fn with_volumes(
     answer("listServices", services(&service));
     answer("listNodes", machines);
     // Read again and again while the panel is open.
-    for _ in 0..8 {
+    for _ in 0..16 {
         answer("getServiceMetrics", common::no_use());
     }
     beside_project(cx, fixture, service).await.0
@@ -107,9 +107,9 @@ fn change(
         answer("listServices", services(&service));
         answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
         answer("getService", service.clone());
+        cx.executor().advance_clock(Duration::from_secs(16));
+        settle(cx);
     }
-    cx.executor().advance_clock(Duration::from_secs(16));
-    settle(cx);
     sent(fixture, "editService").pop().unwrap()
 }
 
@@ -236,7 +236,10 @@ async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext
     let create = sent(&fixture, "createVolume").pop().unwrap();
     assert_eq!(create.body["placement"]["nodeId"], NODE_TWO);
     expect(&said(cx, window), &[volume_words::FOLLOWS]);
+}
 
+#[gpui_kit::test]
+async fn without_a_machine_for_volumes_the_panel_says_what_helps(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let read = (one_copy(json!([])), &[][..]);
     let window = with_volumes(cx, &fixture, read, machines(&[])).await;
