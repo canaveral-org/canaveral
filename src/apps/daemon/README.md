@@ -147,7 +147,7 @@ Do not:
 - run two daemons on one state directory;
 - change `replication_bind` after the replica is created;
 - upgrade a replicated cluster node by node across a replication protocol
-  change (database schema 60 to 61 is one). Old and new voters cannot
+  change (database schema 61 to 62 is one). Old and new voters cannot
   replicate. Plan for loss of quorum.
 
 ## Joining more machines (preview)
