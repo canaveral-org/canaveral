@@ -33,16 +33,6 @@ pub fn is_lined(cx: &App) -> bool {
     contrast(cx) == Contrast::More
 }
 
-/// How strong the pale band of what is reserved is, on the empty part of a
-/// meter or a ring.
-pub(super) fn reserved(usual: f32, cx: &App) -> f32 {
-    if is_lined(cx) {
-        0.7
-    } else {
-        usual
-    }
-}
-
 /// How strongly something steps back that is old, gone or not meant now. With
 /// more contrast it still does, but its words stay easy to read.
 pub fn faded(share: f32, cx: &App) -> f32 {

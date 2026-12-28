@@ -19,6 +19,34 @@ pub enum Contrast {
     More,
 }
 
+impl Contrast {
+    /// How strong a line is that is paler than its colour.
+    pub fn line(self, usual: f32) -> f32 {
+        match self {
+            Self::Usual => usual,
+            Self::More => usual.max(0.7),
+        }
+    }
+
+    /// How strong the ink is on the part of a ring or a meter that is not
+    /// filled.
+    pub fn track(self) -> f32 {
+        match self {
+            Self::Usual => 0.09,
+            Self::More => 0.3,
+        }
+    }
+
+    /// How strong a pale band is that ends in a mark. With more contrast only
+    /// the mark is left: a firmer band would look like what is over it.
+    pub fn band(self, usual: f32) -> f32 {
+        match self {
+            Self::Usual => usual,
+            Self::More => 0.,
+        }
+    }
+}
+
 /// A colour as `0xRRGGBB`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rgb(pub u32);
@@ -86,7 +114,7 @@ impl Palette {
 }
 
 impl Rgb {
-    fn towards(self, other: Rgb, share: f32) -> Rgb {
+    pub(crate) fn towards(self, other: Rgb, share: f32) -> Rgb {
         let mixed = [16, 8, 0].map(|shift| {
             let [from, to] = [self, other].map(|Rgb(value)| (value >> shift & 0xff) as f32);
             ((from + (to - from) * share).round() as u32) << shift
@@ -327,6 +355,11 @@ mod tests {
             let p = Palette::of(look.0, look.1);
             for surface in [p.canvas, p.grouped, p.raised] {
                 assert_contrast(look, ("edge", p.edge), surface, 3.);
+                let share = look.1.line(0.4);
+                for line in [p.quiet, p.ink, p.service, p.database, p.volume, p.vm] {
+                    let pale = surface.towards(line, share);
+                    assert_contrast(look, ("pale line", pale), surface, 3.);
+                }
             }
         }
     }

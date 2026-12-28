@@ -101,4 +101,27 @@ mod tests {
             }
         }
     }
+
+    /// Of what is in use and what is reserved, the first has to stand out from
+    /// the rest of its ring or meter.
+    #[test]
+    fn what_is_in_use_stands_out_with_more_contrast() {
+        let more = Contrast::More;
+        for (appearance, hues, full) in [
+            (Appearance::Light, LIGHT, FULL[0]),
+            (Appearance::Dark, DARK, FULL[1]),
+        ] {
+            let palette = Palette::of(appearance, more);
+            for surface in [palette.canvas, palette.grouped, palette.raised] {
+                let track = surface.towards(palette.ink, more.track());
+                for hue in hues.into_iter().chain([full]) {
+                    let used = palette.firm(more, hue);
+                    let reserved = track.towards(used, more.band(0.35));
+                    let (a, b) = (luminance(used), luminance(reserved));
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(ratio >= 3., "{appearance:?}: {hue:06x?} is {ratio:.2}");
+                }
+            }
+        }
+    }
 }

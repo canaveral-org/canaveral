@@ -8515,6 +8515,7 @@ coverage:
           - canaveral_console::model::map::tests::apps_have_colours_of_their_own_while_there_are_enough
           - canaveral_console::model::map::tests::the_cards_fit_every_window
           - canaveral_console::kit::hue::tests::every_hue_stands_out_from_the_surfaces_it_is_on
+          - canaveral_console::kit::hue::tests::what_is_in_use_stands_out_with_more_contrast
           - canaveral_console::model::text::nodes::tests::capacity_is_written_with_units
           - canaveral_console::model::text::nodes::tests::the_largest_amount_means_no_limit
           - canaveral_console::model::format::tests::processors_are_counted_in_cpus
