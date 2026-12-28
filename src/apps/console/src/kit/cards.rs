@@ -74,37 +74,30 @@ struct Card {
 }
 
 impl RenderOnce for Card {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        // The card keeps its focus from one drawing to the next.
-        let focus = self.on_open.is_some().then(|| {
-            let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
-            focus.read(cx).clone()
-        });
-        let (hover, ring) = (cx.theme().input, cx.theme().ring);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // The same surface as a machine on the map of the cluster.
-        super::card::card(cx)
-            .id(self.id)
-            .test_support()
-            .role(if self.on_open.is_some() {
-                Role::Button
-            } else {
-                Role::Group
-            })
-            .aria_label(self.name)
+        let surface = super::card::card(cx)
             .flex()
             .flex_col()
             .gap_4()
             .w_full()
             .min_w_0()
             .p_4()
-            .when_some(focus, |card, focus| card.track_focus(&focus.tab_stop(true)))
-            .when_some(self.on_open, |card, on_open| {
-                card.cursor_pointer()
-                    .hover(|style| style.border_color(hover))
-                    .focus_visible(|style| style.border_color(ring))
-                    .on_click(move |_, window, cx| on_open(window, cx))
-            })
-            .children(self.children)
+            .children(self.children);
+        let Some(on_open) = self.on_open else {
+            return surface
+                .id(self.id)
+                .test_support()
+                .role(Role::Group)
+                .aria_label(self.name)
+                .into_any_element();
+        };
+        let hover = cx.theme().input;
+        let surface = surface.hover(|style| style.border_color(hover));
+        super::pressable(self.id, self.name, surface, move |_, window, cx| {
+            on_open(window, cx);
+        })
+        .into_any_element()
     }
 }
 
@@ -221,26 +214,11 @@ pub fn side_panel(
     let name = name.into();
     let on_close = Rc::new(on_close);
     let escape = on_close.clone();
-    div()
-        .id(id)
-        .test_support()
-        .role(Role::Complementary)
-        .aria_label(name.clone())
-        .on_key_down(move |event, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                escape(window, cx);
-            }
-        })
+    let content = div()
         .flex()
-        .flex_none()
         .flex_col()
         .gap_6()
-        .w(px(360.))
-        .h_full()
         .p_4()
-        .overflow_y_scroll()
-        .bg(hsla(palette(cx).grouped))
         .child(
             div()
                 .flex()
@@ -256,7 +234,7 @@ pub fn side_panel(
                         .min_w_0()
                         .truncate()
                         .font_semibold()
-                        .child(name),
+                        .child(name.clone()),
                 )
                 .child(
                     Button::new("close-panel")
@@ -266,7 +244,25 @@ pub fn side_panel(
                         .on_click(move |_, window, cx| on_close(window, cx)),
                 ),
         )
-        .children(children)
+        .children(children);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Complementary)
+        .aria_label(name)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                escape(window, cx);
+            }
+        })
+        .flex()
+        .flex_none()
+        .flex_col()
+        .w(px(360.))
+        .h_full()
+        .bg(hsla(palette(cx).grouped))
+        .child(super::scrolling("panel-content", content))
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is

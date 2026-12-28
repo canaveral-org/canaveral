@@ -503,6 +503,21 @@ impl KernelGate {
         Ok(())
     }
 
+    /// Drop overlay pins whose link is gone. The kernel detaches a TCX link when
+    /// its device is removed, and reports it on ifindex 0 from then on.
+    pub fn forget_removed_overlay(&self) -> io::Result<()> {
+        for label in ["overlay-in", "overlay-out"] {
+            let path = self.directory.join(label);
+            match object(&path, None) {
+                Ok(link) if wire::u32_at(&info::<64>(&link)?, 16)? == 0 => unlink(&path)?,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
+    }
+
     pub fn remove_pins(directory: &Path) -> io::Result<()> {
         match Self::private_directory(directory) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),

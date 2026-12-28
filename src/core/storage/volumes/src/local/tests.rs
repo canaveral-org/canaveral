@@ -4,12 +4,12 @@ use crate::disk::{
 };
 use std::os::unix::fs::{symlink, FileExt, MetadataExt, PermissionsExt};
 
-const LIMITS: Limits = Limits {
+pub(in crate::local) const LIMITS: Limits = Limits {
     max_volumes: 8,
     max_receipts: 64,
     max_logical_bytes: 64 * 1024 * 1024,
 };
-const NO: &Floors = &Floors::unplaced();
+pub(in crate::local) const NO: &Floors = &Floors::unplaced();
 const SEALED: Exposure = Exposure::Descriptor(Confinement::OtherUser);
 
 fn sequence(value: u64) -> NonZeroU64 {
@@ -17,7 +17,7 @@ fn sequence(value: u64) -> NonZeroU64 {
 }
 
 /// Provision uses epoch 1; the first attachment uses epoch 2.
-fn id(epoch: u64) -> Identity {
+pub(in crate::local) fn id(epoch: u64) -> Identity {
     Identity {
         volume: VolumeId::try_from(Uuid::from_u128(1)).unwrap(),
         copy: CopyId::try_from(Uuid::from_u128(2)).unwrap(),
@@ -27,7 +27,7 @@ fn id(epoch: u64) -> Identity {
     }
 }
 
-fn req(operation: u64, epoch: u64) -> Request {
+pub(in crate::local) fn req(operation: u64, epoch: u64) -> Request {
     Request {
         operation: sequence(operation),
         identity: id(epoch),
@@ -99,7 +99,7 @@ fn private_root() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-fn fixture_with(limits: Limits) -> (tempfile::TempDir, LocalVolumes) {
+pub(in crate::local) fn fixture_with(limits: Limits) -> (tempfile::TempDir, LocalVolumes) {
     let (dir, path) = private_root();
     let engine = LocalVolumes::open(&path, limits, NO).unwrap();
     (dir, engine)
@@ -124,7 +124,11 @@ fn provision(engine: &LocalVolumes) -> Outcome {
     outcome
 }
 
-fn attach_as(engine: &LocalVolumes, request: Request, exposure: Exposure) -> Attachment {
+pub(in crate::local) fn attach_as(
+    engine: &LocalVolumes,
+    request: Request,
+    exposure: Exposure,
+) -> Attachment {
     let result = engine.attach(request, exposure, NO).unwrap();
     assert_eq!(result.outcome, attached(request.identity.epoch.get()));
     result.attachment.unwrap()

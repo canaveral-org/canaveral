@@ -12,7 +12,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, OnSelect, Symbol},
+    kit::{self, MainAction, OnSelect, Symbol},
     model::{
         errors, look,
         route::Route,
@@ -74,6 +74,21 @@ impl ServicesScreen {
     /// The dialog that creates a service, while it is open.
     pub fn dialog(&self) -> Option<Entity<ChangeDialog>> {
         self.dialog.as_ref()?.upgrade()
+    }
+
+    /// "New service", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        let (organisation, project) = screen.chosen.as_ref()?.key;
+        let navigate = screen.navigate.clone();
+        Some(MainAction {
+            id: "new-service",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                navigate(Route::NewService(organisation, project), window, cx);
+            }),
+        })
     }
 
     /// Opens the dialog that creates a service from JSON.

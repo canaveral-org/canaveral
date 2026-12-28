@@ -19,7 +19,9 @@ use common::{
     blocked, click, click_far, copy_report, dialog_open, open, operations, placed, press, retype,
     running_service, settle, spoken, visit, Fixture, LAB, NODE_ONE, NODE_TWO, PROJECT, SERVICE,
 };
-use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
+use gpui_kit::{
+    px, size, test::TestWindowExt as _, AnyWindowHandle, Entity, TestAppContext, VisualTestContext,
+};
 use serde_json::{json, Value};
 
 fn id(text: &str) -> Id {
@@ -127,6 +129,29 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     visit(cx, window, &shell, Route::Services);
     common::choose(cx, window, "project-choice", "Example Docs");
     expect(&spoken(cx, window), &[words::EMPTY, words::EMPTY_THEN]);
+}
+
+#[gpui_kit::test]
+async fn the_bar_above_the_services_stays_on_one_line_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    answer_list(&fixture);
+    visit(cx, window, &shell, Route::Services);
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let title = window.find("screen-title").bounds();
+        assert!(title.size.height < px(40.), "{title:?}");
+        // Both ways to make a service are inside the window, beside each other.
+        let json = window.find("new-service-json").bounds();
+        let form = window.find("new-service").bounds();
+        assert!(json.right() <= form.left(), "{json:?} {form:?}");
+        assert!(form.right() <= px(720.), "{form:?}");
+    });
 }
 
 #[gpui_kit::test]
@@ -438,6 +463,39 @@ async fn a_service_says_which_volumes_it_uses(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_service_shows_its_image_by_name_and_its_variables(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut service = one_copy("ready", 0);
+    let container = &mut service["spec"]["workload"]["config"]["containers"][0];
+    container["image"] = common::found_image(json!([]))["image"].clone();
+    container["environment"] = json!([{ "name": "LOG_LEVEL", "value": "info" },
+                                      { "name": "LONG", "value": "x".repeat(100) }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    click_far(cx, window, "technical");
+    let long = format!("LOG_LEVEL=info, LONG={}…", "x".repeat(40));
+    let image = "docker.io/library/nginx:1.29 (sha256:0123456789ab)";
+    let tree = spoken(cx, window);
+    expect(&tree, &[image, &long]);
+    assert!(!tree.contains("Image ID"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn an_image_that_cannot_be_fetched_says_why(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let steps = vec![blocked(0, "images_unresolved")];
+    let mut service = running_service(SERVICE, "example-api", 1, Vec::new(), Some(steps));
+    service["spec"]["workload"]["config"]["containers"][0]["image"] =
+        common::found_image(json!([]))["image"].clone();
+    let why = "docker.io/library/nginx: the registry says this image does not exist.";
+    service["conditions"] = json!([{ "type": "reference_unresolved",
+        "reason": "registry_resolution_unconfirmed", "message": why }]);
+    let (window, _) = on_service(cx, &fixture, vec![ok(service)]).await;
+    let tree = spoken(cx, window);
+    expect(&tree, &[why]);
+    assert!(!tree.contains("registry_resolution_unconfirmed"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
     let digest = format!("sha256:{}", "a".repeat(64));
     for (tag, shown) in [(Some("1.29"), ":1.29"), (None, "")] {
@@ -454,7 +512,10 @@ async fn a_service_names_its_public_image(cx: &mut TestAppContext) {
         let tree = spoken(cx, window);
         expect(
             &tree,
-            &[&format!("docker.io/library/nginx{shown}@{digest}")],
+            &[&format!(
+                "docker.io/library/nginx{shown} (sha256:{})",
+                "a".repeat(12)
+            )],
         );
         assert!(!tree.contains("Image ID"), "{tree}");
     }

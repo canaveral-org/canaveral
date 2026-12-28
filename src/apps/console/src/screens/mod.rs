@@ -22,6 +22,8 @@ pub mod ephemeral;
 pub mod installation;
 #[path = "../cluster/screens/map.rs"]
 pub mod map;
+#[path = "../compute/screens/new_service.rs"]
+pub mod new_service;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -72,11 +74,12 @@ use crate::{
 
 use self::{
     account::AccountScreen, connection::ConnectionScreen, databases::DatabasesScreen,
-    ephemeral::EphemeralScreen, installation::InstallationScreen, node::NodeScreen,
-    nodes::NodesScreen, organisation::OrganisationScreen, organisations::OrganisationsScreen,
-    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
-    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, scope::ProjectChoice,
-    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
+    ephemeral::EphemeralScreen, installation::InstallationScreen, new_service::NewServiceScreen,
+    node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
+    organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
+    projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
+    scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen, vm::VmScreen,
+    vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -111,6 +114,8 @@ pub struct Screens {
     services: Option<Entity<ServicesScreen>>,
     /// The last service visited, with its organisation and project.
     service: Option<OneService>,
+    /// The form for a service of the last project that one was made in.
+    new_service: Option<((Id, Id), Entity<NewServiceScreen>)>,
     vms: Option<Entity<VmsScreen>>,
     /// The last virtual machine visited, with its organisation and project.
     vm: Option<((Id, Id, Id), Entity<VmScreen>)>,
@@ -141,6 +146,7 @@ impl Screens {
             canvas: None,
             services: None,
             service: None,
+            new_service: None,
             vms: None,
             vm: None,
             queue: None,
@@ -152,7 +158,12 @@ impl Screens {
     }
 
     /// The screen of `route`, made now if this is its first visit.
-    pub fn content(&mut self, route: Route, cx: &mut App) -> AnyElement {
+    pub fn content(&mut self, route: Route, window: &mut Window, cx: &mut App) -> AnyElement {
+        if let (Some((_, form)), false) =
+            (&self.new_service, matches!(route, Route::NewService(..)))
+        {
+            form.update(cx, |form, _| form.leave());
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self
@@ -260,6 +271,21 @@ impl Screens {
                 }
                 let kept = self.service.as_ref().expect("just kept");
                 kept.panel.clone().into_any_element()
+            }
+            Route::NewService(organisation, project) => {
+                // The form of another project replaces the one kept.
+                let key = (organisation, project);
+                if self
+                    .new_service
+                    .as_ref()
+                    .is_none_or(|(kept, _)| *kept != key)
+                {
+                    let navigate = self.navigate.clone();
+                    let screen = cx.new(|cx| NewServiceScreen::new(key, navigate, window, cx));
+                    self.new_service = Some((key, screen));
+                }
+                let (_, screen) = self.new_service.as_ref().expect("just kept");
+                screen.clone().into_any_element()
             }
             Route::VirtualMachines => {
                 let navigate = self.navigate.clone();
@@ -423,6 +449,14 @@ impl Screens {
             .map(|kept| &kept.service)
     }
 
+    /// The form for a service of a project, if it is the one kept.
+    pub fn new_service(&self, organisation: Id, project: Id) -> Option<&Entity<NewServiceScreen>> {
+        self.new_service
+            .as_ref()
+            .filter(|(kept, _)| *kept == (organisation, project))
+            .map(|(_, screen)| screen)
+    }
+
     /// The name of what a screen shows, once it is read, for its title.
     pub fn name(&self, route: Route, cx: &App) -> Option<String> {
         match route {
@@ -478,6 +512,7 @@ impl Screens {
     pub fn main_action(&self, route: Route, cx: &App) -> Option<MainAction> {
         match route {
             Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
+            Route::Services => ServicesScreen::main_action(self.services()?, cx),
             Route::Databases => DatabasesScreen::main_action(self.databases()?, cx),
             _ => None,
         }

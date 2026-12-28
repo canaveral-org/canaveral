@@ -73,6 +73,16 @@ pub(super) enum Platform {
 }
 
 impl Platform {
+    pub(super) const ALL: [Self; 2] = [Self::Amd64, Self::Arm64];
+
+    /// The name this software uses for the architecture.
+    pub(super) fn architecture(self) -> &'static str {
+        match self {
+            Self::Amd64 => "x86_64",
+            Self::Arm64 => "aarch64",
+        }
+    }
+
     pub(super) fn native() -> Result<Self, PullError> {
         match std::env::consts::ARCH {
             "x86_64" => Ok(Self::Amd64),
@@ -132,14 +142,14 @@ struct IndexPlatform {
 pub(super) struct Index(Vec<IndexMember>);
 
 impl Index {
-    pub(super) fn select(self, platform: Platform, max: u64) -> Result<Blob, PullError> {
-        let mut matches = self.0.into_iter().filter(|member| {
+    pub(super) fn select(&self, platform: Platform, max: u64) -> Result<Blob, PullError> {
+        let mut matches = self.0.iter().filter(|member| {
             member
                 .platform
                 .as_ref()
                 .is_some_and(|p| platform.accepts(&p.os, &p.architecture, p.variant.as_deref()))
         });
-        let blob = matches.next().ok_or(PullError::Platform)?.blob;
+        let blob = matches.next().ok_or(PullError::Platform)?.blob.clone();
         if matches.next().is_some() {
             return Err(PullError::Platform);
         }
