@@ -477,9 +477,12 @@ fn blocks_by_arrow(cx: &mut TestAppContext, window: AnyWindowHandle) -> BTreeSet
 /// the blocks in it are not there until it is expanded.
 #[gpui_kit::test]
 async fn a_collapsed_group_is_one_block_for_the_keyboard(cx: &mut TestAppContext) {
-    let fixture = Fixture::signed_out();
+    // Only what draws, and the runtime that a key press waits for, with nothing
+    // to do. The whole program would open the stored profile on a thread of
+    // that runtime, which wakes this test at any time.
     let opened = cx.update(|cx| {
-        canaveral_console::init(fixture.connection(), cx);
+        canaveral_console::kit::init(cx);
+        canaveral_console::bridge::init(cx);
         cx.set_reduce_motion(true);
         gpui_kit::open_window(window_options(), cx, |window, cx| {
             cx.new(|cx| CanvasView::new(canvas_with_a_collapsed_group(), window, cx))
