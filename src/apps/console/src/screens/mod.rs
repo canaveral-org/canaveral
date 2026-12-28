@@ -163,6 +163,11 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some((_, canvas)), false) =
+            (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
+        {
+            canvas.update(cx, |canvas, cx| canvas.leave(cx));
+        }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
             Route::Account => self

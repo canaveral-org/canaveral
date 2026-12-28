@@ -249,6 +249,7 @@ pub const SHOW_AS: &str = "Show the project as";
 pub const CANVAS: &str = "Canvas";
 pub const LIST: &str = "List";
 pub const SHOW_ALL: &str = "Show all";
+pub const NEW_SERVICE: &str = "New service";
 pub const SETTINGS: &str = "Settings";
 pub const LOADING: &str = "Loading the project…";
 pub const READING_AGAIN: &str = "Trying again…";

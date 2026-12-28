@@ -1,5 +1,7 @@
 //! A project on its canvas, against a fake API with a made-up shop.
 
+#[path = "project_canvas/adding.rs"]
+mod adding;
 mod common;
 
 use std::time::Duration;

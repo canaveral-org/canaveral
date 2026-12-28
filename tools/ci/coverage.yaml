@@ -17031,6 +17031,10 @@ coverage:
           - project_canvas::the_panel_stops_reading_when_the_list_is_shown
           - project_canvas::a_block_that_was_moved_stays_there_while_the_project_grows
           - project_canvas::an_empty_project_says_so
+          - project_canvas::adding::a_new_service_goes_to_the_spot_that_was_chosen
+          - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
+          - project_canvas::adding::the_first_service_of_a_project_is_added_beside_the_empty_one
+          - project_canvas::adding::only_an_admin_can_add_a_service_here
 
   - capabilities:
       - query:RemoteVolumeWork

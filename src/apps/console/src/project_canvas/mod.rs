@@ -5,6 +5,7 @@
 //! gives each block a place, and [`provider`] plugs both into the canvas.
 //! [`screen`] shows it.
 
+mod adding;
 mod details;
 pub mod layout;
 pub mod map;
