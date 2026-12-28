@@ -51,7 +51,7 @@ impl HostRuntime {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "installer"))]
 pub(crate) use linux::suitable;
 
 #[cfg(target_os = "linux")]
@@ -364,6 +364,7 @@ mod linux {
 
     /// Refuse a machine that cannot run containers, and have the runtime
     /// ready before anything on it changes.
+    #[cfg(feature = "installer")]
     pub(crate) fn suitable() -> Result<(), Failure> {
         check(Path::new(STATE))?;
         fetch(Path::new(STATE)).map(|_| ())
