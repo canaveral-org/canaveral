@@ -229,7 +229,7 @@ impl MemberState {
     }
 
     /// Read the state that `account` keeps in `directory`.
-    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+    pub(super) fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
         let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
@@ -1918,6 +1918,7 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
+            | Reply::MicroVmV1 { .. }
             | Reply::OutputOfferV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
@@ -2196,6 +2197,35 @@ pub(super) async fn send_metrics(
         .into_iter()
         .filter_map(|call| call.ok()?.ok())
         .min()
+}
+
+/// Connect to control with this node's certificate, for a process beside the
+/// daemon that reads the enrolment from disk.
+#[cfg(target_os = "linux")]
+pub(super) async fn connect_as(
+    state: &MemberState,
+    expected: SubjectId,
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
+    let (subject, key) = state.local_identity()?;
+    if subject != expected {
+        return Err(crypto_error());
+    }
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((&key, certificate)),
+    )
+    .await?;
+    placement_server(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    Ok(stream)
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -2571,6 +2601,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let pinned_images = match &request {
+            placement::Request::PinnedImages { nonce, images } => Some((*nonce, images.clone())),
+            _ => None,
+        };
         let settled = match &request {
             placement::Request::SettledPermits { nonce } => Some(*nonce),
             _ => None,
@@ -2809,6 +2843,28 @@ async fn exchange_placement(
                     controller,
                     recipient,
                     fenced,
+                })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    placement::Reply::PinnedImages {
+                        nonce,
+                        controller,
+                        recipient,
+                        pinned,
+                    },
+            } if pinned_images.as_ref().is_some_and(|(request, images)| {
+                *request == nonce
+                    && controller == serving
+                    && recipient == certificate.subject
+                    && pinned.is_subset(images)
+            }) =>
+            {
+                Ok(placement::Reply::PinnedImages {
+                    nonce,
+                    controller,
+                    recipient,
+                    pinned,
                 })
             }
             Reply::PlacementV1 {
