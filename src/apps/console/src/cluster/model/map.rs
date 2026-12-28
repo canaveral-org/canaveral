@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics,
-    NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
-    PermanentState, PlacementBlockReason, RouteResource, ServiceResource, VmResource,
-    VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
+    HostRoleV1, HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform,
+    NodeMetrics, NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState,
+    PermanentResourceAmounts, PermanentState, PlacementBlockReason, RouteResource, ServiceResource,
+    VmResource, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -164,6 +164,9 @@ pub struct Tile {
     pub bytes: Option<u64>,
     /// What each copy of an app reserves.
     pub room: Option<Room>,
+    /// Whether it has a volume. It then stays on the machine that has its
+    /// data.
+    pub keeps_data: bool,
     /// Whether it is being removed.
     pub removing: bool,
     /// The worst of its copies.
@@ -199,9 +202,42 @@ pub struct Machine {
     /// What is in use on its disk, where it reports that.
     pub disk: Option<Share>,
     pub tiles: Vec<Tile>,
+    /// Whether more can run here than the tiles say.
+    pub unseen: bool,
+    /// Whether a virtual machine can be here. The API does not say which
+    /// machine has one.
+    pub vms: bool,
+    /// Whether one that can be here can have a disk, which stays here too.
+    pub vm_disks: bool,
     /// Whether it is certain that nothing runs here. Without tiles that is so
     /// only when nothing is reserved either, and nothing is out of sight.
     pub empty: bool,
+}
+
+/// What becomes of the apps on a machine when it is emptied.
+#[derive(Debug, PartialEq)]
+pub struct Leaving<'a> {
+    /// Another machine takes over before they stop here.
+    pub moves: Vec<&'a Tile>,
+    /// These move too, but are not well now.
+    pub unwell: Vec<&'a Tile>,
+    /// These stop until the machine is used again, because their data is here.
+    pub stops: Vec<&'a Tile>,
+}
+
+impl Machine {
+    pub fn leaving(&self) -> Leaving<'_> {
+        let apps = self.tiles.iter().filter(|tile| tile.kind == Kind::App);
+        let (stops, moves): (Vec<_>, Vec<_>) = apps.partition(|tile| tile.keeps_data);
+        let (moves, unwell) = moves
+            .into_iter()
+            .partition(|tile| tile.tone == Tone::Active);
+        Leaving {
+            moves,
+            unwell,
+            stops,
+        }
+    }
 }
 
 /// Why work is on no machine.
@@ -433,6 +469,9 @@ fn machine(
             Share::new(used, disk.total_bytes)
         }),
         tiles: Vec::new(),
+        unseen: true,
+        vms: roles.host.contains(&HostRoleV1::Vm),
+        vm_disks: true,
         empty: false,
     }
 }
@@ -644,6 +683,9 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             copies,
             bytes: None,
             room: Some(room),
+            keeps_data: containers
+                .iter()
+                .any(|container| !container.volumes.is_empty()),
             removing: service.state == PermanentState::Deleting,
             tone,
             project: project(service.project.project_id),
@@ -698,6 +740,7 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             copies: 1,
             bytes: None,
             room: None,
+            keeps_data: !vm.spec.workload.config.volumes.is_empty(),
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
             project: project(vm.project.project_id),
@@ -731,6 +774,7 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             copies: 1,
             bytes: Some(volume.spec.size_bytes),
             room: None,
+            keeps_data: true,
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
             project: project(volume.project.project_id),
@@ -794,10 +838,19 @@ fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
             }
         }
     }
+    // Such an app, for example in the middle of an update, can be on any.
+    let unplaced = map.elsewhere.iter().any(|tile| tile.kind == Kind::App);
+    let vm_disks = work
+        .vms
+        .iter()
+        .any(|vm| !vm.spec.workload.config.volumes.is_empty());
     map.elsewhere.extend(lost);
     let all_seen = work.hidden == 0 && map.elsewhere.is_empty();
     let nothing = |gauge: Gauge| gauge.reserved.is_some_and(|share| share.part == 0);
     for machine in &mut map.machines {
+        machine.unseen = work.hidden > 0 || unplaced;
+        machine.vms &= work.hidden > 0 || !work.vms.is_empty();
+        machine.vm_disks = work.hidden > 0 || vm_disks;
         machine.empty = all_seen
             && machine.tiles.is_empty()
             && nothing(machine.processor)
@@ -869,6 +922,7 @@ pub(crate) mod tests {
             copies: 1,
             bytes: None,
             room: None,
+            keeps_data: false,
             removing: false,
             tone: Tone::Active,
             project: None,
@@ -1340,6 +1394,33 @@ pub(crate) mod tests {
             ..Work::default()
         };
         assert!(!empty(Some(0), &elsewhere));
+
+        // What can be there is said before the machine is emptied.
+        let mut nodes = nodes;
+        nodes[0].cluster.roles.host.push(HostRoleV1::Vm);
+        let can = |work: Option<&Work>| {
+            let machine = &draw(&nodes, work, 1).machines[0];
+            (machine.unseen, machine.vms, machine.vm_disks)
+        };
+        assert_eq!(can(None), (true, true, true));
+        assert_eq!(can(Some(&hidden)), (true, true, true));
+        assert_eq!(can(Some(&elsewhere)), (false, true, false));
+        assert_eq!(can(Some(&nothing)), (false, false, false));
+        // One of them has its disk on a machine that the API does not name.
+        let mut disk = elsewhere;
+        let mut vm = serde_json::to_value(vm(json!([]))).unwrap();
+        vm["spec"]["workload"]["config"]["volumes"] = json!([{ "id": TWO }]);
+        disk.vms.push(serde_json::from_value(vm).unwrap());
+        assert_eq!(can(Some(&disk)), (false, true, true));
+        // In the middle of an update an app is on no machine by name.
+        let updating = |seen| Work {
+            services: vec![api(vec![json!({ "state": "pending" })], seen, json!([]))],
+            ..Work::default()
+        };
+        let running = updating(vec![(0, "ready", 0)]);
+        assert_eq!(can(Some(&running)), (true, false, false));
+        // This one runs nowhere yet.
+        assert_eq!(can(Some(&updating(Vec::new()))), (false, false, false));
     }
 
     #[test]

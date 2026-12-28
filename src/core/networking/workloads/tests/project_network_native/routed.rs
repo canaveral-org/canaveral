@@ -913,8 +913,9 @@ pub(super) fn attach(
     let mut spec = attachment(network, identity, "routed", egress);
     spec.replica = format!("routed-{identity}").try_into().unwrap();
     let clock = lab.driver.clock().unwrap();
+    // Nothing renews it: longer than the longest test on a slow machine.
     spec.deadline = Some(Deadline {
-        millis: n(clock.millis.get() + 60_000),
+        millis: n(clock.millis.get() + 600_000),
         ..clock
     });
     let result = lab
