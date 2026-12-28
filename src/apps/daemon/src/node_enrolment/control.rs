@@ -5651,6 +5651,43 @@ mod tests {
         (store, operator)
     }
 
+    /// A write that a fixture needs before its scenario starts. On a busy
+    /// machine a leader's lease can lapse for a moment, and it then refuses
+    /// writes. This repeats exactly the same operation until the lease is back;
+    /// every other refusal ends the test at once.
+    pub(super) async fn setup_write(
+        store: &SqliteStore,
+        if_match: Option<u64>,
+        actor: Actor,
+        mutation: Mutation,
+        operation: Option<Operation>,
+    ) -> Applied {
+        assert!(operation.is_some(), "a repeated write needs an operation");
+        let command = Command::V2(CommandV2 {
+            actor,
+            at: now(),
+            operation,
+            if_match,
+            mutation,
+        });
+        let outcome = tokio::time::timeout(SETTLE_LIMIT, async {
+            let mut retry = tokio::time::interval(Duration::from_millis(20));
+            loop {
+                retry.tick().await;
+                match store.propose(command.clone()).await {
+                    Err(canaveral_domain::StoreError::Unavailable) => {}
+                    outcome => return outcome.unwrap(),
+                }
+            }
+        })
+        .await
+        .expect("the leader accepted no setup write");
+        match outcome {
+            Outcome::V1(Applied::Rejected(code)) => panic!("setup write refused: {code:?}"),
+            Outcome::V1(applied) => applied,
+        }
+    }
+
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {
         bootstrap_operator_with_loss_policy(store, directory, canaverald::LossBootstrap::default())
             .await
@@ -5676,7 +5713,7 @@ mod tests {
             .verifier(&loaded.setup_credential.unwrap())
             .unwrap();
         let account_id = bootstrap.setup_account_id();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Setup(bootstrap),
@@ -5687,12 +5724,11 @@ mod tests {
             },
             operation(b"setup"),
         )
-        .await
-        .unwrap();
+        .await;
         let operator_session = CredentialKind::Session
             .verifier(&CredentialKind::Session.generate().unwrap())
             .unwrap();
-        propose(
+        setup_write(
             store,
             None,
             Actor::Internal,
@@ -5705,8 +5741,7 @@ mod tests {
             },
             operation(b"session"),
         )
-        .await
-        .unwrap();
+        .await;
         Actor::Session(operator_session)
     }
 
