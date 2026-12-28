@@ -1576,7 +1576,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 63 recognizes ports open to clients in raw service patches.
+    // Schema 64 recognizes ports open to clients in raw service patches.
     ServiceClients {
         service_clients: RuleCommand,
     },

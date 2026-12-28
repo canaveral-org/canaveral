@@ -135,7 +135,7 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the ports that schema 63 opens to clients, and closes.
+/// The same for the ports that schema 64 opens to clients, and closes.
 #[tokio::test]
 async fn client_port_edits_replay_the_rule_of_the_original_entry() {
     for clients in [true, false] {

@@ -2684,7 +2684,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a port open to clients before schema 63.
+            // Likewise for a port open to clients before schema 64.
             if !rules.service_client_ports()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.ports)

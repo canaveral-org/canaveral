@@ -596,6 +596,7 @@ impl ConsensusGate for TestGate {
             Record::Session {
                 session,
                 revoked: false,
+                generation: 0,
             },
         )?;
         rows.put(
