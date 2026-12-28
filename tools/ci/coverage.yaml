@@ -1922,6 +1922,7 @@ coverage:
         tests:
           - http::tenant_matrix
           - http::hidden_nested_objects_are_indistinguishable_from_missing
+          - http::refused_changes::a_refused_change_never_reaches_the_log
   - capabilities:
       - error:invalid_credentials
     checks:
@@ -15834,6 +15835,40 @@ coverage:
           - canaverald-bin::node_enrolment::executor::tests::a_restart_keeps_the_images_for_a_replacement_dispatched_after_the_old_replicas_go
           - canaverald-bin::node_enrolment::executor::tests::a_retained_namespace_is_named_once_and_retried_after_a_pause
   - capabilities:
+      - feature:host-executor-separate-daemon-account
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_three_calls_reach_the_executors_own_queue
+          - canaverald-bin::node_enrolment::executor::socket::tests::another_account_is_refused_before_its_call_is_read
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_daemon_refuses_a_socket_of_another_account
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_replayed_or_altered_launch_never_replaces_the_first
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_launch_for_another_node_is_refused
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_call_cannot_name_a_path
+          - canaverald-bin::node_enrolment::executor::socket::tests::an_oversized_or_cut_call_is_dropped_and_the_next_one_answered
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_silent_caller_cannot_hold_the_socket
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_flood_of_launches_is_held_at_the_limit
+          - canaverald-bin::node_enrolment::executor::socket::tests::a_launch_sent_while_the_executor_is_down_is_handed_over_later
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_socket_opens_only_in_a_directory_the_executor_controls
+          - canaverald-bin::node_enrolment::first_placement::tests::first_placement_checks_signed_horizon_and_full_committed_binding
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end
+  - capabilities:
+      - daemon:host-executor-trust-control
+      - feature:host-executor-pinned-control-trust
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::local_cli::tests::daemon_command_surface_is_local
+          - canaverald-bin::node_enrolment::member::host_trust::tests::nothing_is_trusted_until_the_owner_accepts_it
+          - canaverald-bin::node_enrolment::member::host_trust::tests::a_daemon_cannot_point_the_executor_at_other_control_nodes
+          - canaverald-bin::node_enrolment::member::host_trust::tests::signed_control_changes_move_the_trust_and_never_back
+          - canaverald-bin::node_enrolment::member::host_trust::tests::another_enrolment_needs_the_owner_again
+          - canaverald-bin::node_enrolment::member::host_trust::tests::only_the_daemon_accounts_own_private_file_is_read
+  - capabilities:
       - daemon:host-executor-clear-namespace
       - feature:host-executor-operator-clears-a-foreign-namespace
       - container-operation:Runtime.clear_foreign_namespace
@@ -16625,6 +16660,21 @@ coverage:
           - canaveral_console::canvas::tests::view::a_port_without_a_line_shows_when_its_block_is_in_use
           - canaveral_console::canvas::tests::view::copies_are_drawn_one_by_one_until_there_are_too_many
           - canaveral_console::canvas::tests::view::the_view_glides_unless_less_motion_is_wanted
+
+  - capabilities:
+      - feature:console-project-blocks
+    checks:
+      - job: core/console
+        tests:
+          - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
+          - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
+          - canaveral_console::project_canvas::tests::the_worst_copy_decides_how_a_service_does
+          - canaveral_console::project_canvas::tests::a_volume_says_the_worst_of_what_is_wrong_with_it
+          - canaveral_console::project_canvas::tests::the_layout_is_the_same_each_time_and_covers_no_block
+          - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one
+          - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
+          - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
 
   - capabilities:
       - query:RemoteVolumeWork
