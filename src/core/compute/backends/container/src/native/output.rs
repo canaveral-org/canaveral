@@ -1,7 +1,7 @@
 use crate::{output::Ring, Error, Execution, MemberOutput, RunLog};
 use canaveral_domain::container_output::LogStream;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, DirBuilder},
     io::Write,
     os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt},
@@ -85,6 +85,9 @@ pub(super) struct Collector {
     reader: OutputReader,
     tasks: Mutex<BTreeMap<Key, Capture>>,
     drain: tokio::runtime::Runtime,
+    /// Pipes of an earlier process. The containers that write to them can
+    /// still run, and wait once a pipe is full.
+    left: Mutex<BTreeSet<PathBuf>>,
 }
 
 struct Capture {
@@ -156,15 +159,16 @@ impl Collector {
             return Err(Error::PrivateDirectory);
         }
         let directory = directory.canonicalize()?;
-        // A prior worker's pipes can survive a crash, but hold no persistent data.
+        let mut left = BTreeSet::new();
         for entry in fs::read_dir(&directory)? {
             let entry = entry?;
             if !entry.file_type()?.is_fifo() {
                 return Err(Error::PrivateDirectory);
             }
-            fs::remove_file(entry.path())?;
+            left.insert(entry.path());
         }
         Ok(Self {
+            left: Mutex::new(left),
             directory,
             reader: OutputReader::default(),
             tasks: Mutex::default(),
@@ -184,6 +188,53 @@ impl Collector {
         execution: Execution,
         name: &str,
         id: &str,
+    ) -> Option<[String; 2]> {
+        self.capture_member(execution, name, id, create_pipe)
+    }
+
+    /// Goes on reading what a member writes that an earlier process started.
+    /// What that process had read is gone, so the output counts as cut. A
+    /// member without pipes was started without capture and stays so.
+    pub(super) fn resume_member(
+        &self,
+        execution: Execution,
+        name: &str,
+        id: &str,
+    ) -> Result<(), Error> {
+        let known = {
+            let mut left = self.left.lock().map_err(|_| Error::EngineUnavailable)?;
+            ["stdout", "stderr"]
+                .map(|stream| left.remove(&self.directory.join(format!("{id}.{stream}"))))
+        };
+        if known == [false, false] {
+            return Ok(());
+        }
+        // Without a reader the member would wait for ever on a full pipe.
+        self.capture_member(execution, name, id, read_pipe)
+            .ok_or(Error::EngineUnavailable)?;
+        let tasks = self.tasks.lock().map_err(|_| Error::EngineUnavailable)?;
+        if let Some(capture) = tasks.get(&(execution, name.to_owned())) {
+            capture.sink.mark_lost();
+        }
+        Ok(())
+    }
+
+    /// Removes the pipes of an earlier process that nothing resumed.
+    pub(super) fn discard_left(&self) {
+        let Ok(mut left) = self.left.lock() else {
+            return;
+        };
+        for path in std::mem::take(&mut *left) {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    fn capture_member(
+        &self,
+        execution: Execution,
+        name: &str,
+        id: &str,
+        open_pipe: impl Fn(&Path) -> std::io::Result<pipe::Receiver>,
     ) -> Option<[String; 2]> {
         let mut tasks = self.tasks.lock().ok()?;
         let key = (execution, name.to_owned());
@@ -296,12 +347,16 @@ pub(super) fn task_streams(
     })
 }
 
-fn open_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
+fn create_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
     rustix::fs::mkfifoat(
         rustix::fs::CWD,
         path,
         rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
     )?;
+    read_pipe(path)
+}
+
+fn read_pipe(path: &Path) -> std::io::Result<pipe::Receiver> {
     // The local write end keeps an idle stream open until the shim opens it.
     pipe::OpenOptions::new()
         .read_write(true)
@@ -391,7 +446,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let paths = ["stdout", "stderr"].map(|name| directory.path().join(name));
-        let pipes = paths.each_ref().map(|path| open_pipe(path).unwrap());
+        let pipes = paths.each_ref().map(|path| create_pipe(path).unwrap());
         // The shim opens the write end first, then holds an additional read
         // end. NONBLOCK makes a missing executor reader fail with ENXIO
         // instead of hanging the test at the writer open.

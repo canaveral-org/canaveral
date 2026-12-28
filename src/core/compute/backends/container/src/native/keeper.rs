@@ -338,6 +338,27 @@ impl Client {
         .map(|_| ())
     }
 
+    /// What the keeper holds, and the boot its deadlines belong to.
+    pub fn list(&self) -> Result<(uuid::Uuid, Vec<Entry>), Failure> {
+        match self.call(Call::List)? {
+            Answer::Listed { boot, entries } => Ok((boot, entries)),
+            _ => Err(Failure::Unreachable),
+        }
+    }
+
+    /// Take over what an earlier executor registered. The answer has the
+    /// deadline the keeper still holds.
+    pub fn adopt(&self, group: &str) -> Result<Entry, Failure> {
+        let session = *self.session();
+        match self.call(Call::Adopt {
+            session,
+            group: group.to_owned(),
+        })? {
+            Answer::Held(entry) => Ok(*entry),
+            _ => Err(Failure::Unreachable),
+        }
+    }
+
     /// Have the keeper finish an end that the executor has begun, should this
     /// process stop before it is done.
     pub fn end(&self, group: &str) {
