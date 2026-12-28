@@ -580,6 +580,9 @@ fn a_volume_grows_only_once_the_whole_set_of_its_service_is_attached() {
         panic!("expected both volumes")
     };
     f.apply_volume_step(12, first, attach);
+    let mut host = fixture_node(&f.tx, SECOND);
+    host.cluster.budgets.volume_bytes *= 2;
+    put_node(&mut f.tx, host);
     let kind = QueryKind::VolumeCopy {
         object: first.object,
     };

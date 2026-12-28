@@ -4,9 +4,8 @@ use super::{unavailable, Member, Reply, VolumeAuthority, WriterJob};
 use crate::storage_host::ServiceVolumeStep;
 use canaveral_domain::{
     volume_engine_id, volume_object, Applied, ErrorCode, Mutation, Object, PermanentWork,
-    PlacementTime, QueryKind, RemoteVolumeWork, Store, Version, View, Volume, VolumeAttachment,
-    VolumeCopy, VolumeDispatch, VolumeEvent, VolumeExposure, VolumeOperation, VolumePlacement,
-    VolumeState,
+    PlacementTime, QueryKind, RemoteVolumeWork, Store, Version, View, Volume, VolumeCopy,
+    VolumeDispatch, VolumeEvent, VolumeExposure, VolumeOperation, VolumePlacement, VolumeState,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -210,13 +209,13 @@ impl Member<'_> {
         for expected in copies {
             let object = expected.object;
             let (volume, copy) = self.local_copy(store, object).await?;
-            let attachment = copy.attachment.filter(|a| a.work == work).ok_or(HELD)?;
+            copy.attachment.filter(|a| a.work == work).ok_or(HELD)?;
             if (copy.id, volume.generation, copy.epoch)
                 != (expected.copy_id, expected.generation, expected.epoch)
             {
                 return Err(HELD);
             }
-            if done(operation, &volume, &copy, attachment)? {
+            if done(operation, &volume, &copy)? {
                 continue;
             }
             self.admitted(store, now()?, None).await?;
@@ -288,15 +287,11 @@ impl Member<'_> {
 }
 
 /// Whether this copy needs nothing more, so that the next one has its turn.
-fn done(
-    operation: VolumeOperation,
-    volume: &Volume,
-    copy: &VolumeCopy,
-    attachment: VolumeAttachment,
-) -> Result<bool, ErrorCode> {
+fn done(operation: VolumeOperation, volume: &Volume, copy: &VolumeCopy) -> Result<bool, ErrorCode> {
     if operation == VolumeOperation::Detach {
         return Ok(false);
     }
+    let attachment = copy.attachment.ok_or(HELD)?;
     if attachment.held || volume.state != VolumeState::Desired {
         return Err(HELD);
     }
@@ -376,7 +371,7 @@ mod tests {
                 "dispatch": null,
             }))
             .unwrap();
-            done(operation, &volume, &copy, copy.attachment.unwrap())
+            done(operation, &volume, &copy)
         };
         assert_eq!(turn(ATTACH, 4096, false), Ok(false));
         assert_eq!(turn(ATTACH, 4096, true), Ok(true));
