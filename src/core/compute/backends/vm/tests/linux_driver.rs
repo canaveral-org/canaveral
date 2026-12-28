@@ -16,7 +16,7 @@ mod linux {
     use std::{
         ffi::OsString,
         fs::{self, File},
-        io::{self, BufRead, BufReader, Read, Write},
+        io::{self, BufRead, BufReader, Read, Seek, Write},
         os::unix::{
             fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
             net::{UnixListener, UnixStream},
@@ -312,15 +312,6 @@ mod linux {
     /// A disk outlives the instances that boot from it: it is written once,
     /// survives a restart and the removal of an instance, grows, and is never
     /// left half written.
-    /// A header that names no other file, and `contents` after it.
-    fn qcow2(contents: &[u8]) -> Vec<u8> {
-        let mut image = vec![0; 104];
-        image[..8].copy_from_slice(b"QFI\xfb\0\0\0\x03");
-        image[103] = 104;
-        image.extend(contents);
-        image
-    }
-
     fn lasting_disk_survives_its_instances() {
         let fixture = FixtureState::new();
         let volume = fixture.temp.path().join("volume");
@@ -336,13 +327,20 @@ mod linux {
         let boot = LastingBoot {
             directory: volume.clone(),
         };
-        let image = |contents: &[u8], sha256: [u8; 32]| {
-            let base = fixture.temp.path().join("image.qcow2");
-            let _ = fs::remove_file(&base);
-            fs::write(&base, contents).unwrap();
-            fs::set_permissions(&base, fs::Permissions::from_mode(0o400)).unwrap();
-            BootDisk { base, sha256 }
+        // Empty space, contents, a hole and contents again.
+        let contents = {
+            let mut contents = vec![0; 2 << 20];
+            contents[200..210].copy_from_slice(b"good image");
+            contents[(1 << 20) + 5_000..][..3].copy_from_slice(b"end");
+            contents
         };
+        let source = fixture.temp.path().join("image.raw");
+        let mut file = File::create(&source).unwrap();
+        file.write_all(&contents[..4096]).unwrap();
+        file.seek(io::SeekFrom::Start(1 << 20)).unwrap();
+        file.write_all(&contents[1 << 20..][..8192]).unwrap();
+        file.set_len(contents.len() as u64).unwrap();
+        let image = || File::open(&source);
         let disk = volume.join("disk.raw");
         let names = || {
             let mut names: Vec<_> = fs::read_dir(&volume)
@@ -353,45 +351,37 @@ mod linux {
             names
         };
 
-        // Neither a wrong image nor a failed copy leaves a disk to boot from.
-        let pinned = |contents: &[u8]| image(contents, Sha256::digest(contents).into());
-        let good = qcow2(b"good image");
-        let other = image(&qcow2(b"other image"), Sha256::digest(&good).into());
-        assert!(driver.provision(&boot, &other, LASTING).is_err());
-        let broken = pinned(&qcow2(b"broken image"));
-        assert!(driver.provision(&boot, &broken, LASTING).is_err());
-        // Nor does an image that takes its contents from another file.
-        for (offset, value) in [(0, b'q'), (7, 4), (15, 104), (79, 1 << 2)] {
-            let mut contents = good.clone();
-            contents[offset] = value;
-            assert_eq!(
-                driver
-                    .provision(&boot, &pinned(&contents), LASTING)
-                    .unwrap_err()
-                    .kind(),
-                io::ErrorKind::InvalidData
-            );
-        }
+        // No image, an empty one, one that does not fit and a disk that the
+        // volume cannot hold all leave nothing to boot from.
+        let empty = || File::open("/dev/null");
+        let missing = || Err(io::ErrorKind::Interrupted.into());
+        assert!(driver.provision(&boot, LASTING, empty).is_err());
+        assert!(driver.provision(&boot, LASTING, missing).is_err());
+        assert_eq!(
+            driver.provision(&boot, 1 << 20, image).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert!(driver.provision(&boot, 1 << 60, image).is_err());
         assert_eq!(names(), ["disk.lock"]);
 
-        // A second call during a copy changes nothing, and the copy never
-        // replaces a disk that appeared meanwhile.
-        let slow = pinned(&qcow2(b"slow image"));
+        // A second call meanwhile changes nothing, and a new disk never
+        // replaces one that appeared.
         thread::scope(|scope| {
-            let first = scope.spawn(|| driver.provision(&boot, &slow, LASTING));
-            let copying = fixture.temp.path().join("copying");
-            let limit = Instant::now() + Duration::from_secs(30);
-            while !copying.exists() {
-                assert!(Instant::now() < limit, "the copy did not start");
-                thread::sleep(Duration::from_millis(5));
-            }
-            let second = driver.provision(&boot, &slow, LASTING);
-            let during = names();
+            let (started, waiting) = std::sync::mpsc::channel();
+            let (release, released) = std::sync::mpsc::channel::<()>();
+            let first = scope.spawn(|| {
+                driver.provision(&boot, LASTING, move || {
+                    started.send(()).unwrap();
+                    released.recv().unwrap();
+                    image()
+                })
+            });
+            waiting.recv_timeout(Duration::from_secs(30)).unwrap();
+            let second = driver.provision(&boot, LASTING, image);
             fs::write(&disk, b"in use").unwrap();
-            fs::remove_file(copying).unwrap();
+            release.send(()).unwrap();
             let first = first.join().unwrap();
             assert_eq!(second.unwrap_err().kind(), io::ErrorKind::TimedOut);
-            assert_eq!(during, ["disk.lock", "disk.partial"]);
             assert_eq!(first.unwrap_err().kind(), io::ErrorKind::AlreadyExists);
         });
         assert_eq!(fs::read(&disk).unwrap(), b"in use");
@@ -408,15 +398,14 @@ mod linux {
 
         // What an interrupted first start left behind is written again.
         fs::write(volume.join("disk.partial"), b"half").unwrap();
-        let written = good;
-        let good = pinned(&written);
         assert_eq!(
-            driver.provision(&boot, &good, LASTING).unwrap(),
+            driver.provision(&boot, LASTING, image).unwrap(),
             LastingDisk::Created
         );
         assert_eq!(names(), ["disk.lock", "disk.raw", "firmware-vars.fd"]);
         let bytes = fs::read(&disk).unwrap();
-        assert!(bytes.starts_with(&written));
+        assert!(bytes.starts_with(&contents));
+        assert!(bytes[contents.len()..].iter().all(|byte| *byte == 0));
         assert_eq!(bytes.len() as u64, LASTING);
         // The space is reserved, not promised.
         assert!(fs::metadata(&disk).unwrap().blocks() * 512 >= LASTING);
@@ -437,28 +426,28 @@ mod linux {
         }
 
         // Later starts need no image, and a disk only grows.
-        fs::remove_file(&good.base).unwrap();
+        let unused = || panic!("a disk that exists needs no image");
         assert_eq!(
-            driver.provision(&boot, &good, 2 * LASTING).unwrap(),
+            driver.provision(&boot, 2 * LASTING, unused).unwrap(),
             LastingDisk::Kept
         );
         assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * LASTING);
         for bytes in [LASTING, 0, 2 * LASTING + 1] {
             assert_eq!(
-                driver.provision(&boot, &good, bytes).unwrap_err().kind(),
+                driver.provision(&boot, bytes, unused).unwrap_err().kind(),
                 io::ErrorKind::InvalidInput
             );
         }
         assert_eq!(fs::read(&disk).unwrap()[100], 2);
         // A growth the volume cannot hold leaves the disk as it was.
-        assert!(driver.provision(&boot, &good, 1 << 60).is_err());
+        assert!(driver.provision(&boot, 1 << 60, unused).is_err());
         assert_eq!(fs::metadata(&disk).unwrap().len(), 2 * LASTING);
 
         // A name that leads elsewhere is not a disk.
         let moved = fixture.temp.path().join("elsewhere");
         fs::rename(&disk, &moved).unwrap();
         std::os::unix::fs::symlink(&moved, &disk).unwrap();
-        assert!(driver.provision(&boot, &good, 2 * LASTING).is_err());
+        assert!(driver.provision(&boot, 2 * LASTING, unused).is_err());
     }
 
     /// A guest is started only inside the network it was given.
@@ -2400,30 +2389,6 @@ mod linux {
             .unwrap();
     }
 
-    /// Stand in for `qemu-img convert` into an existing, zeroed disk.
-    fn convert(arguments: &[OsString]) {
-        assert_eq!(
-            &arguments[1..7],
-            ["-n", "--target-is-zero", "-f", "qcow2", "-O", "raw"]
-        );
-        let image = fs::read(&arguments[7]).unwrap();
-        let mut disk = fs::OpenOptions::new()
-            .write(true)
-            .open(&arguments[8])
-            .unwrap();
-        disk.write_all(&image).unwrap();
-        assert!(!image.ends_with(b"broken image"));
-        if image.ends_with(b"slow image") {
-            let volume = Path::new(&arguments[8]).parent().unwrap();
-            let copying = volume.with_file_name("copying");
-            fs::write(&copying, b"").unwrap();
-            let limit = Instant::now() + Duration::from_secs(10);
-            while copying.exists() && Instant::now() < limit {
-                thread::sleep(Duration::from_millis(5));
-            }
-        }
-    }
-
     /// Count this boot on the guest's own disk.
     fn boot_from_lasting_disk(arguments: &[OsString]) -> io::Result<()> {
         use std::os::unix::fs::FileExt;
@@ -2894,7 +2859,6 @@ mod linux {
                 run();
             }
             Some("create") => image(&arguments),
-            Some("convert") => convert(&arguments),
             Some("socket") => std::process::exit(i32::from(swtpm(&arguments).is_err())),
             Some("-nodefaults") => std::process::exit(i32::from(qemu(&arguments).is_err())),
             Some("fixture-daemon") => daemon(&arguments[1..]),

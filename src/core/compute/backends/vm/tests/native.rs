@@ -344,15 +344,11 @@ fn pinned(path: PathBuf, contents: &[u8]) -> BootDisk {
 #[ignore = "requires an operator-approved Linux KVM host"]
 fn real_second_guest_cannot_open_a_disk_in_use() {
     let (root, volume, driver) = lasting_host();
-    let empty = root.path().join("empty.qcow2");
-    run(
-        path("CNV_QEMU_IMG").to_str().unwrap(),
-        &["create", "-q", "-f", "qcow2", empty.to_str().unwrap(), "1M"],
-    );
-    let contents = fs::read(&empty).unwrap();
-    let image = pinned(root.path().join("image.qcow2"), &contents);
+    let empty = root.path().join("empty.raw");
+    fs::write(&empty, [0; 1 << 20]).unwrap();
     let boot = LastingBoot { directory: volume };
-    driver.provision(&boot, &image, 16 << 20).unwrap();
+    let image = || fs::File::open(&empty);
+    driver.provision(&boot, 16 << 20, image).unwrap();
     let spec = VmSpec {
         architecture: architecture(),
         vcpus: 1,
@@ -404,15 +400,30 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
     );
     let public = fs::read_to_string(key.with_extension("pub")).unwrap();
     let boot = LastingBoot { directory: volume };
-    let image = BootDisk {
-        base: path("CNV_QEMU_CLOUD_IMAGE"),
-        sha256: checksum("CNV_QEMU_CLOUD_IMAGE_SHA256"),
-    };
+    // The host keeps images with the plain contents of a disk.
+    let published = path("CNV_QEMU_CLOUD_IMAGE");
+    let expected = checksum("CNV_QEMU_CLOUD_IMAGE_SHA256");
+    let actual: [u8; 32] = Sha256::digest(fs::read(&published).unwrap()).into();
+    assert_eq!(actual, expected);
+    let plain = root.path().join("image.raw");
+    run(
+        path("CNV_QEMU_IMG").to_str().unwrap(),
+        &[
+            "convert",
+            "-f",
+            "qcow2",
+            "-O",
+            "raw",
+            published.to_str().unwrap(),
+            plain.to_str().unwrap(),
+        ],
+    );
     let guest = Uuid::new_v4();
     let mut identity = None;
     for (round, address, gibibytes) in [(0, 9, 4), (1, 23, 7)] {
         let address = Ipv4Addr::new(10, 99, 0, address);
-        let provisioned = driver.provision(&boot, &image, gibibytes << 30).unwrap();
+        let image = || fs::File::open(&plain);
+        let provisioned = driver.provision(&boot, gibibytes << 30, image).unwrap();
         let expected = [LastingDisk::Created, LastingDisk::Kept][round];
         assert_eq!(provisioned, expected);
         let settings = FirstBoot {

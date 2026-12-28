@@ -13734,6 +13734,13 @@ coverage:
         tests:
           - project_network_native::single_node_project_packets
   - capabilities:
+      - feature:project-network-virtual-machine-link
+      - feature:project-network-machine-speaks-only-as-itself
+    checks:
+      - job: core/project-network-native
+        tests:
+          - project_network_native::virtual_machine_packets
+  - capabilities:
       - feature:project-network-attachment-preflight
     checks:
       - job: core/project-network

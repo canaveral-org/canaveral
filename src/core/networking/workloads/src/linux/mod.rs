@@ -1,7 +1,9 @@
+mod guest;
 mod ingress;
 mod internet;
 mod routed;
 
+pub use guest::GuestLink;
 pub use internet::{Internet, InternetPath, InternetTools};
 
 use crate::link::Link;

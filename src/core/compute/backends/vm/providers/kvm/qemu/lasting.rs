@@ -5,16 +5,15 @@
 //! guest could boot from. The whole size is reserved up front, so a guest
 //! cannot run out of space that its disk appears to have. One call works on
 //! a directory at a time, and a finished disk is never replaced.
-use super::{disk, process, quiet_command, wait_tool_until, wire::BootInstant, QemuDriver};
-use crate::{Boot, BootDisk, LastingBoot, VmSpec};
-use rustix::fs::{fallocate, renameat_with, FallocateFlags, OFlags, RenameFlags, CWD};
+use super::{disk, wire::BootInstant, QemuDriver};
+use crate::{Boot, LastingBoot, VmSpec};
+use rustix::fs::{
+    fallocate, renameat_with, seek, FallocateFlags, OFlags, RenameFlags, SeekFrom, CWD,
+};
 use std::{
     fs::{self, File, OpenOptions},
-    io,
-    os::{
-        fd::AsRawFd,
-        unix::fs::{FileExt, MetadataExt, OpenOptionsExt},
-    },
+    io::{self, Read, Seek},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
     time::Duration,
 };
@@ -25,7 +24,6 @@ const LOCK: &str = "disk.lock";
 const VARIABLES_PARTIAL: &str = "firmware-vars.partial";
 /// Partition tables and guests align to this. A disk is a multiple of it.
 const ALIGNMENT: u64 = 1 << 20;
-const COPY_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LastingDisk {
@@ -37,15 +35,16 @@ pub enum LastingDisk {
 
 impl QemuDriver {
     /// Make sure `boot` has a disk of `bytes` and firmware settings. Only a
-    /// disk that does not exist yet is written from the qcow2 `image`. An
-    /// existing disk keeps its contents and can grow, never shrink. No guest
-    /// may be using it. While another call works on the same directory, this
-    /// one fails with `TimedOut` and changes nothing.
+    /// disk that does not exist yet asks for the `image`: a file with the
+    /// plain contents of a disk, which the caller has verified. An existing
+    /// disk keeps its contents and can grow, never shrink. No guest may be
+    /// using it. While another call works on the same directory, this one
+    /// fails with `TimedOut` and changes nothing.
     pub fn provision(
         &self,
         boot: &LastingBoot,
-        image: &BootDisk,
         bytes: u64,
+        image: impl FnOnce() -> io::Result<File>,
     ) -> io::Result<LastingDisk> {
         super::args::clean_path(&boot.directory)?;
         let firmware = self
@@ -68,7 +67,7 @@ impl QemuDriver {
                 LastingDisk::Kept
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.write_disk(&boot.directory, image, bytes)?;
+                write_disk(&boot.directory, image()?, bytes)?;
                 LastingDisk::Created
             }
             Err(error) => return Err(error),
@@ -90,55 +89,54 @@ impl QemuDriver {
         disk::sync(&boot.directory)?;
         Ok(outcome)
     }
-
-    fn write_disk(&self, directory: &Path, image: &BootDisk, bytes: u64) -> io::Result<()> {
-        let (base, stamp) = disk::open_base(&image.base, &image.sha256, None, directory)?;
-        self_contained(&base)?;
-        let partial = directory.join(PARTIAL);
-        let file = fresh(&partial)?;
-        let write = || -> io::Result<()> {
-            fallocate(&file, FallocateFlags::empty(), 0, bytes)?;
-            let inherited = base.try_clone()?;
-            let mut tool = quiet_command(&self.config.qemu_img);
-            process::configure_child(&mut tool);
-            tool.args(["convert", "-n", "--target-is-zero", "-f", "qcow2"])
-                .args(["-O", "raw"])
-                .arg(format!("/proc/self/fd/{}", inherited.as_raw_fd()))
-                .arg(&partial);
-            let child = process::spawn_with_base(&mut tool, Some(inherited), false)?;
-            wait_tool_until(child, BootInstant::after(COPY_TIMEOUT))?;
-            stamp.verify(&base)?;
-            file.sync_all()?;
-            renameat_with(
-                CWD,
-                &partial,
-                CWD,
-                directory.join(DISK),
-                RenameFlags::NOREPLACE,
-            )?;
-            Ok(())
-        };
-        write().inspect_err(|_| {
-            let _ = fs::remove_file(&partial);
-        })
-    }
 }
 
-/// A qcow2 header can name other files for its contents. The digest does not
-/// cover those, and they could be any file this process can read.
-fn self_contained(image: &File) -> io::Result<()> {
-    const EXTERNAL_DATA: u8 = 1 << 2;
-    let mut header = [0; 80];
-    image.read_exact_at(&mut header, 0)?;
-    let version = &header[4..8];
-    let backing_file = &header[8..16];
-    let external = version == [0, 0, 0, 3] && header[79] & EXTERNAL_DATA != 0;
-    if &header[..4] != b"QFI\xfb"
-        || !matches!(version, [0, 0, 0, 2 | 3])
-        || backing_file != [0; 8]
-        || external
-    {
-        return Err(io::ErrorKind::InvalidData.into());
+fn write_disk(directory: &Path, image: File, bytes: u64) -> io::Result<()> {
+    let length = image.metadata()?.len();
+    if length == 0 || length > bytes {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let partial = directory.join(PARTIAL);
+    let mut file = fresh(&partial)?;
+    let write = || -> io::Result<()> {
+        fallocate(&file, FallocateFlags::empty(), 0, bytes)?;
+        copy_contents(image, &mut file, length)?;
+        file.sync_all()?;
+        renameat_with(
+            CWD,
+            &partial,
+            CWD,
+            directory.join(DISK),
+            RenameFlags::NOREPLACE,
+        )?;
+        Ok(())
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&partial);
+    })
+}
+
+/// Copy `length` bytes into a new file that reads as zeroes. Most of a system
+/// image is empty, and its empty parts are skipped.
+fn copy_contents(mut image: File, file: &mut File, length: u64) -> io::Result<()> {
+    let mut at = 0;
+    while at < length {
+        at = match seek(&image, SeekFrom::Data(at)) {
+            Ok(data) => data,
+            // Nothing but empty space is left.
+            Err(rustix::io::Errno::NXIO) => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        let end = seek(&image, SeekFrom::Hole(at))?.min(length);
+        if end <= at {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        image.seek(io::SeekFrom::Start(at))?;
+        file.seek(io::SeekFrom::Start(at))?;
+        if io::copy(&mut (&mut image).take(end - at), file)? != end - at {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        at = end;
     }
     Ok(())
 }
