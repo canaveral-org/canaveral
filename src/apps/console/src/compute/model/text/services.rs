@@ -67,10 +67,10 @@ pub const STOPPING: &str = "Stopping";
 pub const STOPPED: &str = "Stopped";
 pub const NO_COPY: &str = "No copy runs.";
 /// A node out of contact may still run one.
-pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
+pub const NO_COPY_REPORTED: &str = "No machine reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
-pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
+pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote…";
 
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 const BROKEN: fn(&CopyState) -> bool =
@@ -126,11 +126,11 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
         ),
         (
             services::count(copies, |state| matches!(state, CopyState::Blocked(_))),
-            "without a node",
+            "without a machine",
         ),
         (
             services::count(copies, |state| *state == CopyState::Uncertain),
-            "not confirmed by its node",
+            "not confirmed by its machine",
         ),
     ] {
         if count > 0 {
@@ -150,7 +150,7 @@ pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
 }
 
-/// Whether its images are not resolved yet. The list of services leaves the
+/// Whether its image is still being looked up. The list of services leaves the
 /// placement of each copy out, and still says this.
 fn waits_for_images(service: &ServiceResource) -> bool {
     service.replica_steps.is_none()
@@ -212,10 +212,14 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
         CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
         CopyState::Starting => (2, Tone::Busy, "Starting"),
-        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a machine"),
         CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
-        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
+        // It never ends for an image that is gone or private.
+        CopyState::Blocked(PlacementBlockReason::ImagesUnresolved) => {
+            (5, Tone::Warning, "Looking up its image")
+        }
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);
             let mut letters = reason.chars();
@@ -290,7 +294,7 @@ fn node(id: Id, nodes: &[Node]) -> String {
     nodes
         .iter()
         .find(|node| node.id == id)
-        .map_or_else(|| format!("node {id}"), |node| node.name.clone())
+        .map_or_else(|| format!("machine {id}"), |node| node.name.clone())
 }
 
 /// Where a copy is, and what is wrong with it.
@@ -312,9 +316,9 @@ pub fn copy_note(copy: &Copy) -> String {
         CopyState::Healthy if copy.stopped => parts.push("It stopped before.".into()),
         CopyState::Healthy | CopyState::Unreported | CopyState::Other(_) => {}
         CopyState::Starting if copy.stopped => {
-            parts.push("It stopped, and its node is starting it again.".into());
+            parts.push("It stopped, and its machine is starting it again.".into());
         }
-        CopyState::Starting => parts.push("Its node is starting it.".into()),
+        CopyState::Starting => parts.push("Its machine is starting it.".into()),
         CopyState::Unhealthy => parts.push(
             "It runs, but does not pass its health check. Just after a start that is normal."
                 .into(),
@@ -332,9 +336,9 @@ pub fn copy_note(copy: &Copy) -> String {
         }
         CopyState::Stopped => parts.push("It is not started again.".into()),
         CopyState::Uncertain => {
-            parts.push("Its node does not confirm whether it runs.".into());
+            parts.push("Its machine does not confirm whether it runs.".into());
         }
-        CopyState::Waiting => parts.push("A node is being chosen.".into()),
+        CopyState::Waiting => parts.push("A machine is being chosen.".into()),
         CopyState::Replacing => {
             parts.push("The previous version has to stop first.".into());
         }
@@ -382,11 +386,11 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
         .flat_map(|(reason, count)| {
             let advice = match reason {
                 InsufficientBudget => format!(
-                    "Each copy asks for {}. Ask for less, run fewer copies, or have the operator give a node a larger budget.",
+                    "Each copy asks for {}. Ask for less, run fewer copies, or have the operator make more room.",
                     amounts(&services::needs(&service.spec))
                 ),
                 ArchitectureMismatch => format!(
-                    "The service is made for {}. It needs a node with that processor.",
+                    "The service is made for {}. It needs a machine with that processor.",
                     architecture(&config.architecture)
                 ),
                 ImagesUnresolved if public_image(service) => format!(
@@ -394,7 +398,7 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     architecture(&config.architecture)
                 ),
                 HostOutdated => {
-                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
+                    "Ask the operator to update Canaveral on the machines. The service starts by itself after that.".into()
                 }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",
@@ -404,9 +408,9 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     "The limits of this project do not allow images from a registry. An admin of the project can see them on the Queue screen.".into()
                 }
                 TenancyNotDedicated => {
-                    "Services run only on a node that is dedicated to their organisation. The operator can dedicate one.".into()
+                    "Services run only on a machine that is dedicated to their organisation. The operator can dedicate one.".into()
                 }
-                _ => "It starts by itself once a node can take it.".into(),
+                _ => "It starts by itself once a machine can take it.".into(),
             };
             [
                 format!(
@@ -498,20 +502,20 @@ pub fn last_error(error: &LastError) -> String {
     match error {
         LastError::Wrote(text) => text.clone(),
         LastError::Nothing => "It stopped without writing anything.".into(),
-        LastError::Gone => "What it wrote before it stopped is no longer on its node.".into(),
+        LastError::Gone => "What it wrote before it stopped is no longer on its machine.".into(),
         LastError::Unreachable => {
-            "What it wrote is on its node, and that node does not answer now.".into()
+            "What it wrote is on its machine, and that machine does not answer now.".into()
         }
         LastError::Busy => {
-            "Its node is busy with other readers. The Console asks again by itself.".into()
+            "Its machine is busy with other readers. The Console asks again by itself.".into()
         }
     }
 }
 
 pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String {
     match architecture {
-        PermanentServiceConfigArchitecture::X8664 => "x86-64".into(),
-        PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
+        PermanentServiceConfigArchitecture::X8664 => "Intel or AMD, 64-bit".into(),
+        PermanentServiceConfigArchitecture::Aarch64 => "ARM, 64-bit".into(),
         PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
 }
@@ -592,13 +596,13 @@ fn uncertain(condition: &PermanentCondition) -> String {
     match services::subject(condition) {
         Some((replica, _)) if refused => {
             format!(
-                "A node refused to start copy {}. The log of canaverald on that node says why.",
+                "A machine refused to start copy {}. The log of canaverald on that machine says why.",
                 number(replica)
             )
         }
         // Its message has the number that the API gives the copy.
         Some((replica, _)) => format!(
-            "Its node is not sure of copy {} ({}).",
+            "Its machine is not sure of copy {} ({}).",
             number(replica),
             condition.reason
         ),
@@ -809,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_that_images_are_not_resolved_yet() {
+    fn a_card_says_that_an_image_is_being_looked_up() {
         let mut service = service("desired", &["ready"]);
         // As the list answers: without the placement.
         service.replica_steps = None;
@@ -818,7 +822,7 @@ mod tests {
         service.conditions =
             serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
         assert_eq!(standing(&service).0, Tone::Warning);
-        assert_eq!(standing(&service).1, "Its images are not resolved yet");
+        assert_eq!(standing(&service).1, "Looking up its image");
     }
 
     #[test]

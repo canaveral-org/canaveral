@@ -272,6 +272,11 @@ pub(crate) trait Engine: Send {
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
     }
+    /// Sends SIGTERM to one running member, or returns false for one that
+    /// would not act on it.
+    fn request_exit(&mut self, _: &Target<'_>, _: &MemberName) -> Result<bool, Error> {
+        Ok(false)
+    }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(false)
     }
@@ -829,6 +834,33 @@ impl Runtime {
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
         self.engine.fence_execution(&target)
+    }
+
+    /// Asks the running members of an execution to end by themselves, and
+    /// names the ones to wait for. It records nothing and proves nothing: the
+    /// caller still has to stop the execution, whatever they do.
+    pub fn request_exit(&mut self, execution: Execution) -> Result<Vec<MemberName>, Error> {
+        self.journal.healthy()?;
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started || entry.pending.is_some() {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        let probe = self.engine.probe(&target)?;
+        let mut asked = Vec::new();
+        for (member, state) in entry.spec.containers.iter().zip(probe.states) {
+            // One member that cannot be asked must not keep the others from it.
+            if state == EngineMember::Running
+                && self
+                    .engine
+                    .request_exit(&target, &member.name)
+                    .unwrap_or(false)
+            {
+                asked.push(member.name.clone());
+            }
+        }
+        Ok(asked)
     }
 
     /// After fencing, prove this exact replica never passed a start effect.
