@@ -169,14 +169,19 @@ fn a_resource_says_who_has_it_and_whether_it_can_change() {
     let (mut volume, service, mut route) = stored();
     volume["spec"].as_object_mut().unwrap().remove("name");
     volume.as_object_mut().unwrap().remove("managedBy");
+    volume["spec"]["placement"] = json!({"kind": "local", "nodeId": SERVICE});
     route["state"] = json!("deleting");
     route["managedBy"] = json!({"kind": "gitops", "id": VOLUME});
     route["drift"] = json!({"kind": "direct"});
     let services = [service];
     let live = Live::from_api(&[volume], &services, &[route]).unwrap();
     // Before volumes had names, all of them were a person's.
-    assert_eq!(live.volumes[0].name, "volume-00000000000a");
+    assert_eq!(
+        live.volumes[0].name,
+        "volume-0000000000000000000000000000000a"
+    );
     assert_eq!(live.volumes[0].manager, Manager::Direct);
+    assert!(live.volumes[0].spec.as_ref().unwrap().fixed);
     let route = &live.routes[0];
     assert!(route.deleting);
     assert_eq!(
