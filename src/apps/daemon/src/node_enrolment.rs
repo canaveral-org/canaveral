@@ -45,6 +45,7 @@ pub(crate) mod placement;
 mod promise;
 mod renewal;
 pub(crate) mod simulators;
+mod superseded;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) mod system;
@@ -56,6 +57,7 @@ pub(crate) use member::{
     join, lock_directory, lock_state, run_member, Join, MemberServices, MemberState,
 };
 pub(crate) use mesh::Advertise as MeshAdvertise;
+pub(crate) use superseded::Fence;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -292,6 +294,11 @@ enum Request {
     BackupV1 {
         request: copies::Request,
     },
+    /// A checkpoint that a control node with this one's key signed. See
+    /// [`superseded`].
+    ControlV1 {
+        proof: Proof,
+    },
     /// The reply is a series of `OutputOfferV2` on this connection.
     OutputPollV2 {
         retained: Vec<canaverald::container_output::Slot>,
@@ -341,6 +348,7 @@ impl Request {
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
             | Self::BackupV1 { .. }
+            | Self::ControlV1 { .. }
             | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
