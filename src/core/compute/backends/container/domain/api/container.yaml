@@ -582,6 +582,10 @@ components:
         stopped:
           type: boolean
           description: While true no replica runs and nothing is reserved. Every setting, volume and the number of replicas stay. Omitted or false means the service runs; reads omit it then.
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          readOnly: true
+          enum: [ postgresql ]
     ServiceReplicaSteps:
       type: object
       additionalProperties: false

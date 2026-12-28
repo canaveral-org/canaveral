@@ -1988,6 +1988,8 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
+        | Mutation::SetDatabaseRunning { .. }
+        | Mutation::DeleteDatabase { .. }
         | Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
         | Mutation::ReplaceSecret { .. }

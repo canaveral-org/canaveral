@@ -3966,6 +3966,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                engine: None,
                 stopped: false,
             }),
         };
@@ -4316,6 +4317,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                engine: None,
                 stopped: false,
             }),
         };

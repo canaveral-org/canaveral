@@ -9,7 +9,7 @@ pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolu
 const MAX_RESOLUTION_FAILURE_BYTES: usize = 512;
 
 /// Whether the software this node reports carries out the whole spec.
-fn supported(node: &Node, spec: &PermanentSpec) -> bool {
+pub(in crate::apply) fn supported(node: &Node, spec: &PermanentSpec) -> bool {
     match &spec.workload {
         PermanentConfig::Service(service) => service.supported_by(&node.inventory.features),
         PermanentConfig::Vm(_) => node.inventory.features.contains(LINUX_VM_FEATURE),
