@@ -9,6 +9,7 @@ use gpui_kit::{
 use super::{
     cards::outline,
     look::{hsla, kind_color, palette, symbol_tile, Symbol},
+    mark, paint,
 };
 use crate::model::look::{Miniature, Tone};
 
