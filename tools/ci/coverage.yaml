@@ -1880,6 +1880,8 @@ coverage:
         tests:
           - http::openapi_conformance
           - http::tenant_matrix
+          - http::access_table::every_operation_has_an_answer_for_every_caller
+          - http::access_table::lease_and_recovery_key_answers
           - http::discovery_serves_the_contract_to_signed_in_callers
           - http::every_bound_route_reaches_its_handler
           - canaverald::api::tests::bind_reports_missing_duplicate_unknown_and_misplaced_bindings

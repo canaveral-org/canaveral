@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use reqwest::{header::HeaderMap, Client, Method};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -66,6 +66,8 @@ where
     }
 }
 
+#[path = "http/access_table.rs"]
+mod access_table;
 #[path = "http/capability_routes.rs"]
 mod capability_routes;
 #[path = "http/ephemeral.rs"]
@@ -2345,22 +2347,14 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
+    let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
         // These use a lease-key fixture and the live agent in capability_routes.
         // A recovery key registers once and rotates only with a signature from
         // the current key, so recovery_key_routes checks those operations.
-        if matches!(
-            name,
-            "issueLeaseKey"
-                | "getCapabilities"
-                | "invokeCapability"
-                | "streamCapabilities"
-                | "getRecoveryKey"
-                | "registerRecoveryKey"
-                | "rotateRecoveryKey"
-        ) || uncovered_operations().contains(name)
-        {
+        // The access table checks who may use either.
+        if access_table::SEPARATE.contains(&name) || uncovered_operations().contains(name) {
             continue;
         }
         let name = operation["operationId"].as_str().unwrap();
@@ -2497,6 +2491,7 @@ async fn tenant_matrix() {
             }
         }
         seed_ephemeral_matrix(&f, name).await;
+        access_table::add_callers(&mut f).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let signup = if name == "redeemSetup" {
@@ -2508,7 +2503,15 @@ async fn tenant_matrix() {
         for policy in operation["x-authorization"].as_array().unwrap() {
             let produces_watch = name == "watchResources";
             let accepted = policy["actors"].as_array().unwrap();
+            let table: HashMap<_, _> = f
+                .auth
+                .keys()
+                .filter_map(|actor| Some((*actor, answers.accepts(operation, policy, actor)?)))
+                .collect();
             let is_allowed = |actor| {
+                if let Some(accepted) = table.get(actor) {
+                    return *accepted;
+                }
                 let role = match actor {
                     "operator_member" => "operator",
                     "multi_org_member" => "member",
@@ -2518,7 +2521,10 @@ async fn tenant_matrix() {
             };
             let mut actors = f.auth.keys().copied().collect::<Vec<_>>();
             // Failures must see the state before any allowed edit or deletion.
-            actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
+            actors.sort_by_key(|actor| {
+                let allowed = is_allowed(*actor);
+                (allowed, allowed && access_table::added(actor), *actor)
+            });
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
                 if name == "explainPlacement" {
@@ -2546,12 +2552,20 @@ async fn tenant_matrix() {
                         );
                     } else {
                         let refusal = match actor {
-                            "unauthenticated" | "revoked_session" | "expired_setup"
-                            | "used_setup" | "usable_setup" => WatchRefusal::Unauthenticated,
+                            "unauthenticated" | "revoked_session" | "removed_key"
+                            | "expired_setup" | "used_setup" | "usable_setup" => {
+                                WatchRefusal::Unauthenticated
+                            }
                             _ => WatchRefusal::NoAccess,
                         };
                         watch_refusal(&mut stream, refusal).await;
                     }
+                    let status = match (is_allowed(actor), actor) {
+                        (true, _) => 200,
+                        (_, "unauthenticated" | "revoked_session" | "removed_key") => 401,
+                        _ => 404,
+                    };
+                    answers.check(operation, policy, actor, status);
                     continue;
                 }
                 if name == "verifyHostname" {
@@ -2656,6 +2670,10 @@ async fn tenant_matrix() {
                         )
                         .await
                 };
+                answers.check(operation, policy, actor, reply.status);
+                if access_table::added(actor) && is_allowed(actor) {
+                    continue;
+                }
                 assert_eq!(
                     reply.status < 300,
                     is_allowed(actor),
@@ -2764,6 +2782,7 @@ async fn tenant_matrix() {
                         actor,
                         "unauthenticated"
                             | "revoked_session"
+                            | "removed_key"
                             | "expired_setup"
                             | "used_setup"
                             | "usable_setup"
@@ -2828,6 +2847,7 @@ async fn tenant_matrix() {
         }
         server.stop().await;
     }
+    answers.finish();
     let f = Fixture::build().await;
     let server = f.serve().await;
     let auth = f.auth("organisation_owner");
