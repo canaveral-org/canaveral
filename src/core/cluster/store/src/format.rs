@@ -1,5 +1,8 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 73 gates one secrets key for several control nodes. An earlier
+//! reader refuses the key's identifier unless there is a single voter.
+//!
 //! Schema 72 gates the environment variable of a secret. An earlier reader
 //! would drop it on a typed create and reject it on a raw edit.
 //!
@@ -62,6 +65,11 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_shared_secrets_key {
+    pub(crate) const SCHEMA_VERSION: u32 = 72;
+}
 
 #[cfg(test)]
 pub(crate) mod before_secret_variables {

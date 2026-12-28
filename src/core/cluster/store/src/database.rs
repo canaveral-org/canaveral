@@ -1500,6 +1500,7 @@ fn migrate(
             // Format 70 gates volume names, managers and usage.
             // Format 71 gates the delivery of secrets.
             // Format 72 gates the environment variables of secrets.
+            // Format 73 gates one secrets key for several control nodes.
             // None of them changes the SQLite tables.
             56..=71 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
