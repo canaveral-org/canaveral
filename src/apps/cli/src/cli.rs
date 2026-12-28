@@ -433,7 +433,7 @@ pub enum Failure {
         /// it, or it would be a new change after a restart.
         boot_id: Option<Uuid>,
         status: Option<u16>,
-        refusal: Option<Refusal>,
+        refusal: Option<Box<Refusal>>,
     },
 }
 
@@ -661,7 +661,7 @@ impl From<Error> for Failure {
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     boot_id: None,
                     status: uncertain.cause.status(),
-                    refusal: refusal(&error),
+                    refusal: refusal(&error).map(Box::new),
                 };
             }
         }
