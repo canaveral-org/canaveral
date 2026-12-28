@@ -675,7 +675,9 @@ async fn an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart() {
     let lease = paused["lease"]["id"].as_str().unwrap();
     let files = cluster.root.join("machines").join(lease);
     std::fs::remove_file(files.join("sandbox-disk")).unwrap();
-    cluster.environment(&["resume", &id]).await;
+    let change = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_resume", change).await.unwrap();
     let paused = timeout(Duration::from_secs(30), async {
         loop {
             let shown = cluster.until(&id, "paused").await;
