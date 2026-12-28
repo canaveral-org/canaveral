@@ -210,6 +210,7 @@ enum Endpoint {
     RenewEphemeral,
     ReleaseEphemeral,
     ExplainEphemeral,
+    EphemeralChoices,
     LeaseKey,
     Access(capabilities::AccessOperation),
     OrganisationEphemeralPolicy,
@@ -1098,7 +1099,11 @@ async fn get<S: Store>(
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = environment::query(endpoint, ids)? {
+    } else if let Some(read) = environment::query(
+        endpoint,
+        ids,
+        state.diagnostics.as_ref().map(|local| &*local.offers),
+    )? {
         read
     } else {
         match endpoint {
@@ -1156,6 +1161,9 @@ async fn get<S: Store>(
         View::WorkQueue(queue) => Ok(Json(queue).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
+        View::EphemeralChoices(items) => {
+            Ok(Json(serde_json::json!({ "items": items })).into_response())
+        }
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
         View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
@@ -1544,7 +1552,9 @@ mod tests {
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "environment" => environment::query(endpoint, &ids).map(|read| read.is_some()),
+                "environment" => {
+                    environment::query(endpoint, &ids, None).map(|read| read.is_some())
+                }
                 _ => unreachable!(),
             };
             return read.unwrap_or(true);
@@ -1689,6 +1699,7 @@ mod tests {
                     "getOrganisationEphemeralPolicy",
                     "getProjectEphemeralPolicy",
                     "listEphemeral",
+                    "listEphemeralChoices",
                     "releaseEphemeral",
                     "renewEphemeral",
                     "setOrganisationEphemeralCeiling",

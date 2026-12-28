@@ -403,7 +403,7 @@ async fn serve_watch<S: Store>(
                 if at >= expires_at {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(expires_at - at)).await;
+                tokio::time::sleep(committed_seconds(expires_at - at)).await;
             }
         } else {
             std::future::pending::<()>().await;
