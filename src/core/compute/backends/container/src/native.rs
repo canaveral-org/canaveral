@@ -8,6 +8,7 @@ use crate::oci;
 use crate::registry::PulledImage;
 use cgroup::Cgroups;
 pub use cgroup::{CgroupBudget, ExitCutoffs};
+pub(crate) mod keeper;
 mod output;
 pub use output::OutputReader;
 mod rpc;

@@ -254,6 +254,7 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "conntrack": system("conntrack"),
     });
     if managed {
+        config["keeperSocket"] = serde_json::json!(keeper_socket(private));
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
@@ -263,6 +264,10 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
     }
     save(&path, &config, false).unwrap();
     path
+}
+
+fn keeper_socket(private: &Path) -> PathBuf {
+    private.join("keeper/keeper.sock")
 }
 
 const RESTART_CHILD: &str = "CNV_HOST_EXECUTOR_RESTART_CHILD";
@@ -472,16 +477,20 @@ fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
     replica
 }
 
+/// The last deadline of the only service, once the executor has renewed it.
+fn renewed_deadline(queue: &Path) -> Option<u64> {
+    let armed = std::fs::read_dir(queue.with_extension("live"))
+        .ok()?
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_str().unwrap().ends_with("-armed.json"))?;
+    let armed: serde_json::Value = load(&armed).unwrap()?;
+    armed["armed"]["due"].as_u64()
+}
+
 /// Watch the only service of a host without an executor until it has ended.
 async fn ends_at_its_deadline(root: &Path, project: ProjectScope, queue: &Path) {
     let events = server_cgroup(root, project).join("cgroup.events");
-    let armed = std::fs::read_dir(queue.with_extension("live"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .find(|path| path.to_str().unwrap().ends_with("-armed.json"))
-        .expect("the running service has no confirmed deadline");
-    let armed: serde_json::Value = load(&armed).unwrap().unwrap();
-    let due = armed["armed"]["due"].as_u64().unwrap();
+    let due = renewed_deadline(queue).unwrap();
     let clock = canaveral_supervisor::BootClock::open().unwrap();
     let now = || clock.sample_non_decreasing().unwrap().1 .0;
     assert!(now() < due, "the running service had no live lease");
@@ -998,6 +1007,11 @@ async fn run(case: Case) {
     if let Some(pin) = volume {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
+        let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
+        let _keeper = crate::host_keeper::native::keeper(
+            Path::new(parent.trim()),
+            &keeper_socket(local.path()),
+        );
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
@@ -1133,7 +1147,9 @@ async fn run(case: Case) {
                     );
                     refused_in_use = true;
                 }
-                if crashing.is_some() && marked() {
+                let renewed =
+                    || case != Case::VolumeAfterLoss || renewed_deadline(&queue_path).is_some();
+                if crashing.is_some() && marked() && renewed() {
                     if case == Case::VolumeAfterRestart {
                         // As an executor that ends in the middle of a snapshot.
                         let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();

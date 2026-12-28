@@ -79,6 +79,10 @@ done
 sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
   storage_host::local::service::linux::native::
 
+# The keeper as root, with groups and processes of its own.
+sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
+sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
+
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored
 
