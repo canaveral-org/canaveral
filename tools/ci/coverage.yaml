@@ -48,6 +48,27 @@ coverage:
           - profiles::a_remembered_project_never_changes_what_member_and_work_are_about
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - feature:cli-wait
+      - cli:service create
+      - cli:service list
+      - cli:service edit
+      - cli:service delete
+      - cli:service adopt
+      - cli:service release
+      - cli:service stop
+      - cli:service start
+      - cli:service watch
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::reference::tests::a_service_without_an_id_gets_one_and_never_a_twin
+          - canaveral-bin::cli::reference::tests::a_looked_up_version_is_named_for_the_repeat
+          - canaveral-bin::cli::wait::tests::waiting_ends_when_the_asked_version_is_ready_or_says_what_is_missing
+          - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
+          - canaveral-bin::cli::wait::tests::a_change_beside_the_stack_does_not_hold_up_the_wait
+          - canaveral-bin::cli::wait::tests::a_timeout_is_a_week_at_most
+          - client_binary::a_change_says_whether_it_may_have_been_made
+  - capabilities:
       - feature:cli-status-overview
     checks:
       - job: core/foundation
@@ -12353,7 +12374,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::permanent_partial_writes_require_versions_and_redact_write_only_receipts
-          - canaveral-bin::cli::permanent::tests::cli_requires_resource_id_and_validates_known_response_types
+          - canaveral-bin::cli::permanent::tests::a_new_resource_takes_an_id_or_none_and_known_response_types_are_validated
       - job: core/foundation-store
         tests:
           - contract_lint::permanent_additive_responses_and_architecture_principle
