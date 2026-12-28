@@ -57,6 +57,8 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
     assert!(!tree.contains("Everything is healthy"), "{tree}");
 
     fixture.answer_machine(5, &machine_id(3));
+    // The map around it reads for itself.
+    fixture.answer_cluster(5);
     click(cx, window, format!("look-at-{}", machine_id(3)));
     let maple = Route::Node(machine_id(3).parse().unwrap());
     assert_eq!(route(cx, &shell), maple);
