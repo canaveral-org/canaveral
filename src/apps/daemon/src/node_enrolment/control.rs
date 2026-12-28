@@ -2300,6 +2300,25 @@ async fn placement_reply(
                 result: Box::new(result),
             }
         }
+        placement::Request::Tenancy { nonce } => {
+            if nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = current
+                .nodes
+                .iter()
+                .find(|node| node.id == subject.node_id)
+                .ok_or(Failure::Api(ErrorCode::InvalidCredentials))?;
+            placement::Reply::Tenancy {
+                nonce,
+                controller,
+                recipient: subject,
+                organisation_id: match node.cluster.tenancy {
+                    NodeTenancy::Dedicated { organisation_id } => Some(organisation_id),
+                    NodeTenancy::Shared => None,
+                },
+            }
+        }
         placement::Request::FenceFloor { nonce, executions } => {
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
                 return Err(Failure::Api(ErrorCode::InvalidRequest));
@@ -3865,6 +3884,26 @@ mod tests {
             (HostRole::Container, None),
         )
         .await;
+        let state =
+            MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate.clone());
+        // A new node serves everyone, so the host has no organisation yet.
+        let queue = tempfile::tempdir().unwrap();
+        // Like the executor, ask again until the listener knows the new host.
+        let organisation = || async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    match executor::organisation::ask(queue.path(), &state, &signing).await {
+                        Ok(organisation) => return organisation,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                    }
+                }
+            })
+            .await
+            .expect("control did not answer the host")
+        };
+        let known = || executor::organisation::known(queue.path(), None).unwrap();
+        assert_eq!(organisation().await, None);
+        assert_eq!(known(), None);
         let subject = certificate.subject;
         let current = cluster(&store).await.unwrap();
         let version = current
@@ -3922,7 +3961,8 @@ mod tests {
                 let _ = response.send(Some(mesh::placement_test_grant(15_000)));
             }
         });
-        let state = MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate);
+        assert_eq!(organisation().await, Some(project.organisation_id));
+        assert_eq!(known(), Some(project.organisation_id));
         let poll = || async {
             match contact_placement(
                 &state,

@@ -848,6 +848,8 @@ pub(super) fn run() {
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
     verify_bridge_filter_scope(&first);
+    // Loading the module turned the filter on here as well.
+    filter_bridges(Some(&second), false);
     println!("native packet proof: bridge filtering counts only where the project bridges live");
 
     let (_journal_a, mut a) = controller(&first, None);

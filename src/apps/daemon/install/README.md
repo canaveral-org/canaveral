@@ -171,6 +171,31 @@ then. It adds two services that start with the machine:
 
 An upgrade keeps the network in place, and `uninstall` removes both.
 
+### Containers (Linux)
+
+Add `--runtime containers` as well, and the machine runs containers for
+projects. It turns `--managed-mesh` on by itself and needs `--mode host-join`.
+
+```sh
+sudo ./canaverald install --mode host-join --runtime containers --stage
+```
+
+Canaveral downloads the versions of containerd and runc that belong to its
+release, checks them and keeps them in `/var/lib/canaveral-containers`. A new
+release brings newer versions along. Docker or another runtime on the same
+machine is neither used nor changed. The machine needs the memory controller of
+cgroup v2, 8 GB of free disk space and a few common programs. The installer
+names the packages that are missing and changes nothing then.
+
+Two more services start with the machine, both as root:
+
+- `canaveral-containerd.service` runs the containers.
+- `canaveral-executor.service` starts and stops them for the daemon.
+
+The machine takes work once an administrator dedicates it to an organisation.
+`uninstall` ends the containers and keeps their images and volumes. With
+`--purge-all-state-without-confirmation` it deletes those too.
+
 A control node needs more steps, because the cluster must admit it first:
 
 1. Run `install --mode control-join --stage --network-config JSON`. The JSON

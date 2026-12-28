@@ -514,7 +514,14 @@ impl Host for Fake {
         let group_record = format!("/Groups/{group}");
         let group_import = format!("{}/group.import", self.layout.assets);
         let supervisor = self.layout.supervisor();
-        let [network, worker] = self.layout.mesh_units().map(|(unit, _)| unit);
+        let companions: Vec<Layout> = self
+            .layout
+            .companions(&containers())
+            .into_iter()
+            .map(|(unit, _)| unit)
+            .collect();
+        let companion = |name: &str| companions.iter().find(|unit| unit.service == name);
+        let network = companions[0];
         let supervisor_account = Account {
             uid: 601,
             gid: 601,
@@ -788,8 +795,8 @@ impl Host for Fake {
             ("/usr/bin/systemctl", ["daemon-reload"]) => {
                 state.loaded = state.entries.contains_key(self.layout.definition);
                 state.supervisor_loaded = state.entries.contains_key(supervisor.definition);
-                state.mesh_loaded = [network, worker]
-                    .into_iter()
+                state.mesh_loaded = companions
+                    .iter()
                     .filter(|unit| state.entries.contains_key(unit.definition))
                     .map(|unit| unit.service)
                     .collect();
@@ -797,12 +804,7 @@ impl Host for Fake {
             (
                 "/usr/bin/systemctl",
                 ["show", "--all", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID", name],
-            ) if [network.service, worker.service].contains(name) => {
-                let unit = if *name == network.service {
-                    network
-                } else {
-                    worker
-                };
+            ) if companion(name).is_some() => {
                 if !state.mesh_loaded.contains(name) {
                     return Ok(output(1, "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n"));
                 }
@@ -811,18 +813,13 @@ impl Host for Fake {
                 } else {
                     "inactive"
                 };
-                let pid = u32::from(active == "active" && unit.service == worker.service) * 102;
-                return Ok(output(0, format!("LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n", unit.definition)));
+                let pid = u32::from(active == "active" && *name != network.service) * 102;
+                let definition = companion(name).unwrap().definition;
+                return Ok(output(0, format!("LoadState=loaded\nFragmentPath={definition}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n")));
             }
-            ("/usr/bin/systemctl", ["enable", name])
-                if [network.service, worker.service].contains(name) =>
-            {
+            ("/usr/bin/systemctl", ["enable", name]) if companion(name).is_some() => {
                 assert!(state.mesh_loaded.contains(name));
-                let unit = if *name == network.service {
-                    network
-                } else {
-                    worker
-                };
+                let unit = companion(name).unwrap();
                 state
                     .links
                     .insert(unit.enablement().into(), unit.definition.into());
@@ -836,30 +833,37 @@ impl Host for Fake {
                     },
                 );
             }
-            ("/usr/bin/systemctl", ["start", name]) if *name == network.service => {
-                // The network carries the mark of a node that has joined.
-                assert!(state.running && state.mesh_loaded.contains(name));
-                state.mesh_running.insert(network.service);
-            }
             ("/usr/bin/systemctl", ["reload", name]) if *name == network.service => {
                 assert!(state.mesh_running.contains(name));
             }
-            ("/usr/bin/systemctl", ["start", name]) if *name == worker.service => {
-                assert!(state.mesh_running.contains(network.service));
-                let binary = fs::read(self.path(self.layout.binary))?;
-                if binary == state.fail_mesh {
-                    return Ok(output(1, ""));
+            ("/usr/bin/systemctl", ["start", name]) if companion(name).is_some() => {
+                let unit = companion(name).unwrap();
+                assert!(state.mesh_loaded.contains(name));
+                if unit.service == network.service {
+                    // The network carries the mark of a node that has joined.
+                    assert!(state.running);
+                } else {
+                    assert!(state.mesh_running.contains(network.service));
+                    let binary = fs::read(self.path(self.layout.binary))?;
+                    if binary == state.fail_mesh {
+                        return Ok(output(1, ""));
+                    }
                 }
-                state.mesh_running.insert(worker.service);
+                state.mesh_running.insert(unit.service);
             }
-            ("/usr/bin/systemctl", ["stop", name]) if *name == worker.service => {
-                state.mesh_running.remove(worker.service);
+            ("/usr/bin/systemctl", ["stop", name]) if companion(name).is_some() => {
+                state.mesh_running.remove(companion(name).unwrap().service);
+                if *name == network.service {
+                    assert!(state.mesh_running.is_empty());
+                    assert!(state.entries.contains_key(self.layout.state));
+                    assert!(state.entries.contains_key(self.layout.binary));
+                }
             }
-            ("/usr/bin/systemctl", ["stop", name]) if *name == network.service => {
-                assert!(!state.mesh_running.contains(worker.service));
-                assert!(state.entries.contains_key(self.layout.state));
-                assert!(state.entries.contains_key(self.layout.binary));
-                state.mesh_running.remove(network.service);
+            (binary, ["host-runtime", "release"]) if *binary == *self.layout.binary => {
+                assert!(state
+                    .mesh_running
+                    .iter()
+                    .all(|name| *name == network.service));
             }
             (
                 "/usr/bin/systemctl",
@@ -1415,6 +1419,8 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
                         ..Network::default()
                     },
                     managed_mesh: platform == Platform::Linux && mode == InstallMode::HostJoin,
+                    runtime: (platform == Platform::Linux && mode == InstallMode::HostJoin)
+                        .then_some(Runtime::Containers),
                 }),
                 stage: true,
                 ..InstallOptions::default()
@@ -1912,7 +1918,7 @@ fn only_a_linux_lab_build_installs_lab_settings_into_the_exact_unit() {
         .install_with_options("1.0.0", options(true))
         .unwrap();
     let unit = fs::read_to_string(host.path(host.layout.definition)).unwrap();
-    let ordinary = host.layout.definition_with(false, false);
+    let ordinary = host.layout.definition(false);
     assert_eq!(
         unit,
         ordinary.replacen(
@@ -2206,11 +2212,13 @@ fn service_definitions_lint_when_available() {
         "[Socket]\nListenStream=/run/systemd/journal/stdout\n",
     )
     .unwrap();
-    let executable = dir.path().join(layout.binary.trim_start_matches('/'));
-    fs::create_dir_all(executable.parent().unwrap()).unwrap();
-    fs::write(&executable, b"fixture").unwrap();
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    for program in [layout.binary, "/bin/chmod"] {
+        let executable = dir.path().join(program.trim_start_matches('/'));
+        fs::create_dir_all(executable.parent().unwrap()).unwrap();
+        fs::write(&executable, b"fixture").unwrap();
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let mut validator = Command::new("systemd-analyze");
     validator
         .env_remove("SYSTEMD_UNIT_PATH")
@@ -2223,7 +2231,7 @@ fn service_definitions_lint_when_available() {
         validator.arg("--recursive-errors=no");
     }
     validator.arg("verify").arg(&unit);
-    for (unit, text) in layout.mesh_units() {
+    for (unit, text) in layout.companions(&containers()) {
         let path = unit_dir.join(unit.service);
         fs::write(&path, text).unwrap();
         validator.arg(path);
@@ -3433,20 +3441,121 @@ fn native_entry_points_report_unsupported() {
     ));
 }
 
+/// A host that runs containers for projects.
+fn containers() -> Deployment {
+    Deployment {
+        mode: InstallMode::HostJoin,
+        managed_mesh: true,
+        runtime: Some(Runtime::Containers),
+        ..Deployment::default()
+    }
+}
+
+#[test]
+fn a_container_host_starts_its_runtime_and_takes_everything_back() {
+    let host = Fake::new(Platform::Linux);
+    let installer = host.installer();
+    host.state.borrow_mut().join_verified = true;
+    for refused in [
+        Deployment {
+            managed_mesh: false,
+            ..containers()
+        },
+        Deployment {
+            mode: InstallMode::Bootstrap,
+            network: Network {
+                enrolment_bind: Some("192.0.2.1:18443".parse().unwrap()),
+                ..Network::default()
+            },
+            ..containers()
+        },
+    ] {
+        assert!(matches!(refused.validate(), Err(Error::Invalid(_))));
+    }
+    installer
+        .install_with_options(
+            "1.0.0",
+            InstallOptions {
+                deployment: Some(containers()),
+                ..InstallOptions::default()
+            },
+        )
+        .unwrap();
+    let started = |state: &FakeState| -> Vec<String> {
+        state
+            .commands
+            .iter()
+            .filter(|command| command.get(1).is_some_and(|action| action == "start"))
+            .map(|command| command[2].clone())
+            .collect()
+    };
+    assert_eq!(
+        started(&host.state.borrow()),
+        [
+            "canaveral-supervisor.service",
+            "canaveral-core.service",
+            "canaveral-network.service",
+            "canaveral-containerd.service",
+            "canaveral-executor.service",
+            "canaveral-mesh.service",
+        ]
+    );
+    let text = |path: &str| fs::read_to_string(host.path(path)).unwrap();
+    let socket = "/run/canaveral-executor/executor.sock";
+    assert!(text(host.layout.definition).contains(&format!(
+        "\nEnvironment=CANAVERAL_HOST_EXECUTOR_SOCKET={socket}\n"
+    )));
+    assert!(
+        text("/etc/systemd/system/canaveral-executor.service").contains(&format!(
+            " --socket {socket} --daemon-account canaveral-core\n"
+        ))
+    );
+    assert!(text("/etc/systemd/system/canaveral-mesh.service")
+        .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
+
+    // A new release brings its own runtime, so containerd starts again.
+    host.state.borrow_mut().commands.clear();
+    host.state.borrow_mut().image = NEW.into();
+    installer.install("1.1.0").unwrap();
+    assert!(started(&host.state.borrow()).contains(&"canaveral-containerd.service".into()));
+
+    // Images and volumes stay until a purge.
+    host.create_directory(layout::CONTAINERS).unwrap();
+    installer.uninstall(Removal::KeepState).unwrap();
+    assert!(host.state.borrow().mesh_running.is_empty());
+    assert!(host
+        .state
+        .borrow()
+        .commands
+        .iter()
+        .any(|command| command[1..] == ["host-runtime", "release"]));
+    assert!(host.entry(layout::CONTAINERS).unwrap().is_some());
+    installer.uninstall(Removal::DeleteAllState).unwrap();
+    assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
+}
+
 #[test]
 fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     let host = Fake::new(Platform::Linux);
     let installer = host.installer();
-    let units = host.layout.mesh_units().map(|(unit, _)| unit);
-    let [network, worker] = units;
+    let mesh = Deployment {
+        mode: InstallMode::HostJoin,
+        managed_mesh: true,
+        ..Deployment::default()
+    };
+    let units: Vec<Layout> = host
+        .layout
+        .companions(&mesh)
+        .into_iter()
+        .map(|(unit, _)| unit)
+        .collect();
+    let [network, worker] = units[..] else {
+        panic!("a mesh has a network and a worker");
+    };
     let both = BTreeSet::from([network.service, worker.service]);
     host.state.borrow_mut().join_verified = true;
     let install = InstallOptions {
-        deployment: Some(Deployment {
-            mode: InstallMode::HostJoin,
-            managed_mesh: true,
-            ..Deployment::default()
-        }),
+        deployment: Some(mesh),
         ..InstallOptions::default()
     };
     // Someone else's unit of that name stays, and nothing is installed.
@@ -3519,6 +3628,7 @@ fn a_managed_mesh_needs_linux_and_other_nodes() {
         mode,
         network,
         managed_mesh: true,
+        runtime: None,
     };
     let alone = managed(InstallMode::Bootstrap, Network::default());
     assert!(matches!(alone.validate(), Err(Error::Invalid(reason))

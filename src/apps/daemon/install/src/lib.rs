@@ -28,7 +28,7 @@ mod ledger;
 mod service;
 mod state_format;
 
-pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network};
+pub use deployment::{Deployment, InstallMode, MeshAdvertise, Network, Runtime};
 #[cfg(unix)]
 pub use host::NativeHost;
 pub use host::{Entry, Host, Kind, Output};
@@ -37,7 +37,7 @@ pub use semver::Version;
 pub use state_format::StateFormat;
 
 use account::Account;
-use host::{parent, MAX_BINARY, ROOT};
+use host::{command, parent, MAX_BINARY, ROOT};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fmt, io, path::PathBuf};
@@ -435,7 +435,7 @@ impl<'a, H: Host> Installer<'a, H> {
         }
         let definition = self
             .layout
-            .definition_with(deployment.is_default(), deployment.lab_raft_cuts());
+            .definition_with(deployment.is_default(), &deployment);
         let supervisor_definition = (self.layout.platform == Platform::Linux
             && deployment.mode == InstallMode::HostJoin)
             .then(|| self.layout.supervisor().supervisor_definition());
@@ -902,11 +902,7 @@ impl<'a, H: Host> Installer<'a, H> {
     }
 
     fn companions(&self, deployment: &Deployment) -> Vec<(Layout, String)> {
-        if deployment.managed_mesh {
-            self.layout.mesh_units().into()
-        } else {
-            Vec::new()
-        }
+        self.layout.companions(deployment)
     }
 
     fn companions_ready(&self, deployment: &Deployment) -> Result<bool> {
@@ -930,19 +926,24 @@ impl<'a, H: Host> Installer<'a, H> {
         }
     }
 
-    /// Only the worker runs the installed binary. The network it works in
-    /// stays, with the containers that use it.
+    /// These run the installed binary. The network they work in stays. A new
+    /// executor ends the containers of the one before in any case.
     fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
-        match self.companions(deployment).last() {
-            Some((worker, _)) => service::stop(self.host, *worker),
-            None => Ok(()),
+        for (unit, _) in self.companions(deployment).iter().skip(1).rev() {
+            service::stop(self.host, *unit)?;
         }
+        Ok(())
     }
 
     fn stop_services(&self, manifest: &Manifest) -> Result<()> {
+        self.stop_workers(&manifest.deployment)?;
+        if manifest.deployment.runtime.is_some() && self.host.entry(self.layout.binary)?.is_some() {
+            // Containers outlive their runtime's service.
+            command(self.host, self.layout.binary, &["host-runtime", "release"])?;
+        }
         // Stopping the network removes it, for which it needs the node's state.
-        for (unit, _) in self.companions(&manifest.deployment).iter().rev() {
-            service::stop(self.host, *unit)?;
+        if let Some((network, _)) = self.companions(&manifest.deployment).first() {
+            service::stop(self.host, *network)?;
         }
         service::stop(self.host, self.layout)?;
         if manifest.supervisor_account.is_some() {
@@ -1104,6 +1105,9 @@ impl<'a, H: Host> Installer<'a, H> {
             self.host.remove_directory(self.layout.runtime, true)?;
             self.host.remove_directory(self.layout.state, true)?;
             self.remove_empty(parent(self.layout.config))?;
+            if manifest.deployment.runtime.is_some() {
+                self.host.remove_directory(layout::CONTAINERS, true)?;
+            }
             account::remove(self.host, self.layout, &manifest.account)?;
             if let Some(account) = &manifest.supervisor_account {
                 let layout = self.layout.supervisor();

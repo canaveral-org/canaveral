@@ -184,6 +184,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             if command.manages_mesh() {
                 crate::host_network::suitable()?;
             }
+            #[cfg(target_os = "linux")]
+            if command.runs_containers() {
+                crate::host_runtime::suitable()?;
+            }
             command
                 .run()
                 .map_err(|error| Failure::Startup(error.to_string()))

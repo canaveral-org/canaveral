@@ -52,6 +52,9 @@ impl HostRuntime {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) use linux::suitable;
+
+#[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use crate::private_file::private_state_dir;
@@ -341,6 +344,13 @@ mod linux {
                 problems.join("\n")
             )))
         }
+    }
+
+    /// Refuse a machine that cannot run containers, and have the runtime
+    /// ready before anything on it changes.
+    pub(crate) fn suitable() -> Result<(), Failure> {
+        check(Path::new(STATE))?;
+        fetch(Path::new(STATE)).map(|_| ())
     }
 
     /// This release's runtime, downloaded if it is not there yet.

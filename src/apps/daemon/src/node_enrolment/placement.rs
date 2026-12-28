@@ -97,6 +97,10 @@ pub(super) enum Request {
         nonce: Uuid,
         executions: Vec<Uuid>,
     },
+    /// Which organisation this host serves.
+    Tenancy {
+        nonce: Uuid,
+    },
     Volume {
         nonce: Uuid,
         organisation_id: Uuid,
@@ -221,6 +225,14 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         fenced: Vec<Uuid>,
+    },
+    Tenancy {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        /// Absent while the node serves every organisation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organisation_id: Option<Uuid>,
     },
     Volume {
         nonce: Uuid,
@@ -1310,6 +1322,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::Tenancy { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1390,6 +1403,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::Tenancy { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
@@ -1553,6 +1567,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::Tenancy { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1817,6 +1832,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::Tenancy { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }

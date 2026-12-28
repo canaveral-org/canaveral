@@ -90,6 +90,7 @@ impl Host {
         if subject != self.queue.subject {
             return Err(ErrorCode::InvalidCredentials);
         }
-        member::volume_exchange(&member, &key, self.settings.organisation, action).await
+        let organisation = self.settings.organisation.ok_or(ErrorCode::Unavailable)?;
+        member::volume_exchange(&member, &key, organisation, action).await
     }
 }

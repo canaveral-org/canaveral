@@ -2279,6 +2279,10 @@ async fn exchange_placement(
             }
             _ => None,
         };
+        let tenancy = match &request {
+            placement::Request::Tenancy { nonce } => Some(*nonce),
+            _ => None,
+        };
         let endpoints = match &request {
             placement::Request::ServiceEndpoints { nonce, object, .. } => Some((*nonce, *object)),
             _ => None,
@@ -2514,6 +2518,20 @@ async fn exchange_placement(
                     recipient,
                     fenced,
                 })
+            }
+            Reply::PlacementV1 {
+                reply:
+                    reply @ placement::Reply::Tenancy {
+                        nonce,
+                        controller,
+                        recipient,
+                        ..
+                    },
+            } if tenancy == Some(nonce)
+                && controller == serving
+                && recipient == certificate.subject =>
+            {
+                Ok(reply)
             }
             Reply::PlacementV1 {
                 reply:

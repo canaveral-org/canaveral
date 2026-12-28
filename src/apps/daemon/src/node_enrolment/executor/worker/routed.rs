@@ -58,6 +58,35 @@ impl Settings {
     }
 }
 
+/// Another program on this machine can turn the filter on at any moment, and
+/// project containers on one bridge then lose each other.
+const BRIDGE_FILTER_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
+
+impl Settings {
+    pub(super) fn keep_bridges_unfiltered(&self) -> Result<(), Failure> {
+        let namespace = self.namespace.clone();
+        std::thread::Builder::new()
+            .name("bridge-filter".into())
+            .spawn(move || loop {
+                std::thread::sleep(BRIDGE_FILTER_CHECK);
+                match canaveral_mesh::linux::restore_bridge_filter(&namespace) {
+                    Ok(true) => tracing::warn!(
+                        condition = "host_executor_bridge_filter_restored",
+                        "another program turned on filtering for project bridges; it is off again"
+                    ),
+                    Ok(false) => {}
+                    Err(error) => tracing::warn!(
+                        condition = "host_executor_bridge_filter_unknown",
+                        %error,
+                        "cannot check the filter for project bridges"
+                    ),
+                }
+            })
+            .map(|_| ())
+            .map_err(engine_unavailable)
+    }
+}
+
 pub(super) struct Binding {
     pub(super) network: network::Network,
     pub(super) subnet: network::Subnet,
