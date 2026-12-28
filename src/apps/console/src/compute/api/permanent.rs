@@ -230,21 +230,22 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
     }
 }
 
-/// Creates a service from its form: `createService`, with the ID of `place`,
-/// which the caller chose.
+/// Creates a service from its form: `createService`. Answers with the change
+/// and the ID that the service gets.
 pub fn create_service(
-    (organisation, project, id): Place,
+    (organisation, project): (Id, Id),
     entry: &ServiceEntry,
     reload: impl Fn(&mut App) + 'static,
     cx: &mut App,
-) -> Result<MutationId, Wording> {
+) -> Result<(MutationId, Id), Wording> {
     let spec = service_spec(entry);
     let body = ServiceWrite {
         manager: None,
         spec,
     };
+    let id = Uuid::new_v4();
     let call = client(cx)?.create_service(organisation, project, id, body);
-    Ok(send(call, false, reload, cx))
+    Ok((send(call, false, reload, cx), id))
 }
 
 /// Whether every field of `input` is in `typed`, what the contract's type made

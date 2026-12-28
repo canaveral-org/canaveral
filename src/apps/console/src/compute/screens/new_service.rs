@@ -4,7 +4,7 @@
 
 use canaveral_sdk::{
     types::{Id, ImageLookup, ImagePlatform},
-    Error, Uuid,
+    Error,
 };
 use gpui_kit::{
     div, AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement,
@@ -279,10 +279,7 @@ impl NewServiceScreen {
         let entry = form::service(&form, found, platform)?;
         let (organisation, project) = self.project;
         let reload = permanent::reload_list(Kind::Service, organisation, project);
-        let id = Uuid::new_v4();
-        let place = (organisation, project, id);
-        let mutation = api::create_service(place, &entry, move |cx| reload(cx), cx)?;
-        Ok((mutation, id))
+        api::create_service(self.project, &entry, move |cx| reload(cx), cx)
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
