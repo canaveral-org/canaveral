@@ -214,6 +214,7 @@ async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
             workload: PermanentConfig::Route(RouteSpec {
                 listener: RouteListener::Https {
                     hostname: format!("app-{n}.example.com"),
+                    redirect_http: None,
                 },
                 backend: RouteBackend::Service {
                     service_id: id(service),
