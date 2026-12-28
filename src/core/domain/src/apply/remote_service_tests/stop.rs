@@ -627,10 +627,9 @@ fn a_planned_stop_or_start_names_no_lost_replica_while_its_host_answers() {
     stop(&mut tx, owner, object, 50);
     drive(&mut tx, object);
     report(&mut tx, works[1], 3, RemoteResult::Unknown);
-    assert_eq!(
-        execution(&tx, object, 1).runs[0].hold,
-        Some(PermanentHold::Start)
-    );
+    let runs = execution(&tx, object, 1).runs;
+    let run = runs.iter().find(|run| run.work == works[1]).unwrap();
+    assert_eq!(run.hold, Some(PermanentHold::Start));
     let value = shown(&tx, owner, object);
     assert_eq!(only(&value).kind, PermanentConditionType::Stopping);
     assert!(only(&value).choices.is_empty());
