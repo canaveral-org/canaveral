@@ -271,6 +271,10 @@ impl MemberState {
         Ok(state)
     }
 
+    pub(super) fn endpoints(&self) -> &[SocketAddr] {
+        &self.endpoints
+    }
+
     /// The node enrolled in `directory`, as the files of `account` say it.
     #[cfg(target_os = "linux")]
     pub(super) fn subject_of(directory: &Path, account: u32) -> Result<Option<SubjectId>, Failure> {
@@ -2070,7 +2074,8 @@ pub(super) async fn exchange(
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
-            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
+            | Reply::MetricsOfferV1 { .. }
+            | Reply::SystemOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
@@ -2356,6 +2361,34 @@ pub(super) async fn send_metrics(
         .into_iter()
         .filter_map(|call| call.ok()?.ok())
         .min()
+}
+
+/// Reports the operating system of this machine to one control node, and
+/// carries out what an operator asked there. Answers whether it took the report.
+pub(super) async fn report_system(
+    state: &MemberState,
+    endpoint: SocketAddr,
+    machine: &super::system::Machine<'_>,
+    system: &canaverald::node_system::System,
+) -> bool {
+    let Ok((_, key)) = state.local_identity() else {
+        return false;
+    };
+    let Phase::Active { certificate } = &state.phase else {
+        return false;
+    };
+    let call = async {
+        let mut stream =
+            connect(&[endpoint], &state.authorities, Some((&key, certificate))).await?;
+        pinned_voter(
+            &stream,
+            state.installation_id,
+            &state.authorities,
+            state.checkpoint.as_ref(),
+        )?;
+        super::system::exchange(&mut stream, machine, system).await
+    };
+    matches!(tokio::time::timeout(DEADLINE, call).await, Ok(Ok(())))
 }
 
 /// Connect to control with this node's certificate, for work beside the
