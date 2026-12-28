@@ -1,4 +1,5 @@
-use super::{permanent, Api, Failure};
+pub(super) use super::context::Scope;
+use super::{context::Place, permanent, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -6,7 +7,7 @@ use canaveral_sdk::{
     },
     Body, Call, CanaveralClient,
 };
-use clap::{Args, Subcommand};
+use clap::Subcommand;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,14 +15,6 @@ use std::{
     path::PathBuf,
 };
 use uuid::Uuid;
-
-#[derive(Clone, Args)]
-pub(super) struct Scope {
-    #[arg(long)]
-    organisation: Uuid,
-    #[arg(long)]
-    project: Uuid,
-}
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -31,7 +24,7 @@ pub(super) enum Command {
     },
     Project {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
         #[command(subcommand)]
         command: Project,
     },
@@ -67,11 +60,11 @@ pub(super) enum Operator {
     },
     Delegation {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
     },
     SetDelegation {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
         #[arg(long = "range", value_parser = port_range, value_name = "FIRST-LAST")]
         ranges: Vec<IngressDelegationRangesItem>,
     },
@@ -196,7 +189,12 @@ impl Command {
                 ..
             }
         );
-        let value = api.send(self.call(&api.client)?).await?;
+        // A command without a place does not read the scope.
+        let scope = match self.place() {
+            Some(place) => place.resolve(api).await?,
+            None => Scope::default(),
+        };
+        let value = api.send(self.call(&api.client, scope)?).await?;
         if txt {
             Ok(json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }))
         } else {
@@ -204,16 +202,26 @@ impl Command {
         }
     }
 
-    fn call(self, client: &CanaveralClient) -> Result<Call, Failure> {
+    fn place(&self) -> Option<&Place> {
         match self {
-            Self::Operator { command } => command.call(client),
-            Self::Project { scope, command } => Ok(command.call(client, &scope)),
+            Self::Project { scope, .. }
+            | Self::Operator {
+                command: Operator::Delegation { scope } | Operator::SetDelegation { scope, .. },
+            } => Some(scope),
+            Self::Operator { .. } => None,
+        }
+    }
+
+    fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
+        match self {
+            Self::Operator { command } => command.call(client, scope),
+            Self::Project { command, .. } => Ok(command.call(client, &scope)),
         }
     }
 }
 
 impl Operator {
-    fn call(self, client: &CanaveralClient) -> Result<Call, Failure> {
+    fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
             Self::HostnameLimits => client.get_hostname_limits().untyped(),
             Self::SetHostnameLimits { settings } => {
@@ -276,10 +284,10 @@ impl Operator {
             Self::SetAddresses { node, addresses } => client
                 .set_ingress_addresses(node, Body::raw(json!({ "addresses": addresses })))
                 .untyped(),
-            Self::Delegation { scope } => client
+            Self::Delegation { .. } => client
                 .get_ingress_delegation(scope.organisation, scope.project)
                 .untyped(),
-            Self::SetDelegation { scope, ranges } => client
+            Self::SetDelegation { ranges, .. } => client
                 .set_ingress_delegation(
                     scope.organisation,
                     scope.project,
@@ -376,6 +384,7 @@ impl Hostname {
 
 #[cfg(test)]
 mod tests {
+    use super::super::context::Reference;
     use super::*;
     use clap::Parser;
 
@@ -396,7 +405,17 @@ mod tests {
         };
         let url = "http://127.0.0.1:1".parse().unwrap();
         let client = super::super::connect(url, None, None, |_| {}).unwrap();
-        let call = command.call(&client).unwrap();
+        let scope = match command.place() {
+            Some(Place {
+                organisation: Some(Reference::Id(organisation)),
+                project: Some(Reference::Id(project)),
+            }) => Scope {
+                organisation: *organisation,
+                project: *project,
+            },
+            _ => Scope::default(),
+        };
+        let call = command.call(&client, scope).unwrap();
         Request {
             method: call.route().method,
             path: call.path().to_owned(),

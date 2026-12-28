@@ -9,6 +9,7 @@ use canaveral_sdk::{
     Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use context::{ContextFile, Place, Reference};
 use render::View;
 use serde_json::{json, Value};
 use std::{
@@ -19,6 +20,8 @@ use uuid::Uuid;
 
 #[path = "cluster/cluster.rs"]
 mod cluster;
+#[path = "access/context.rs"]
+mod context;
 #[path = "storage/database.rs"]
 mod database;
 #[path = "compute/ephemeral.rs"]
@@ -166,13 +169,14 @@ enum Operation {
     Queue,
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Choose the organisation and project that commands use when none is named.
+    #[command(after_help = "Example:\n  canaveral use acme shop")]
+    Use(context::Use),
     Status,
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
@@ -181,16 +185,19 @@ enum Operation {
         command: resources::Org,
     },
     Member {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Option<Uuid>,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
+        /// Project, by name or ID, for its members instead of the organisation's
+        #[arg(long, short)]
+        project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
-        #[arg(long)]
-        organisation: Uuid,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
     },
@@ -201,18 +208,14 @@ enum Operation {
     },
     /// Manage project databases and their service connections.
     Database {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: database::Command,
     },
     Volume {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: volume::Command,
     },
@@ -222,25 +225,21 @@ enum Operation {
     },
     Service {
         #[command(flatten)]
-        scope: ingress_client::Scope,
+        scope: Place,
         #[command(subcommand)]
         command: ingress_client::Service,
     },
     Permanent {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[arg(value_enum)]
         kind: permanent::Kind,
         #[command(subcommand)]
         command: permanent::Command,
     },
     Key {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: resources::Key,
     },
@@ -251,6 +250,7 @@ impl Args {
     pub fn view(&self) -> View {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
+            Operation::Use(_) => return View::Sentence(context::sentence),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
@@ -364,6 +364,8 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// A local refusal that names what the person gave.
+    Guide(String),
     Network,
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
@@ -377,7 +379,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) => 2,
+            Self::Local(_) | Self::Guide(_) => 2,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
@@ -435,6 +437,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Guide(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Uncertain {
                 operation_id,
@@ -573,6 +576,9 @@ struct Api {
     client: CanaveralClient,
     store: SessionStore,
     operation_id: Option<Uuid>,
+    /// Where the profile keeps the chosen organisation and project. A single
+    /// session file has none.
+    context: Option<ContextFile>,
 }
 
 /// The profile that a command signs in to.
@@ -599,6 +605,7 @@ impl Api {
             client,
             store,
             operation_id,
+            context: None,
         })
     }
 
@@ -688,15 +695,19 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         .as_ref()
         .and_then(|signing| signing.ca_certificate.clone());
     let url = url.unwrap_or_else(local_api);
-    let api = Api::open(
+    let mut api = Api::open(
         url,
         store,
         args.operation_id,
         args.ca_cert.as_deref(),
         saved,
     )?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
     let client = &api.client;
     let result = match args.command {
+        Operation::Use(command) => command.run(&api).await?,
         Operation::Mcp(_) => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
@@ -817,11 +828,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
-        Operation::Environment {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        Operation::Environment { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Openapi => api.send(client.get_open_api()).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
@@ -834,35 +844,48 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            let project = match &project {
+                Some(project) => Some(context::project_id(&api, organisation, project).await?),
+                None => None,
+            };
+            command.run(&api, organisation, project).await?
+        }
         Operation::Project {
             organisation,
             command,
-        } => command.run(&api, organisation).await?,
+        } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            command.run(&api, organisation).await?
+        }
         Operation::Model { command } => command.run(&api).await?,
-        Operation::Database {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
-        Operation::Volume {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        Operation::Database { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Volume { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Ingress { command } => command.run(&api).await?,
-        Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Service { scope, command } => {
+            command.run(&api, scope.resolve(&api).await?).await?
+        }
         Operation::Permanent {
-            organisation,
-            project,
+            place,
             kind,
             command,
-        } => command.run(&api, organisation, project, kind).await?,
-        Operation::Key {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let scope = place.resolve(&api).await?;
+            command
+                .run(&api, scope.organisation, scope.project, kind)
+                .await?
+        }
+        Operation::Key { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
     };
     Ok(Some(result))
 }
@@ -925,6 +948,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         client: fake.client_with(options),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
+        context: None,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();

@@ -123,7 +123,7 @@ fn paint(text: &str, code: &str, style: Style) -> String {
 
 /// Text that cannot steer the terminal: other people choose names. A
 /// backslash stays, so output that a host escaped is not escaped twice.
-fn safe(text: &str) -> String {
+pub fn safe(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for ch in text.chars() {
         if ch != '\\' && terminal_control(ch) {
@@ -235,6 +235,8 @@ pub enum View {
     /// Every field, aligned.
     Fields,
     Listing(&'static Listing),
+    /// One sentence about the result, when it has the expected shape.
+    Sentence(fn(&Value) -> Option<String>),
     /// A document that people save or pass on, so it stays JSON.
     Document,
 }
@@ -250,6 +252,7 @@ impl View {
         };
         let listed = match self {
             Self::Listing(listing) => listing.render(value, style),
+            Self::Sentence(sentence) => sentence(value).map(|text| safe(&text) + "\n"),
             _ => None,
         };
         listed.unwrap_or_else(|| fields(value, style))

@@ -50,6 +50,18 @@ and shared with the [Console](../console/README.md). A session works only with
 the origin that issued it. To reach a loopback daemon on another machine, use
 an SSH port forward.
 
+## Organisation and project
+
+```sh
+canaveral use acme shop
+canaveral permanent service list
+```
+
+`use` remembers an organisation and a project for your profile, so later
+commands can leave out `--organisation` and `--project`. Both take a name or an
+ID, and always win over what is remembered. `use` alone prints the choice and
+`use --clear` forgets it. With `--session-file` nothing is remembered.
+
 ## Commands
 
 | Command | For |
@@ -58,6 +70,7 @@ an SSH port forward.
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
+| `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
