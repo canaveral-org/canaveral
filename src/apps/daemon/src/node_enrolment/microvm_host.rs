@@ -10,18 +10,14 @@ use super::{
     },
     *,
 };
-use axum::body::Bytes;
 use canaveral_domain::{EphemeralImage, EphemeralRequest, EphemeralState};
-use canaveral_vm::{firecracker, Architecture, Boot, BootDisk, ContinuousInstant, Limits};
-use canaverald::compute::{
-    microvm::{InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm},
-    ResolvedBoot,
+use canaverald::compute::microvm::{
+    host::{self, HostError},
+    ContinuousInstant, InstallationImage, LeaseError, LeaseProgress, LinuxMicroVm,
 };
-use http_body_util::{BodyExt, Empty};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{Seek, Write},
     path::PathBuf,
 };
 use tokio::time::Instant;
@@ -31,8 +27,6 @@ const IDLE: Duration = Duration::from_secs(1);
 const BUSY: Duration = Duration::from_millis(250);
 /// How long to wait before looking again for KVM or the engine.
 const RETRY: Duration = Duration::from_secs(60);
-const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
-const MAX_REDIRECTS: usize = 3;
 
 /// Every field has a default except the images, so an empty file runs a node
 /// that offers nothing yet.
@@ -77,43 +71,6 @@ struct Image {
     directory: PathBuf,
 }
 
-/// `image.json` in an image directory.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Manifest {
-    architecture: String,
-    kernel: Artifact,
-    disk: Artifact,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Artifact {
-    path: String,
-    sha256: String,
-}
-
-impl Artifact {
-    /// The file and its digest, once its content has that digest.
-    fn verified(&self, directory: &Path) -> Result<(PathBuf, [u8; 32]), Failure> {
-        let invalid = || local("microvm_host_image_unverified");
-        let name = Path::new(&self.path);
-        if name.components().count() != 1 || name.file_name() != Some(name.as_os_str()) {
-            return Err(invalid());
-        }
-        let path = directory.join(name);
-        let file = File::open(&path).map_err(|_| invalid())?;
-        firecracker::verify_engine(file, &self.sha256).map_err(|_| invalid())?;
-        let mut digest = [0; 32];
-        let (pairs, _) = self.sha256.as_bytes().as_chunks::<2>();
-        for (byte, pair) in digest.iter_mut().zip(pairs) {
-            let pair = std::str::from_utf8(pair).map_err(|_| invalid())?;
-            *byte = u8::from_str_radix(pair, 16).map_err(|_| invalid())?;
-        }
-        Ok((path, digest))
-    }
-}
-
 impl Settings {
     /// The settings decide which files boot, so only root may change them.
     fn read(path: &Path) -> Result<Self, Failure> {
@@ -148,76 +105,32 @@ impl Settings {
         self.images
             .iter()
             .map(|image| {
-                let invalid = || local("microvm_host_image_unverified");
-                let manifest =
-                    fs::read(image.directory.join("image.json")).map_err(|_| invalid())?;
-                let manifest: Manifest =
-                    serde_json::from_slice(&manifest).map_err(|_| invalid())?;
-                let architecture = match manifest.architecture.as_str() {
-                    "x86_64" => Architecture::X86_64,
-                    "aarch64" => Architecture::Aarch64,
-                    _ => return Err(invalid()),
-                };
                 if image.name.is_empty()
                     || image.name.len() > MAX_IMAGE_NAME
                     || !names.insert((image.project, &image.name))
                 {
                     return Err(local("microvm_host_image_name_invalid"));
                 }
-                let (kernel, _) = manifest.kernel.verified(&image.directory)?;
-                let (base, sha256) = manifest.disk.verified(&image.directory)?;
-                Ok(InstallationImage {
-                    project: image.project,
-                    name: image.name.clone(),
-                    architecture,
-                    media: ResolvedBoot {
-                        disk: BootDisk { base, sha256 },
-                        boot: Boot::Kernel {
-                            kernel,
-                            initrd: None,
-                            command_line: String::new(),
-                        },
-                    },
-                })
+                host::image(image.project, image.name.clone(), &image.directory)
+                    .map_err(host_failure)
             })
             .collect()
     }
 
-    fn runtime(&self, subject: SubjectId) -> Result<LinuxMicroVm, Failure> {
-        let images = self.installation_images()?;
-        match fs::create_dir(&self.cgroup) {
-            Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(local("microvm_host_cgroup_unavailable"));
-            }
-            _ => {}
-        }
+    fn host(&self, installation: Uuid) -> Result<host::Host, Failure> {
         let last = self
             .max_microvms
             .checked_sub(1)
             .and_then(|others| self.first_user_id.checked_add(others))
             .ok_or_else(|| local("microvm_host_user_range_invalid"))?;
-        LinuxMicroVm::firecracker(
-            self.root.join("leases"),
-            subject.actor(),
-            images,
-            firecracker::Config {
-                installation: subject.installation_id,
-                root: self.root.join("machines"),
-                engine_store: self.engine_store(),
-                helper: std::env::current_exe().map_err(engine_unavailable)?,
-                cgroup_subtree: self.cgroup.clone(),
-                limits: Limits {
-                    vcpus: self.vcpus,
-                    memory_mib: self.memory_mib,
-                },
-                jail_ids: self.first_user_id..=last,
-            },
-        )
-        .map_err(engine_unavailable)
-    }
-
-    fn engine_store(&self) -> PathBuf {
-        self.root.join("engine")
+        Ok(host::Host {
+            installation,
+            root: self.root.clone(),
+            cgroup: self.cgroup.clone(),
+            vcpus: self.vcpus,
+            memory_mib: self.memory_mib,
+            users: self.first_user_id..=last,
+        })
     }
 
     fn capacity(&self, images: &BTreeSet<EphemeralImage>) -> Capacity {
@@ -227,80 +140,18 @@ impl Settings {
             images: images.clone(),
         }
     }
+}
 
-    /// Install the engine this version pins, unless it is there already.
-    async fn install_engine(&self) -> Result<(), Failure> {
-        let store = self.engine_store();
-        if firecracker::installed(&store).is_ok() {
-            return Ok(());
-        }
-        let mut archive = match &self.engine_archive {
-            Some(path) => File::open(path).map_err(|_| local("microvm_host_archive_missing"))?,
-            None => {
-                let architecture = match std::env::consts::ARCH {
-                    "x86_64" => Architecture::X86_64,
-                    "aarch64" => Architecture::Aarch64,
-                    _ => return Err(local("microvm_host_architecture_unsupported")),
-                };
-                download(firecracker::engine_pin(architecture).archive).await?
-            }
-        };
-        archive.rewind().map_err(engine_unavailable)?;
-        firecracker::install(archive, &store)
-            .map_err(|_| local("microvm_host_engine_unverified"))?;
-        tracing::info!(
-            condition = "microvm_host_engine_installed",
-            "installed the pinned microVM engine"
-        );
-        Ok(())
+fn host_failure(error: HostError) -> Failure {
+    if let HostError::Engine(error) = &error {
+        tracing::error!(?error, "microVM engine unavailable");
     }
+    local(error.condition())
 }
 
 fn engine_unavailable(error: impl std::fmt::Debug) -> Failure {
     tracing::error!(?error, "microVM engine unavailable");
     local("microvm_host_engine_unavailable")
-}
-
-/// Download a pinned file. The caller checks its digest.
-async fn download(address: &str) -> Result<File, Failure> {
-    let failed = || local("microvm_host_engine_download_failed");
-    let connector = hyper_rustls::HttpsConnectorBuilder::new()
-        .with_provider_and_native_roots(rustls::crypto::ring::default_provider())
-        .map_err(|_| failed())?
-        .https_only()
-        .enable_http1()
-        .build();
-    let client = hyper_util::client::legacy::Client::builder(hyper_util::rt::TokioExecutor::new())
-        .build::<_, Empty<Bytes>>(connector);
-    let mut address: hyper::Uri = address.parse().map_err(|_| failed())?;
-    for _ in 0..=MAX_REDIRECTS {
-        let response = client.get(address).await.map_err(|_| failed())?;
-        if response.status().is_redirection() {
-            address = response
-                .headers()
-                .get(hyper::header::LOCATION)
-                .and_then(|location| location.to_str().ok()?.parse().ok())
-                .ok_or_else(failed)?;
-            continue;
-        }
-        if response.status() != hyper::StatusCode::OK {
-            return Err(failed());
-        }
-        let mut file = tempfile::tempfile().map_err(engine_unavailable)?;
-        let mut body = response.into_body();
-        let mut length = 0;
-        while let Some(frame) = body.frame().await {
-            if let Ok(data) = frame.map_err(|_| failed())?.into_data() {
-                length += data.len() as u64;
-                if length > MAX_ARCHIVE_BYTES {
-                    return Err(failed());
-                }
-                file.write_all(&data).map_err(engine_unavailable)?;
-            }
-        }
-        return Ok(file);
-    }
-    Err(failed())
 }
 
 /// Logs a condition once until it changes.
@@ -340,20 +191,34 @@ impl super::microvm::Host {
         owner
             .try_lock()
             .map_err(|_| local("microvm_host_already_running"))?;
+        let host = settings.host(subject.installation_id)?;
         let mut condition = Condition::default();
         loop {
             let ready = if Path::new("/dev/kvm").exists() {
-                settings.install_engine().await
+                host.install_engine(settings.engine_archive.as_deref())
+                    .await
+                    .map_err(host_failure)
             } else {
                 Err(local("microvm_host_kvm_missing"))
             };
             match ready {
-                Ok(()) => break,
+                Ok(new) => {
+                    if new {
+                        tracing::info!(
+                            condition = "microvm_host_engine_installed",
+                            "installed the pinned microVM engine"
+                        );
+                    }
+                    break;
+                }
                 Err(error) => condition.failing(&error),
             }
             tokio::time::sleep(RETRY).await;
         }
-        let runtime = Arc::new(settings.runtime(subject)?);
+        let runtime = host
+            .open(subject.actor(), settings.installation_images()?)
+            .map_err(host_failure)?;
+        let runtime = Arc::new(runtime);
         let images = runtime.images();
         Worker {
             state_dir: self.state_dir,

@@ -13599,6 +13599,11 @@ coverage:
           - canaveral_image_cache::tests::checkpoint_limit_is_inclusive_and_staging_nonce_is_bound_to_its_name
 
   - capabilities:
+      - feature:pinned-release-download-within-a-limit
+    checks:
+      - job: core/storage-image
+        tests: [canaveral_image_cache::release::tests::a_release_file_is_saved_only_within_its_limit]
+  - capabilities:
       - feature:publisher-image-catalog
     checks:
       - job: core/storage-image
