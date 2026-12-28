@@ -7,11 +7,11 @@ use std::{
 };
 
 use gpui_kit::{
-    canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
-    BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, WindowAppearance,
+    base::A11yDisabledExt as _, canvas as drawing, div, point, prelude::FluentBuilder as _, px,
+    rgb, size, App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, WindowAppearance,
 };
 
 use super::{
@@ -995,8 +995,8 @@ pub(super) fn surface(palette: &Palette, appearance: Appearance) -> Div {
                 inset: false,
             }])
         })
-        .text_size(px(12.))
-        .line_height(px(17.))
+        .text_size(kit::points(12.))
+        .line_height(kit::points(17.))
         .text_color(rgb(palette.ink.0))
 }
 
@@ -1013,7 +1013,7 @@ impl Render for CanvasView {
         }
         self.focused = self.focus.is_focused(window) || self.menu.is_some();
         let appearance = self.appearance(window);
-        let palette = Palette::of(appearance);
+        let palette = Palette::of(appearance, kit::system::contrast(cx));
         let view = cx.entity();
         let cursor = match &self.gesture {
             Gesture::Pan { moved: true, .. } | Gesture::Map { .. } => CursorStyle::ClosedHand,
@@ -1030,6 +1030,8 @@ impl Render for CanvasView {
         };
         let reason = |refusal: &Refusal| {
             surface(palette, appearance)
+                .id("reason")
+                .test_support()
                 .absolute()
                 .gap_0p5()
                 .px_2p5()
@@ -1042,15 +1044,21 @@ impl Render for CanvasView {
                 }))
         };
         let viewport = self.viewport();
+        let scale = kit::text_size::scale(cx);
         let hint = self.hint().map(|(refusal, at)| {
-            // Beside the pointer, on the side that has room.
-            let hint = reason(refusal).max_w(px(260.));
-            let hint = if at.x > viewport.x - 280. {
+            // Beside the pointer, on the side that has room. Large text may
+            // find enough on neither side, and then takes the better one.
+            let (before, after) = (at.x - 18., viewport.x - at.x - 20.);
+            let (width, height) = (260. * scale, 90. * scale);
+            let left_of_it = after < width && before > after;
+            let room = if left_of_it { before } else { after };
+            let hint = reason(refusal).max_w(px(width.min(room)));
+            let hint = if left_of_it {
                 hint.right(px(viewport.x - at.x + 14.))
             } else {
                 hint.left(px(at.x + 16.))
             };
-            if at.y > viewport.y - 90. {
+            if at.y > viewport.y - height && at.y > viewport.y / 2. {
                 hint.bottom(px(viewport.y - at.y + 14.))
             } else {
                 hint.top(px(at.y + 18.))
@@ -1063,7 +1071,11 @@ impl Render for CanvasView {
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(reason(refusal).relative().max_w(px(420.)))
+                .child(
+                    reason(refusal)
+                        .relative()
+                        .max_w(px((420. * scale).min(viewport.x - 32.))),
+                )
         });
 
         div()
@@ -1071,6 +1083,8 @@ impl Render for CanvasView {
             .test_support()
             .role(Role::Group)
             .aria_label("Canvas")
+            // Its keys for a closer look are those for larger text elsewhere.
+            .key_context("Canvas")
             .aria_description(KEYS)
             .track_focus(&self.focus)
             .relative()
@@ -1133,5 +1147,7 @@ impl Render for CanvasView {
                 "canvas-announcement",
                 self.spoken.clone(),
             ))
+            // The keyboard brings it into view where what is around it scrolls.
+            .a11y_disabled(false)
     }
 }

@@ -1879,6 +1879,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
         }
+        QueryKind::EphemeralChoices {
+            project,
+            ref offers,
+        } => environment::choices(reader, identity, project, offers)?,
         QueryKind::NodeEphemerals { node } => {
             scheduler_control(reader, identity)?;
             View::NodeEphemerals(environment::on_node(reader, node)?)

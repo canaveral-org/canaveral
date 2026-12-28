@@ -67,7 +67,7 @@ impl<S: Store + 'static> Restart<'_, S> {
         let mut unreachable = 0;
         loop {
             match self.edit(stopped).await {
-                Err(crate::ApiError(ErrorCode::Unavailable)) if unreachable < UNREACHABLE => {
+                Err(crate::ApiError(ErrorCode::Unavailable, _)) if unreachable < UNREACHABLE => {
                     unreachable += 1;
                     tokio::time::sleep(PAUSE).await;
                 }

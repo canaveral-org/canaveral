@@ -498,6 +498,8 @@ mod tests {
                 clients: None,
                 secrets: None,
                 metrics: Arc::default(),
+                systems: Arc::default(),
+                offers: Arc::default(),
                 images: None,
                 models: None,
             }),
