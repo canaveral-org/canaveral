@@ -196,6 +196,22 @@ fn distance(time: u64, now: u64) -> String {
     }
 }
 
+/// The exact time in UTC, such as `2026-12-27 21:20:04 UTC`.
+fn moment(time: u64) -> String {
+    let (hour, minute, second) = (time / 3600 % 24, time / 60 % 60, time % 60);
+    // Counted in years that start in March, so a leap day comes last.
+    let days = time / 86_400 + 719_468;
+    let era = days / 146_097;
+    let day_of_era = days % 146_097;
+    let year = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + u64::from(month <= 2);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
+}
+
 /// A column of a [`Listing`]: its heading and what it shows of one item.
 pub type Column = (&'static str, fn(&Value) -> Cell);
 
@@ -437,7 +453,10 @@ fn inline(key: &str, value: &Value) -> Option<String> {
             Some(format!("{} ({})", scalar(value), bytes(value)))
         }
         Value::Number(_) if key.ends_with("At") || key.to_lowercase().ends_with("deadline") => {
-            Some(when(value))
+            Some(match value.as_u64() {
+                Some(time) => format!("{} ({})", moment(time), when(value)),
+                None => scalar(value),
+            })
         }
         other => Some(scalar(other)),
     }
@@ -630,6 +649,19 @@ mod tests {
         assert_eq!(distance(1000, 1000 + 7300), "2 h ago");
         assert_eq!(distance(1000 + 300, 1000), "in 5 min");
         assert_eq!(distance(0, 3 * 86_400), "3 d ago");
+        for (time, text) in [
+            (0, "1970-01-01 00:00:00 UTC"),
+            (951_827_696, "2000-02-29 12:34:56 UTC"),
+            (1_798_404_276, "2026-12-27 20:44:36 UTC"),
+            (4_107_542_400, "2100-03-01 00:00:00 UTC"),
+        ] {
+            assert_eq!(moment(time), text);
+        }
+        let shown = fields(&json!({"expiresAt": 951_827_696}), Style::default());
+        assert!(
+            shown.starts_with("Expires at  2000-02-29 12:34:56 UTC ("),
+            "{shown}"
+        );
         assert_eq!(bytes(&json!(512)), "512 B");
         assert_eq!(bytes(&json!(20u64 << 30)), "20 GiB");
         assert_eq!(bytes(&json!(null)), "-");

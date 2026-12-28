@@ -9,7 +9,7 @@ use canaveral_sdk::{
     Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
-use render::View;
+use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
@@ -569,10 +569,13 @@ fn connect(
     Ok(CanaveralClient::new(options)?)
 }
 
+#[derive(Clone)]
 struct Api {
     client: CanaveralClient,
     store: SessionStore,
     operation_id: Option<Uuid>,
+    /// Whether a person reads the result, for whom a list may read more.
+    person: bool,
 }
 
 /// The profile that a command signs in to.
@@ -599,6 +602,7 @@ impl Api {
             client,
             store,
             operation_id,
+            person: false,
         })
     }
 
@@ -688,13 +692,14 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         .as_ref()
         .and_then(|signing| signing.ca_certificate.clone());
     let url = url.unwrap_or_else(local_api);
-    let api = Api::open(
+    let mut api = Api::open(
         url,
         store,
         args.operation_id,
         args.ca_cert.as_deref(),
         saved,
     )?;
+    api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Mcp(_) => unreachable!(),
@@ -925,6 +930,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         client: fake.client_with(options),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
+        person: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();

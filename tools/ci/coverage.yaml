@@ -47,7 +47,8 @@ coverage:
           - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
           - canaveral-bin::cli::render::tests::fields_show_every_value
           - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
-          - canaveral-bin::cli::permanent::tests::service_rows_count_ready_copies_and_say_why_one_waits
+          - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
+          - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
   - capabilities:
       - feature:openapi-probe
     checks:

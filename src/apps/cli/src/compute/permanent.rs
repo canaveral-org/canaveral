@@ -12,6 +12,7 @@ use canaveral_sdk::{
     Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
+use futures_util::{stream, StreamExt, TryStreamExt};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -148,28 +149,55 @@ static ROUTES: Listing = Listing {
     empty: "No routes in this project.",
 };
 
-/// The state in the latest report of each copy that the resource still wants.
+/// The state of each copy that the resource still wants and that its current
+/// version reported. A copy whose node no longer confirms it is uncertain,
+/// although its last report may say that it was ready.
 fn reported(resource: &Value) -> BTreeMap<u64, &str> {
-    let wanted = wanted(resource);
-    let mut latest = BTreeMap::new();
+    let order = |report: &Value| {
+        let number = |field: &str| report[field].as_u64().unwrap_or(0);
+        (number("generation"), number("permitId"), number("sequence"))
+    };
+    let mut newest = BTreeMap::<u64, &Value>::new();
     for report in resource["observed"].as_array().into_iter().flatten() {
-        let (Some(copy), Some(permit), Some(state)) = (
-            report["replica"].as_u64(),
-            report["permitId"].as_u64(),
-            report["state"].as_str(),
-        ) else {
+        let Some(copy) = report["replica"].as_u64() else {
             continue;
         };
-        let seen = latest.entry(copy).or_insert((permit, state));
-        if copy < wanted && permit >= seen.0 {
-            *seen = (permit, state);
+        let seen = newest.entry(copy).or_insert(report);
+        if order(report) > order(seen) {
+            *seen = report;
         }
     }
-    latest.retain(|copy, _| *copy < wanted);
-    latest
+    let wanted = wanted(resource);
+    newest
         .into_iter()
-        .map(|(copy, (_, state))| (copy, state))
+        .filter(|(copy, report)| *copy < wanted && report["generation"] == resource["generation"])
+        .filter_map(|(copy, report)| {
+            if lost(resource, copy, report["permitId"].as_u64().unwrap_or(0)) {
+                return Some((copy, "uncertain"));
+            }
+            Some((copy, report["state"].as_str()?))
+        })
         .collect()
+}
+
+/// Whether control lost track of this run of a copy. The API names the run
+/// only in the message of the condition: "Replica 1, permit 7".
+fn lost(resource: &Value, copy: u64, permit: u64) -> bool {
+    let conditions = resource["conditions"].as_array().into_iter().flatten();
+    conditions
+        .filter(|condition| condition["type"] == "host_uncertain")
+        .filter(|condition| {
+            condition["reason"].as_str().is_some_and(|reason| {
+                reason.starts_with("execution_") || reason == "exit_evidence_missing"
+            })
+        })
+        .filter_map(|condition| {
+            let message = condition["message"].as_str()?.strip_prefix("Replica ")?;
+            let (of, rest) = message.split_once(", permit ")?;
+            let run: u64 = rest.split(' ').next()?.parse().ok()?;
+            Some((of.parse::<u64>().ok()?, run))
+        })
+        .any(|(of, run)| of == copy && permit <= run)
 }
 
 fn wanted(resource: &Value) -> u64 {
@@ -185,6 +213,10 @@ fn copies(service: &Value) -> (u64, u64) {
         .filter(|state| **state == "ready")
         .count();
     (ready as u64, wanted(service))
+}
+
+fn ready_cell() -> Cell {
+    Cell::toned("ready", Tone::Good)
 }
 
 /// What a resource does now, or why it does not run yet.
@@ -216,7 +248,7 @@ fn status(resource: &Value) -> Cell {
         None if (reported.len() as u64) < wanted(resource) => {
             Cell::toned("not reported yet", Tone::Waiting)
         }
-        None => Cell::toned("ready", Tone::Good),
+        None => ready_cell(),
     }
 }
 
@@ -380,13 +412,54 @@ impl Command {
             ),
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let response = api.send(call).await?;
+        let mut response = api.send(call).await?;
         validate_response(&response, kind, list)?;
+        if list && api.person {
+            explain(api, &mut response, org, project, kind).await?;
+        }
         if matches!(kind, Kind::Service) {
             validate_output(&response)?;
         }
         Ok(response)
     }
+}
+
+/// Reads the resources of a page again that are not settled. A page carries
+/// stored records only, and just a single read says where a route is served
+/// or why nothing can be placed. The rows are for a person: a script gets the
+/// page as the API sent it.
+async fn explain(
+    api: &Api,
+    page: &mut Value,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<(), Failure> {
+    let items = page["items"].as_array_mut().ok_or(Failure::Network)?;
+    let read = std::mem::take(items).into_iter().map(|item| async move {
+        let settled = !matches!(kind, Kind::Route) && status(&item) == ready_cell();
+        let id = item["id"].as_str().and_then(|id| id.parse().ok());
+        let (false, Some(id)) = (settled, id) else {
+            return Ok(Some(item));
+        };
+        let client = &api.client;
+        let call = match kind {
+            Kind::Vm => client.get_vm(org, project, id).untyped(),
+            Kind::Service => client
+                .get_service(org, project, id, GetServiceOptions { output: None })
+                .untyped(),
+            Kind::Route => client.get_route(org, project, id).untyped(),
+        };
+        match api.send(call).await {
+            Ok(item) => validate_resource(&item, kind.name()).map(|()| Some(item)),
+            // It was removed after the page was read.
+            Err(Failure::Api(refusal)) if refusal.status == 404 => Ok(None),
+            Err(error) => Err(error),
+        }
+    });
+    let read: Vec<_> = stream::iter(read).buffered(8).try_collect().await?;
+    items.extend(read.into_iter().flatten());
+    Ok(())
 }
 
 /// The next change of this kind or checkpoint.
@@ -530,65 +603,118 @@ mod tests {
     use super::*;
     use clap::Parser;
 
+    fn listed(observed: Value, conditions: Value) -> Value {
+        let mut service = response_fixture(json!({"kind":"service","config":{
+            "architecture":"aarch64","replicas":2,"containers":[{"name":"web",
+            "image":{"id":Uuid::from_u128(2)},"resources":zero_resources(),"ports":[],
+            "healthCheck":null,"restartPolicy":"on_failure","volumes":[],"secrets":[]}]}}));
+        service["generation"] = json!(2);
+        service["observed"] = observed;
+        service["conditions"] = conditions;
+        service
+    }
+
+    fn copy(replica: u64, generation: u64, permit: u64, state: &str) -> Value {
+        json!({"replica":replica,"generation":generation,"permitId":permit,"sequence":1,
+            "state":state,"exits":0,"restarts":0,"stopEvidence":null})
+    }
+
+    fn row(service: &Value) -> (String, Cell) {
+        let (ready, wanted) = copies(service);
+        (format!("{ready}/{wanted}"), status(service))
+    }
+
     #[test]
-    fn service_rows_count_ready_copies_and_say_why_one_waits() {
-        let style = render::Style::default();
-        let show = |services: &[Value]| {
-            render::View::Listing(&SERVICES).render(
-                &json!({"items": services, "nextCursor": null}),
-                render::Format::Person(style),
+    fn service_rows_count_only_copies_that_are_known_to_be_ready() {
+        let ready = listed(
+            json!([
+                copy(0, 2, 3, "ready"),
+                copy(1, 2, 5, "ready"),
+                // An earlier run, and a copy that scaling removed.
+                copy(1, 2, 2, "stopped"),
+                copy(2, 2, 4, "stopped")
+            ]),
+            json!([]),
+        );
+        assert_eq!(row(&ready), ("2/2".into(), ready_cell()));
+        // The previous version of the service was ready. This one is not yet.
+        let edited = listed(
+            json!([copy(0, 1, 1, "ready"), copy(1, 1, 2, "ready")]),
+            json!([{"type":"readiness_pending","reason":"observation_pending"}]),
+        );
+        let waiting = |text: &str| Cell::toned(text, Tone::Waiting);
+        assert_eq!(row(&edited), ("0/2".into(), waiting("readiness pending")));
+        // A lost run keeps its last report. A later run of the copy counts.
+        let lost = |permit: u64| {
+            listed(
+                json!([copy(0, 2, 3, "ready"), copy(1, 2, 5, "ready")]),
+                json!([{"type":"host_uncertain","reason":"execution_supervision_lost",
+                    "message":format!("Replica 1, permit {permit}")}]),
             )
         };
-        let service = |observed: Value, conditions: Value| {
-            json!({"id": "1", "version": 4, "state": "desired", "observed": observed,
-                "conditions": conditions,
-                "spec": {"name": "web", "workload": {"config": {"replicas": 2}}}})
-        };
-        let report = |copy: u64, permit: u64, state: &str| json!({"replica": copy, "permitId": permit, "state": state});
-        // The last report of a copy counts, and a copy that scaling removed
-        // does not.
-        let moved = json!([
-            report(0, 1, "ready"),
-            report(1, 5, "ready"),
-            report(1, 2, "stopped"),
-            report(2, 3, "stopped")
-        ]);
-        let failed = json!([
-            report(0, 1, "ready"),
-            report(1, 6, "stopped"),
-            report(1, 2, "ready")
-        ]);
-        let blocked = json!([{"type": "readiness_pending", "reason": "x"},
-            {"type": "placement_blocked", "reason": "insufficient_budget"}]);
-        let shown = show(&[
-            service(moved, json!([])),
-            service(failed, json!([])),
-            service(json!([]), blocked),
-            service(json!([]), json!([])),
-        ]);
-        let rows: Vec<Vec<_>> = shown
-            .lines()
-            .map(|line| {
-                line.split("  ")
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty())
-                    .collect()
-            })
-            .collect();
-        assert_eq!(rows[0], ["NAME", "READY", "STATUS", "VERSION", "ID"]);
-        assert_eq!(rows[1], ["web", "2/2", "ready", "4", "1"]);
-        assert_eq!(rows[2], ["web", "1/2", "stopped", "4", "1"]);
-        assert_eq!(
-            rows[3],
-            [
-                "web",
-                "0/2",
-                "waits: no node has enough of its budget free",
-                "4",
-                "1"
-            ]
+        assert_eq!(row(&lost(5)), ("1/2".into(), waiting("host uncertain")));
+        assert_eq!(row(&lost(4)).0, "2/2");
+    }
+
+    #[tokio::test]
+    async fn a_person_sees_why_a_service_waits_and_where_a_route_is_served() {
+        use canaveral_sdk::testing::{FakeApi, FakeResponse};
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        let page = |item: &Value| json!({"items":[item],"nextCursor":null,"watchCursor":"0"});
+        // Pages carry stored records, without what a single read derives.
+        let stored = listed(
+            json!([]),
+            json!([{"type":"readiness_pending","reason":"observation_pending"}]),
         );
-        assert_eq!(rows[4], ["web", "0/2", "not reported yet", "4", "1"]);
+        let mut read = stored.clone();
+        read["conditions"].as_array_mut().unwrap().push(json!(
+            {"type":"placement_blocked","reason":"insufficient_budget","message":"Replica 0"}));
+        let mut route = response_fixture(json!({"kind":"route","config":{
+            "listener":{"kind":"tcp","port":8080},
+            "backend":{"kind":"service","serviceId":id,"port":"web"},"audience":"mesh_only"}}));
+        route["conditions"] =
+            json!([{"type":"publication_pending","reason":"publication_pending"}]);
+        let mut served = route.clone();
+        served["ingressRoutes"] = json!([{"routeId":id,"port":8080,"claimGeneration":1,
+            "state":"serving","reason":"serving"}]);
+        let list = |api: &Api, kind| {
+            let api = api.clone();
+            async move {
+                let command = Command::List(Page::default());
+                command.run(&api, id, id, kind).await
+            }
+        };
+
+        // A script gets the page itself, and no other request is made.
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        let script = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(script, page(&stored));
+        assert_eq!(fake.requests().len(), 1);
+
+        api.person = true;
+        fake.reply("listServices", FakeResponse::new(200, page(&stored)));
+        fake.reply("getService", FakeResponse::new(200, read));
+        let shown = list(&api, Kind::Service).await.unwrap();
+        assert_eq!(
+            status(&shown["items"][0]),
+            Cell::toned("waits: no node has enough of its budget free", Tone::Bad)
+        );
+        fake.reply("listRoutes", FakeResponse::new(200, page(&route)));
+        fake.reply("getRoute", FakeResponse::new(200, served));
+        let shown = list(&api, Kind::Route).await.unwrap();
+        let (_, state) = ROUTES.columns[2];
+        assert_eq!(
+            state(&shown["items"][0]),
+            Cell::toned("serving", Tone::Good)
+        );
+        // One that was removed meanwhile is left out.
+        fake.reply("listRoutes", FakeResponse::new(200, page(&route)));
+        fake.reply("getRoute", FakeResponse::problem(404, "not_found"));
+        let shown = list(&api, Kind::Route).await.unwrap();
+        assert_eq!(shown["items"], json!([]));
     }
 
     #[test]
