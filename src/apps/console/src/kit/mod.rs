@@ -18,6 +18,7 @@ mod paint;
 pub mod ring;
 pub mod theme;
 pub mod tile;
+pub mod timeline;
 
 use std::rc::Rc;
 
