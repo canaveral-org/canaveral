@@ -5,7 +5,7 @@ use super::authority::LeaseAuthority;
 use super::session::{Pending, SessionState};
 use super::{
     contract, contract_error, network, ActiveProviders, CapabilityCall, CapabilityFuture,
-    CapabilityHop, CapabilityProvider, CapabilityResult, LifecycleAuthority, LifecycleProvider,
+    CapabilityProvider, CapabilityResult, LifecycleAuthority, LifecycleProvider,
     LocalCapabilityHop, ProviderBindings, Receipts, Route, TargetConnector, TargetGrant,
     CAPABILITY_CONNECT_TIMEOUT, CAPABILITY_REVOCATION_POLL, CAPABILITY_SESSION_IDLE,
 };
