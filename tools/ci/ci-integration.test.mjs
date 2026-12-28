@@ -741,6 +741,7 @@ test('developer suites follow their own inputs including fixture-only groups', (
   assert.deepEqual(jobsFor(['src/core/access/capabilities/src/lib.rs']), ['capability-agent', 'capability-windows', 'foundation', 'foundation-store', 'installer', 'installer-no-default', 'linux-agent', 'mcp']);
   assert.deepEqual(jobsFor(['src/core/cluster/mesh/src/relay.rs']), ['linux-mesh-wire', 'macos-mesh-wire', 'mesh-control']);
   assert.deepEqual(jobsFor(['tools/lab/mesh/test-linux.sh']), ['linux-mesh-wire']);
+  assert.deepEqual(jobsFor(['tools/lab/https/test-linux.sh']), ['linux-https-wire']);
   assert.deepEqual(jobsFor(['tools/ci/linux-mesh-fixture.test.mjs']), ['linux-mesh-wire']);
   assert.deepEqual(jobsFor(['src/core/compute/supervisor/src/lib.rs']), ['host-supervisor']);
   assert.deepEqual(jobsFor(['src/core/compute/backends/vm/providers/apple/helper/Sources/CanaveralVMHelper/Wire.swift']), ['apple-helper', 'swift-package', 'tools', 'vm-driver', 'vm-firecracker', 'vm-linux']);

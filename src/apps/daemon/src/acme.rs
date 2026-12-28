@@ -44,6 +44,9 @@ impl Directory {
     pub fn url(self) -> &'static str {
         match self {
             Self::Production => LetsEncrypt::Production.url(),
+            #[cfg(feature = "lab-acme-authority")]
+            Self::Staging => "https://authority.example.com:14000/directory",
+            #[cfg(not(feature = "lab-acme-authority"))]
             Self::Staging => LetsEncrypt::Staging.url(),
         }
     }

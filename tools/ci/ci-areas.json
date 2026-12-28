@@ -14,6 +14,9 @@
       "tools/lab/mesh/provision-linux.sh",
       "tools/lab/mesh/linux-links.sh"
     ],
+    "linux-https-wire": [
+      "tools/lab/https/"
+    ],
     "macos-mesh-wire": [
       "tools/lab/mesh/test-macos.sh"
     ],
@@ -440,6 +443,7 @@
     "src/apps/daemon/src/watch.rs",
     "src/apps/daemon/tests/http.rs",
     "src/apps/daemon/tests/http/compute_vm.rs",
+    "src/apps/daemon/tests/https_linux_wire.rs",
     "src/apps/daemon/tests/mesh_linux_wire.rs",
     "docs/api-reference.md",
     "src/core/cluster/models/lease/check.sh",
@@ -515,6 +519,12 @@
       ],
       "reason": "Sourced by core/container-native. Runs the containerd, ctr and runc release binaries it downloads and checks against the digests pinned in src/core/compute/backends/container/runtime-pins.json, and an isolation probe it compiles from src/core/compute/backends/container/tests/fixtures/isolation.c. It starts no Cargo command; the job step runs cargo test itself."
     },
+    "tools/lab/https/test-linux.sh": {
+      "areas": [
+        "linux-https-wire"
+      ],
+      "reason": "Runs the canaverald and canaveral binaries of its caller, a Go program and Node scripts beside it, tools/lab/mesh/provision-linux.sh, and the containerd and runc releases it checks against src/core/compute/backends/container/runtime-pins.json. It starts no Cargo command; the job step runs cargo test itself."
+    },
     "tools/lab/mesh/provision-linux.sh": {
       "areas": [
         "linux-mesh-wire"
@@ -583,6 +593,10 @@
     "core/linux-mesh-wire": [
       "mesh",
       "linux-mesh-wire",
+      "foundation"
+    ],
+    "core/linux-https-wire": [
+      "linux-https-wire",
       "foundation"
     ],
     "core/macos-mesh-wire": [
