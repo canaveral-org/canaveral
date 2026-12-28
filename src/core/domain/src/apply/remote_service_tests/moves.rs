@@ -829,6 +829,7 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
         owner,
         services: vec![other_service, service],
         seq: 100,
+        broken_from: Version::MAX,
     };
     cluster.settle(0);
     assert_eq!(cluster.serving(other_service), [(0, SECOND)]);

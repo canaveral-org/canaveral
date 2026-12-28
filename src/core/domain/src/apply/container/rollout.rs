@@ -127,7 +127,7 @@ fn one_by_one(
             .containers
             .iter()
             .flat_map(|container| container.ports.clone())
-            .collect(),
+            .collect::<Vec<_>>(),
         _ => Vec::new(),
     };
     Ok(earlier.spec.replica_count() > 1

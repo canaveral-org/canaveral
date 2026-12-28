@@ -218,7 +218,7 @@ fn only_a_change_of_settings_makes_a_version() {
     cluster.control();
     edit(&mut cluster, stopped(false));
     cluster.settle(0);
-    assert_eq!(versions(&cluster), [], "the settings are the same");
+    assert!(versions(&cluster).is_empty(), "the settings are the same");
     edit(&mut cluster, stopped(true));
     cluster.settle(0);
     rename(&mut cluster, "renamed");

@@ -1,4 +1,4 @@
-use crate::apply::container::{moves, readiness};
+use crate::apply::container::{change, moves, readiness, rollout};
 use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
