@@ -336,6 +336,8 @@ impl Host {
             .prepare(intent.generation, spec, guest, link, |settings| {
                 let file = private.join("settings.img");
                 private_file::write_durable(&file, settings, false)?;
+                // The hypervisor takes only a disk that nobody writes to.
+                fs::set_permissions(&file, fs::Permissions::from_mode(0o400))?;
                 Ok(file)
             })
             .map_err(|refusal| match refusal {
