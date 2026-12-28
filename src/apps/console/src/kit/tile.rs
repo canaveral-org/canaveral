@@ -24,27 +24,32 @@ pub fn tile(
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
-        .h(px(24.))
+        .gap(super::points(6.))
+        .h(super::points(24.))
         .max_w_full()
-        .pr(px(8.))
+        .pr(super::points(8.))
         .rounded(px(5.))
         .overflow_hidden()
         .bg(cx.theme().foreground.opacity(0.06))
-        .child(div().flex_none().w(px(3.)).h_full().bg(color))
+        .child(div().flex_none().w(super::points(3.)).h_full().bg(color))
         .when_some(glyph, |this, glyph| {
-            this.child(Glyph::new(glyph).size(px(12.)).text_color(quiet))
+            this.child(Glyph::new(glyph).size(super::points(12.)).text_color(quiet))
         })
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .text_size(px(12.))
+                .text_size(super::points(12.))
                 .child(name.into()),
         )
         .when(count > 1, |this| {
             let count = SharedString::from(format!("×{count}"));
-            this.child(div().text_size(px(11.)).text_color(quiet).child(count))
+            this.child(
+                div()
+                    .text_size(super::points(11.))
+                    .text_color(quiet)
+                    .child(count),
+            )
         })
         .child(mark(tone, 6.))
 }
@@ -56,10 +61,10 @@ pub fn square(color: Hsla, tone: Tone) -> impl IntoElement {
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(2.))
+        .gap(super::points(2.))
         .child(
             div()
-                .size(px(9.))
+                .size(super::points(9.))
                 .rounded(px(2.5))
                 .border_1()
                 .border_color(color)

@@ -9,13 +9,20 @@ use canaverald::ChangeSignal;
 pub(crate) use images::ImageResolver;
 use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unresolved};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     time::Duration,
 };
 use uuid::Uuid;
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
+/// How long the controller waits after it hears that a replacement can go
+/// on, so changes that come together cost one scan.
+const PROMPT_DELAY: Duration = Duration::from_millis(250);
+/// The prompted scans the controller may do ahead of its ordinary ones: ten
+/// seconds of them. Each ordinary scan gives one back, so however many copies
+/// end or keep ending, it soon scans at most twice as often as at rest.
+const PROMPTED_SCANS: u32 = 40;
 /// A replica's next execution waits out the restart back-off that control
 /// records for an exit it counts. Logged once when this controller first
 /// finds the slot held, and once with the held time when it no longer is.
@@ -39,6 +46,10 @@ pub(crate) const RESTART_POLICY_RELEASED: &str = "control_restart_policy_release
 /// after a restart back-off or a containment report.
 pub(crate) const REPLACEMENT_RESERVED: &str = "control_replacement_reserved";
 pub(crate) const REPLACEMENT_OFFERED: &str = "control_replacement_offered";
+/// A step of moving a service off a draining host: an extra copy for a
+/// replica (`cover`), the replica told to stop (`vacate`), or the extra copy
+/// told to stop once the replica serves elsewhere (`retire`).
+pub(crate) const SERVICE_MOVED: &str = "control_service_move";
 /// Bounds the reservations remembered for the offer milestone. Forgetting
 /// one only labels a later offer `reservation=kept`.
 const RESERVED_REMEMBERED: usize = 4096;
@@ -227,6 +238,19 @@ async fn propose_command(
     }
 }
 
+/// Whether the controller has a next step to take once `action` is committed.
+/// A report that a copy still runs is not one: those come all the time.
+fn prompts_placement(action: &RemotePlacement) -> bool {
+    match action {
+        RemotePlacement::Reserve { .. } | RemotePlacement::Release { .. } => true,
+        RemotePlacement::Report { progress, .. } => matches!(
+            progress.result,
+            RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Refused { .. }
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) async fn submit_at(
     store: &SqliteStore,
     replicated: bool,
@@ -235,6 +259,7 @@ pub(crate) async fn submit_at(
     signal: Option<&ChangeSignal>,
     time: PlacementTime,
 ) -> Result<Applied, Failure> {
+    let prompts = prompts_placement(&action);
     let command = Command::V2(CommandV2 {
         actor: Actor::Internal,
         at: 0,
@@ -253,6 +278,9 @@ pub(crate) async fn submit_at(
     }
     if let Some(signal) = signal {
         signal.notify();
+        if prompts {
+            signal.notify_placement();
+        }
     }
     Ok(applied)
 }
@@ -260,7 +288,8 @@ pub(crate) async fn submit_at(
 pub(crate) struct PlacementReconciler {
     controller: NodeActor,
     after: Option<Uuid>,
-    current: Option<(Object, u16, u16, Option<u16>)>,
+    /// The service being visited and its slots still to visit in this pass.
+    current: Option<(Object, VecDeque<u16>)>,
     images: ImageResolutions,
     #[cfg(test)]
     test_time: Option<PlacementTime>,
@@ -375,11 +404,12 @@ impl PlacementReconciler {
     }
 
     fn next_slot(&mut self) -> Option<(Object, u16)> {
-        let (object, next, count, retiring) = self.current?;
-        let replica = retiring.unwrap_or(next);
-        let next = next + u16::from(retiring.is_none());
-        self.current = (next < count).then_some((object, next, count, None));
-        Some((object, replica))
+        let (object, slots) = self.current.as_mut()?;
+        let next = slots.pop_front().map(|replica| (*object, replica));
+        if slots.is_empty() {
+            self.current = None;
+        }
+        next
     }
 
     async fn read(&self, store: &SqliteStore, kind: QueryKind) -> Result<View, Failure> {
@@ -521,16 +551,24 @@ impl PlacementReconciler {
                         .await?;
                 }
             }
-            self.current = items.first().and_then(|item| {
+            if let Some(item) = items.first().filter(|item| {
                 matches!(
                     item.object.collection,
                     Collection::Permanent {
-                        resource_kind: PermanentKind::Service,
+                        resource_kind: PermanentKind::Service | PermanentKind::Vm,
                         ..
                     }
                 )
-                .then_some((item.object, 0, item.replicas, item.retiring))
-            });
+            }) {
+                let mut slots: VecDeque<u16> = item.retiring.into_iter().collect();
+                slots.extend(0..item.replicas);
+                slots.extend(&item.standins);
+                if item.moving {
+                    self.move_service(store, replicated, signal, item.object)
+                        .await?;
+                }
+                self.current = Some((item.object, slots));
+            }
             if items.is_empty() {
                 self.images.end_scan();
                 return Ok(false);
@@ -554,6 +592,60 @@ impl PlacementReconciler {
             }
         }
         Ok(true)
+    }
+
+    /// Take the next step that moves this service off a draining host. The
+    /// slots it changes are visited as any other slot, in this pass or, for
+    /// a new extra copy, in the next one.
+    async fn move_service(
+        &self,
+        store: &SqliteStore,
+        replicated: bool,
+        signal: Option<&ChangeSignal>,
+        object: Object,
+    ) -> Result<(), Failure> {
+        let View::ServiceMove(next) = self
+            .read(
+                store,
+                QueryKind::ServiceMove {
+                    object,
+                    time: self.placement_time()?,
+                },
+            )
+            .await?
+        else {
+            return Err(local("unexpected service move state"));
+        };
+        let Some(next) = next else {
+            return Ok(());
+        };
+        match self
+            .submit(
+                store,
+                replicated,
+                RemotePlacement::Move { object, next },
+                signal,
+            )
+            .await
+        {
+            Ok(_) => {}
+            // The state moved on since the read; the next pass looks again.
+            Err(Failure::Api(ErrorCode::PermanentReportStale)) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+        let (step, replica) = match next {
+            ServiceMove::Cover { home } => ("cover", home),
+            ServiceMove::Vacate { replica } => ("vacate", replica),
+            ServiceMove::Retire { slot } => ("retire", slot),
+        };
+        tracing::info!(
+            condition = SERVICE_MOVED,
+            service = %object.id,
+            replica,
+            step,
+            "moving a service off a draining host"
+        );
+        Ok(())
     }
 
     async fn reconcile_cluster_vm(
@@ -770,6 +862,14 @@ impl PlacementReconciler {
             return Err(local("unexpected service execution state"));
         };
         let resource = &view.resource;
+        // Only a Linux guest that stays on its host goes to an executor.
+        if let PermanentConfig::Vm(vm) = &resource.spec.workload {
+            if !matches!(vm.boot, VmBoot::Linux { .. })
+                || view.protection != PermanentProtection::Local
+            {
+                return Ok(Visit::Done);
+            }
+        }
         if resource.state != PermanentState::Desired {
             self.images.forget(object);
         }
@@ -797,10 +897,14 @@ impl PlacementReconciler {
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
                     let now = self.placement_time()?;
-                    return self
+                    let settled = self
                         .settle_lost(store, signal, &view, object, replica, now)
                         .await
-                        .map_err(Failure::Api);
+                        .map_err(Failure::Api)?;
+                    if let Some(visit) = settled {
+                        return Ok(visit);
+                    }
+                    RemotePlacement::Release { object, replica }
                 }
                 VisitAction::CleanupOffer {
                     permit,
@@ -985,6 +1089,43 @@ pub(crate) async fn activate_vm_dispatch(store: &SqliteStore) {
     }
 }
 
+/// When the placement controller scans: every [`SCAN_INTERVAL`], and in
+/// between when a replacement can go on.
+struct ScanTurns {
+    ticks: tokio::time::Interval,
+    prompted: u32,
+}
+
+impl ScanTurns {
+    fn new() -> Self {
+        let mut ticks = tokio::time::interval(SCAN_INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Self {
+            ticks,
+            prompted: PROMPTED_SCANS,
+        }
+    }
+
+    async fn next(&mut self, signal: Option<&ChangeSignal>) {
+        let prompt = async {
+            match signal {
+                Some(signal) => signal.placement_notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = self.ticks.tick() => {
+                self.prompted = PROMPTED_SCANS.min(self.prompted + 1);
+            }
+            () = prompt, if self.prompted > 0 => {
+                self.prompted -= 1;
+                tokio::time::sleep(PROMPT_DELAY).await;
+            }
+        }
+    }
+}
+
 pub(crate) async fn run(
     store: &SqliteStore,
     controller: NodeActor,
@@ -993,10 +1134,13 @@ pub(crate) async fn run(
     signal: Option<&ChangeSignal>,
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
-    let mut ticks = tokio::time::interval(SCAN_INTERVAL);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut turns = ScanTurns::new();
     loop {
-        ticks.tick().await;
+        turns.next(signal).await;
+        // The other voters cannot place anything.
+        if replicated && store.leader_command_authority().await.is_err() {
+            continue;
+        }
         for _ in 0..64 {
             if !matches!(
                 reconciler
@@ -1012,6 +1156,53 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(start_paused = true)]
+    async fn a_prompt_brings_the_next_scan_forward_and_rest_keeps_its_pace() {
+        let signal = ChangeSignal::default();
+        let mut turns = ScanTurns::new();
+        let start = tokio::time::Instant::now();
+        // At rest: a change that is no step of a replacement wakes nothing.
+        for scan in 0..5 {
+            signal.notify();
+            turns.next(Some(&signal)).await;
+            assert_eq!(start.elapsed(), SCAN_INTERVAL * scan);
+        }
+        // Copies that end together are one scan, and the ordinary scans keep
+        // their times.
+        for _ in 0..100 {
+            signal.notify_placement();
+        }
+        turns.next(Some(&signal)).await;
+        assert_eq!(start.elapsed(), SCAN_INTERVAL * 4 + PROMPT_DELAY);
+        turns.next(Some(&signal)).await;
+        assert_eq!(start.elapsed(), SCAN_INTERVAL * 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn copies_that_keep_ending_do_not_keep_the_controller_scanning() {
+        let signal = ChangeSignal::default();
+        let mut turns = ScanTurns::new();
+        let start = tokio::time::Instant::now();
+        let mut scans = Vec::new();
+        while start.elapsed() < Duration::from_secs(120) {
+            signal.notify_placement();
+            turns.next(Some(&signal)).await;
+            scans.push(start.elapsed());
+        }
+        let within = |from, to| {
+            let (from, to) = (Duration::from_secs(from), Duration::from_secs(to));
+            scans.iter().filter(|at| (from..to).contains(*at)).count()
+        };
+        assert!(within(0, 10) > 30, "{}", within(0, 10));
+        // Once the allowance is spent: one prompted scan for each ordinary one.
+        assert!(within(60, 120) <= 60, "{}", within(60, 120));
+        // A quiet spell gives it back.
+        for _ in 0..PROMPTED_SCANS {
+            turns.next(None).await;
+        }
+        assert_eq!(turns.prompted, PROMPTED_SCANS);
+    }
+
     use super::images::{
         IMAGE_LOOKUP_TIMEOUT, IMAGE_RETRY_CAP, IMAGE_RETRY_INITIAL, MAX_IMAGE_LOOKUPS,
         SETTLED_RETRY_CAP, SETTLED_RETRY_INITIAL,
@@ -1154,10 +1345,11 @@ mod tests {
             id: Uuid::from_u128(4),
         };
         let mut reconciler = PlacementReconciler::new(controller);
-        reconciler.current = Some((object, 0, 2, Some(4)));
+        reconciler.current = Some((object, [4, 0, 1, 31].into()));
         assert_eq!(reconciler.next_slot(), Some((object, 4)));
         assert_eq!(reconciler.next_slot(), Some((object, 0)));
         assert_eq!(reconciler.next_slot(), Some((object, 1)));
+        assert_eq!(reconciler.next_slot(), Some((object, 31)));
         assert_eq!(reconciler.next_slot(), None);
     }
     fn image_work(id: u128) -> ImageWork {

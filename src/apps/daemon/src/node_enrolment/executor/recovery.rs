@@ -1,4 +1,6 @@
 use super::*;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_network as network;
 use std::collections::BTreeSet;
 
 pub(super) fn dispatch_refusal(
@@ -13,6 +15,24 @@ pub(super) fn dispatch_refusal(
     } else {
         None
     }
+}
+
+/// Run a cleanup in the network journal. One unfinished operation, for example
+/// a deadline renewal that a restart interrupted, holds its whole project, and
+/// the journal repeats that refusal until it is asked to settle that project.
+/// Ask it, and try the same cleanup once more.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn retry_held<N>(
+    networks: &mut N,
+    settle: impl FnOnce(&mut N) -> Result<(), Failure>,
+    mut cleanup: impl FnMut(&mut N) -> Result<network::Outcome, Failure>,
+) -> Result<network::Outcome, Failure> {
+    let outcome = cleanup(networks)?;
+    if outcome != network::Outcome::Refused(network::Refusal::Held) {
+        return Ok(outcome);
+    }
+    settle(networks)?;
+    cleanup(networks)
 }
 
 // The attachment is generic so the same recovery path can be tested
@@ -101,7 +121,7 @@ impl NaturalExit {
             .max_by_key(|&(member, status)| (status, std::cmp::Reverse(member)))
     }
 
-    fn recover(path: &Path, generation: Uuid) -> Option<(u16, u32)> {
+    pub(super) fn recover(path: &Path, generation: Uuid) -> Option<(u16, u32)> {
         let saved = load::<Self>(path).ok()??;
         (saved.generation == generation).then_some((saved.member, saved.status))
     }
@@ -237,6 +257,43 @@ pub(super) trait Cleanup<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_held_cleanup_settles_the_journal_and_tries_once_more() {
+        use network::{Outcome, Refusal};
+        let held = Outcome::Refused(Refusal::Held);
+        let run = |answers: &[Outcome], settled: Result<(), Failure>| {
+            let mut answers = answers.iter().cloned();
+            let mut steps = Vec::new();
+            let outcome = retry_held(
+                &mut steps,
+                |steps| {
+                    steps.push("settle");
+                    settled
+                },
+                |steps| {
+                    steps.push("clean up");
+                    Ok(answers.next().expect("no further attempt"))
+                },
+            );
+            assert_eq!(answers.next(), None);
+            (outcome.ok(), steps)
+        };
+        for answer in [Outcome::Fenced, Outcome::Refused(Refusal::Stale)] {
+            assert_eq!(
+                run(std::slice::from_ref(&answer), Ok(())),
+                (Some(answer.clone()), vec!["clean up"])
+            );
+        }
+        for last in [Outcome::Fenced, held.clone()] {
+            assert_eq!(
+                run(&[held.clone(), last.clone()], Ok(())),
+                (Some(last), vec!["clean up", "settle", "clean up"])
+            );
+        }
+        let failed = Err(local("host_executor_detach_unconfirmed"));
+        assert_eq!(run(&[held], failed), (None, vec!["clean up", "settle"]));
+    }
 
     #[test]
     fn only_a_natural_exit_is_classified_as_an_exit() {

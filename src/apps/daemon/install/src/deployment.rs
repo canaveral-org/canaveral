@@ -57,6 +57,9 @@ pub struct Network {
     pub replication_bind: Option<SocketAddr>,
     pub enrolment_bind: Option<SocketAddr>,
     pub mesh_advertise: Option<MeshAdvertise>,
+    /// The list of registry images, a private file of the service account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry_imports: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinary_renewal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +75,13 @@ pub struct Network {
     pub lab_loss_timing_profile: Option<bool>,
 }
 
+/// What this node runs for projects beside the daemon.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Runtime {
+    Containers,
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Deployment {
@@ -81,6 +91,9 @@ pub struct Deployment {
     /// it, someone else provides both, as before.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub managed_mesh: bool,
+    /// Install this runtime and its executor beside the daemon too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime: Option<Runtime>,
 }
 
 impl Deployment {
@@ -111,6 +124,7 @@ impl Deployment {
             replication_bind,
             enrolment_bind,
             mesh_advertise,
+            registry_imports,
             ordinary_renewal,
             protected_host_failover,
             loss_timing_lab,
@@ -123,7 +137,8 @@ impl Deployment {
                 || tls_key.is_some()
                 || api_advertise.is_some()
                 || replication_bind.is_some()
-                || enrolment_bind.is_some())
+                || enrolment_bind.is_some()
+                || registry_imports.is_some())
         {
             return Err(Error::Invalid("host-join accepts only mesh settings"));
         }
@@ -158,6 +173,11 @@ impl Deployment {
         if self.managed_mesh && !self.joins() && enrolment_bind.is_none() {
             return Err(Error::Invalid(
                 "a managed mesh needs other nodes: join a cluster, or set enrolment_bind",
+            ));
+        }
+        if self.runtime.is_some() && !(self.managed_mesh && self.mode == InstallMode::HostJoin) {
+            return Err(Error::Invalid(
+                "a container runtime needs host-join and a managed mesh",
             ));
         }
         if self.mode == InstallMode::ControlJoin && replication_bind.is_none() {
@@ -199,6 +219,12 @@ impl Deployment {
             return Err(Error::Invalid(
                 "a TLS listener requires absolute certificate and key paths",
             ));
+        }
+        if registry_imports
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err(Error::Invalid("registry_imports requires an absolute path"));
         }
         if bind.is_some_and(|bind| !bind.ip().is_loopback()) && tls_cert.is_none() {
             return Err(Error::Invalid("a non-loopback API listener requires TLS"));

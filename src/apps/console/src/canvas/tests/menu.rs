@@ -20,7 +20,7 @@ fn command(name: &'static str, answer: Result<(), Refusal>) -> Command {
 
 impl Stage {
     /// The entries of the open menu, with why some cannot be chosen.
-    fn menu(&self, cx: &App) -> Vec<String> {
+    pub(super) fn menu(&self, cx: &App) -> Vec<String> {
         let view = self.view.read(cx);
         let Some((subject, _)) = &view.menu else {
             return Vec::new();
@@ -111,6 +111,17 @@ fn the_menu_of_a_block_has_what_its_provider_offers(cx: &mut TestAppContext) {
         keys(&["m"], window, cx);
         assert!(!stage.menu(cx).contains(&"Remove…".into()));
         assert_eq!(stage.menu(cx).len(), 5);
+
+        // A line needs a port that it can start at.
+        let line = |answer: Option<Result<(), Refusal>>, cx: &mut App| {
+            stage.counter.rule_override.replace(Some(answer));
+            stage.refresh(cx);
+            let mut entries = stage.menu(cx).into_iter();
+            entries.find(|entry| entry.starts_with("Draw a line"))
+        };
+        let refused = line(Some(Err(Refusal::new("Made elsewhere."))), cx);
+        assert_eq!(refused.as_deref(), Some("Draw a line: Made elsewhere."));
+        assert_eq!(line(None, cx), None);
     });
     let chosen: Vec<_> = events
         .into_iter()
@@ -288,13 +299,14 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
                 "Find a block…",
                 "Show all",
                 "Select all",
+                "Arrange all",
             ]
         );
         keys(&["down", "enter"], window, cx);
         place = BlockPosition { x: 460., y: 220. };
 
         // Without a selection the keys open it as well.
-        keys(&["m", "up", "enter"], window, cx);
+        keys(&["m", "up", "up", "enter"], window, cx);
         assert_eq!(stage.selection(cx).len(), 3);
         stage.view.update(cx, |view, cx| view.select(None, cx));
         stage.view.update(cx, |view, cx| view.zoom_to(0.5, cx));

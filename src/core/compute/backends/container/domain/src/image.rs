@@ -27,8 +27,19 @@ pub const SERVICE_INTERNET_FEATURE: &str = "service_internet";
 /// for a service that asks. It comes and goes, so a host without it is not
 /// outdated.
 pub const INTERNET_READY_FEATURE: &str = "internet_ready";
-/// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 2] = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+/// A host executor with this feature keeps its containers through a change of
+/// the control nodes and starts them under several. No spec asks for it.
+pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
+/// A control node with this feature leaves its volumes to its host executor.
+/// The first control node serves its own and never reports it, so that no two
+/// processes serve one volume.
+pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
+/// The features this version's host executor carries out in full.
+pub const SERVICE_FEATURES: [&str; 3] = [
+    EXECUTOR_CONTROL_CHANGE_FEATURE,
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+];
 
 /// The image of one service container.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

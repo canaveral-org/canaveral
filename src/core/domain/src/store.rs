@@ -140,6 +140,11 @@ pub enum QueryKind {
         replica: u16,
         time: crate::PlacementTime,
     },
+    /// The next step that moves this service off a draining host.
+    ServiceMove {
+        object: Object,
+        time: crate::PlacementTime,
+    },
     RemoteDispatch {
         after: Option<Uuid>,
         enrolment_key: String,
@@ -283,6 +288,11 @@ pub enum QueryKind {
     PlanEphemeralAdmission,
     /// The next request to admit among the nodes that made these offers.
     PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// What this project can ask for among the nodes that made these offers.
+    EphemeralChoices {
+        project: crate::ProjectScope,
+        offers: Vec<crate::EphemeralOffer>,
+    },
     /// Every request that still holds capacity on this node.
     NodeEphemerals {
         node: crate::NodeActor,
@@ -432,6 +442,7 @@ pub enum View {
         registry_allowed: bool,
         decision: crate::PlacementDecision,
     },
+    ServiceMove(Option<crate::ServiceMove>),
     RemoteDispatch {
         dispatch: Option<Box<crate::RemoteDispatch>>,
         next_after: Option<Uuid>,
@@ -499,6 +510,7 @@ pub enum View {
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    EphemeralChoices(Vec<crate::EphemeralChoice>),
     NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),

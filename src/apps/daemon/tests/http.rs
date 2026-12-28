@@ -90,6 +90,8 @@ mod refused_changes;
 mod secret_cases;
 #[path = "http/stack.rs"]
 mod stack_cases;
+#[path = "http/unknown_callers.rs"]
+mod unknown_callers;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -380,6 +382,8 @@ impl Server {
             clients: None,
             secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
+            systems: Arc::default(),
+            offers: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
@@ -1659,6 +1663,8 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
             boot: VmBoot::Linux { image },
             volumes: vec![],
             secrets: vec![],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
         PermanentKind::Service => PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
@@ -1804,6 +1810,13 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
+        "restartNode" | "shutDownNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
+        "restartNodeService" => Some(json!({"service": "canaveral-core.service", "startId": "aa"})),
+        "setNodeUpdateSettings" => Some(json!({
+            "bootId": id(1), "track": "stable", "install": "night",
+            "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+        })),
+        "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -1842,7 +1855,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
-        "growVolume" => Some(json!({"sizeBytes":8192})),
+        "editVolume" => Some(json!({"sizeBytes":8192})),
+        "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
         "clearVolumeHold" | "discardVolumeCopy" => {
             let resource = if actor == "operator_member" { 996 } else { 995 };
             ids.insert("resourceId", id(resource));
@@ -2557,8 +2571,10 @@ async fn tenant_matrix() {
                         &f.s,
                         owner,
                         Mutation::CreateVolume {
+                            manager: Default::default(),
                             object: volume_object(f.project, id(number)),
                             spec: VolumeSpec {
+                                name: String::new(),
                                 size_bytes: 4096,
                                 placement: VolumePlacement::Scheduled,
                             },
@@ -2876,6 +2892,16 @@ async fn tenant_matrix() {
                         | "getNodeUsage"
                         | "listNodeMetrics"
                         | "getNodeMetrics"
+                        | "getNodeSystem"
+                        | "restartNode"
+                        | "updateNodeSystem"
+                        | "setNodeUpdateSettings"
+                        | "goBackNodeSystem"
+                        | "shutDownNode"
+                        | "listNodeServices"
+                        | "restartNodeService"
+                        | "readNodeLog"
+                        | "getNodeHardware"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2922,6 +2948,16 @@ async fn tenant_matrix() {
                             | "getNodeUsage"
                             | "listNodeMetrics"
                             | "getNodeMetrics"
+                            | "getNodeSystem"
+                            | "restartNode"
+                            | "updateNodeSystem"
+                            | "setNodeUpdateSettings"
+                            | "goBackNodeSystem"
+                            | "shutDownNode"
+                            | "listNodeServices"
+                            | "restartNodeService"
+                            | "readNodeLog"
+                            | "getNodeHardware"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2937,6 +2973,20 @@ async fn tenant_matrix() {
                         "listNodeMetrics" | "getNodeMetrics" => {
                             format!("/nodes/{}/metrics", id(9999))
                         }
+                        "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
+                        "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
+                        "updateNodeSystem" => format!("/nodes/{}/system/update", id(9999)),
+                        "setNodeUpdateSettings" => {
+                            format!("/nodes/{}/system/update-settings", id(9999))
+                        }
+                        "goBackNodeSystem" => format!("/nodes/{}/system/go-back", id(9999)),
+                        "shutDownNode" => format!("/nodes/{}/system/shut-down", id(9999)),
+                        "listNodeServices" => format!("/nodes/{}/system/services", id(9999)),
+                        "restartNodeService" => {
+                            format!("/nodes/{}/system/restart-service", id(9999))
+                        }
+                        "readNodeLog" => format!("/nodes/{}/system/log", id(9999)),
+                        "getNodeHardware" => format!("/nodes/{}/system/hardware", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -5820,6 +5870,23 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 );
             }
         }
+        if kind == PermanentKind::Vm {
+            // A VM waits for a host at once: there is no image to resolve first.
+            let steps = shown.as_object_mut().unwrap().remove("replicaSteps");
+            assert_eq!(
+                steps,
+                Some(json!([{"replica":0,"remotePlacement":
+                    {"state":"blocked","reason":"no_eligible_host"}}]))
+            );
+            let waits = shown["conditions"].as_array_mut().unwrap().pop();
+            assert_eq!(
+                waits,
+                Some(
+                    json!({"type":"placement_blocked","reason":"no_eligible_host",
+                    "message":"Replica 0"})
+                )
+            );
+        }
         assert_eq!(shown, created);
         let stack = id(999).to_string();
         let adopt = call(&["adopt", object, "--version", "1", "--stack", &stack]);
@@ -6476,6 +6543,34 @@ async fn service_output_queries_share_project_scope_and_use_named_missing_state(
             existing.identical_problem(&missing);
             assert_ne!(existing.status, 200);
         }
+    }
+    let logs = format!("{path}/logs");
+    for name in ["project_admin", "project_key"] {
+        let reply = server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .json();
+        let silent: Vec<_> = (0..replicas)
+            .map(|replica| {
+                json!({"replica": replica, "state": "no_output", "dropped": false, "runs": []})
+            })
+            .collect();
+        assert_eq!(reply["replicas"], json!(silent), "{name}");
+        assert_eq!(reply["more"], false);
+    }
+    for name in ["member", "viewer"] {
+        server
+            .send(Method::GET, &logs, fixture.auth(name), None, None)
+            .await
+            .code(ErrorCode::Forbidden);
+    }
+    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+        let auth = fixture.auth(name);
+        let missing = format!("{missing}/logs");
+        let existing = server.send(Method::GET, &logs, auth, None, None).await;
+        let missing = server.send(Method::GET, &missing, auth, None, None).await;
+        existing.identical_problem(&missing);
+        assert_ne!(existing.status, 200);
     }
     let page = server
         .send(
@@ -7165,16 +7260,20 @@ async fn model_cli_adds_follows_and_removes_a_model() {
 
     let mut unstated = model_body(f.node);
     unstated.as_object_mut().unwrap().remove("license");
-    server
-        .send(
-            Method::PUT,
-            &format!("/models/{}", id(942)),
-            f.auth("operator"),
-            Some(unstated),
-            None,
-        )
-        .await
-        .code(ErrorCode::InvalidRequest);
+    let mut runs_code = model_body(f.node);
+    runs_code["files"][0]["path"] = json!("tiny.gguf.bin");
+    for body in [unstated, runs_code] {
+        server
+            .send(
+                Method::PUT,
+                &format!("/models/{}", id(942)),
+                f.auth("operator"),
+                Some(body),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
     server.stop().await;
 }
 
@@ -7203,6 +7302,111 @@ async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
     });
     tokio::spawn(async move { axum::serve(listener, router).await });
     canaveral_image_cache::models::hub::Hub::loopback(address)
+}
+
+#[tokio::test]
+async fn system_images_show_which_vms_of_the_project_use_them() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("project_admin").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let list = [
+        "image",
+        "--organisation",
+        &org,
+        "--project",
+        &project,
+        "list",
+    ];
+    let before = cli(&server, &session, &list).await;
+    let images = before["images"].as_array().unwrap();
+    for system in ["ubuntu", "debian", "fedora"] {
+        for architecture in ["aarch64", "x86_64"] {
+            assert!(images.iter().any(|image| {
+                image["system"] == system
+                    && image["architecture"] == architecture
+                    && image["superseded"] == false
+            }));
+        }
+    }
+    assert!(images.iter().all(|image| image["usedBy"] == json!([])));
+
+    // More Linux machines than one page of the store, then the other platforms.
+    let image = |index: usize| ImageRef {
+        id: images[index]["id"].as_str().unwrap().parse().unwrap(),
+    };
+    let linux = 0..u128::from(canaveral_domain::MAX_PAGE_SIZE) + 1;
+    let mut machines: Vec<_> = linux
+        .map(|index| (10_000 + index, VmBoot::Linux { image: image(0) }))
+        .collect();
+    machines.push((20_001, VmBoot::Macos { image: image(1) }));
+    machines.push((
+        20_002,
+        VmBoot::Windows {
+            install_media: image(2),
+            uefi: true,
+            vtpm: true,
+        },
+    ));
+    let unlisted = ImageRef { id: id(990) };
+    machines.push((20_003, VmBoot::Linux { image: unlisted }));
+    let mut expected = vec![BTreeSet::new(); images.len()];
+    for (index, boot) in machines {
+        let used = match &boot {
+            VmBoot::Linux { image } if *image == unlisted => None,
+            VmBoot::Linux { .. } => Some(0),
+            VmBoot::Macos { .. } => Some(1),
+            VmBoot::Windows { .. } => Some(2),
+        };
+        if let Some(used) = used {
+            expected[used].insert(id(index));
+        }
+        let mut spec = permanent_spec(PermanentKind::Vm);
+        let PermanentConfig::Vm(vm) = &mut spec.workload else {
+            unreachable!()
+        };
+        if matches!(boot, VmBoot::Windows { .. }) {
+            vm.architecture = "x86_64".into();
+        }
+        vm.boot = boot;
+        proposal(
+            &f.s,
+            session_actor(f.auth("project_admin")),
+            Mutation::CreatePermanent {
+                object: Object {
+                    collection: Collection::Permanent {
+                        project: f.project,
+                        resource_kind: PermanentKind::Vm,
+                    },
+                    id: id(index),
+                },
+                spec: Box::new(spec),
+                manager: PermanentManager::Direct,
+            },
+            None,
+            time(),
+        )
+        .await;
+    }
+    let after = cli(&server, &session, &list).await;
+    // The answer is also what the contract's own types accept.
+    let typed: canaveral_api::SystemImageList = serde_json::from_value(after.clone()).unwrap();
+    canaveral_api::Validate::validate(&typed).unwrap();
+    let used: Vec<BTreeSet<Uuid>> = after["images"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|image| serde_json::from_value(image["usedBy"].clone()).unwrap())
+        .collect();
+    assert_eq!(used, expected);
+    server.stop().await;
 }
 
 #[tokio::test]
@@ -7720,6 +7924,88 @@ async fn volume_http_replay_watch_and_missing_foreign_match() {
 }
 
 #[tokio::test]
+async fn volume_http_names_and_managers() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = |number| format!("{}/volumes/{}", f.project_path(), id(number));
+    let send = |method, path: String, body: Option<Value>, version| {
+        let server = &server;
+        async move { server.send(method, &path, owner, body, version).await }
+    };
+    let spec = |extra: Value| {
+        let mut spec = json!({"sizeBytes":4096,"placement":{"kind":"scheduled"}});
+        spec.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Some(spec)
+    };
+    // A client that does not know names still gets a readable one.
+    let unnamed = send(Method::PUT, path(6040), spec(json!({})), None).await;
+    unnamed.assert_status(201);
+    let unnamed = unnamed.json();
+    assert_eq!(
+        unnamed["spec"]["name"],
+        format!("volume-{}", id(6040).simple())
+    );
+    assert_eq!(unnamed["managedBy"], json!({"kind":"direct"}));
+    assert_eq!(unnamed["drift"], Value::Null);
+    assert_eq!(unnamed["usage"], Value::Null);
+
+    let stack = json!({"kind":"stack","id":id(6050)});
+    let managed = json!({"name":"orders","manager":stack});
+    let created = send(Method::PUT, path(6041), spec(managed), None).await;
+    created.assert_status(201);
+    assert_eq!(created.json()["managedBy"], stack);
+    for name in ["", "Orders"] {
+        send(Method::PUT, path(6042), spec(json!({"name":name})), None)
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+    send(
+        Method::PUT,
+        path(6042),
+        spec(json!({"name":"orders"})),
+        None,
+    )
+    .await
+    .code(ErrorCode::VolumeNameTaken);
+    send(
+        Method::PATCH,
+        path(6040),
+        Some(json!({"name":"orders"})),
+        Some(1),
+    )
+    .await
+    .code(ErrorCode::VolumeNameTaken);
+    send(Method::PATCH, path(6040), Some(json!({})), Some(1))
+        .await
+        .code(ErrorCode::InvalidRequest);
+
+    // Changing a managed volume by hand is allowed, and shows.
+    let edit = json!({"name":"archive","sizeBytes":8192});
+    let edited = send(Method::PATCH, path(6041), Some(edit), Some(1)).await;
+    edited.assert_status(200);
+    let edited = edited.json();
+    assert_eq!(edited["spec"]["name"], "archive");
+    assert_eq!(edited["spec"]["sizeBytes"], 8192);
+    assert_eq!(edited["managedBy"], stack);
+    assert_eq!(edited["drift"], json!({"kind":"direct"}));
+    send(Method::DELETE, path(6041), None, Some(2))
+        .await
+        .code(ErrorCode::PermanentManagementConflict);
+    let management = format!("{}/management", path(6041));
+    let direct = Some(json!({"manager":{"kind":"direct"}}));
+    let released = send(Method::PUT, management, direct, Some(2)).await;
+    released.assert_status(200);
+    assert_eq!(released.json()["drift"], Value::Null);
+    send(Method::DELETE, path(6041), None, Some(3))
+        .await
+        .assert_status(204);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn volume_cli_uses_project_versions_and_watch() {
     let f = Fixture::build().await;
     let server = f.serve().await;
@@ -7770,9 +8056,12 @@ async fn volume_cli_uses_project_versions_and_watch() {
         &object,
         "--spec",
         filename.to_str().unwrap(),
+        "--name",
+        "invoices",
     ]))
     .await;
     assert_eq!(created["id"], object);
+    assert_eq!(created["spec"]["name"], "invoices");
     assert_eq!(invoke(call(&["show", &object])).await, created);
     let list = invoke(call(&["list"])).await;
     assert_eq!(list["items"][0], created);
@@ -7793,7 +8082,31 @@ async fn volume_cli_uses_project_versions_and_watch() {
     ]))
     .await;
     assert_eq!(event["resource"], grown);
-    let _ = invoke(call(&["delete", &object, "--version", "2"])).await;
+    let renamed = invoke(call(&[
+        "rename",
+        &object,
+        "--version",
+        "2",
+        "--name",
+        "orders",
+    ]))
+    .await;
+    assert_eq!(renamed["spec"]["name"], "orders");
+    assert_eq!(renamed["spec"]["sizeBytes"], 8192);
+    let stack = id(6021).to_string();
+    let adopted = invoke(call(&[
+        "adopt",
+        &object,
+        "--version",
+        "3",
+        "--stack",
+        &stack,
+    ]))
+    .await;
+    assert_eq!(adopted["managedBy"], json!({"kind":"stack","id":stack}));
+    let released = invoke(call(&["release", &object, "--version", "4"])).await;
+    assert_eq!(released["managedBy"], json!({"kind":"direct"}));
+    let _ = invoke(call(&["delete", &object, "--version", "5"])).await;
     assert_eq!(invoke(call(&["list"])).await["items"], json!([]));
     server.stop().await;
 }
@@ -7833,7 +8146,7 @@ async fn check_service_cli_volume(destination: Option<&str>) {
     let file = filename.to_str().unwrap();
     // Pin to a node that has not joined yet. The fixture's transient ID is nil.
     let placement = json!({"kind":"local","nodeId":id(6023)});
-    let spec = json!({"sizeBytes":4096,"placement":placement});
+    let spec = json!({"name":"pages","sizeBytes":4096,"placement":placement});
     std::fs::write(file, spec.to_string()).unwrap();
     let created = run("volume", &["create", &volume, "--spec", file]).await;
     assert_eq!(created["spec"], spec);
@@ -7968,6 +8281,12 @@ fn vm_host_id(actor: &str) -> Uuid {
 /// Enrols and activates a host whose only role is the VM host role, through
 /// real commands, as the phase 1 drain target.
 async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
+    let inventory = volume_matrix_node(f, f.node).await.inventory;
+    seed_host(f, node_id, HostRole::Vm, inventory).await
+}
+
+/// Enrols and activates a host with this one role, through real commands.
+async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole, inventory: NodeInventory) -> Node {
     let local = volume_matrix_node(f, f.node).await;
     let control = NodeActor {
         node_id: f.node,
@@ -7989,7 +8308,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
             name: None,
             roles: Some(NodeRoles {
                 control: false,
-                host: [HostRole::Vm].into_iter().collect(),
+                host: [role].into(),
             }),
         },
         None,
@@ -8006,9 +8325,9 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Mutation::EnrolNode {
             node_id,
             previous_incarnation: None,
-            name: "Fixture VM host".into(),
-            inventory: local.inventory.clone(),
-            mesh_public_key: format!("vm-host-{node_id}"),
+            name: "Fixture host".into(),
+            inventory,
+            mesh_public_key: format!("host-{node_id}"),
             enrolment_public_key: None,
             endpoints: vec![],
         },
@@ -8021,7 +8340,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Actor::Node(control),
         Mutation::ActivateNode {
             node: host,
-            certificate_fingerprint: format!("vm-host-cert-{node_id}"),
+            certificate_fingerprint: format!("host-cert-{node_id}"),
             certificate_issuer: issuer,
             control_ca: None,
         },
@@ -8030,15 +8349,15 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
     )
     .await
     else {
-        panic!("VM host did not activate")
+        panic!("the host did not activate")
     };
     active
 }
 
 /// `PUT /nodes/{nodeId}/placement` drains and undrains a VM host through the
 /// committed placement hold: the If-Match version and Operation-Id are
-/// required, a retry replays, the fence and other roles are refused, and the
-/// reply is the current node.
+/// required, a retry replays, the fence and a node with no host role are
+/// refused, and the reply is the current node.
 #[tokio::test]
 async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
     let f = Fixture::build().await;
@@ -8169,6 +8488,32 @@ async fn node_placement_drains_a_vm_host_through_the_committed_hold() {
         json!({"fenced": false, "draining": false})
     );
     assert_eq!(undrained.json()["version"], json!(host.version + 2));
+    server.stop().await;
+}
+
+/// A host that runs services drains and undrains the same way.
+#[tokio::test]
+async fn node_placement_drains_a_container_host() {
+    let f = Fixture::build().await;
+    let inventory = volume_matrix_node(&f, f.node).await.inventory;
+    let host = seed_host(&f, id(927), HostRole::Container, inventory).await;
+    let server = f.serve().await;
+    for (offset, draining) in [(0, true), (1, false)] {
+        let changed = server
+            .send(
+                Method::PUT,
+                &format!("/nodes/{}/placement", host.id),
+                f.auth("operator"),
+                Some(json!({"draining": draining})),
+                Some(host.version + offset),
+            )
+            .await;
+        changed.assert_status(200);
+        assert_eq!(
+            changed.json()["cluster"]["placement"],
+            json!({"fenced": false, "draining": draining})
+        );
+    }
     server.stop().await;
 }
 
@@ -8312,8 +8657,10 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         &f.s,
         session_actor(f.auth("project_admin")),
         Mutation::CreateVolume {
+            manager: Default::default(),
             object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 4096,
                 placement: VolumePlacement::Scheduled,
             },
@@ -8393,5 +8740,279 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         )
         .await;
     reply.code(ErrorCode::NotFound);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
+    use canaverald::node_system::{
+        Answer, Health, HealthState, Hours, Hub, Install, Request, System, Track,
+    };
+    let f = Fixture::build().await;
+    let listener = BoundListener::bind(ListenConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let hub = Arc::new(Hub::default());
+    diagnostics.systems = Arc::clone(&hub);
+    let node = NodeActor {
+        node_id: diagnostics.node_id,
+        incarnation: diagnostics.incarnation,
+    };
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let path = format!("/nodes/{}/system", node.node_id);
+    let operator = f.auth("operator");
+
+    // Nothing is known yet, so nothing can be asked.
+    let read = || server.send(Method::GET, &path, operator, None, None);
+    let none = read().await;
+    none.assert_status(200);
+    assert_eq!(none.json()["state"], "none");
+    assert!(none.json()["system"].is_null());
+    let boot = json!({"bootId": id(77)});
+    let ask = |what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move {
+            let reply = server
+                .send(Method::POST, &path, operator, Some(body), None)
+                .await;
+            reply.assert_status(200);
+            reply.json()["outcome"].as_str().unwrap().to_owned()
+        }
+    };
+    assert_eq!(ask("restart", boot.clone()).await, "undelivered");
+    for wrong in [json!({}), json!({"bootId": id(77), "force": true})] {
+        server
+            .send(
+                Method::POST,
+                &format!("{path}/restart"),
+                operator,
+                Some(wrong),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+
+    let system = System {
+        name: "Canaveral OS".into(),
+        version: "7".into(),
+        boot_id: id(77),
+        health: Health {
+            state: HealthState::Healthy,
+            message: None,
+        },
+        restarting: false,
+        actions: vec!["restart".into(), "update".into()],
+        updates: Some(serde_json::from_value(json!({"track": "dev", "state": "idle"})).unwrap()),
+    };
+    hub.record(node, system.clone(), time());
+    let current = read().await.json();
+    assert_eq!(current["state"], "current");
+    assert_eq!(current["system"]["version"], "7");
+    assert_eq!(current["system"]["bootId"], json!(id(77)));
+    assert_eq!(current["system"]["updates"]["track"], "dev");
+
+    // Each request reaches the machine once, with the start it names.
+    for (what, answer, outcome) in [
+        ("restart", Some(Answer::Accepted), "accepted"),
+        ("update", Some(Answer::Changed), "changed"),
+        ("update", Some(Answer::Busy), "busy"),
+        ("update", Some(Answer::Unsupported), "unsupported"),
+        ("restart", Some(Answer::Refused), "refused"),
+        ("restart", None, "unknown"),
+    ] {
+        let (heard, ()) = tokio::join!(ask(what, boot.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let (Request::Restart(order) | Request::Update(order)) = job.request else {
+                panic!("a status was asked");
+            };
+            assert_eq!(
+                matches!(job.request, Request::Restart(_)),
+                what == "restart"
+            );
+            assert_eq!(order.boot_id, id(77));
+            if let Some(answer) = answer {
+                job.answer.send(answer).unwrap();
+            }
+        });
+        assert_eq!(heard, outcome);
+    }
+
+    // Settings and the way back are checked before they reach the machine, and
+    // only a machine that knows them gets them.
+    let send = |method: Method, what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(method, &path, operator, Some(body), None).await }
+    };
+    let night = json!({
+        "bootId": id(77), "track": "stable", "install": "night",
+        "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+    });
+    let previous = json!({"bootId": id(77), "version": "6"});
+    let unknown = send(Method::PUT, "update-settings", night.clone()).await;
+    assert_eq!(unknown.json()["outcome"], "unsupported");
+    let mut newer = system.clone();
+    newer
+        .actions
+        .extend(["update-settings".into(), "go-back".into()]);
+    hub.record(node, newer, time());
+    for wrong in [
+        json!({"bootId": id(77)}),
+        json!({"bootId": id(77), "track": "weekly"}),
+        json!({"bootId": id(77), "track": "none", "install": "at-once"}),
+        json!({"bootId": id(77), "track": "dev", "nightHours": {"from": 1, "to": 2}}),
+        json!({"bootId": id(77), "track": "dev", "install": "night", "nightHours": {"from": 1, "to": 1}}),
+    ] {
+        let reply = send(Method::PUT, "update-settings", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    for version in ["", "6\u{1b}[0m"] {
+        let wrong = json!({"bootId": id(77), "version": version});
+        let reply = send(Method::POST, "go-back", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    let (reply, ()) = tokio::join!(send(Method::PUT, "update-settings", night), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::UpdateSettings(settings) = job.request else {
+            panic!("other than settings were asked");
+        };
+        assert_eq!(settings.boot_id, id(77));
+        assert_eq!(settings.track, Track::Stable);
+        assert_eq!(settings.install, Some(Install::Night));
+        assert_eq!(settings.night_hours, Some(Hours { from: 22, to: 4 }));
+        assert!(settings.take_older);
+        job.answer.send(Answer::Accepted).unwrap();
+    });
+    reply.assert_status(200);
+    assert_eq!(reply.json()["outcome"], "accepted");
+    let (reply, ()) = tokio::join!(send(Method::POST, "go-back", previous), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::GoBack(order) = job.request else {
+            panic!("other than the way back was asked");
+        };
+        assert_eq!((order.boot_id, order.version.as_str()), (id(77), "6"));
+        job.answer.send(Answer::Changed).unwrap();
+    });
+    assert_eq!(reply.json()["outcome"], "changed");
+
+    // A look at the machine comes from the machine itself, and only the kind
+    // that was asked.
+    let look = |what: &str| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(Method::GET, &path, operator, None, None).await }
+    };
+    let none = look("services").await;
+    none.assert_status(200);
+    assert_eq!(none.json()["outcome"], "unsupported");
+    let mut open = system.clone();
+    open.actions = [
+        "services",
+        "log",
+        "hardware",
+        "restart-service",
+        "shut-down",
+    ]
+    .map(Into::into)
+    .into();
+    hub.record(node, open, time());
+    for wrong in [
+        "log?lines=0",
+        "log?lines=501",
+        "log?service=*.service",
+        "log?boot=1",
+    ] {
+        look(wrong).await.code(ErrorCode::InvalidRequest);
+    }
+    let service = json!({
+        "name": "canaveral-core.service", "description": "Canaveral", "state": "active",
+        "startedAt": 5, "startId": "aa", "restartable": true,
+    });
+    let line = json!({"at": 5, "from": "canaveral-core.service", "level": 6, "text": "ready"});
+    let hardware = json!({
+        "model": "Example", "threads": 2, "memoryBytes": 1024, "spaceBytes": 100, "freeBytes": 40,
+        "disks": [{"name": "sda", "bytes": 4096, "removable": false}],
+        "networks": [{
+            "name": "end0", "kind": "ether", "state": "routable", "addresses": ["192.0.2.7/24"],
+            "gateways": [], "nameServers": [],
+        }],
+    });
+    for (what, asked, answer, field, value) in [
+        (
+            "services",
+            json!({"request": "services"}),
+            json!({"answer": "services", "with": [service]}),
+            "services",
+            json!([service]),
+        ),
+        (
+            "log?lines=7&service=canaveral-core.service",
+            json!({"request": "log", "lines": 7, "service": "canaveral-core.service"}),
+            json!({"answer": "log", "with": {"lines": [line]}}),
+            "lines",
+            json!([line]),
+        ),
+        (
+            "hardware",
+            json!({"request": "hardware"}),
+            json!({"answer": "hardware", "with": hardware}),
+            "hardware",
+            hardware,
+        ),
+    ] {
+        let (reply, ()) = tokio::join!(look(what), async {
+            let job = hub.collect(node).await.unwrap();
+            assert_eq!(serde_json::to_value(&job.request).unwrap(), asked);
+            let answer: Answer = serde_json::from_value(answer).unwrap();
+            assert!(answer.valid(&job.request));
+            assert!(!answer.valid(&Request::Status {}));
+            job.answer.send(answer).unwrap();
+        });
+        reply.assert_status(200);
+        assert_eq!(reply.json()["outcome"], "answered");
+        assert_eq!(reply.json()[field], value);
+    }
+    for (what, body, asked) in [
+        (
+            "restart-service",
+            json!({"service": "canaveral-core.service", "startId": "aa"}),
+            "restart_service",
+        ),
+        ("shut-down", boot.clone(), "shut_down"),
+    ] {
+        let (reply, ()) = tokio::join!(send(Method::POST, what, body.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let mut heard = serde_json::to_value(&job.request).unwrap();
+            assert_eq!(heard["request"], asked);
+            heard
+                .as_object_mut()
+                .unwrap()
+                .retain(|name, _| body.get(name).is_some());
+            assert_eq!(heard, body);
+            job.answer.send(Answer::Accepted).unwrap();
+        });
+        assert_eq!(reply.json()["outcome"], "accepted");
+    }
+    let wrong = json!({"service": "canaveral-core.service; reboot"});
+    send(Method::POST, "restart-service", wrong)
+        .await
+        .code(ErrorCode::InvalidRequest);
+
+    // A silent machine keeps its last report, and is not asked.
+    hub.record(node, system, time() - 120);
+    let outdated = read().await.json();
+    assert_eq!(outdated["state"], "outdated");
+    assert_eq!(outdated["system"]["version"], "7");
+    assert_eq!(ask("update", boot).await, "undelivered");
     server.stop().await;
 }

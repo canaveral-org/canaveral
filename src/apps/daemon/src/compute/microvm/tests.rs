@@ -350,6 +350,33 @@ fn a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried() {
 }
 
 #[test]
+fn a_start_that_keeps_failing_is_given_up_after_its_limit() {
+    let mut fx = Fixture::new();
+    let lease = fx.request.lease.as_mut().unwrap();
+    lease.deadline = 10 + 10 * PREPARE_LIMIT.as_secs();
+    lease.max_deadline = lease.deadline;
+    let code = ErrorCode::CannotStageInstanceDiskOrBootFiles;
+    let fail = |at| {
+        let failure = DriverError::Failed(code);
+        fx.provider
+            .engine
+            .inject(Operation::Prepare, Injection::Before, failure);
+        apply(&fx.runtime(), &fx.request, at)
+    };
+    let second = Duration::from_secs(1);
+    assert!(matches!(fail(10), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(PREPARE_LIMIT - second);
+    let last = 10 + PREPARE_LIMIT.as_secs();
+    assert!(matches!(fail(last - 1), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(second);
+    assert!(matches!(fail(last), Err(LeaseError::Unstartable(found)) if found == code));
+    assert_eq!(
+        apply(&fx.runtime(), &fx.request, last).unwrap(),
+        LeaseProgress::Failed
+    );
+}
+
+#[test]
 fn a_guest_is_ready_only_once_its_agent_answers() {
     let fx = Fixture::new();
     let runtime = fx.runtime();
@@ -643,4 +670,30 @@ fn watchdog_expires_a_paused_launch_with_a_lost_reply() {
         LeaseProgress::Removed
     );
     assert!(fx.provider.engine.list().unwrap().is_empty());
+}
+
+/// A restored control node knows the request from before a renewal. It raises
+/// the version, because this node refuses an older one, also to end the lease.
+#[test]
+fn a_lease_ends_at_an_earlier_deadline_that_a_restored_control_node_knows() {
+    let mut fx = Fixture::new();
+    let runtime = fx.runtime();
+    apply(&runtime, &fx.request, 10).unwrap();
+    let mut restored = fx.request.clone();
+    fx.request.state = EphemeralState::Ready;
+    fx.request.version += 1;
+    fx.request.lease.as_mut().unwrap().deadline = 90;
+    apply(&runtime, &fx.request, 11).unwrap();
+
+    restored.state = EphemeralState::Expired;
+    restored.version += 1;
+    assert!(matches!(
+        apply(&runtime, &restored, 20),
+        Err(LeaseError::StaleRequest)
+    ));
+    restored.version += 1 << 40;
+    assert_eq!(
+        apply(&runtime, &restored, 20).unwrap(),
+        LeaseProgress::Removed
+    );
 }

@@ -110,6 +110,87 @@ async fn controls(host: SubjectId, epoch: u64, voters: u128, joint: bool) -> Con
     }
 }
 
+/// Every control node answers the API, so a node serves output reads of all of
+/// them at once, also while their membership changes.
+#[tokio::test]
+async fn a_node_offers_its_output_to_every_voter() {
+    use crate::node_enrolment::member::{poll_output, MemberState, OutputPoll, OutputPolled};
+    let host = SubjectId {
+        installation_id: Uuid::from_u128(77),
+        node_id: Uuid::from_u128(78),
+        incarnation: 1,
+    };
+    for joint in [false, true] {
+        let Controls {
+            checkpoint,
+            mut servers,
+        } = controls(host, EPOCH, 2, joint).await;
+        // A stranger with a certificate of its own, at a third address.
+        let stranger = SubjectId {
+            node_id: Uuid::from_u128(99),
+            ..host
+        };
+        servers.push((
+            Authority::generate(stranger.actor(), host.installation_id).unwrap(),
+            TcpListener::bind("127.0.0.1:0").await.unwrap(),
+        ));
+        let endpoints = servers
+            .iter()
+            .map(|(_, listener)| listener.local_addr().unwrap())
+            .collect();
+        let directory = tempfile::tempdir().unwrap();
+        let key = key().unwrap();
+        let issued = servers[0].0.issue(host, &key, 600).unwrap();
+        let state =
+            MemberState::enrolled_fixture(directory.path(), &key, issued, &checkpoint, endpoints);
+        let polled = Default::default();
+        let poll = |endpoint| {
+            poll_output(
+                &state,
+                host,
+                OutputPoll {
+                    endpoint,
+                    session: true,
+                    polled: &polled,
+                },
+                vec![],
+                |_| panic!("nobody reads"),
+                |_| (),
+            )
+        };
+        // Neither voter answers before both have a request.
+        let both = tokio::sync::Barrier::new(2);
+        let serve = async |(ca, listener): &(Authority, TcpListener)| {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut stream = acceptor(ca).accept(stream).await.unwrap();
+            let request: Request = read_frame(&mut stream, REQUEST_LIMIT).await.unwrap();
+            assert!(matches!(request, Request::OutputPollV2 { .. }));
+            both.wait().await;
+            let offer = Reply::OutputOfferV2 {
+                reads: vec![],
+                expired: vec![],
+                more: false,
+            };
+            write_frame(&mut stream, &offer, REPLY_LIMIT).await.unwrap();
+        };
+        let (first, second, (), ()) = tokio::time::timeout(DEADLINE, async {
+            tokio::join!(poll(0), poll(1), serve(&servers[0]), serve(&servers[1]))
+        })
+        .await
+        .expect("both voters are polled at once");
+        assert_eq!(first.unwrap(), OutputPolled::Served);
+        assert_eq!(second.unwrap(), OutputPolled::Served);
+
+        let (refused, ()) = tokio::join!(poll(2), async {
+            let (stream, _) = servers[2].1.accept().await.unwrap();
+            let _ = acceptor(&servers[2].0).accept(stream).await;
+        });
+        assert!(refused.is_err());
+        assert_eq!(poll(3).await.unwrap(), OutputPolled::Unused);
+        assert!(polled.lock().unwrap().is_empty());
+    }
+}
+
 fn subject_of(entry: &Entry) -> SubjectId {
     SubjectId {
         installation_id: entry.exact.key.installation,

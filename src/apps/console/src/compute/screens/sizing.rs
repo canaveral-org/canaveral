@@ -122,14 +122,14 @@ pub(super) fn choice<V: 'static>(
         .flex()
         .flex_col()
         .flex_1()
-        .flex_basis(px(one.width))
+        .flex_basis(kit::points(one.width))
         .gap_2()
         .p_3()
         .rounded(px(8.))
         .border_2()
         .border_color(edge)
         .bg(hue(kit::palette(cx).canvas))
-        .when(!one.on, |card| card.opacity(0.6))
+        .when(!one.on, |card| card.opacity(kit::system::faded(0.6, cx)))
         .child(
             div()
                 .flex()
@@ -145,7 +145,7 @@ pub(super) fn choice<V: 'static>(
                         svg()
                             .path("icons/check.svg")
                             .flex_none()
-                            .size(px(14.))
+                            .size(kit::points(14.))
                             .text_color(kit::colors(cx).ink),
                     )
                 }),

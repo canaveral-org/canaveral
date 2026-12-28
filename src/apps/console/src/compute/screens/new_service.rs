@@ -82,10 +82,15 @@ pub struct NewServiceScreen {
     sent: Option<(MutationId, Id)>,
     /// The service that was made. Its screen is next, once this one shows.
     made: Option<Id>,
+    /// The service that was made while nobody saw the form, until the canvas
+    /// beside it takes this.
+    unseen: Option<Id>,
     /// Nobody left since it was drawn last.
     showing: bool,
     /// How wide the form is, once it was drawn.
     width: Option<Pixels>,
+    /// Whether the form shows the block that it makes.
+    pictured: bool,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -153,24 +158,47 @@ impl NewServiceScreen {
             stage: Stage::Editing(None),
             sent: None,
             made: None,
+            unseen: None,
             showing: false,
             width: None,
+            pictured: true,
             lost: None,
         }
     }
 
+    /// The form beside a canvas that shows the block of [`Self::block`].
+    pub fn beside_canvas(mut self) -> Self {
+        self.pictured = false;
+        self
+    }
+
     /// Someone goes to another screen, or closes the panel that this is in. A
     /// service that was made meanwhile does not take them to its screen.
-    pub fn leave(&mut self) {
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.showing = false;
-        self.made = None;
+        if let Some(made) = self.made.take() {
+            self.unseen = Some(made);
+            cx.notify();
+        }
+    }
+
+    /// Whether the service was asked for, and nobody knows yet what came of it.
+    pub fn is_sending(&self) -> bool {
+        matches!(self.stage, Stage::Sending)
+    }
+
+    /// The service that was made while nobody saw the form, once.
+    pub fn take_unseen(&mut self) -> Option<Id> {
+        self.unseen.take()
     }
 
     /// Starts over with new fields, so that nothing typed before is left, not
     /// even to undo to.
     fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget(cx);
+        let pictured = self.pictured;
         *self = Self::blank(self.project, self.navigate.clone(), window, cx);
+        self.pictured = pictured;
         cx.notify();
     }
 
@@ -511,6 +539,7 @@ impl NewServiceScreen {
                 let showing = self.showing;
                 self.start_over(window, cx);
                 self.made = showing.then_some(service);
+                self.unseen = (!showing).then_some(service);
             }
             Some(MutationState::Failed(error)) => {
                 let wording = errors::describe_service_change(&error);
