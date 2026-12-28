@@ -11,7 +11,7 @@ use canaveral_sdk::types::{
 use super::permanent;
 use crate::model::{
     format,
-    services::{self, Copy, CopyState, LastError},
+    services::{self, Copy, CopyState, LastError, Rest},
 };
 
 pub const LIST: &str = "Services";
@@ -39,9 +39,11 @@ pub const NONE: &str = "None";
 
 pub const CHANGE_COPIES: &str = "Change copies";
 pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
+pub const COPIES_LATER_INTRO: &str = "The service gets this many copies when it starts again.";
 pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
 pub const CHANGE_CONTAINER: &str = "Change container";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
+pub const CONTAINER_LATER_INTRO: &str = "The service has the new settings when it starts again. What this form does not show is kept as it is.";
 pub const RESOURCES_FIELD: &str =
     "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
@@ -54,6 +56,17 @@ pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
 pub const REMOVE_INTRO: &str = "This cannot be undone.";
+pub const STOP: &str = "Stop";
+pub const STOP_TITLE: &str = "Stop service";
+pub const STOP_INTRO: &str = "It stays stopped until someone starts it again.";
+pub const START: &str = "Start";
+pub const START_TITLE: &str = "Start service";
+pub const START_INTRO: &str = "It starts with the settings it has now.";
+pub const STOPPING: &str = "Stopping";
+pub const STOPPED: &str = "Stopped";
+pub const NO_COPY: &str = "No copy runs.";
+/// A node out of contact may still run one.
+pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the machines what the service wrote…";
@@ -88,6 +101,15 @@ pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
             0 => "Being removed".into(),
             left => format!("Being removed, {left} {} left", copies_word(left)),
         };
+    }
+    match services::rest(service) {
+        // The API says how many copies are left, and counts more than reports.
+        Some(Rest::Stopping) => return STOPPING.into(),
+        Some(Rest::Stopped(since)) => {
+            let since = since.map(|since| format!(" since {}", format::moment(since)));
+            return format!("{STOPPED}{}", since.unwrap_or_default());
+        }
+        None => {}
     }
     let wanted = service.spec.workload.config.replicas as usize;
     let mut text = format!(
@@ -152,7 +174,8 @@ pub fn copy_state(state: &CopyState) -> String {
         CopyState::Starting => "Starting",
         CopyState::Unhealthy => "Not healthy yet",
         CopyState::Broken => "Broken",
-        CopyState::Stopped => "Stopped",
+        CopyState::Stopped => STOPPED,
+        CopyState::Stopping => STOPPING,
         CopyState::Uncertain => "Unknown",
         CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "Waiting",
         CopyState::Removing => "Being removed",
@@ -236,6 +259,7 @@ pub fn copy_note(copy: &Copy) -> String {
             parts.push(format!("Not placed: {}.", permanent::block_reason(reason)));
         }
         CopyState::Removing => parts.push("It is no longer wanted.".into()),
+        CopyState::Stopping => parts.push("It gets time to finish first.".into()),
     }
     parts.join(" ")
 }
@@ -335,6 +359,24 @@ pub fn managed(service: &ServiceResource) -> Vec<String> {
             "After a change here it cannot change the service any more, until you give the service back to it with Change management.".into(),
         ],
     }
+}
+
+/// What stopping a service ends, and what it leaves.
+pub fn stopping() -> Vec<String> {
+    vec![
+        "Traffic to it ends at once. Then each copy gets time to finish.".into(),
+        "Kept: its settings, its number of copies, and its volumes with their data.".into(),
+    ]
+}
+
+/// What starting a service brings back.
+pub fn starting(service: &ServiceResource) -> Vec<String> {
+    let copies = service.spec.workload.config.replicas as usize;
+    vec![format!(
+        "{} gets {} again.",
+        service.spec.name,
+        count(copies)
+    )]
 }
 
 /// What the removal of a service takes away, and what it leaves.
