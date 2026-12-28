@@ -4,15 +4,26 @@
 //! renewing a copy waits for, and a copy that it cannot read has a gap.
 
 use super::output::HostOutput;
+use crate::node_enrolment::{member::host_trust::Identity, SubjectId};
 use canaveral_container::{NetworkTotals, UsageReader};
 use canaverald::metrics::{next_round, Local, Meter, Part, Reading};
-use std::{path::PathBuf, sync::Arc, time::Instant};
+use std::{sync::Arc, time::Instant};
 
-pub(super) async fn run(state_dir: PathBuf, reader: UsageReader, output: Arc<HostOutput>) {
+pub(super) async fn run(
+    identity: Identity,
+    subject: SubjectId,
+    reader: UsageReader,
+    output: Arc<HostOutput>,
+) {
     let local = Local::default();
+    // The daemon's file is only a claim when it has an account of its own.
+    let member = || {
+        let member = identity.member().ok()?;
+        (member.local_identity().ok()?.0 == subject).then_some(member)
+    };
     tokio::join!(
         measure(reader, &output, &local),
-        crate::node_enrolment::metrics::send(state_dir, &local, Part::Copies),
+        crate::node_enrolment::metrics::send(member, &local, Part::Copies),
     );
 }
 

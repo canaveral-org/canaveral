@@ -11,7 +11,7 @@ use canaverald::{
     container_output::Slot,
     metrics::{Batch, Hub, Local, Machine, Meter, Part, BATCH_BYTES, EVERY, IDLE, MAX_COPIES},
 };
-use std::{path::PathBuf, time::Instant};
+use std::time::Instant;
 
 /// The longest pause that a control node can ask for.
 const LONGEST: u64 = 300;
@@ -89,19 +89,31 @@ pub(crate) async fn measure_machine(
     }
 }
 
+/// Sends what the daemon measured, as the node in its own state.
+pub(crate) async fn send_machine(state_dir: &Path, local: &Local) {
+    let identity = || member::MemberState::read(state_dir).ok()?;
+    send(identity, local, Part::Machine).await;
+}
+
 /// Sends one part of the measurements to every control node, each time as
-/// soon as one of them wants them.
-pub(crate) async fn send(state_dir: PathBuf, local: &Local, part: Part) {
+/// soon as one of them wants them. `identity` answers who this node is and
+/// which control nodes the calling process trusts.
+pub(super) async fn send(
+    identity: impl Fn() -> Option<member::MemberState>,
+    local: &Local,
+    part: Part,
+) {
     let mut due = tokio::time::Instant::now();
     loop {
         local.measured().await;
         if tokio::time::Instant::now() < due {
             continue;
         }
-        let seconds = member::send_metrics(&state_dir, local, part)
-            .await
-            .unwrap_or(IDLE)
-            .clamp(EVERY, LONGEST);
+        let seconds = match identity() {
+            Some(state) => member::send_metrics(&state, local, part).await,
+            None => None,
+        };
+        let seconds = seconds.unwrap_or(IDLE).clamp(EVERY, LONGEST);
         // A measurement comes slightly early or late.
         due = tokio::time::Instant::now() + Duration::from_secs(seconds - EVERY / 2);
     }

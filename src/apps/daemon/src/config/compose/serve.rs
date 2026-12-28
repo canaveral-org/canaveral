@@ -15,12 +15,10 @@ use crate::{
 use canaveral_domain::{ErrorCode, LossTimingProfile};
 use canaveral_store::{replication::MAX_COMMAND_BYTES, SnapshotLimits, SqliteStore};
 use canaverald::{
-    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, metrics::Part,
-    serve_ports, ApiPorts, Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits,
-    ListenConfig, LossBootstrap,
+    control_features::OrdinaryRenewal, initialise_durable_with_loss_policy, serve_ports, ApiPorts,
+    Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use std::{
-    env,
     fs::File,
     io::Read,
     net::SocketAddr,
@@ -634,7 +632,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
     tokio::select! {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
-        () = node_enrolment::metrics::send(state.clone(), &metrics, Part::Machine) => Err(local("machine metrics stopped")),
+        () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -735,7 +733,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             replica.is_bootstrap()
                 && host
                 && ordinary_renewal.enabled()
-                && env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").is_some()
+                && node_enrolment::executor::is_configured()
         });
         let member_mesh = first_host.map(|_| {
             let member_mesh = mesh.clone().member();
@@ -926,7 +924,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 result = control_plane => result,
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
-                () = node_enrolment::metrics::send(state.clone(), &metrics, Part::Machine), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),

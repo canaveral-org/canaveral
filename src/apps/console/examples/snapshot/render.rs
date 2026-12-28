@@ -7,6 +7,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[allow(dead_code)]
 mod fixture;
 
+#[path = "pieces.rs"]
+mod pieces;
+
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
@@ -19,8 +22,9 @@ use fixture::Fixture;
 use gpui_kit::{
     platform, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    App, Bounds, HeadlessAppContext, InputEvent as _, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Result, Window, WindowBounds,
+    AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, InputEvent as _, Modifiers,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Result, Window,
+    WindowBounds,
 };
 use image::RgbaImage;
 
@@ -117,6 +121,14 @@ pub fn detail(name: &str) -> Option<Route> {
     }
 }
 
+/// Draws every shared piece of the kit on one sheet, instead of a screen.
+pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let fixture = Fixture::signed_out();
+    let (mut cx, window, _) = open(fixture.connection(), snapshot, pieces::Pieces::build)?;
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+    cx.capture_screenshot(window)
+}
+
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let fixture = match snapshot.session {
         FakeSession::SignedOut => Fixture::signed_out(),
@@ -192,35 +204,7 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         _ => fixture.connection(),
     };
 
-    let mut cx = HeadlessAppContext::with_platform(
-        platform::current_platform(true).text_system(),
-        Arc::new(gpui_kit::assets::Assets),
-        platform::current_headless_renderer,
-    );
-    // The SDK's runtime has threads of its own.
-    cx.allow_parking();
-    let opened = Rc::new(RefCell::new(None));
-    cx.update(|cx| {
-        init(connection, cx);
-        // A dialog is drawn as it is after its entrance.
-        cx.set_reduce_motion(true);
-        let (width, height) = snapshot.size;
-        let mut options = window_options();
-        options.window_bounds = Some(WindowBounds::Windowed(Bounds {
-            origin: Default::default(),
-            size: size(px(width.into()), px(height.into())),
-        }));
-        let window = gpui_kit::open_window(options, cx, Shell::build_on_connection);
-        let opened = opened.clone();
-        cx.spawn(async move |_| *opened.borrow_mut() = Some(window.await))
-            .detach();
-    });
-    cx.run_until_parked();
-    let (window, shell) = opened.take().expect("the window has opened")?;
-    settle(&mut cx);
-
-    cx.simulate_window_scale_factor_change(window, snapshot.scale);
-    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    let (mut cx, window, shell) = open(connection, snapshot, Shell::build_on_connection)?;
     cx.update_window(window, |_, window, cx| {
         shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
         window.render_frame(cx);
@@ -243,6 +227,44 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     }
     cx.capture_screenshot(window)
+}
+
+/// Opens a window without a display, in the size and appearance asked for.
+fn open<V: Render>(
+    connection: Connection,
+    snapshot: &Snapshot,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Result<(HeadlessAppContext, AnyWindowHandle, Entity<V>)> {
+    let mut cx = HeadlessAppContext::with_platform(
+        platform::current_platform(true).text_system(),
+        Arc::new(gpui_kit::assets::Assets),
+        platform::current_headless_renderer,
+    );
+    // The SDK's runtime has threads of its own.
+    cx.allow_parking();
+    let opened = Rc::new(RefCell::new(None));
+    cx.update(|cx| {
+        init(connection, cx);
+        // A dialog is drawn as it is after its entrance.
+        cx.set_reduce_motion(true);
+        let (width, height) = snapshot.size;
+        let mut options = window_options();
+        options.window_bounds = Some(WindowBounds::Windowed(Bounds {
+            origin: Default::default(),
+            size: size(px(width.into()), px(height.into())),
+        }));
+        let window = gpui_kit::open_window(options, cx, build);
+        let opened = opened.clone();
+        cx.spawn(async move |_| *opened.borrow_mut() = Some(window.await))
+            .detach();
+    });
+    cx.run_until_parked();
+    let (window, view) = opened.take().expect("the window has opened")?;
+    settle(&mut cx);
+
+    cx.simulate_window_scale_factor_change(window, snapshot.scale);
+    cx.update(|cx| kit::theme::apply(snapshot.appearance, cx));
+    Ok((cx, window, view))
 }
 
 fn take(step: &Step, window: &mut Window, cx: &mut App) {

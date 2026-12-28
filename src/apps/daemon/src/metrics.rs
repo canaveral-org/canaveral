@@ -114,8 +114,12 @@ impl Ring {
         self.0.push_back(sample);
     }
 
+    pub fn latest(&self) -> Option<Sample> {
+        self.0.back().copied()
+    }
+
     fn newest(&self) -> Option<u64> {
-        self.0.back().map(|sample| sample.at)
+        self.latest().map(|sample| sample.at)
     }
 
     /// Drops what is too old, and what a clock that was set back left in the
