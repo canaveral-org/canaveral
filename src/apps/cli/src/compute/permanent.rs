@@ -166,7 +166,7 @@ pub(super) enum Command {
 #[derive(Subcommand)]
 pub(super) enum Stored {
     #[command(flatten)]
-    Common(Command),
+    Common(Box<Command>),
     /// Read the current container tails for a service.
     Logs {
         /// Name in this project, or ID.
@@ -178,7 +178,7 @@ pub(super) enum Stored {
 impl From<Stored> for Command {
     fn from(command: Stored) -> Self {
         match command {
-            Stored::Common(command) => command,
+            Stored::Common(command) => *command,
             Stored::Logs { id } => Self::Logs { id },
         }
     }
