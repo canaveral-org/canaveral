@@ -17622,6 +17622,7 @@ coverage:
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
           - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
           - canaveral_console::project_canvas::places::tests::a_move_that_could_not_be_saved_gives_way_to_a_later_one
+          - canaveral_console::project_canvas::places::tests::a_place_that_this_console_sent_itself_is_no_later_one_of_others
           - canaveral_console::project_canvas::places::tests::a_move_from_before_the_first_answer_is_no_later_one_of_others
           - canaveral_console::project_canvas::places::tests::a_move_outlasts_an_older_answer_and_a_failed_save
           - canaveral_console::project_canvas::places::tests::a_saved_place_keeps_the_part_of_a_point

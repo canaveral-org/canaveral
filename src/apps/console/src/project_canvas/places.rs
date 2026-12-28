@@ -131,9 +131,10 @@ impl Places {
             };
             let mut seen = self.moved.remove(&thing).map_or(Vec::new(), |it| it.seen);
             seen.extend(kept);
+            // A save may have taken it along while nobody had moved it.
+            seen.extend(self.held.remove(&thing).map(whole));
             let late = false;
             self.moved.insert(thing, Move { at, seen, late });
-            self.held.remove(&thing);
         }
         self.hold(shown);
     }
@@ -367,6 +368,34 @@ mod tests {
         assert_eq!(places.send().unwrap().len(), 2);
         places.sent(true);
         assert!(!places.unsaved());
+    }
+
+    #[test]
+    fn a_place_that_this_console_sent_itself_is_no_later_one_of_others() {
+        // The save that took the other block along is still on its way when
+        // that one is moved, or its answer was lost.
+        for lost in [false, true] {
+            let mut places = Places::default();
+            let mut shown = shown();
+            places.read(Some(&[]), &shown);
+            places.moved([service(1)], &shown);
+            let sent = places.send().unwrap();
+            assert_eq!(sent.len(), 2);
+            if lost {
+                places.sent(false);
+            }
+            shown.insert(service(2), at(50., 50.));
+            places.moved([service(2)], &shown);
+            if !lost {
+                places.sent(true);
+                places.send().unwrap();
+                places.sent(false);
+            }
+            places.delayed();
+            places.read(Some(&sent), &shown);
+            assert_eq!(places.all()[&service(2)], at(50., 50.), "lost: {lost}");
+            assert!(places.unsaved());
+        }
     }
 
     #[test]
