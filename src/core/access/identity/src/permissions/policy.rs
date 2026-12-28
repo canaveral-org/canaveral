@@ -56,6 +56,7 @@ pub enum Action {
     ReadNode,
     EditNode,
     ManageCluster,
+    ManageOperators,
     ListOrganisations,
     ReadOrganisation,
     CreateOrganisation,
@@ -180,7 +181,7 @@ pub fn authorise_under(
 
     if matches!(
         action,
-        ManageCluster | ReadNode | EditNode | ConfigureIngress
+        ManageCluster | ManageOperators | ReadNode | EditNode | ConfigureIngress
     ) {
         return match principal {
             Session { operator: true, .. } => Ok(()),

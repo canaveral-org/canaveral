@@ -4,7 +4,7 @@
 
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
 };
 
 use gpui_kit::point;
@@ -101,6 +101,9 @@ pub(super) struct Scene {
     pub nodes: Vec<Node>,
     pub lines: Vec<Line>,
     pub frames: Vec<Frame>,
+    /// The lines within collapsed groups, which are not drawn, with the
+    /// removal of each.
+    pub inner: Vec<(ConnectionId, Option<RemovalDraftId>)>,
     index: HashMap<Item, usize>,
     /// Which node stands for a block.
     shown: HashMap<BlockId, usize>,
@@ -119,6 +122,11 @@ impl Scene {
             .display_connections()
             .filter_map(|line| Some((canvas.connection_ends(line.id)?, line)))
             .collect();
+        let drawn: BTreeSet<_> = lines.iter().map(|(_, line)| line.id).collect();
+        let others = canvas.visible_connections().map(|(id, _)| id);
+        let others = others.filter(|id| !drawn.contains(id));
+        let removal = |id| canvas.removal_of(id).map(|(removal, _)| removal);
+        scene.inner = others.map(|id| (id, removal(id))).collect();
         for shown in canvas.display_nodes(Zoom::Normal) {
             let node = match shown {
                 DisplayNode::Block { id, view, .. } => {

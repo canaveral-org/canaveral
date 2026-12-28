@@ -198,12 +198,19 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         stage.refresh(cx);
         let words = "Readout: Almost full".to_string();
         assert_eq!(state(stage, cx), Some((Tone::Warning, words)));
+        keys(&["secondary-a"], window, cx);
+        assert_eq!(stage.spoken(cx), "3 blocks selected.");
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        assert!(stage.spoken(cx).contains("Readout: Almost full"));
 
         let refusal = Refusal::new("Hidden.");
         let hidden = Some((Action::Look, Some(Err(refusal))));
         stage.readout.action_override.replace(hidden.clone());
         stage.refresh(cx);
         assert_eq!(state(stage, cx), None);
+        assert_eq!(stage.spoken(cx), "", "it named the hidden block");
         let detail = stage.shown(cx, |node| node.visual.detail.clone());
         assert_eq!(detail.flatten().as_deref(), Some("2 blocks"));
 
@@ -216,6 +223,169 @@ fn a_collapsed_group_shows_trouble_but_nothing_that_is_hidden(cx: &mut TestAppCo
         keys(&["right", "g"], window, cx);
         let nothing = "Select a block of a group first.";
         assert_eq!(stage.notice(cx).as_deref(), Some(nothing));
+    });
+}
+
+/// Collapses a group with `block` in it, which is in this state for good:
+/// first alone and then with others. The state is what the group then shows,
+/// and the refusal is why the block does not move.
+fn stays_in_its_group(
+    cx: &mut TestAppContext,
+    block: BlockId,
+    prepare: impl FnOnce(&Stage, &mut App),
+    state: Option<(Tone, &str)>,
+    refusal: Option<&str>,
+) {
+    stage(cx, |stage, window, cx| {
+        let change = |change: &dyn Fn(&mut Canvas), cx: &mut App| {
+            stage
+                .view
+                .update(cx, |view, cx| view.update(cx, |canvas| change(canvas)));
+        };
+        prepare(stage, cx);
+        change(
+            &|canvas| {
+                canvas.create_group(SHELF, "Shelf").unwrap();
+                canvas.set_block_group(block, Some(SHELF)).unwrap();
+            },
+            cx,
+        );
+        let seen = |count: &str, cx: &App| {
+            let visual = stage.shown(cx, |node| node.visual.clone());
+            let visual = visual.expect("the group is still there");
+            assert_eq!(visual.detail.as_deref(), Some(count));
+            let shown = visual.state.as_ref();
+            let shown = shown.map(|state| (state.tone, state.text.as_str()));
+            assert_eq!(shown, state);
+        };
+
+        // Alone, it can be collapsed and comes back.
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(block), cx));
+        keys(&["g"], window, cx);
+        assert_eq!(stage.spoken(cx), "Shelf collapsed, 1 block.");
+        // The state is there to stay, and not only right after it changed.
+        for _ in 0..3 {
+            seen("1 block", cx);
+            stage.refresh(cx);
+        }
+        keys(&["g"], window, cx);
+        assert_eq!(stage.selection(cx), [block]);
+
+        // With others it counts as one of them.
+        change(
+            &|canvas| {
+                for other in [COUNTER, OTHER_COUNTER] {
+                    canvas.set_block_group(other, Some(SHELF)).unwrap();
+                }
+            },
+            cx,
+        );
+        stage.collapse(window, cx);
+        for _ in 0..3 {
+            seen("3 blocks", cx);
+            stage.refresh(cx);
+        }
+
+        // They all move, or none of them does.
+        let before = [block, COUNTER, OTHER_COUNTER].map(|id| stage.position(id, cx));
+        let start = stage.on(COUNTER, 120., 20., cx);
+        drag(start, start + point(px(-40.), px(20.)), window, cx);
+        let after = [block, COUNTER, OTHER_COUNTER].map(|id| stage.position(id, cx));
+        match refusal {
+            Some(refusal) => {
+                assert_eq!(after, before);
+                assert_eq!(stage.spoken(cx), refusal);
+            }
+            None => {
+                let by = |index: usize| {
+                    let (from, to) = (before[index], after[index]);
+                    (to.0 - from.0, to.1 - from.1)
+                };
+                assert_ne!(by(0), (0., 0.));
+                assert_eq!([by(1), by(2)], [by(0); 2]);
+            }
+        }
+        keys(&["g"], window, cx);
+        let mut all = [block, COUNTER, OTHER_COUNTER];
+        all.sort();
+        assert_eq!(stage.selection(cx), all);
+    });
+}
+
+fn set_state(stage: &Stage, tone: Tone, text: &str) {
+    let text = text.into();
+    stage.readout.state.replace(Some(BlockState { tone, text }));
+}
+
+#[gpui_kit::test]
+fn a_failed_block_stays_in_its_collapsed_group(cx: &mut TestAppContext) {
+    let fail = |stage: &Stage, cx: &mut App| {
+        stage.readout.panic_in_overview.set(true);
+        stage.refresh(cx);
+    };
+    let reason = "This block's provider failed.";
+    let words = format!("readout: {reason}");
+    let state = Some((Tone::Danger, words.as_str()));
+    stays_in_its_group(cx, READOUT, fail, state, Some(reason));
+}
+
+#[gpui_kit::test]
+fn an_unknown_block_stays_in_its_collapsed_group(cx: &mut TestAppContext) {
+    const UNKNOWN: BlockId = BlockId(7);
+    let add = |stage: &Stage, cx: &mut App| {
+        stage.view.update(cx, |view, cx| {
+            let position = BlockPosition { x: 400., y: 300. };
+            view.update(cx, |canvas| {
+                canvas.observe_block_at(UNKNOWN, "stopwatch", position)
+            })
+            .unwrap();
+        });
+    };
+    let reason = "This block kind is unavailable.";
+    stays_in_its_group(cx, UNKNOWN, add, None, Some(reason));
+}
+
+#[gpui_kit::test]
+fn a_starting_block_stays_in_its_collapsed_group(cx: &mut TestAppContext) {
+    let start = |stage: &Stage, _: &mut App| set_state(stage, Tone::Busy, "Starting");
+    let state = Some((Tone::Busy, "Readout: Starting"));
+    stays_in_its_group(cx, READOUT, start, state, None);
+}
+
+#[gpui_kit::test]
+fn a_stopped_block_stays_in_its_collapsed_group(cx: &mut TestAppContext) {
+    // Someone stopped it, so that is not trouble to show for the group.
+    let stop = |stage: &Stage, _: &mut App| set_state(stage, Tone::Idle, "Stopped");
+    stays_in_its_group(cx, READOUT, stop, None, None);
+}
+
+#[gpui_kit::test]
+fn a_line_that_fails_within_a_collapsed_group_says_why(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                canvas.create_group(SHELF, "Shelf").unwrap();
+                for block in [COUNTER, READOUT] {
+                    canvas.set_block_group(block, Some(SHELF)).unwrap();
+                }
+                let start = endpoint(COUNTER, counter::OUTPUT);
+                let end = endpoint(READOUT, readout::INPUT);
+                let line = canvas.draft_connection(start, end).unwrap();
+                canvas.submit_connection(line).unwrap();
+            });
+        });
+        stage.collapse(window, cx);
+        assert!(stage.view.read(cx).scene.lines.is_empty());
+        let submission = stage.counter.submissions.borrow()[0].0;
+        let refusal = Refusal::new("There is no room.");
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                canvas.finish_connection(submission, Err(refusal)).unwrap();
+            });
+        });
+        assert_eq!(stage.notice(cx).as_deref(), Some("There is no room."));
     });
 }
 

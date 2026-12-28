@@ -22,6 +22,7 @@ pub mod tile;
 use std::rc::Rc;
 
 use gpui_kit::{
+    base::{actions::Cancel, A11yDisabledExt as _},
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -31,14 +32,16 @@ use gpui_kit::{
         live_region::LiveRegion,
         menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
+        scroll::ScrollableElement as _,
         ActiveTheme as _, Disableable as _, Selectable as _, StyledExt as _, TitleBar,
         WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, RenderOnce,
+    Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
@@ -54,6 +57,8 @@ pub use colors::colors;
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    // Tab would leave a menu open behind it, where Escape no longer closes it.
+    cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
 }
 
@@ -83,6 +88,30 @@ pub fn icon_button(
         .disabled(!enabled)
         .track_focus(focus)
         .on_click(on_click)
+}
+
+/// Makes `area` scroll when there is no room for all of it, and brings the
+/// control that the keyboard moves to into view. `id` keeps the place in one
+/// screen apart from the place in another.
+pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
+    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+}
+
+/// Shows around `view` that the keyboard works in it. This is for one that
+/// draws what is in it by itself, where nothing may be selected yet.
+pub fn focus_frame(
+    view: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    cx: &App,
+) -> impl IntoElement {
+    let shown = focus.is_focused(window) && window.last_input_was_keyboard();
+    let edge = if shown {
+        cx.theme().ring
+    } else {
+        gpui_kit::transparent_black()
+    };
+    div().size_full().border_1().border_color(edge).child(view)
 }
 
 /// The title of a screen.
@@ -260,6 +289,62 @@ pub fn choice(
                 .text_color(cx.theme().muted_foreground),
         )
         .child(group)
+}
+
+/// Makes `surface` one large button with this name, such as a card. It needs
+/// an edge, which shows the focus.
+pub fn pressable(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    surface: Div,
+    on_press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Pressable {
+    Pressable {
+        id: id.into(),
+        name: name.into(),
+        surface,
+        expanded: None,
+        on_press: Box::new(on_press),
+    }
+}
+
+type OnPress = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+#[derive(IntoElement)]
+pub struct Pressable {
+    id: ElementId,
+    name: SharedString,
+    surface: Div,
+    expanded: Option<bool>,
+    on_press: OnPress,
+}
+
+impl Pressable {
+    /// Says whether what the button shows and hides is there now.
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = Some(expanded);
+        self
+    }
+}
+
+impl RenderOnce for Pressable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focus = window.use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle());
+        let focus = focus.read(cx).clone().tab_index(0).tab_stop(true);
+        let ring = cx.theme().ring;
+        self.surface
+            .id(self.id)
+            .test_support()
+            .role(Role::Button)
+            .aria_label(self.name)
+            .when_some(self.expanded, |this, open| this.aria_expanded(open))
+            .track_focus(&focus)
+            .cursor_pointer()
+            .focus_visible(move |style| style.border_color(ring))
+            .on_click(self.on_press)
+            // A screen scrolls only to the controls that are wrapped in this.
+            .a11y_disabled(false)
+    }
 }
 
 /// Ways to look at the same thing, side by side, of which one is in use.
@@ -635,6 +720,9 @@ pub fn open_dialog_while(
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
+            // Enter is for what has the focus. From a choice, which does
+            // nothing with it, it would close the dialog without an answer.
+            .on_ok(|_, _, _| false)
             .child(content.clone())
     });
 }
