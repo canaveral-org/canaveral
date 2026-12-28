@@ -43,6 +43,8 @@ mod model;
 #[path = "access/operators.rs"]
 mod operators;
 mod output;
+#[path = "cluster/overview.rs"]
+mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
@@ -229,6 +231,11 @@ enum Operation {
         #[command(subcommand)]
         command: link::Cluster,
     },
+    /// Show the machines, every service with its ready copies, and what waits.
+    ///
+    /// In a pipe or with --json it prints the installation, its nodes and the
+    /// daemon's diagnostics.
+    #[command(after_help = "Example:\n  canaveral status")]
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
     ///
@@ -337,6 +344,7 @@ impl Args {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
+            Operation::Status => return View::Text(overview::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
@@ -1254,6 +1262,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 .await?
         }
         Operation::Cluster { .. } => unreachable!(),
+        Operation::Status if api.person => overview::read(&api).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
             let nodes = api.send(client.list_nodes(ListOptions::default())).await?;

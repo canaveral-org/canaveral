@@ -156,7 +156,7 @@ pub(super) fn list_call(
     )
 }
 
-static SERVICES: Listing = Listing {
+pub(super) static SERVICES: Listing = Listing {
     columns: &[
         ("NAME", |service| Cell::of(&service["spec"]["name"])),
         ("READY", |service| {
@@ -289,7 +289,7 @@ fn ready_cell() -> Cell {
 }
 
 /// What a resource does now, or why it does not run yet.
-fn status(resource: &Value) -> Cell {
+pub(super) fn status(resource: &Value) -> Cell {
     if resource["state"] == "deleting" {
         return Cell::toned("deleting", Tone::Waiting);
     }
@@ -298,11 +298,14 @@ fn status(resource: &Value) -> Cell {
     }
     let conditions = resource["conditions"].as_array();
     if stopped(resource) {
-        let mut conditions = conditions.into_iter().flatten();
-        let ended = conditions.any(|condition| condition["type"] == "stopped");
-        return match ended {
-            true => Cell::new("stopped"),
-            false => Cell::toned("stopping", Tone::Waiting),
+        let has = |kind: &str| {
+            let mut conditions = conditions.into_iter().flatten();
+            conditions.any(|condition| condition["type"] == kind)
+        };
+        return match (has("stopped"), has("host_uncertain")) {
+            (true, _) => Cell::new("stopped"),
+            (false, true) => Cell::toned("stopping: its node is out of contact", Tone::Bad),
+            (false, false) => Cell::toned("stopping", Tone::Waiting),
         };
     }
     let blocked = conditions
@@ -551,7 +554,7 @@ const UNREAD: &str = "unread";
 /// page as the API sent it. A read that fails costs its own row only, and the
 /// first one without an answer ends the reads that have not started, so that
 /// they do not all wait for the same silent server.
-async fn explain(
+pub(super) async fn explain(
     api: &Api,
     page: &mut Value,
     org: Uuid,
@@ -791,6 +794,12 @@ mod tests {
         let mut stopped = listed(json!([copy(0, 2, 3, "ready")]), json!([]));
         stopped["spec"]["workload"]["config"]["stopped"] = json!(true);
         assert_eq!(row(&stopped), ("0/0".into(), waiting("stopping")));
+        stopped["conditions"] = json!([
+            {"type":"stopping","reason":"stopped_on_request"},
+            {"type":"host_uncertain","reason":"execution_supervision_lost",
+                "message":"Replica 0, permit 3"}]);
+        let stuck = Cell::toned("stopping: its node is out of contact", Tone::Bad);
+        assert_eq!(row(&stopped).1, stuck);
         stopped["conditions"] = json!([{"type":"stopped","reason":"stopped_on_request"}]);
         assert_eq!(row(&stopped), ("0/0".into(), Cell::new("stopped")));
     }

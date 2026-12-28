@@ -298,7 +298,7 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
-static NODES: Listing = Listing {
+pub(super) static NODES: Listing = Listing {
     columns: &[
         ("NAME", |node| Cell::of(&node["name"])),
         ("STATE", state),
