@@ -332,6 +332,8 @@
     {"version":"1","outcome":{"kind":"rejected","value":"shared_web_listener_required"}},
     {"version":"1","outcome":{"kind":"rejected","value":"shared_web_listener_in_use"}},
     {"version":"1","outcome":{"kind":"rejected","value":"ingress_claim_stale"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"model_not_found"}},
+    {"version":"1","outcome":{"kind":"rejected","value":"model_publisher_unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"internal"}},
     {"version":"1","outcome":{"kind":"rejected","value":"unavailable"}},
     {"version":"1","outcome":{"kind":"rejected","value":"voter_required"}},

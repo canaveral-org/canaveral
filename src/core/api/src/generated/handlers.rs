@@ -2355,6 +2355,29 @@ pub fn register_list_volumes<R: Registrar + ?Sized>(registrar: &mut R, handler: 
     registrar.add(operation(OperationId::ListVolumes), call);
 }
 
+/// `lookUpModel`: GET /model-lookup.
+pub trait LookUpModel: Send + Sync {
+    fn look_up_model(&self, cx: &Context, params: LookUpModelParams) -> impl Future<Output = Result<LookUpModelResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `lookUpModel`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_look_up_model<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl LookUpModel + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.look_up_model(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::LookUpModel), call);
+}
+
 /// `manageControlMembership`: PUT /installation/control-membership.
 pub trait ManageControlMembership: Send + Sync {
     fn manage_control_membership(&self, cx: &Context, params: ManageControlMembershipParams, body: ManageControlMembershipRequest) -> impl Future<Output = Result<ManageControlMembershipResponse, Problem>> + Send;
@@ -3382,9 +3405,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListSecrets + ListVolumes + ReplaceSecret {}
+pub trait StorageApi: BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListSecrets + ListVolumes + LookUpModel + ReplaceSecret {}
 
-impl<T: ?Sized + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListSecrets + ListVolumes + ReplaceSecret> StorageApi for T {}
+impl<T: ?Sized + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + DeleteSecret + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetSecret + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListSecrets + ListVolumes + LookUpModel + ReplaceSecret> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3404,5 +3427,6 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_list_databases(registrar, Arc::clone(&handler));
     register_list_secrets(registrar, Arc::clone(&handler));
     register_list_volumes(registrar, Arc::clone(&handler));
+    register_look_up_model(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
 }

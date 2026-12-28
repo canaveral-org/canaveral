@@ -194,6 +194,10 @@ pub enum ErrorCode {
     MeshFenceCapacity,
     /// `method_not_allowed`
     MethodNotAllowed,
+    /// `model_not_found`
+    ModelNotFound,
+    /// `model_publisher_unavailable`
+    ModelPublisherUnavailable,
     /// `no_eligible_node`
     NoEligibleNode,
     /// `no_role`
@@ -425,6 +429,8 @@ impl ErrorCode {
         Self::MembershipFanoutExceeded,
         Self::MeshFenceCapacity,
         Self::MethodNotAllowed,
+        Self::ModelNotFound,
+        Self::ModelPublisherUnavailable,
         Self::NoEligibleNode,
         Self::NoRole,
         Self::NodeAffinityMismatch,
@@ -588,6 +594,8 @@ impl ErrorCode {
             Self::MembershipFanoutExceeded => "membership_fanout_exceeded",
             Self::MeshFenceCapacity => "mesh_fence_capacity",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::ModelNotFound => "model_not_found",
+            Self::ModelPublisherUnavailable => "model_publisher_unavailable",
             Self::NoEligibleNode => "no_eligible_node",
             Self::NoRole => "no_role",
             Self::NodeAffinityMismatch => "node_affinity_mismatch",
@@ -754,6 +762,8 @@ impl From<&str> for ErrorCode {
             "membership_fanout_exceeded" => Self::MembershipFanoutExceeded,
             "mesh_fence_capacity" => Self::MeshFenceCapacity,
             "method_not_allowed" => Self::MethodNotAllowed,
+            "model_not_found" => Self::ModelNotFound,
+            "model_publisher_unavailable" => Self::ModelPublisherUnavailable,
             "no_eligible_node" => Self::NoEligibleNode,
             "no_role" => Self::NoRole,
             "node_affinity_mismatch" => Self::NodeAffinityMismatch,

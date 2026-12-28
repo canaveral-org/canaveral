@@ -1,4 +1,34 @@
 paths:
+  /model-lookup:
+    get:
+      operationId: lookUpModel
+      x-domain-binding: "NodeLocal::ModelListing"
+      summary: Look up a published AI model before adding it
+      description: >-
+        Asks the publisher what one exact revision holds. Nothing is stored and
+        no model file is downloaded. The publisher is huggingface.co.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: query, name: repository, required: true, schema: {$ref: "#/components/schemas/ModelRepository"}}
+        - {in: query, name: revision, required: true, schema: {$ref: "#/components/schemas/ModelCommit"}}
+      responses:
+        "200":
+          description: What the publisher offers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelListing"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/databases:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -699,6 +729,44 @@ paths:
 
 components:
   schemas:
+    ModelRepository:
+      type: string
+      minLength: 3
+      maxLength: 193
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+      description: The published name, as owner/name.
+    ModelCommit:
+      type: string
+      pattern: '^[0-9a-f]{40}$'
+      description: The full commit. A branch or tag can move to other files, so it is refused.
+    ModelListing:
+      type: object
+      additionalProperties: false
+      required: [repository, revision, license, needsAccount, files]
+      properties:
+        repository: {$ref: "#/components/schemas/ModelRepository"}
+        revision: {$ref: "#/components/schemas/ModelCommit"}
+        license:
+          description: The licence as published, or null when the publisher states none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 256}
+            - {type: "null"}
+        needsAccount:
+          type: boolean
+          description: Downloading needs an account that has accepted the publisher's terms.
+        files:
+          type: array
+          maxItems: 512
+          description: The GGUF files that have a published checksum. Other files are left out.
+          items: {$ref: "#/components/schemas/ModelFile"}
+    ModelFile:
+      type: object
+      additionalProperties: false
+      required: [path, sizeBytes, sha256]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 256}
+        sizeBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     DatabaseBinding:
       type: object
       additionalProperties: false
