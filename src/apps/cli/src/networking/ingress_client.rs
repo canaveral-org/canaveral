@@ -137,6 +137,8 @@ pub(super) enum Service {
         #[arg(value_name = "NAME_OR_ID")]
         id: Reference,
     },
+    /// Print the recent output lines of a service, oldest first.
+    Logs(super::logs::Logs),
 }
 
 impl Service {
@@ -152,6 +154,8 @@ impl Service {
                     )
                     .await
             }
+            // The lines are printed as they come, not returned.
+            Self::Logs(_) => unreachable!(),
         }
     }
 }
