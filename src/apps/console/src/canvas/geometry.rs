@@ -1,0 +1,462 @@
+//! Places and shapes on the canvas. Plain arithmetic, without a window.
+//!
+//! Canvas space has its own units: one unit is one point on screen at 100%.
+//! The camera turns it into viewport space, which starts at the top left of
+//! the area the canvas is drawn in.
+
+use gpui_kit::{point, Point};
+
+use super::Side;
+
+pub(super) type Place = Point<f32>;
+
+/// Blocks settle on multiples of this, and the dots of the background are
+/// twice as far apart.
+pub(super) const GRID: f32 = 10.;
+
+/// How far a line leaves its port before it may turn.
+const STUB: f32 = 22.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl Rect {
+    pub fn between(a: Place, b: Place) -> Self {
+        Self {
+            x: a.x.min(b.x),
+            y: a.y.min(b.y),
+            width: (a.x - b.x).abs(),
+            height: (a.y - b.y).abs(),
+        }
+    }
+
+    pub fn right(&self) -> f32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(&self) -> f32 {
+        self.y + self.height
+    }
+
+    pub fn center(&self) -> Place {
+        point(self.x + self.width / 2., self.y + self.height / 2.)
+    }
+
+    pub fn contains(&self, at: Place) -> bool {
+        at.x >= self.x && at.x <= self.right() && at.y >= self.y && at.y <= self.bottom()
+    }
+
+    /// Whether a level line at this height runs through this area.
+    fn spans(&self, y: f32) -> bool {
+        y >= self.y && y <= self.bottom()
+    }
+
+    pub fn meets(&self, other: &Self) -> bool {
+        self.x <= other.right()
+            && other.x <= self.right()
+            && self.y <= other.bottom()
+            && other.y <= self.bottom()
+    }
+
+    pub fn moved(&self, by: Place) -> Self {
+        Self {
+            x: self.x + by.x,
+            y: self.y + by.y,
+            ..*self
+        }
+    }
+
+    pub fn grown(&self, by: f32) -> Self {
+        Self {
+            x: self.x - by,
+            y: self.y - by,
+            width: self.width + by * 2.,
+            height: self.height + by * 2.,
+        }
+    }
+
+    pub fn joined(&self, other: &Self) -> Self {
+        Self::between(
+            point(self.x.min(other.x), self.y.min(other.y)),
+            point(
+                self.right().max(other.right()),
+                self.bottom().max(other.bottom()),
+            ),
+        )
+    }
+
+    /// How far a place is from this area, or zero inside it.
+    fn distance(&self, to: Place) -> f32 {
+        let x = (self.x - to.x).max(to.x - self.right()).max(0.);
+        let y = (self.y - to.y).max(to.y - self.bottom()).max(0.);
+        x.hypot(y)
+    }
+}
+
+/// Which part of the canvas shows, and how large.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Camera {
+    /// The place on the canvas at the top left of the viewport.
+    pub origin: Place,
+    pub zoom: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            origin: Place::default(),
+            zoom: 1.,
+        }
+    }
+}
+
+impl Camera {
+    pub const CLOSEST: f32 = 2.;
+    pub const FURTHEST: f32 = 0.1;
+
+    pub fn to_view(self, at: Place) -> Place {
+        point(
+            (at.x - self.origin.x) * self.zoom,
+            (at.y - self.origin.y) * self.zoom,
+        )
+    }
+
+    pub fn to_canvas(self, at: Place) -> Place {
+        point(
+            at.x / self.zoom + self.origin.x,
+            at.y / self.zoom + self.origin.y,
+        )
+    }
+
+    /// Moves what is shown along with a pointer that moved this far.
+    pub fn panned(self, by: Place) -> Self {
+        Self {
+            origin: point(
+                self.origin.x - by.x / self.zoom,
+                self.origin.y - by.y / self.zoom,
+            ),
+            ..self
+        }
+    }
+
+    /// Zooms while the place under `around` stays where it is.
+    pub fn zoomed(self, zoom: f32, around: Place) -> Self {
+        let zoom = zoom.clamp(Self::FURTHEST, Self::CLOSEST);
+        let fixed = self.to_canvas(around);
+        Self {
+            origin: point(fixed.x - around.x / zoom, fixed.y - around.y / zoom),
+            zoom,
+        }
+    }
+
+    pub fn shown(self, viewport: Place) -> Rect {
+        Rect {
+            x: self.origin.x,
+            y: self.origin.y,
+            width: viewport.x / self.zoom,
+            height: viewport.y / self.zoom,
+        }
+    }
+
+    /// Shows all of `area`, never larger than life.
+    pub fn fitting(area: Rect, viewport: Place) -> Self {
+        let area = area.grown(48.);
+        let zoom = (viewport.x / area.width)
+            .min(viewport.y / area.height)
+            .clamp(Self::FURTHEST, 1.);
+        let center = area.center();
+        Self {
+            origin: point(
+                center.x - viewport.x / zoom / 2.,
+                center.y - viewport.y / zoom / 2.,
+            ),
+            zoom,
+        }
+    }
+
+    /// Moves no further than needed to show `area`.
+    pub fn revealing(self, area: Rect, viewport: Place) -> Self {
+        let area = area.grown(32.);
+        let shown = self.shown(viewport);
+        let shift = |start: f32, end: f32, from: f32, to: f32| {
+            if start < from || end - start > to - from {
+                start - from
+            } else {
+                (end - to).max(0.)
+            }
+        };
+        Self {
+            origin: point(
+                self.origin.x + shift(area.x, area.right(), shown.x, shown.right()),
+                self.origin.y + shift(area.y, area.bottom(), shown.y, shown.bottom()),
+            ),
+            ..self
+        }
+    }
+
+    /// A step on the way to another camera, from 0 to 1.
+    pub fn towards(self, other: Self, step: f32) -> Self {
+        let mix = |from: f32, to: f32| from + (to - from) * step;
+        Self {
+            origin: point(
+                mix(self.origin.x, other.origin.x),
+                mix(self.origin.y, other.origin.y),
+            ),
+            zoom: mix(self.zoom, other.zoom),
+        }
+    }
+}
+
+/// One end of a line, with the block it belongs to.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct End {
+    pub at: Place,
+    pub side: Side,
+    pub block: Rect,
+}
+
+/// The corners of a line, from port to port. Its parts run straight along
+/// one axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Route {
+    corners: [Place; 6],
+    len: usize,
+}
+
+impl Route {
+    /// Leaves both ports straight, and passes around the two blocks when
+    /// the ports face away from each other. `lane` sets lines that turn at
+    /// the same place apart.
+    pub fn new(start: End, end: End, lane: f32) -> Self {
+        let upright = |side| matches!(side, Side::Top | Side::Bottom);
+        match (upright(start.side), upright(end.side)) {
+            (false, false) => Self::level(start, end, lane),
+            (true, true) => Self::level(turned(start), turned(end), lane).turned(),
+            (false, true) => Self::bent(start, end),
+            (true, false) => Self::bent(end, start).reversed(),
+        }
+    }
+
+    /// Between two ports on the left or right of their blocks.
+    fn level(start: End, end: End, lane: f32) -> Self {
+        let (from, to) = (direction(start.side), direction(end.side));
+        let (a, b) = (start.at, end.at);
+        let (out, back) = (a.x + from * STUB, b.x + to * STUB);
+        if from == to {
+            let turn = if from > 0. {
+                out.max(back) + lane.abs()
+            } else {
+                out.min(back) - lane.abs()
+            };
+            if (back - out) * from >= 0. && end.block.spans(a.y) {
+                return Self::past(a, out, end, turn);
+            }
+            if (out - back) * from >= 0. && start.block.spans(b.y) {
+                return Self::past(b, back, start, turn).reversed();
+            }
+            return Self::of(&[a, point(turn, a.y), point(turn, b.y), b]);
+        }
+        if (back - out) * from >= 0. {
+            let room = (back - out).abs() / 2.;
+            let turn = (out + back) / 2. + lane.clamp(-room, room);
+            return Self::of(&[a, point(turn, a.y), point(turn, b.y), b]);
+        }
+        // Back between the blocks when they leave room, else below both.
+        let (upper, lower) = if start.block.y <= end.block.y {
+            (start.block, end.block)
+        } else {
+            (end.block, start.block)
+        };
+        let between = if lower.y - upper.bottom() >= STUB {
+            (lower.y + upper.bottom()) / 2.
+        } else {
+            upper.bottom().max(lower.bottom()) + STUB
+        };
+        Self::of(&[
+            a,
+            point(out, a.y),
+            point(out, between),
+            point(back, between),
+            point(back, b.y),
+            b,
+        ])
+    }
+
+    /// Around the block of `end`, which is in the way of a line that leaves
+    /// `from` towards `out` and turns back at `turn`.
+    fn past(from: Place, out: f32, end: End, turn: f32) -> Self {
+        let around = if from.y < end.block.center().y {
+            end.block.y - STUB
+        } else {
+            end.block.bottom() + STUB
+        };
+        Self::of(&[
+            from,
+            point(out, from.y),
+            point(out, around),
+            point(turn, around),
+            point(turn, end.at.y),
+            end.at,
+        ])
+    }
+
+    /// From a port on the left or right to one on the top or bottom.
+    fn bent(start: End, end: End) -> Self {
+        let (a, b) = (start.at, end.at);
+        let (from, to) = (direction(start.side), direction(end.side));
+        if (b.x - a.x) * from >= STUB && (a.y - b.y) * to >= STUB {
+            return Self::of(&[a, point(b.x, a.y), b]);
+        }
+        let (out, back) = (a.x + from * STUB, b.y + to * STUB);
+        Self::of(&[a, point(out, a.y), point(out, back), point(b.x, back), b])
+    }
+
+    /// Leaves out corners that do not turn.
+    fn of(places: &[Place]) -> Self {
+        let mut route = Self {
+            corners: [Place::default(); 6],
+            len: 0,
+        };
+        for (index, &place) in places.iter().enumerate() {
+            if let (Some(&last), Some(&next)) = (route.places().last(), places.get(index + 1)) {
+                let level = last.y == place.y && place.y == next.y;
+                let upright = last.x == place.x && place.x == next.x;
+                if level || upright {
+                    continue;
+                }
+            }
+            route.corners[route.len] = place;
+            route.len += 1;
+        }
+        route
+    }
+
+    pub fn places(&self) -> &[Place] {
+        &self.corners[..self.len]
+    }
+
+    pub fn bounds(&self) -> Rect {
+        let first = self.corners[0];
+        self.places()
+            .iter()
+            .fold(Rect::between(first, first), |area, &place| {
+                area.joined(&Rect::between(place, place))
+            })
+    }
+
+    pub fn distance(&self, to: Place) -> f32 {
+        self.places()
+            .windows(2)
+            .map(|part| Rect::between(part[0], part[1]).distance(to))
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// The place at a share of the way, from 0 to 1.
+    pub fn along(&self, share: f32) -> Place {
+        let length = |part: &[Place]| (part[1].x - part[0].x).abs() + (part[1].y - part[0].y).abs();
+        let mut left = self.places().windows(2).map(length).sum::<f32>() * share;
+        for part in self.places().windows(2) {
+            let long = length(part);
+            if left <= long && long > 0. {
+                let step = left / long;
+                return point(
+                    part[0].x + (part[1].x - part[0].x) * step,
+                    part[0].y + (part[1].y - part[0].y) * step,
+                );
+            }
+            left -= long;
+        }
+        self.corners[self.len - 1]
+    }
+
+    fn turned(mut self) -> Self {
+        for place in &mut self.corners {
+            *place = point(place.y, place.x);
+        }
+        self
+    }
+
+    fn reversed(mut self) -> Self {
+        self.corners[..self.len].reverse();
+        self
+    }
+}
+
+fn direction(side: Side) -> f32 {
+    match side {
+        Side::Right | Side::Bottom => 1.,
+        Side::Left | Side::Top => -1.,
+    }
+}
+
+/// Mirrors an end so that down becomes right.
+fn turned(end: End) -> End {
+    End {
+        at: point(end.at.y, end.at.x),
+        side: match end.side {
+            Side::Left => Side::Top,
+            Side::Right => Side::Bottom,
+            Side::Top => Side::Left,
+            Side::Bottom => Side::Right,
+        },
+        block: Rect {
+            x: end.block.y,
+            y: end.block.x,
+            width: end.block.height,
+            height: end.block.width,
+        },
+    }
+}
+
+/// A line that shows what a moved block is in line with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Guide(pub Place, pub Place);
+
+/// Where a moved area settles: in line with another block within `reach`,
+/// else on the grid. Returns how much further to move it.
+pub(super) fn snap(
+    moving: Rect,
+    others: impl Iterator<Item = Rect>,
+    reach: f32,
+) -> (Place, Vec<Guide>) {
+    let columns = |area: Rect| [area.x, area.center().x, area.right()];
+    let lines = |area: Rect| [area.y, area.center().y, area.bottom()];
+    // The shortest way to be in line, and the block to be in line with.
+    let mut across: Option<(f32, f32, Rect)> = None;
+    let mut down: Option<(f32, f32, Rect)> = None;
+    let nearer = |best: &mut Option<(f32, f32, Rect)>, own: [f32; 3], theirs: [f32; 3], other| {
+        for from in own {
+            for to in theirs {
+                let gap = to - from;
+                if gap.abs() <= reach && best.is_none_or(|(least, ..)| gap.abs() < least.abs()) {
+                    *best = Some((gap, to, other));
+                }
+            }
+        }
+    };
+    for other in others {
+        nearer(&mut across, columns(moving), columns(other), other);
+        nearer(&mut down, lines(moving), lines(other), other);
+    }
+    let to_grid = |value: f32| (value / GRID).round() * GRID - value;
+    let shift = point(
+        across.map_or_else(|| to_grid(moving.x), |(gap, ..)| gap),
+        down.map_or_else(|| to_grid(moving.y), |(gap, ..)| gap),
+    );
+    let settled = moving.moved(shift);
+    let mut guides = Vec::new();
+    if let Some((_, x, other)) = across {
+        let area = settled.joined(&other);
+        guides.push(Guide(point(x, area.y), point(x, area.bottom())));
+    }
+    if let Some((_, y, other)) = down {
+        let area = settled.joined(&other);
+        guides.push(Guide(point(area.x, y), point(area.right(), y)));
+    }
+    (shift, guides)
+}

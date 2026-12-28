@@ -43,6 +43,8 @@ pub struct Diagnostics<S> {
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
     pub clients: Option<Arc<crate::client_stream::Relay>>,
+    /// Where models are looked up. Without it, a look-up is unavailable.
+    pub models: Option<canaveral_image_cache::models::hub::Hub>,
 }
 
 impl Diagnostics<SqliteStore> {
@@ -66,6 +68,7 @@ impl Diagnostics<SqliteStore> {
             membership: None,
             output: None,
             clients: None,
+            models: None,
         }
     }
 
