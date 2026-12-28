@@ -770,7 +770,9 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) | Self::Direct(message) | Self::Simulator(message) => out.write_str(message),
+            Self::Image(message) | Self::Direct(message) | Self::Simulator(message) => {
+                out.write_str(message)
+            }
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
