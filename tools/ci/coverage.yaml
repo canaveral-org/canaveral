@@ -4152,6 +4152,28 @@ coverage:
           - canaveral_vm::qemu::args::tests::only_a_guest_with_a_screen_needs_room_for_its_socket
           - linux_driver::lasting disk survives its instances
   - capabilities:
+      - feature:vm-turns-off-and-on-with-its-settings
+      - feature:vm-ssh-keys-are-checked
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::a_vm_turns_off_and_on_and_keeps_its_settings
+          - canaveral_domain::apply::cluster_tests::permanent_tests::only_whole_public_keys_reach_a_linux_vm
+  - capabilities:
+      - feature:linux-vm-placed-beside-its-disk
+      - feature:linux-vm-restarts-after-it-ended
+      - feature:linux-vm-off-frees-room-and-keeps-disk
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_host_that_runs_only_vms_joins_the_network_of_its_project
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_that_ended_by_itself_starts_again_beside_its_disk
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::project_endpoint_tests::a_host_that_runs_only_vms_joins_a_project_network_through_the_log
+  - capabilities:
       - feature:vm-linux-network-namespace
     checks:
       - job: core/vm-linux
