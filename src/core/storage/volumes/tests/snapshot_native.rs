@@ -378,29 +378,34 @@ fn write_in_every_way(path: &Path) {
 /// of the write to that block follows.
 const COUNTED: u64 = 0x4e55_4d42_4552_4544;
 
-/// Many small writes at once to all of a file, so that some are always on
-/// their way.
-/// The kernel keeps only so many records for a slow reader, so each writer
-/// rests after a write.
-fn write_from_many_sides(path: &Path, rest: Duration, going: impl Fn() -> bool + Sync) {
+/// Many writes of `size` bytes at once to all of a file, so that some are
+/// always on their way. The kernel keeps only so many records for a slow
+/// reader, so each writer rests after a write.
+fn write_from_many_sides(
+    path: &Path,
+    size: usize,
+    rest: Duration,
+    going: impl Fn() -> bool + Sync,
+) {
     let writers = 8;
     let flags = fs::OFlags::DIRECT | fs::OFlags::WRONLY;
     let file = File::from(fs::open(path, flags, fs::Mode::empty()).unwrap());
-    let blocks = file.metadata().unwrap().len() / 4096;
+    // Each writer has places of its own.
+    let own = file.metadata().unwrap().len() / size as u64 / writers;
     std::thread::scope(|scope| {
         for writer in 0..writers {
             let (file, going) = (&file, &going);
             scope.spawn(move || {
-                let mut block = vec![0_u8; 2 * 4096];
-                let aligned = block.as_ptr().align_offset(4096);
-                let own = blocks / writers;
+                let mut data = vec![0_u8; size + 4096];
+                let aligned = data.as_ptr().align_offset(4096);
+                let data = &mut data[aligned..aligned + size];
                 for round in (0_u64..).take_while(|_| going()) {
-                    let block = &mut block[aligned..aligned + 4096];
-                    block[..8].copy_from_slice(&COUNTED.to_le_bytes());
-                    block[8..16].copy_from_slice(&(round / own + 1).to_le_bytes());
-                    // Each writer has blocks of its own.
+                    for block in data.chunks_mut(4096) {
+                        block[..8].copy_from_slice(&COUNTED.to_le_bytes());
+                        block[8..16].copy_from_slice(&(round / own + 1).to_le_bytes());
+                    }
                     let at = round % own * 7919 % own * writers + writer;
-                    file.write_all_at(block, at * 4096).unwrap();
+                    file.write_all_at(data, at * size as u64).unwrap();
                     std::thread::sleep(rest);
                 }
             });
@@ -453,7 +458,7 @@ fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
         let every_way = scope.spawn(|| write_in_every_way(&volume.path));
         let many = scope.spawn(|| {
             let rest = Duration::from_micros(200);
-            write_from_many_sides(&many, rest, || std::time::Instant::now() < until);
+            write_from_many_sides(&many, 4096, rest, || std::time::Instant::now() < until);
         });
         while !(every_way.is_finished() && many.is_finished()) {
             writes.read(&mut |range| ranges.push(range)).unwrap();
@@ -522,7 +527,7 @@ fn a_snapshot_of_a_very_busy_volume_holds_what_the_disk_held_at_the_pause() {
     let snapshot = std::thread::scope(|scope| {
         scope.spawn(|| {
             let rest = Duration::from_millis(1);
-            write_from_many_sides(&many, rest, || !stop.load(Ordering::Relaxed));
+            write_from_many_sides(&many, 256 << 10, rest, || !stop.load(Ordering::Relaxed));
         });
         let snapshot = volume.snapshot(&engine, &snapshots, id);
         stop.store(true, Ordering::Relaxed);
