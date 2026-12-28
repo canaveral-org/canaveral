@@ -409,7 +409,7 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         "Expires: 16 December 2025, 00:00 UTC",
         "Outcome: Used by Grace Example on 15 December 2025",
         GRACE_SETUP,
-        text::HIDE_DETAILS,
+        "Hide the details of the setup credential for Grace Example",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
