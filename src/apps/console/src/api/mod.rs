@@ -257,6 +257,19 @@ impl Connection {
         }
     }
 
+    /// Where this person's size of text is kept: beside the profiles, not
+    /// with one of them. `None` where no profiles are in use.
+    pub fn text_size_file(&self) -> Option<PathBuf> {
+        let profiles = match &self.source {
+            Source::Settings(settings) => match &settings.profiles_root {
+                Some(root) => root.clone(),
+                None => ProfileStore::shared().ok()?.root().to_owned(),
+            },
+            Source::Given { profile, .. } => profile.as_ref()?.0.root().to_owned(),
+        };
+        Some(profiles.parent()?.join("console-text-size"))
+    }
+
     /// The address as it is shown, before it is checked.
     fn address(&self) -> String {
         match &self.source {

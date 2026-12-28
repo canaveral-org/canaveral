@@ -294,8 +294,6 @@ enum ControlJoinRole {
 
 pub(crate) const STATUS_TIMEOUT: Duration = Duration::from_secs(8);
 pub(crate) const CONTROL_ADMISSION_TIMEOUT: Duration = Duration::from_secs(30);
-pub(crate) const JOIN_DIAGNOSTIC_LIMIT: usize = 1024;
-
 pub(crate) fn verify_join(
     host: &impl Host,
     layout: Layout,
@@ -316,14 +314,7 @@ pub(crate) fn verify_join(
     };
     let output = host.run_as(layout.binary, &args[1..], owner, timeout)?;
     if !output.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-        let end = stderr.floor_char_boundary(JOIN_DIAGNOSTIC_LIMIT);
-        let mut detail = stderr[..end].replace(char::is_control, " ");
-        if end < stderr.len() {
-            detail.push('…');
-        }
-        return Err(Error::JoinProbe(detail));
+        return Err(Error::JoinProbe(output.diagnostic()));
     }
     Ok(())
 }

@@ -10,9 +10,10 @@ use gpui_kit::{
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+    px, relative, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
+    Window,
 };
 
 use super::{
@@ -66,9 +67,9 @@ fn grid(
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(least))
+            .flex_basis(super::points(least))
             .min_w_0()
-            .max_w(px(most))
+            .max_w(super::points(most))
     };
     let cards = cards
         .into_iter()
@@ -262,6 +263,12 @@ pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
         .child(title.into())
 }
 
+/// The most that a panel takes of the width beside the work it belongs to. It
+/// grows with the text until then.
+pub fn most_beside() -> DefiniteLength {
+    relative(0.6)
+}
+
 /// Details of one thing, at the right of the work it belongs to. Its close
 /// button and Escape both call `on_close`.
 pub fn side_panel(
@@ -284,18 +291,26 @@ pub fn side_panel(
 }
 
 /// The same, for content that fills the panel and scrolls by itself, such as a
-/// form that keeps its buttons in sight.
+/// form that keeps its buttons in sight. In a `low` window it does not, and all
+/// of it scrolls together.
 pub fn side_panel_of(
     id: &'static str,
     name: impl Into<SharedString>,
     on_close: impl Fn(&mut Window, &mut App) + 'static,
     content: impl IntoElement,
+    low: bool,
     cx: &App,
 ) -> impl IntoElement {
     let (name, on_close) = (name.into(), Rc::new(on_close));
     let head = panel_head(name.clone(), on_close.clone());
-    panel(id, name, on_close, cx)
-        .child(div().flex_none().px_4().pt_4().child(head))
+    let head = div().flex_none().px_4().pt_4().child(head);
+    let panel = panel(id, name, on_close, cx);
+    if low {
+        let whole = div().child(head).child(content);
+        return panel.child(super::scrolling("panel-content", whole));
+    }
+    panel
+        .child(head)
         .child(div().flex_1().min_h_0().child(content))
 }
 
@@ -346,11 +361,14 @@ fn panel(
             }
         })
         .flex()
-        .flex_none()
+        .min_w_0()
         .flex_col()
-        .w(px(360.))
+        .w(super::points(360.))
         .h_full()
         .bg(hsla(palette(cx).grouped))
+        .when(super::system::is_lined(cx), |panel| {
+            panel.border_l_1().border_color(hsla(palette(cx).edge))
+        })
 }
 
 /// What only someone who looks for it needs, such as identifiers. It is
@@ -448,8 +466,8 @@ pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .w(px(232.))
-        .h(px(88.))
+        .w(super::points(232.))
+        .h(super::points(88.))
         .child(
             gpui_kit::canvas(
                 |_, _, _| (),
@@ -462,12 +480,13 @@ pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
 }
 
 fn paint_outline(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
-    let middle = bounds.center();
+    let (middle, rem) = (bounds.center(), window.rem_size());
     let half = |width: f32, height: f32, x: f32, y: f32| {
-        let center = middle + point(px(x), px(y));
+        let by = |n: f32| super::points(n).to_pixels(rem);
+        let center = middle + point(by(x), by(y));
         Bounds {
-            origin: center - point(px(width), px(height)),
-            size: gpui_kit::size(px(width * 2.), px(height * 2.)),
+            origin: center - point(by(width), by(height)),
+            size: gpui_kit::size(by(width * 2.), by(height * 2.)),
         }
     };
     let center = half(40., 32., 0., 0.);

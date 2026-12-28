@@ -17,8 +17,8 @@ use super::{
     BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
 use crate::{
-    kit::{card::RADIUS, mark},
-    model::palette::{Appearance, Palette, Rgb},
+    kit::{self, card::RADIUS, mark},
+    model::palette::{Appearance, Contrast, Palette, Rgb},
 };
 
 /// Below this zoom a block shows only its name and state, larger.
@@ -36,6 +36,7 @@ const COPY_GAP: f32 = 4.;
 #[derive(Clone)]
 struct Colors {
     appearance: Appearance,
+    contrast: Contrast,
     fade: f32,
     canvas: Rgba,
     card: Hsla,
@@ -65,20 +66,26 @@ fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
 impl Colors {
     /// `fade` moves every colour towards the background, for blocks that do
     /// not take part.
-    fn new(appearance: Appearance, fade: f32) -> Self {
-        let palette = Palette::of(appearance);
+    fn new(appearance: Appearance, contrast: Contrast, fade: f32) -> Self {
+        let palette = Palette::of(appearance, contrast);
+        // With more contrast an edge and a line are as clear as the palette has
+        // them, and what steps back can still be read.
+        let more = contrast == Contrast::More;
+        let softer = |share| if more { 0. } else { share };
+        let fade = if more { fade / 3. } else { fade };
         let base = |Rgb(value)| rgb(value);
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
         Self {
             appearance,
+            contrast,
             fade,
             canvas,
             card: faded(palette.raised),
             tile: faded(palette.tile),
             // The palette's own edge would be lost against the card.
             edge: mix(
-                mix(base(palette.edge), base(palette.control_edge), 0.22),
+                mix(base(palette.control_edge), base(palette.edge), softer(0.78)),
                 canvas,
                 fade,
             )
@@ -87,7 +94,7 @@ impl Colors {
             ink: faded(palette.ink),
             quiet: faded(palette.quiet),
             line: mix(
-                mix(base(palette.control_edge), base(palette.edge), 0.3),
+                mix(base(palette.control_edge), base(palette.edge), softer(0.3)),
                 canvas,
                 fade,
             )
@@ -104,10 +111,7 @@ impl Colors {
         let Some(color) = node.color else {
             return self.quiet;
         };
-        let Rgb(color) = match self.appearance {
-            Appearance::Light => color.light,
-            Appearance::Dark => color.dark,
-        };
+        let Rgb(color) = color.shown(self.appearance, self.contrast);
         mix(rgb(color), self.canvas, self.fade).into()
     }
 
@@ -206,8 +210,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     let appearance = view.appearance(window);
     let viewport = point(f32::from(bounds.size.width), f32::from(bounds.size.height));
     let shown = camera.shown(viewport);
-    let colors = Colors::new(appearance, 0.);
-    let faded = Colors::new(appearance, 0.6);
+    let contrast = kit::system::contrast(cx);
+    let colors = Colors::new(appearance, contrast, 0.);
+    let faded = Colors::new(appearance, contrast, 0.6);
     let scene = &view.scene;
     let moved = |id| view.moved(id);
     let connecting = match &view.gesture {
@@ -361,7 +366,7 @@ pub(super) fn paint_alone(
     window: &mut Window,
     cx: &App,
 ) {
-    let colors = Colors::new(appearance, 0.);
+    let colors = Colors::new(appearance, kit::system::contrast(cx), 0.);
     let mut pen = Pen {
         scale: window.scale_factor(),
         window,

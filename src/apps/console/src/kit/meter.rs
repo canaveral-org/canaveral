@@ -23,7 +23,7 @@ pub fn meter(part: Option<f32>, color: Hsla, cx: &App) -> impl IntoElement {
     };
     bar(HEIGHT).bg(paint::track(cx)).when(part > 0., |bar| {
         // Something is never drawn as nothing.
-        bar.child(filled(part, color, cx).min_w(px(HEIGHT)))
+        bar.child(filled(part, color, cx).min_w(super::points(HEIGHT)))
     })
 }
 
@@ -42,16 +42,31 @@ pub fn gauge_bar(
     let known = |part: Option<f32>| part.map(|part| part.clamp(0., 1.)).filter(|p| *p > 0.);
     let reserved = known(reserved);
     let layer = || div().absolute().top_0().left_0().size_full();
-    let band = |part| layer().w(relative(part)).min_w(px(3.)).rounded_full();
+    let band = |part| {
+        layer()
+            .w(relative(part))
+            .min_w(super::points(3.))
+            .rounded_full()
+    };
     bar(6.)
         .bg(paint::track(cx))
         .relative()
-        .children(reserved.map(|part| band(part).bg(color.opacity(0.35))))
-        .children(known(used).map(|part| layer().child(filled(part, color, cx).min_w(px(3.)))))
+        .children(
+            reserved
+                .map(|part| band(part).bg(color.opacity(super::system::contrast(cx).band(0.35)))),
+        )
+        .children(
+            known(used).map(|part| layer().child(filled(part, color, cx).min_w(super::points(3.)))),
+        )
         .children(reserved.map(|part| {
             let ink = cx.theme().foreground.opacity(0.75);
             // Its end is where the band ends, and it stays inside the bar.
-            let mark = div().flex_none().w(px(1.5)).h(px(10.)).mt(px(-2.)).bg(ink);
+            let mark = div()
+                .flex_none()
+                .w(super::points(1.5))
+                .h(super::points(10.))
+                .mt(px(-2.))
+                .bg(ink);
             band(part).flex().justify_end().child(mark)
         }))
 }
@@ -62,7 +77,7 @@ fn unknown(height: f32, cx: &App) -> Div {
 }
 
 fn bar(height: f32) -> Div {
-    div().w_full().h(px(height)).rounded_full()
+    div().w_full().h(super::points(height)).rounded_full()
 }
 
 fn filled(part: f32, color: Hsla, cx: &App) -> Div {
