@@ -85,14 +85,18 @@ impl Custody {
         let key = match ready.take() {
             Some(key) if key.id == committed => key,
             _ => WrappingKey::load(&self.key_file)
-                .ok()
-                .filter(|key| key.id == committed)
-                .ok_or_else(|| {
-                    tracing::error!(
-                        condition = "secrets_key_unavailable",
-                        "this control node does not have the key of this installation's secrets"
-                    );
-                    ErrorCode::SecretsKeyUnavailable
+                .and_then(|key| {
+                    if key.id == committed {
+                        Ok(key)
+                    } else {
+                        Err(invalid_key("the file holds another key"))
+                    }
+                })
+                .map_err(|error| {
+                    self.key_unavailable(
+                        &error,
+                        "this control node does not have the key of this installation's secrets",
+                    )
                 })?,
         };
         let key = ready.insert(key);
@@ -126,12 +130,8 @@ impl Custody {
         if !self.store.is_sole_voter().await.map_err(unavailable)? {
             return Err(ErrorCode::SecretsSingleControl);
         }
-        let key = WrappingKey::load_or_create(&self.key_file).map_err(|_| {
-            tracing::error!(
-                condition = "secrets_key_unavailable",
-                "could not create or read the secrets key file"
-            );
-            ErrorCode::SecretsKeyUnavailable
+        let key = WrappingKey::load_or_create(&self.key_file).map_err(|error| {
+            self.key_unavailable(&error, "could not create or read the secrets key file")
         })?;
         let command = Command::V2(CommandV2 {
             actor: Actor::Internal,
@@ -159,6 +159,21 @@ impl Custody {
             _ => Err(ErrorCode::Unavailable),
         }
     }
+
+    /// Tell the operator which file it is about. The error never holds a key.
+    fn key_unavailable(&self, error: &io::Error, message: &'static str) -> ErrorCode {
+        tracing::error!(
+            condition = "secrets_key_unavailable",
+            path = %self.key_file.display(),
+            %error,
+            "{message}"
+        );
+        ErrorCode::SecretsKeyUnavailable
+    }
+}
+
+fn invalid_key(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 fn unavailable(error: StoreError) -> ErrorCode {
@@ -198,7 +213,6 @@ impl SecretContext {
 
 #[derive(Debug, PartialEq, Eq)]
 enum CustodyError {
-    KeyUnavailable,
     KeyMismatch,
     ValueSize,
     InvalidEnvelope,
@@ -227,34 +241,35 @@ struct WrappingKey {
 impl WrappingKey {
     /// Load the key file: the purpose marker followed by 32 random bytes,
     /// owned by this user and readable by nobody else.
-    fn load(path: &Path) -> Result<Self, CustodyError> {
-        let unavailable = |_| CustodyError::KeyUnavailable;
-        let mut file = private_file::open_owned_credential(path).map_err(unavailable)?;
+    fn load(path: &Path) -> io::Result<Self> {
+        let malformed = || invalid_key("the file is not a service secrets key");
+        let mut file = private_file::open_owned_credential(path)?;
         let mut bytes = Zeroizing::new([0; KEY_FILE_PREFIX.len() + KEY_LEN]);
         let mut trailing = Zeroizing::new([0]);
-        file.read_exact(&mut bytes[..]).map_err(unavailable)?;
-        if !bytes.starts_with(KEY_FILE_PREFIX)
-            || file.read(&mut trailing[..]).map_err(unavailable)? != 0
-        {
-            return Err(CustodyError::KeyUnavailable);
+        file.read_exact(&mut bytes[..])?;
+        if !bytes.starts_with(KEY_FILE_PREFIX) || file.read(&mut trailing[..])? != 0 {
+            return Err(malformed());
         }
-        Self::derive(&bytes[KEY_FILE_PREFIX.len()..]).ok_or(CustodyError::KeyUnavailable)
+        Self::derive(&bytes[KEY_FILE_PREFIX.len()..]).ok_or_else(malformed)
     }
 
     /// Load the key, or create it where no file exists. A file that exists and
     /// cannot be used stays as it is: it may be the only copy of a key.
-    fn load_or_create(path: &Path) -> Result<Self, CustodyError> {
+    fn load_or_create(path: &Path) -> io::Result<Self> {
         let missing = private_file::open_owned_credential(path)
             .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
         if missing {
             let mut bytes = Zeroizing::new([0; KEY_FILE_PREFIX.len() + KEY_LEN]);
             let (prefix, key) = bytes.split_at_mut(KEY_FILE_PREFIX.len());
             prefix.copy_from_slice(KEY_FILE_PREFIX);
-            getrandom::fill(key).map_err(|_| CustodyError::KeyUnavailable)?;
-            private_file::write_durable(path, &bytes[..], false)
-                .map_err(|_| CustodyError::KeyUnavailable)?;
+            getrandom::fill(key).map_err(|_| io::Error::other("no random bytes"))?;
+            private_file::write(path, &bytes[..], false)?;
         }
-        Self::load(path)
+        let key = Self::load(path)?;
+        // Also for a file that was already there: the process that wrote it
+        // may have been killed before it got this far.
+        private_file::sync_parent(path)?;
+        Ok(key)
     }
 
     /// Every use has its own key, and the identifier gives none of them away.
@@ -394,7 +409,7 @@ mod tests {
         private_file::write_durable(&key_path(dir), &contents, true).unwrap();
     }
 
-    fn load(dir: &Path) -> Result<WrappingKey, CustodyError> {
+    fn load(dir: &Path) -> io::Result<WrappingKey> {
         WrappingKey::load(&key_path(dir))
     }
 
@@ -541,10 +556,7 @@ mod tests {
         let path = key_path(dir.path());
         let refused = || {
             let before = fs::read(&path).ok();
-            assert!(matches!(
-                load(dir.path()),
-                Err(CustodyError::KeyUnavailable)
-            ));
+            assert!(load(dir.path()).is_err());
             // Nor is a file that cannot be used ever replaced.
             if before.is_some() {
                 assert!(WrappingKey::load_or_create(&path).is_err());
@@ -652,6 +664,30 @@ mod tests {
         fs::rename(&saved, &path).unwrap();
         let (sealed, again) = custody.seal(intent(VALUE)).await.unwrap();
         assert_eq!((sealed.key_id(), again), (one.key_id(), first));
+        close(custody).await;
+
+        // Moved to a directory that the daemon can only read.
+        let read_only = dir.path().join("keys");
+        private_file::private_dir(&read_only).unwrap();
+        let moved = key_path(&read_only);
+        fs::rename(&path, &moved).unwrap();
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o500)).unwrap();
+        let custody = Custody::new(open_store(dir.path()).await, moved);
+        let (sealed, again) = custody.seal(intent(VALUE)).await.unwrap();
+        assert_eq!((sealed.key_id(), again), (one.key_id(), first));
+        close(custody).await;
+        fs::set_permissions(&read_only, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_key_left_by_a_killed_daemon_is_synced_before_it_is_committed() {
+        let dir = tempfile::tempdir().unwrap();
+        let custody = Custody::new(open_store(dir.path()).await, key_path(dir.path()));
+        write_key(dir.path(), 5);
+        let before = private_file::flushes();
+        let (sealed, _) = custody.seal(intent(VALUE)).await.unwrap();
+        assert_eq!(private_file::flushes(), before + 1);
+        assert_eq!(sealed.key_id(), load(dir.path()).unwrap().id);
         close(custody).await;
     }
 

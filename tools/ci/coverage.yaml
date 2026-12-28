@@ -16855,6 +16855,7 @@ coverage:
           - canaverald-bin::service_secrets::tests::key_file_requires_exact_purpose_length_and_permissions
           - canaverald-bin::service_secrets::tests::a_fingerprint_names_the_request_and_confirms_no_guess
           - canaverald-bin::service_secrets::tests::the_first_secret_makes_one_key_and_a_lost_one_fails_closed
+          - canaverald-bin::service_secrets::tests::a_key_left_by_a_killed_daemon_is_synced_before_it_is_committed
           - canaverald-bin::service_secrets::tests::no_value_reaches_the_store_its_logs_or_its_snapshots
           - canaverald::control_renewal::tests::the_secrets_key_needs_a_sole_voter_and_its_leader
           - durable::secrets::a_secret_leaves_no_trace_of_its_value
