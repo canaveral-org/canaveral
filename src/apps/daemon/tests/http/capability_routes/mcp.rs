@@ -166,7 +166,7 @@ fn write_args(scope: &Value, mutation: u64, fields: Value) -> Value {
     )
 }
 
-const FILE_COMMAND_OPS: [cap::Operation; 8] = {
+const FILE_COMMAND_OPS: [cap::Operation; 10] = {
     use cap::Operation::*;
     [
         FilesList,
@@ -174,6 +174,8 @@ const FILE_COMMAND_OPS: [cap::Operation; 8] = {
         FilesRead,
         FilesWrite,
         FilesDelete,
+        FilesUpload,
+        FilesDownload,
         CommandsRun,
         CommandsInspect,
         CommandsCancel,
@@ -183,6 +185,61 @@ const FILE_COMMAND_OPS: [cap::Operation; 8] = {
 #[derive(Default)]
 struct FilesCommands {
     file: Mutex<Option<Vec<u8>>>,
+    incoming: Mutex<Option<(cap::Verifier, Vec<u8>)>>,
+    /// The steps of every file transfer, with their number.
+    steps: Mutex<Vec<(u64, String)>>,
+}
+
+impl FilesCommands {
+    fn upload(&self, number: u64, step: cap::Upload) -> Result<Value, cap::Error> {
+        let mut incoming = self.incoming.lock().unwrap();
+        let (transfer, offset) = match step {
+            cap::Upload::Begin(begin) => {
+                *incoming = Some((cap::Verifier::new(begin.manifest, 1 << 20)?, Vec::new()));
+                (number, 0)
+            }
+            cap::Upload::Chunk(chunk) => {
+                let (check, data) = incoming.as_mut().ok_or(cap::Error::NotFound)?;
+                check.chunk(chunk.offset, &chunk.data)?;
+                if chunk.data.as_slice().contains(&b'!') {
+                    return Err(cap::Error::LimitExceeded);
+                }
+                data.extend_from_slice(chunk.data.as_slice());
+                (chunk.transfer, check.offset())
+            }
+            cap::Upload::Finish(end) => {
+                let (check, data) = incoming.take().ok_or(cap::Error::NotFound)?;
+                check.finish()?;
+                *self.file.lock().unwrap() = Some(data);
+                (end.transfer, check.offset())
+            }
+            _ => {
+                incoming.take().ok_or(cap::Error::NotFound)?;
+                return Ok(json!({}));
+            }
+        };
+        Ok(json!({"transfer":transfer,"offset":offset}))
+    }
+
+    fn download(&self, number: u64, step: cap::Download) -> Result<Value, cap::Error> {
+        let file = self.file.lock().unwrap();
+        let file = file.as_ref().ok_or(cap::Error::NotFound)?;
+        Ok(match step {
+            cap::Download::Open(open) => {
+                let mut manifest = cap::Manifest::of(file);
+                if open.path == "spoiled" {
+                    manifest.sha256 = cap::Manifest::of(b"other").sha256;
+                }
+                json!({"transfer":number,"manifest":manifest})
+            }
+            cap::Download::Read(read) => {
+                let from = read.offset as usize;
+                let to = file.len().min(from + read.limit as usize);
+                json!({"offset":from,"eof":to == file.len(),"data":STANDARD.encode(&file[from..to])})
+            }
+            _ => json!({}),
+        })
+    }
 }
 
 impl HostCapabilityProvider for FilesCommands {
@@ -203,7 +260,21 @@ impl HostCapabilityProvider for FilesCommands {
     ) -> CapabilityFuture<'_, cap::Reply> {
         Box::pin(async move {
             use cap::Operation::*;
+            let number = request.mutation.unwrap_or(0);
+            if matches!(request.operation, FilesUpload | FilesDownload) {
+                let step = request.arguments["step"].as_str().unwrap();
+                let step = format!("{} {step}", request.operation.wire_name().unwrap());
+                self.steps.lock().unwrap().push((number, step));
+            }
             let value = match request.operation {
+                FilesUpload => match self.upload(number, request.args().unwrap()) {
+                    Ok(value) => value,
+                    Err(error) => return Ok(cap::Reply::Error(error)),
+                },
+                FilesDownload => match self.download(number, request.args().unwrap()) {
+                    Ok(value) => value,
+                    Err(error) => return Ok(cap::Reply::Error(error)),
+                },
                 FilesList => json!({"entries":[],"skipped":0,"cursor":null}),
                 FilesStat if request.args::<cap::Path>().unwrap().path == "unsupported" => {
                     return Ok(cap::Reply::Error(cap::Error::CapabilityUnsupported));
@@ -592,6 +663,114 @@ async fn mcp_tool_success_and_target_output() {
     );
     assert_eq!(refused["structuredContent"]["value"]["state"], "refused");
     fresh_peer.finish(&[&f.key]).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn mcp_copies_whole_files_to_and_from_the_target() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6400), id(6401));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6400, 6401, 1).await;
+    let screen = Scripted::new(2, 2);
+    let root = tempfile::tempdir().unwrap();
+    let screen = &screen.path;
+    let connector = mcp_connector(f.project, f.node, request, lease, root.path(), screen).await;
+    let target = Arc::clone(&connector.files);
+    let steps = || std::mem::take(&mut *target.steps.lock().unwrap());
+    let server = start(f.s.clone(), f.node, connector, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease, json!({"channel":channel}));
+    let step = |number: u64, name: &str| (number, name.to_owned());
+
+    let folder = tempfile::tempdir().unwrap();
+    let (here, copy) = (folder.path().join("data"), folder.path().join("copy"));
+    // Three parts. What looks like a key arrives as it is.
+    let mut data = b"cnv_key_example\0\xff".to_vec();
+    data.extend((0..70_000u32).map(|byte| (byte % 31) as u8));
+    std::fs::write(&here, &data).unwrap();
+    let to = |file: &std::path::Path| json!({"file":file,"path":"data","replace":true,"mode":420});
+    let sent = agent
+        .success("files_upload", write_args(&scope, 1, to(&here)))
+        .await;
+    let sum = cap::Manifest::of(&data);
+    let answer = json!({"bytes":data.len(),"sha256":sum.sha256,"nextMutation":7});
+    assert_eq!(sent["structuredContent"]["value"], answer);
+    assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
+    let mut uploaded = vec![step(1, "files.upload begin")];
+    uploaded.extend((2..5).map(|number| step(number, "files.upload chunk")));
+    uploaded.push(step(5, "files.upload finish"));
+    assert_eq!(steps(), uploaded);
+
+    let from = |path: &str, replace| json!({"path":path,"file":copy,"replace":replace});
+    let saved = agent
+        .success("files_download", write_args(&scope, 7, from("data", false)))
+        .await;
+    let answer = json!({"bytes":data.len(),"sha256":sum.sha256,"nextMutation":9});
+    assert_eq!(saved["structuredContent"]["value"], answer);
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    let mut downloaded = vec![step(7, "files.download open")];
+    downloaded.extend(vec![step(0, "files.download read"); 3]);
+    downloaded.push(step(8, "files.download close"));
+    assert_eq!(steps(), downloaded);
+
+    // What this computer refuses never reaches the target.
+    for (tool, fields, code) in [
+        ("files_download", from("data", false), "file_exists"),
+        ("files_upload", to(folder.path()), "not_a_file"),
+        (
+            "files_upload",
+            to(&folder.path().join("absent")),
+            "file_not_readable",
+        ),
+    ] {
+        let refused = agent.call(tool, write_args(&scope, 9, fields)).await;
+        assert_eq!(refused["structuredContent"]["code"], code);
+        assert!(steps().is_empty());
+    }
+
+    // A copy that is not right leaves the file here as it was.
+    let spoiled = write_args(&scope, 9, from("spoiled", true));
+    let spoiled = agent.call("files_download", spoiled).await;
+    assert_eq!(spoiled["isError"], true);
+    let details = json!({"code":"integrity_mismatch","nextMutation":11});
+    assert_eq!(spoiled["structuredContent"], details);
+    assert_eq!(std::fs::read(&copy).unwrap(), data);
+    assert_eq!(steps().last(), Some(&step(10, "files.download close")));
+
+    // An upload that the target refuses is given up.
+    std::fs::write(&here, "too much!").unwrap();
+    let full = agent
+        .call("files_upload", write_args(&scope, 11, to(&here)))
+        .await;
+    assert_eq!(
+        full["structuredContent"]["code"],
+        "capability_limit_exceeded"
+    );
+    assert_eq!(full["structuredContent"]["nextMutation"], 15);
+    assert_eq!(steps().last(), Some(&step(14, "files.upload abort")));
+    assert_eq!(target.file.lock().unwrap().as_ref(), Some(&data));
+
+    // The numbers go on, also with a file that has no parts.
+    std::fs::write(&here, "").unwrap();
+    let empty = agent
+        .success("files_upload", write_args(&scope, 15, to(&here)))
+        .await;
+    assert_eq!(empty["structuredContent"]["value"]["nextMutation"], 18);
+    agent
+        .success("files_download", write_args(&scope, 18, from("data", true)))
+        .await;
+    assert_eq!(std::fs::read(&copy).unwrap(), b"");
+    *target.file.lock().unwrap() = None;
+    let missing = agent
+        .call("files_download", write_args(&scope, 20, from("data", true)))
+        .await;
+    assert_eq!(missing["structuredContent"]["code"], "capability_not_found");
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 2);
+    agent.finish(&[&f.key]).await;
     server.stop().await;
 }
 

@@ -1,7 +1,8 @@
 use super::{
     super::simulator::{choose, list as simulators, offered},
     app::App,
-    client::{after_install, Client, Problem, Target},
+    client::{after_upload, Client, Problem, Target},
+    files::{Arrival, Source},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use canaveral_sdk::{Body, ListOptions};
@@ -27,6 +28,11 @@ fn string(min: u64, max: u64) -> Value {
 
 fn array(items: Value, limit: u64) -> Value {
     json!({"type":"array","maxItems":limit,"items":items})
+}
+
+/// A path on the computer of the agent.
+fn here(description: &str) -> Value {
+    json!({"type":"string","minLength":1,"maxLength":MAX_TEXT,"description":description})
 }
 
 fn choices(values: &[&str]) -> Value {
@@ -235,6 +241,42 @@ fn build_list() -> Vec<Value> {
             ],
             true,
         ),
+        target_tool(
+            "files_upload",
+            "Copy a file from this computer to the target. Reserves this mutation and the ones \
+             before nextMutation in the answer.",
+            &[
+                (
+                    "file",
+                    here("Absolute path of the file on this computer."),
+                    true,
+                ),
+                path(),
+                ("replace", boolean(), true),
+                ("mode", integer(0, 0o777), true),
+            ],
+            true,
+        ),
+        target_tool(
+            "files_download",
+            "Copy a target file to this computer. Reserves this mutation and the ones before \
+             nextMutation in the answer.",
+            &[
+                path(),
+                (
+                    "file",
+                    here("Absolute path on this computer, in a directory that exists."),
+                    true,
+                ),
+                (
+                    "replace",
+                    json!({"type":"boolean","description":
+                        "Whether to replace a file with that name on this computer."}),
+                    true,
+                ),
+            ],
+            true,
+        ),
         target_tool("files_delete", "Delete a target file.", &[path()], true),
         target_tool(
             "commands_run",
@@ -348,9 +390,10 @@ fn build_list() -> Vec<Value> {
              before nextMutation in the answer.",
             &[(
                 "file",
-                json!({"type":"string","minLength":1,"maxLength":MAX_TEXT,"description":
+                here(
                     "Absolute path on this computer of a .app directory, an .ipa, or a .app in \
-                     a zip or tar.gz."}),
+                     a zip or tar.gz.",
+                ),
                 true,
             )],
             true,
@@ -607,6 +650,8 @@ async fn capability(client: &Client, name: &str, mut args: Map<String, Value>) -
         "commands_inspect" => target.inspect(channel, Value::Object(args)).await?,
         "display_screenshot" => return screenshot(&target, channel, mutation.unwrap(), id).await,
         "apps_install" => return install(&target, channel, mutation.unwrap(), id, &args).await,
+        "files_upload" => return upload(&target, channel, mutation.unwrap(), id, args).await,
+        "files_download" => return download(&target, channel, mutation.unwrap(), id, &args).await,
         _ if matches!(capability, "apps" | "accessibility") => {
             let args = Value::Object(args);
             target
@@ -655,19 +700,70 @@ async fn install(
     id: Option<Uuid>,
     args: &Map<String, Value>,
 ) -> ToolValue {
-    let file = PathBuf::from(args["file"].as_str().expect("validated path"));
+    let file = here_path(&args["file"]);
     let app = tokio::task::spawn_blocking(move || App::open(&file)).await;
     let app = app.map_err(|_| Problem::local("app_not_readable"))??;
-    let next = after_install(mutation, app.bytes);
+    let next = free(after_upload(mutation, app.source.bytes, true))?;
+    let id = id.expect("validated operation ID");
+    let installed = target.install(channel, mutation, app, id).await;
+    Ok(numbered(installed, next))
+}
+
+async fn upload(
+    target: &Target<'_>,
+    channel: Uuid,
+    mutation: u64,
+    id: Option<Uuid>,
+    mut args: Map<String, Value>,
+) -> ToolValue {
+    let file = here_path(&args.remove("file").expect("validated path"));
+    let source = tokio::task::spawn_blocking(move || Source::open(&file)).await;
+    let source = source.map_err(|_| Problem::local("file_not_readable"))??;
+    let sent = json!({"bytes": source.bytes, "sha256": source.sha256});
+    let next = free(after_upload(mutation, source.bytes, false))?;
+    let id = id.expect("validated operation ID");
+    let done = target.upload(channel, mutation, source, args.into(), id);
+    Ok(numbered(done.await.map(|_| sent), next))
+}
+
+async fn download(
+    target: &Target<'_>,
+    channel: Uuid,
+    mutation: u64,
+    id: Option<Uuid>,
+    args: &Map<String, Value>,
+) -> ToolValue {
+    let next = free(mutation + 2)?;
+    let file = here_path(&args["file"]);
+    let replace = args["replace"].as_bool().expect("validated choice");
+    // Nothing is asked of the target for a file that cannot be kept here.
+    let arrival = tokio::task::spawn_blocking(move || Arrival::prepare(&file, replace)).await;
+    let arrival = arrival.map_err(|_| Problem::local("file_not_writable"))??;
+    let path = args["path"].as_str().expect("validated path");
+    let id = id.expect("validated operation ID");
+    let done = target.download(channel, mutation, path, arrival, id).await;
+    let saved = done.map(|file| json!({"bytes": file.bytes, "sha256": file.sha256}));
+    Ok(numbered(saved, next))
+}
+
+fn here_path(value: &Value) -> PathBuf {
+    PathBuf::from(value.as_str().expect("validated path"))
+}
+
+fn free(next: u64) -> Result<u64, Problem> {
     if next > MAX_NUMBER {
         return Err(Problem::local("invalid_request"));
     }
-    let id = id.expect("validated operation ID");
-    Ok(match target.install(channel, mutation, app, id).await {
-        Ok(mut installed) => {
-            clean_json(&mut installed);
-            installed["nextMutation"] = json!(next);
-            tool_success(installed, true)
+    Ok(next)
+}
+
+/// The answer of a tool that took several numbers, with the next free one.
+fn numbered(result: Result<Value, Problem>, next: u64) -> Value {
+    match result {
+        Ok(mut value) => {
+            clean_json(&mut value);
+            value["nextMutation"] = json!(next);
+            tool_success(value, true)
         }
         Err(problem) => {
             let mut error = tool_error(problem);
@@ -675,7 +771,7 @@ async fn install(
             error["content"][0]["text"] = json!(error["structuredContent"].to_string());
             error
         }
-    })
+    }
 }
 
 async fn command_wait(

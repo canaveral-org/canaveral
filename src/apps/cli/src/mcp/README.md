@@ -32,7 +32,7 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Environments | `environment_request`, `environment_status`, `environment_wait`, `environment_renew`, `environment_release`, `environment_cancel`, `environment_list` |
 | Simulators | `simulator_list`, `simulator_borrow` |
 | Discovery | `capabilities_list` |
-| Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
+| Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete`, `files_upload`, `files_download` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
 | Display and input | `display_screenshot`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
 | Screen elements | `accessibility_tree`, `accessibility_query`, `accessibility_act` |
@@ -44,7 +44,8 @@ terminal or network tunnel tools.
 
 ## Limits
 
-- 8 KiB per file read or write, and per command output stream per call
+- 8 KiB per `files_read` or `files_write`, and per command output stream per call
+- `files_upload` and `files_download` copy a whole file between this computer and the target, up to `transfer_bytes` in the limits from discovery. They take several `mutation` numbers; go on with `nextMutation`, also after an error. A file here is replaced only with `replace`
 - Screenshots up to 4 MiB
 - 256 KiB per input line, 512 KiB per API response
 - 8 calls in progress, 32 lease claims held
