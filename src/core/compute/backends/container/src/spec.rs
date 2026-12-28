@@ -277,6 +277,24 @@ pub struct SecretReference {
     pub destination: String,
 }
 
+/// What a container may do beyond an ordinary application. The recorded
+/// form of an ordinary container does not change.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Profile {
+    #[default]
+    Standard,
+    /// PostgreSQL's own process model: System V shared memory to guard its
+    /// data directory, timers, and file modes and flushes on its volume.
+    Postgresql,
+}
+
+impl Profile {
+    fn is_standard(&self) -> bool {
+        *self == Self::Standard
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct ContainerSpec {
     pub name: MemberName,
@@ -294,6 +312,8 @@ pub struct ContainerSpec {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporary_folders: Vec<String>,
     pub secrets: Vec<SecretReference>,
+    #[serde(default, skip_serializing_if = "Profile::is_standard")]
+    pub profile: Profile,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

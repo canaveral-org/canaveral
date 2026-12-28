@@ -1,5 +1,5 @@
 use crate::attached_volumes::{self, DirectoryMount};
-use crate::{AttachedNetwork, ContainerSpec, Error};
+use crate::{AttachedNetwork, ContainerSpec, Error, Profile};
 use serde_json::json;
 
 #[cfg(target_os = "linux")]
@@ -41,6 +41,33 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
     ("fork", 0x11),    // SIGCHLD
     ("vfork", 0x4111), // CLONE_VFORK | CLONE_VM | SIGCHLD
 ];
+
+// What PostgreSQL calls on top of the common list, from a trace of the pinned
+// image; `chmod` is the x86-64 form of `fchmodat`. System V shared memory
+// stays inside the container's own IPC namespace, and the rest acts on its
+// own files, timers and descriptors.
+const POSTGRESQL_CALLS: &[&str] = &[
+    "chmod",
+    "fchmodat",
+    "setitimer",
+    "shmat",
+    "shmctl",
+    "shmdt",
+    "shmget",
+    "signalfd4",
+    "sync_file_range",
+    "truncate",
+];
+
+fn postgresql_rules() -> [serde_json::Value; 2] {
+    [
+        json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"}),
+        // PR_SET_PDEATHSIG: every server process asks to be told when the main
+        // one dies, and exits when the kernel refuses.
+        json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
+               "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}),
+    ]
+}
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
@@ -403,6 +430,9 @@ fn render(
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
     rules.splice(unix + 1..unix + 1, internet_socket_rules(sockets));
+    if member.profile == Profile::Postgresql {
+        rules.extend(postgresql_rules());
+    }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
     // those two socket forms only in an isolated lab namespace, never on a
@@ -457,6 +487,7 @@ mod tests {
             volumes: Vec::new(),
             ports: Vec::new(),
             secrets: Vec::new(),
+            profile: crate::Profile::Standard,
         }
     }
 
@@ -868,6 +899,45 @@ mod tests {
                 !unfiltered(&x86, name),
                 "unexpected x86-64 admission of {name}"
             );
+        }
+    }
+
+    #[test]
+    fn only_a_postgresql_container_gets_its_extra_calls() {
+        let ordinary = member();
+        let mut engine = member();
+        engine.profile = Profile::Postgresql;
+        for arch in ["x86_64", "aarch64"] {
+            let of = |member: &ContainerSpec| -> Value {
+                let bytes = render(
+                    member,
+                    "/group",
+                    "owner",
+                    None,
+                    &[],
+                    arch,
+                    Sockets::TcpAndUdp,
+                )
+                .unwrap();
+                serde_json::from_slice(&bytes).unwrap()
+            };
+            let plain = of(&ordinary);
+            let mut extended = of(&engine);
+            let rules = extended["linux"]["seccomp"]["syscalls"]
+                .as_array_mut()
+                .unwrap();
+            let added = rules.split_off(rules.len() - 2);
+            assert_eq!(added[0]["names"], json!(POSTGRESQL_CALLS));
+            assert_eq!(added[1]["names"], json!(["prctl"]));
+            assert_eq!(added[1]["args"].as_array().unwrap().len(), 1);
+            assert_eq!(added[1]["args"][0]["value"], 1);
+            // Nothing else about the sandbox differs.
+            assert_eq!(extended, plain);
+            for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {
+                for name in POSTGRESQL_CALLS {
+                    assert!(!rule["names"].as_array().unwrap().contains(&json!(name)));
+                }
+            }
         }
     }
 

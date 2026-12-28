@@ -1576,10 +1576,32 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 67 accepts nested volume paths, temporary folders and commands
+    // Schema 75 accepts nested volume paths, temporary folders and commands
     // given by name.
     ServiceFolders {
         service_folders: RuleCommand,
+    },
+    // Admits waiting environments by priority level.
+    LevelOrder {
+        level_order: RuleCommand,
+    },
+    // Before schema 71 a drain of a host with services was refused. Keep
+    // that answer for the entries that were logged then.
+    HostDrain {
+        host_drain: RuleCommand,
+    },
+    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
+    VmSettings {
+        vm_settings: RuleCommand,
+    },
+    // Schema 68 checks the secrets a service names. An entry from before may
+    // have been answered without that check.
+    ServiceSecrets {
+        service_secrets: RuleCommand,
+    },
+    // Schema 67 recognizes ports open to clients in raw service patches.
+    ServiceClients {
+        service_clients: RuleCommand,
     },
     // Schema 66 recognizes a redirect choice in raw route patches.
     RouteRedirects {
@@ -1653,10 +1675,30 @@ impl From<EncodedCommand> for Prepared {
                 forwarded_by: service_folders.forwarded_by,
                 rules: CommandRules::ServiceFolders,
             },
+            EncodedCommand::LevelOrder { level_order } => Self::Command {
+                command: Box::new(level_order.command),
+                forwarded_by: level_order.forwarded_by,
+                rules: CommandRules::LevelOrder,
+            },
+            EncodedCommand::ServiceClients { service_clients } => Self::Command {
+                command: Box::new(service_clients.command),
+                forwarded_by: service_clients.forwarded_by,
+                rules: CommandRules::ServiceClients,
+            },
             EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
                 command: Box::new(route_redirects.command),
                 forwarded_by: route_redirects.forwarded_by,
                 rules: CommandRules::RouteRedirects,
+            },
+            EncodedCommand::VmSettings { vm_settings } => Self::Command {
+                command: Box::new(vm_settings.command),
+                forwarded_by: vm_settings.forwarded_by,
+                rules: CommandRules::VmSettings,
+            },
+            EncodedCommand::ServiceSecrets { service_secrets } => Self::Command {
+                command: Box::new(service_secrets.command),
+                forwarded_by: service_secrets.forwarded_by,
+                rules: CommandRules::ServiceSecrets,
             },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
@@ -1667,6 +1709,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::HostDrain { host_drain } => Self::Command {
+                command: Box::new(host_drain.command),
+                forwarded_by: host_drain.forwarded_by,
+                rules: CommandRules::HostDrain,
             },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
@@ -1749,9 +1796,49 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
+                rules: CommandRules::LevelOrder,
+            } => Self::LevelOrder {
+                level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceClients,
+            } => Self::ServiceClients {
+                service_clients: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
                 rules: CommandRules::RouteRedirects,
             } => Self::RouteRedirects {
                 route_redirects: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::VmSettings,
+            } => Self::VmSettings {
+                vm_settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceSecrets,
+            } => Self::ServiceSecrets {
+                service_secrets: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },
@@ -1772,6 +1859,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::HostDrain,
+            } => Self::HostDrain {
+                host_drain: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

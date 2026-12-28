@@ -6,6 +6,7 @@ fn service() -> ServiceSpec {
     ServiceSpec {
         architecture: "aarch64".into(),
         replicas: 1,
+        engine: None,
         containers: vec![ServiceContainer {
             name: "web".into(),
             image: ImageRef {
@@ -19,6 +20,7 @@ fn service() -> ServiceSpec {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 80,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -399,6 +401,13 @@ fn only_the_new_inputs_need_a_newer_host() {
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+
+    let mut database = service();
+    database.engine = Some(ServiceEngine::Postgresql);
+    assert!(database.supported_by(&feature(POSTGRESQL_FEATURE)));
+    assert!(!database.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
+    assert_eq!(database.for_earlier_host(), service());
+
     let earlier = named.for_earlier_host();
     assert!(earlier.supported_by(&none));
     assert_eq!(

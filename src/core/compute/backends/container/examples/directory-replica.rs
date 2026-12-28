@@ -304,6 +304,7 @@ mod pilot {
                 }],
                 volumes: volumes.clone(),
                 secrets: Vec::new(),
+                profile: canaveral_container::Profile::Standard,
             }],
         };
         if cancel.try_exists()? {

@@ -173,6 +173,43 @@ fn report_window_ns(check: &HealthCheck) -> u64 {
         .saturating_mul(1_000_000_000)
 }
 
+/// PostgreSQL's startup packet for a user that must give a password. The
+/// server answers with its request for one, and logs nothing when the
+/// connection ends there.
+#[cfg(any(target_os = "linux", test))]
+fn postgresql_hello() -> Vec<u8> {
+    let mut body = 196_608_u32.to_be_bytes().to_vec();
+    body.extend(b"user\0health\0database\0postgres\0\0");
+    let length = u32::try_from(body.len() + 4).expect("short packet");
+    [length.to_be_bytes().to_vec(), body].concat()
+}
+
+/// Whether a server takes connections, by `pg_isready`'s rule: any answer
+/// but "starting up", "shutting down" or "recovering" counts, also a refusal
+/// of this user. `None` asks for more bytes.
+#[cfg(any(target_os = "linux", test))]
+fn postgresql_ready(reply: &[u8]) -> Option<bool> {
+    const MAX_REPLY: usize = 4096;
+    let (kind, rest) = reply.split_first()?;
+    match kind {
+        b'R' => Some(true),
+        b'E' => {
+            let length = u32::from_be_bytes(rest.get(..4)?.try_into().ok()?) as usize;
+            if !(4..=MAX_REPLY).contains(&length) {
+                return Some(false);
+            }
+            let fields = rest.get(4..length)?;
+            Some(
+                fields
+                    .split(|byte| *byte == 0)
+                    .find_map(|field| field.strip_prefix(b"C"))
+                    .is_some_and(|code| code != b"57P03"),
+            )
+        }
+        _ => Some(false),
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -187,6 +224,7 @@ mod linux {
     struct Check {
         ordinal: u16,
         port: u16,
+        engine: Option<ServiceEngine>,
         interval: Duration,
         timeout: Duration,
         next: Instant,
@@ -210,7 +248,7 @@ mod linux {
         pub(in crate::node_enrolment::executor) fn open(
             queue: &Queue,
             intent: &Intent,
-            namespace: File,
+            namespace: Arc<File>,
             address: Ipv4Addr,
         ) -> Result<Self, Failure> {
             let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
@@ -229,6 +267,7 @@ mod linux {
                 checks.push(Check {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
+                    engine: service.engine,
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
                     next: Instant(0),
@@ -237,7 +276,7 @@ mod linux {
                 });
             }
             Ok(Self {
-                namespace: Arc::new(namespace),
+                namespace,
                 address,
                 checks,
                 journal: read_samples(queue, intent)?,
@@ -327,6 +366,7 @@ mod linux {
                 let target = SocketAddr::from((self.address, check.port));
                 let timeout = check.timeout;
                 let container = check.ordinal;
+                let engine = check.engine;
                 check.next = Instant(now.0.saturating_add(check.interval.as_nanos() as u64));
                 let clock = queue.clock.clone().ok_or_else(crypto_error)?;
                 let (cancel, cancelled) = tokio::sync::oneshot::channel();
@@ -344,7 +384,7 @@ mod linux {
                             runtime.block_on(async {
                                 tokio::select! {
                                     _ = cancelled => Err(("cancelled", None)),
-                                    connected = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(target)) => {
+                                    connected = tokio::time::timeout(timeout, answers(target, engine)) => {
                                         connected.map_err(|_| ("connect_timeout", None))?
                                             .map_err(|error| ("tcp_connect", error.raw_os_error()))
                                     }
@@ -367,6 +407,28 @@ mod linux {
                 queue.save_live(intent.dispatch.work, "probes", &self.journal)?;
             }
             Ok(())
+        }
+    }
+
+    /// Connects, and for a database server also waits until it says that it
+    /// takes connections.
+    async fn answers(target: SocketAddr, engine: Option<ServiceEngine>) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(target).await?;
+        let Some(ServiceEngine::Postgresql) = engine else {
+            return Ok(());
+        };
+        stream.write_all(&postgresql_hello()).await?;
+        let mut reply = Vec::new();
+        loop {
+            match postgresql_ready(&reply) {
+                Some(true) => return Ok(()),
+                Some(false) => return Err(std::io::ErrorKind::NotConnected.into()),
+                None if stream.read_buf(&mut reply).await? == 0 => {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into())
+                }
+                None => {}
+            }
         }
     }
 
@@ -406,6 +468,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_database_is_ready_only_when_it_takes_connections() {
+        let error = |code: &str| {
+            let fields = format!("SFATAL\0VFATAL\0C{code}\0Mtext\0\0");
+            let length = u32::try_from(fields.len() + 4).unwrap().to_be_bytes();
+            [b"E".as_slice(), &length, fields.as_bytes()].concat()
+        };
+        assert_eq!(postgresql_ready(b"R\0\0\0\x17"), Some(true));
+        // Starting, stopping and recovering share one code.
+        assert_eq!(postgresql_ready(&error("57P03")), Some(false));
+        assert_eq!(postgresql_ready(&error("28000")), Some(true));
+        assert_eq!(postgresql_ready(b"HTTP/1.1 400"), Some(false));
+        assert_eq!(postgresql_ready(b"E\xff\xff\xff\xff"), Some(false));
+        let whole = error("57P03");
+        for cut in 0..whole.len() {
+            assert_eq!(postgresql_ready(&whole[..cut]), None, "{cut}");
+        }
+        let hello = postgresql_hello();
+        assert_eq!(
+            hello[..4],
+            u32::try_from(hello.len()).unwrap().to_be_bytes()
+        );
+        assert!(hello.ends_with(b"\0\0"));
+    }
+
+    #[test]
     fn durable_probe_waits_for_started_and_does_not_repeat_after_restart_or_unknown() {
         let (subject, mut dispatch) = super::super::tests::fixture();
         let work = dispatch.work;
@@ -422,6 +509,7 @@ mod tests {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -539,6 +627,7 @@ mod tests {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -631,6 +720,7 @@ mod tests {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: Some(HealthCheck {
                     port: "http".into(),

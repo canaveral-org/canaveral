@@ -417,6 +417,7 @@ fn replica() -> ReplicaSpec {
         }],
         volumes: Vec::new(),
         secrets: Vec::new(),
+        profile: crate::Profile::Standard,
     };
     ReplicaSpec {
         containers: vec![member("web"), member("sidecar")],

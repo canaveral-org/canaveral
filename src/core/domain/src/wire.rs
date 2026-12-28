@@ -23,11 +23,21 @@ impl Resource {
                 Ok(body)
             }
             Self::NodeDefaults(value) => serde_json::to_value(value),
+            Self::PriorityLevels(value) => {
+                let mut body = serde_json::to_value(value)?;
+                // Kept for work that chose a removed level.
+                body.as_object_mut()
+                    .expect("priority levels object")
+                    .remove("replaced");
+                Ok(body)
+            }
             Self::JoinToken(value) => serde_json::to_value(value),
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
             Self::Database(value) => serde_json::to_value(value),
+            Self::VolumeSnapshot(value) => serde_json::to_value(value),
             Self::Model(value) => serde_json::to_value(value),
+            Self::Secret(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
                 let object = body.as_object_mut().expect("ephemeral request object");
@@ -227,6 +237,8 @@ impl From<Object> for WireSubject {
             Collection::JoinTokens => "join_token",
             Collection::Volumes { .. } => "volume",
             Collection::Databases { .. } => "database",
+            Collection::VolumeSnapshots { .. } => "volume_snapshot",
+            Collection::Secrets { .. } => "secret",
             Collection::Permanent {
                 resource_kind: kind,
                 ..
@@ -242,6 +254,8 @@ impl From<Object> for WireSubject {
             | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
+            | Collection::LiveVolumeSnapshots { .. }
+            | Collection::VolumeSnapshotWork { .. }
             | Collection::PermanentLive { .. }
             | Collection::PermanentRuns { .. }
             | Collection::PermanentReconcile

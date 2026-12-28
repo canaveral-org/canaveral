@@ -159,6 +159,7 @@ fn service_spec() -> PermanentSpec {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: IMAGE }.into(),
@@ -169,6 +170,7 @@ fn service_spec() -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,

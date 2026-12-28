@@ -1844,6 +1844,7 @@ pub(super) mod tests {
                         architecture: "aarch64".into(),
                         containers: vec![],
                         replicas: 1,
+                        engine: None,
                         stopped: false,
                     }),
                 },

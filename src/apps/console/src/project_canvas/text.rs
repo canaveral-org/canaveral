@@ -175,7 +175,7 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
 
 /// How a volume does. `used` says whether a service names it.
 pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
-    let worst = volume.conditions.iter().map(condition);
+    let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, worst)) = worst.max_by_key(|(rank, _)| *rank) {
         return worst;
     }
@@ -187,20 +187,24 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
     }
 }
 
-fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
+fn condition(condition: &VolumeCondition) -> Option<(u8, BlockState)> {
     use VolumeCondition::*;
-    match condition {
+    Some(match condition {
         AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
         ProvisionPending => (1, state(Tone::Busy, "Being made")),
         AttachmentPending => (1, state(Tone::Busy, "Being attached")),
         GrowthPending => (2, state(Tone::Busy, "Growing")),
+        RestorePending => (2, state(Tone::Busy, "Being filled from a snapshot")),
         DeletionPending => (3, removing()),
         DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
         StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
+        NearlyFull => (4, state(Tone::Warning, "Nearly full")),
         Unavailable => (5, state(Tone::Danger, "Not available")),
         EngineRefused => (5, state(Tone::Danger, "The node refused it")),
+        // Who manages it says nothing about how it does.
+        ManagementDrift => return None,
         Unknown(other) => (0, state(Tone::Idle, format!("Other state ({other})"))),
-    }
+    })
 }
 
 const NOT_PUBLISHED: &str = "Not published";
