@@ -142,9 +142,7 @@ async fn every_signed_out_screen_works_with_the_largest_text(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
-async fn every_signed_out_screen_works_with_only_works_with_only_a_keyboard(
-    cx: &mut TestAppContext,
-) {
+async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
@@ -309,14 +307,30 @@ fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
     assert!(menus > 5, "only {menus} menus were opened");
 }
 
-/// The form shows most of itself once an image is looked up.
 #[gpui_kit::test]
 async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (fixture, window, shell) = signed_in(cx).await;
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn the_form_of_a_new_service_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+/// The form shows most of itself once an image is looked up.
+fn walk_new_service(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) {
     let found = FakeResponse::new(200, nginx());
     fixture.api.reply("lookupImage", found);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
-    visit(cx, window, &shell, Route::NewService(lab, project));
+    visit(cx, window, shell, Route::NewService(lab, project));
     let tree = Tree::read(cx, window);
     let image = tree.nodes.iter().find(|node| node.role == "TextInput");
     let image = image.expect("a field for the image");

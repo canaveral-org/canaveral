@@ -8075,6 +8075,7 @@ coverage:
           - accessibility::every_screen_works_with_the_largest_text
           - accessibility::every_signed_out_screen_works_with_the_largest_text
           - accessibility::every_dialog_and_menu_works_with_the_largest_text
+          - accessibility::the_form_of_a_new_service_works_with_the_largest_text
           - text_size::the_keys_and_the_menu_change_the_size
           - text_size::the_canvas_keeps_its_own_keys
           - text_size::the_choice_is_kept_for_the_next_start
