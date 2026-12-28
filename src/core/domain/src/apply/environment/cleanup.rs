@@ -146,17 +146,15 @@ pub(in crate::apply) fn record_terminal(
 pub(in crate::apply) fn maintain(
     tx: &mut impl Transaction,
     at: Timestamp,
-    order: Order,
 ) -> StorageResult<Vec<LeaseGeneration>> {
     let mut ended = Vec::new();
-    sweep(tx, at, order, &mut ended)?;
+    sweep(tx, at, &mut ended)?;
     Ok(ended)
 }
 
 fn sweep(
     tx: &mut impl Transaction,
     at: Timestamp,
-    order: Order,
     ended: &mut Vec<LeaseGeneration>,
 ) -> StorageResult<()> {
     for (entry, row) in tx.objects(Collection::EphemeralHoldDeadline, None, SWEEP_BATCH)? {
@@ -272,10 +270,13 @@ fn sweep(
             waiting.push(*value);
         }
     }
-    // A tick from before there were levels kept nothing free.
-    let kept = match order {
-        Order::Numbers => None,
-        Order::Levels => keep(tx, at, waiting).map_err(projection_failure)?,
+    // Before there were levels no machine was kept free. The queue says so and
+    // not the rules of the tick: a replicated store logs its ticks as leader
+    // commands, which stay under older rules.
+    let kept = if state.counted_from.is_some() {
+        keep(tx, at, waiting).map_err(projection_failure)?
+    } else {
+        None
     };
     state = queue(tx)?;
     state.kept = kept;

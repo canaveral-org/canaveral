@@ -2051,7 +2051,7 @@ async fn ephemeral_cleanup_sweep_resumes_after_sqlite_restart() {
 }
 
 /// The admission the scheduler would make next, read as `node`.
-async fn next_admission(
+pub(super) async fn next_admission(
     store: &SqliteStore,
     node: canaveral_domain::NodeActor,
 ) -> Option<canaveral_domain::EphemeralAdmission> {

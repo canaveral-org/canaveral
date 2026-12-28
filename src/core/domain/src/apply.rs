@@ -806,20 +806,16 @@ pub(crate) fn assert_invariants(tx: &crate::store::MemoryTransaction, after: &dy
 pub(crate) fn advance_fixture_clock(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
     let at = at.max(maintenance::clock(tx)?.at);
     maintenance::advance(tx, at)?;
-    maintain_environment(tx, at, CommandRules::CURRENT)?;
+    maintain_environment(tx, at)?;
     network::maintain(tx, at)
 }
 
 /// Runs Environment's maintenance sweep and hands the lease generations it
 /// ended to Identity, which prunes their credentials in the same
 /// transaction. Maintenance never starts a generation.
-fn maintain_environment(
-    tx: &mut impl Transaction,
-    at: Timestamp,
-    rules: CommandRules,
-) -> StorageResult<()> {
+fn maintain_environment(tx: &mut impl Transaction, at: Timestamp) -> StorageResult<()> {
     let mut plan = Plan::new(Applied::Empty);
-    for event in environment::maintain(tx, at, rules.admission_order())? {
+    for event in environment::maintain(tx, at)? {
         match event {
             LeaseGeneration::Ended { object } => lease_key::remove(&mut plan, object),
             LeaseGeneration::Started { .. } => return Err(StoreError::Corrupt),
@@ -910,7 +906,7 @@ impl CommandRules {
         }
     }
 
-    fn admission_order(self) -> environment::Order {
+    fn level_order(self) -> bool {
         match self {
             Self::MembersBuild
             | Self::OwnersBuild
@@ -918,8 +914,8 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => environment::Order::Numbers,
-            Self::LevelOrder => environment::Order::Levels,
+            | Self::RouteRedirects => false,
+            Self::LevelOrder => true,
         }
     }
 
@@ -967,7 +963,7 @@ pub fn apply_under(
             {
                 let next = at.saturating_add(u64::from(elapsed_seconds));
                 maintenance::advance(tx, next)?;
-                maintain_environment(tx, next, rules)?;
+                maintain_environment(tx, next)?;
                 network::maintain(tx, next)?;
             }
             Applied::Empty
