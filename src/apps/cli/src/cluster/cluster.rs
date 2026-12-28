@@ -46,6 +46,34 @@ pub(super) enum Node {
     /// Let a machine with Canaveral OS install the newest version of its
     /// track now. It restarts when there is one.
     UpdateSystem(Machine),
+    /// Choose which versions a machine with Canaveral OS installs, and when.
+    /// This replaces all earlier choices.
+    UpdateSettings {
+        #[command(flatten)]
+        machine: Machine,
+        /// Where new versions come from. none stops all updates.
+        #[arg(long, value_parser = ["none", "dev", "nightly", "stable"])]
+        track: String,
+        /// When a new version is installed. With approval it waits for
+        /// `node update-system`. Without this, the track decides.
+        #[arg(long, value_parser = ["at-once", "night", "approval"])]
+        install: Option<String>,
+        /// The hours for --install night in UTC, for example 02-05.
+        #[arg(long, value_parser = hours)]
+        hours: Option<Value>,
+        /// Take the newest version of the track once, also when it is older.
+        #[arg(long)]
+        take_older: bool,
+    },
+    /// Start the previous version of a machine with Canaveral OS again. It
+    /// restarts, and does not install the present version again by itself.
+    GoBack {
+        #[command(flatten)]
+        machine: Machine,
+        /// The previousVersion that `node system` showed.
+        #[arg(long)]
+        version: String,
+    },
     /// Change what a node is called, offers and serves.
     Update {
         node_id: Uuid,
@@ -100,9 +128,27 @@ pub(super) struct Machine {
     boot_id: Option<Uuid>,
 }
 
+/// Two different full hours, such as 22-04.
+fn hours(text: &str) -> Result<Value, String> {
+    let hour = |text: &str| text.parse::<u8>().ok().filter(|hour| *hour < 24);
+    text.split_once('-')
+        .and_then(|(from, to)| Some((hour(from)?, hour(to)?)))
+        .filter(|(from, to)| from != to)
+        .map(|(from, to)| json!({"from": from, "to": to}))
+        .ok_or("use two different hours from 00 to 23, for example 02-05".into())
+}
+
+enum Ask {
+    Restart,
+    Update,
+    /// With the rest of the body.
+    Settings(Value),
+    GoBack(Value),
+}
+
 impl Machine {
     /// Asks a machine for something that must not happen twice.
-    async fn ask(self, api: &Api, update: bool) -> Result<Value, Failure> {
+    async fn ask(self, api: &Api, what: Ask) -> Result<Value, Failure> {
         let client = &api.client;
         let boot_id = match self.boot_id {
             Some(id) => id,
@@ -123,11 +169,16 @@ impl Machine {
                     ))?
             }
         };
-        let body = Body::raw(json!({ "bootId": boot_id }));
-        let call = if update {
-            client.update_node_system(self.node_id, body)
-        } else {
-            client.restart_node(self.node_id, body)
+        let body = |mut rest: Value| {
+            rest["bootId"] = json!(boot_id);
+            rest
+        };
+        let node = self.node_id;
+        let call = match what {
+            Ask::Restart => client.restart_node(node, Body::raw(body(json!({})))),
+            Ask::Update => client.update_node_system(node, Body::raw(body(json!({})))),
+            Ask::Settings(rest) => client.set_node_update_settings(node, Body::raw(body(rest))),
+            Ask::GoBack(rest) => client.go_back_node_system(node, Body::raw(body(rest))),
         };
         // Chosen here, because a repeat needs it also when the machine is silent.
         let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
@@ -345,8 +396,31 @@ impl Node {
             Self::Usage { node_id } => client.get_node_usage(node_id).untyped(),
             Self::Show { node_id } => client.get_node(node_id).untyped(),
             Self::System { node_id } => client.get_node_system(node_id).untyped(),
-            Self::Restart(machine) => return machine.ask(api, false).await,
-            Self::UpdateSystem(machine) => return machine.ask(api, true).await,
+            Self::Restart(machine) => return machine.ask(api, Ask::Restart).await,
+            Self::UpdateSystem(machine) => return machine.ask(api, Ask::Update).await,
+            Self::UpdateSettings {
+                machine,
+                track,
+                install,
+                hours,
+                take_older,
+            } => {
+                let mut rest = json!({ "track": track });
+                if let Some(install) = install {
+                    rest["install"] = json!(install);
+                }
+                if let Some(hours) = hours {
+                    rest["nightHours"] = hours;
+                }
+                if take_older {
+                    rest["takeOlder"] = json!(true);
+                }
+                return machine.ask(api, Ask::Settings(rest)).await;
+            }
+            Self::GoBack { machine, version } => {
+                let rest = json!({ "version": version });
+                return machine.ask(api, Ask::GoBack(rest)).await;
+            }
             Self::Update {
                 node_id,
                 version,
@@ -562,6 +636,60 @@ mod tests {
         let last = fake.requests().pop().unwrap();
         assert_eq!(last.body, json!({"bootId": BOOT}));
         assert_eq!(last.operation_id, Some(id));
+    }
+
+    #[tokio::test]
+    async fn update_settings_and_the_way_back_send_only_what_was_chosen() {
+        #[derive(clap::Parser)]
+        struct Line {
+            #[command(subcommand)]
+            node: Node,
+        }
+        let parse = |line: &str| {
+            <Line as clap::Parser>::try_parse_from(line.split(' ')).map(|line| line.node)
+        };
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let machine = format!("{NODE} --boot-id {BOOT}");
+        for (options, operation, body) in [
+            (
+                "update-settings --track none",
+                "setNodeUpdateSettings",
+                json!({"bootId": BOOT, "track": "none"}),
+            ),
+            (
+                "update-settings --track stable --install night --hours 22-04 --take-older",
+                "setNodeUpdateSettings",
+                json!({
+                    "bootId": BOOT, "track": "stable", "install": "night",
+                    "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+                }),
+            ),
+            (
+                "go-back --version 6",
+                "goBackNodeSystem",
+                json!({"bootId": BOOT, "version": "6"}),
+            ),
+        ] {
+            fake.reply(operation, receipt("accepted"));
+            let node = parse(&format!("node {options} {machine}")).ok().unwrap();
+            node.run(&api).await.unwrap();
+            assert_eq!(fake.requests().pop().unwrap().body, body);
+        }
+        for wrong in [
+            "update-settings",
+            "update-settings --track weekly",
+            "update-settings --track dev --install night --hours 5-5",
+            "update-settings --track dev --install night --hours 2-24",
+            "update-settings --track dev --install night --hours 2",
+            "go-back",
+        ] {
+            assert!(
+                parse(&format!("node {wrong} {machine}")).is_err(),
+                "{wrong}"
+            );
+        }
     }
 
     #[tokio::test]

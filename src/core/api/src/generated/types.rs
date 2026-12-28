@@ -7567,6 +7567,22 @@ impl Validate for NodeDefaultsPatch {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeGoBackRequest {
+    pub boot_id: Id,
+    pub version: String,
+}
+
+impl Validate for NodeGoBackRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        validate::field(&self.version, "version", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeIdentityPatch {
     pub endpoints: Vec<String>,
     pub mesh_public_key: String,
@@ -7779,6 +7795,23 @@ impl Validate for NodeMetricsList {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNightHours {
+    pub from: u64,
+    pub to: u64,
+}
+
+impl Validate for NodeNightHours {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.from, "from", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(23))])?;
+        self.from.validate().map_err(|e| e.within("from"))?;
+        validate::field(&self.to, "to", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(23))])?;
+        self.to.validate().map_err(|e| e.within("to"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodePage {
     pub items: Vec<Node>,
     #[serde(deserialize_with = "validate::present")]
@@ -7962,6 +7995,7 @@ impl Validate for NodeSystemReceiptOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeSystemReport {
+    pub actions: Vec<String>,
     pub boot_id: Id,
     pub health: NodeSystemReportHealth,
     pub name: String,
@@ -7973,6 +8007,8 @@ pub struct NodeSystemReport {
 
 impl Validate for NodeSystemReport {
     fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.actions, "actions", &[Check::MaxItems(32), Check::Items(&[Check::MaxLength(64)])])?;
+        self.actions.validate().map_err(|e| e.within("actions"))?;
         self.boot_id.validate().map_err(|e| e.within("bootId"))?;
         self.health.validate().map_err(|e| e.within("health"))?;
         validate::field(&self.name, "name", &[Check::MaxLength(64)])?;
@@ -8083,6 +8119,8 @@ pub struct NodeSystemUpdates {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_trial: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_version: Option<String>,
@@ -8100,6 +8138,7 @@ impl Validate for NodeSystemUpdates {
         self.install.validate().map_err(|e| e.within("install"))?;
         validate::field(&self.message, "message", &[Check::MaxLength(512)])?;
         self.message.validate().map_err(|e| e.within("message"))?;
+        self.night_hours.validate().map_err(|e| e.within("nightHours"))?;
         self.on_trial.validate().map_err(|e| e.within("onTrial"))?;
         validate::field(&self.pending_version, "pendingVersion", &[Check::MaxLength(64)])?;
         self.pending_version.validate().map_err(|e| e.within("pendingVersion"))?;
@@ -8175,6 +8214,91 @@ impl Validate for NodeTenancyShared {
     fn validate(&self) -> Result<(), Invalid> {
         validate::field(&self.kind, "kind", &[Check::Const("\"shared\"")])?;
         self.kind.validate().map_err(|e| e.within("kind"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeUpdateSettings {
+    pub boot_id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<NodeUpdateSettingsInstall>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub night_hours: Option<NodeNightHours>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub take_older: Option<bool>,
+    pub track: NodeUpdateSettingsTrack,
+}
+
+impl Validate for NodeUpdateSettings {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.boot_id.validate().map_err(|e| e.within("bootId"))?;
+        self.install.validate().map_err(|e| e.within("install"))?;
+        self.night_hours.validate().map_err(|e| e.within("nightHours"))?;
+        self.take_older.validate().map_err(|e| e.within("takeOlder"))?;
+        self.track.validate().map_err(|e| e.within("track"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeUpdateSettingsInstall {
+    #[serde(rename = "at-once")]
+    AtOnce,
+    #[serde(rename = "night")]
+    Night,
+    #[serde(rename = "approval")]
+    Approval,
+}
+
+impl NodeUpdateSettingsInstall {
+    pub const ALL: &'static [Self] = &[Self::AtOnce, Self::Night, Self::Approval];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::AtOnce => "at-once",
+            Self::Night => "night",
+            Self::Approval => "approval",
+        }
+    }
+}
+
+impl Validate for NodeUpdateSettingsInstall {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeUpdateSettingsTrack {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "dev")]
+    Dev,
+    #[serde(rename = "nightly")]
+    Nightly,
+    #[serde(rename = "stable")]
+    Stable,
+}
+
+impl NodeUpdateSettingsTrack {
+    pub const ALL: &'static [Self] = &[Self::None, Self::Dev, Self::Nightly, Self::Stable];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Dev => "dev",
+            Self::Nightly => "nightly",
+            Self::Stable => "stable",
+        }
+    }
+}
+
+impl Validate for NodeUpdateSettingsTrack {
+    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

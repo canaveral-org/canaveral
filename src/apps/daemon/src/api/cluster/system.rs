@@ -1,8 +1,11 @@
-//! getNodeSystem, restartNode and updateNodeSystem: the operating system of
-//! one machine.
+//! getNodeSystem and what an operator can ask of the operating system of one
+//! machine: restartNode, updateNodeSystem, setNodeUpdateSettings and
+//! goBackNodeSystem.
 
 use super::*;
-use crate::node_system::{Answer, Hub, Order, Outcome, System, CURRENT};
+use crate::node_system::{
+    Answer, GoBack, Hours, Hub, Install, Order, Outcome, System, Track, UpdateSettings, CURRENT,
+};
 use axum::{response::IntoResponse, Json};
 use serde::Serialize;
 
@@ -21,6 +24,17 @@ struct Report {
 }
 
 input!(Start { boot_id: Uuid });
+input!(Settings {
+    boot_id: Uuid,
+    track: Track,
+    install: Option<Install>,
+    night_hours: Option<Hours>,
+    take_older: Option<bool>,
+});
+input!(Previous {
+    boot_id: Uuid,
+    version: String,
+});
 
 pub(super) async fn read<S: Store>(
     state: &State<S>,
@@ -54,7 +68,7 @@ pub(super) async fn read<S: Store>(
     .into_response())
 }
 
-/// Restarts or updates one machine, after the operator check.
+/// Asks one machine for a change, after the operator check.
 pub(in crate::api) async fn change<S: Store>(
     state: &State<S>,
     endpoint: Endpoint,
@@ -64,16 +78,7 @@ pub(in crate::api) async fn change<S: Store>(
     request: Request,
 ) -> ApiResult<Response> {
     let node = existing(state, actor, ids).await?;
-    let Start { boot_id } = body(request).await?;
-    let order = Order {
-        boot_id,
-        operation_id,
-    };
-    let request = match endpoint {
-        Endpoint::RestartNode => crate::node_system::Request::Restart(order),
-        Endpoint::UpdateNodeSystem => crate::node_system::Request::Update(order),
-        _ => return Err(ErrorCode::Internal.into()),
-    };
+    let request = asked(endpoint, operation_id, request).await?;
     // Who asked: the account, never the credential. This comes first, because
     // nothing after it runs when the caller goes away.
     let account = account(state, actor).await;
@@ -93,12 +98,63 @@ pub(in crate::api) async fn change<S: Store>(
     Ok(Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response())
 }
 
+/// What the body of this request asks of a machine.
+async fn asked(
+    endpoint: Endpoint,
+    operation_id: Uuid,
+    request: Request,
+) -> ApiResult<crate::node_system::Request> {
+    use crate::node_system::Request as Ask;
+    Ok(match endpoint {
+        Endpoint::RestartNode | Endpoint::UpdateNodeSystem => {
+            let Start { boot_id } = body(request).await?;
+            let order = Order {
+                boot_id,
+                operation_id,
+            };
+            if matches!(endpoint, Endpoint::RestartNode) {
+                Ask::Restart(order)
+            } else {
+                Ask::Update(order)
+            }
+        }
+        Endpoint::NodeUpdateSettings => {
+            let new: Settings = body(request).await?;
+            let settings = UpdateSettings {
+                boot_id: new.boot_id,
+                operation_id,
+                track: new.track,
+                install: new.install,
+                night_hours: new.night_hours,
+                take_older: new.take_older.unwrap_or(false),
+            };
+            if !settings.valid() {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::UpdateSettings(settings)
+        }
+        Endpoint::GoBackNodeSystem => {
+            let Previous { boot_id, version } = body(request).await?;
+            let order = GoBack {
+                boot_id,
+                operation_id,
+                version,
+            };
+            if !order.valid() {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            Ask::GoBack(order)
+        }
+        _ => return Err(ErrorCode::Internal.into()),
+    })
+}
+
 fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
     match outcome {
         Outcome::Answered(Answer::Accepted) => ("accepted", "The machine does it now."),
         Outcome::Answered(Answer::Changed) => (
             "changed",
-            "The machine restarted since you looked. This request did nothing.",
+            "The machine restarted since you looked, or has another version to go back to. This request did nothing.",
         ),
         Outcome::Answered(Answer::Unsupported) => (
             "unsupported",

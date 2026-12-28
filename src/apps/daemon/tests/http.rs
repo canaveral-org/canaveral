@@ -1771,6 +1771,11 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
         "restartNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
+        "setNodeUpdateSettings" => Some(json!({
+            "bootId": id(1), "track": "stable", "install": "night",
+            "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+        })),
+        "goBackNodeSystem" => Some(json!({"bootId": id(1), "version": "6"})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -2786,6 +2791,8 @@ async fn tenant_matrix() {
                         | "getNodeSystem"
                         | "restartNode"
                         | "updateNodeSystem"
+                        | "setNodeUpdateSettings"
+                        | "goBackNodeSystem"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2835,6 +2842,8 @@ async fn tenant_matrix() {
                             | "getNodeSystem"
                             | "restartNode"
                             | "updateNodeSystem"
+                            | "setNodeUpdateSettings"
+                            | "goBackNodeSystem"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2853,6 +2862,10 @@ async fn tenant_matrix() {
                         "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
                         "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
                         "updateNodeSystem" => format!("/nodes/{}/system/update", id(9999)),
+                        "setNodeUpdateSettings" => {
+                            format!("/nodes/{}/system/update-settings", id(9999))
+                        }
+                        "goBackNodeSystem" => format!("/nodes/{}/system/go-back", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -8274,7 +8287,9 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
 
 #[tokio::test]
 async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
-    use canaverald::node_system::{Answer, Health, HealthState, Hub, Request, System};
+    use canaverald::node_system::{
+        Answer, Health, HealthState, Hours, Hub, Install, Request, System, Track,
+    };
     let f = Fixture::build().await;
     let listener = BoundListener::bind(ListenConfig {
         bind: "127.0.0.1:0".parse().unwrap(),
@@ -8338,6 +8353,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             message: None,
         },
         restarting: false,
+        actions: vec!["restart".into(), "update".into()],
         updates: Some(serde_json::from_value(json!({"track": "dev", "state": "idle"})).unwrap()),
     };
     hub.record(node, system.clone(), time());
@@ -8372,6 +8388,64 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         });
         assert_eq!(heard, outcome);
     }
+
+    // Settings and the way back are checked before they reach the machine, and
+    // only a machine that knows them gets them.
+    let send = |method: Method, what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(method, &path, operator, Some(body), None).await }
+    };
+    let night = json!({
+        "bootId": id(77), "track": "stable", "install": "night",
+        "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
+    });
+    let previous = json!({"bootId": id(77), "version": "6"});
+    let unknown = send(Method::PUT, "update-settings", night.clone()).await;
+    assert_eq!(unknown.json()["outcome"], "unsupported");
+    let mut newer = system.clone();
+    newer
+        .actions
+        .extend(["update-settings".into(), "go-back".into()]);
+    hub.record(node, newer, time());
+    for wrong in [
+        json!({"bootId": id(77)}),
+        json!({"bootId": id(77), "track": "weekly"}),
+        json!({"bootId": id(77), "track": "none", "install": "at-once"}),
+        json!({"bootId": id(77), "track": "dev", "nightHours": {"from": 1, "to": 2}}),
+        json!({"bootId": id(77), "track": "dev", "install": "night", "nightHours": {"from": 1, "to": 1}}),
+    ] {
+        let reply = send(Method::PUT, "update-settings", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    for version in ["", "6\u{1b}[0m"] {
+        let wrong = json!({"bootId": id(77), "version": version});
+        let reply = send(Method::POST, "go-back", wrong).await;
+        reply.code(ErrorCode::InvalidRequest);
+    }
+    let (reply, ()) = tokio::join!(send(Method::PUT, "update-settings", night), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::UpdateSettings(settings) = job.request else {
+            panic!("other than settings were asked");
+        };
+        assert_eq!(settings.boot_id, id(77));
+        assert_eq!(settings.track, Track::Stable);
+        assert_eq!(settings.install, Some(Install::Night));
+        assert_eq!(settings.night_hours, Some(Hours { from: 22, to: 4 }));
+        assert!(settings.take_older);
+        job.answer.send(Answer::Accepted).unwrap();
+    });
+    reply.assert_status(200);
+    assert_eq!(reply.json()["outcome"], "accepted");
+    let (reply, ()) = tokio::join!(send(Method::POST, "go-back", previous), async {
+        let job = hub.collect(node).await.unwrap();
+        let Request::GoBack(order) = job.request else {
+            panic!("other than the way back was asked");
+        };
+        assert_eq!((order.boot_id, order.version.as_str()), (id(77), "6"));
+        job.answer.send(Answer::Changed).unwrap();
+    });
+    assert_eq!(reply.json()["outcome"], "changed");
 
     // A silent machine keeps its last report, and is not asked.
     hub.record(node, system, time() - 120);

@@ -6,7 +6,10 @@
 //! units with fixed names. Nothing that the caller sends reaches a path, a
 //! unit name or a command line.
 
-use super::{Answer, Health, HealthState, Order, Request, System, Updates, REQUEST_BYTES, SOCKET};
+use super::{
+    Answer, GoBack, Health, HealthState, Hours, Install, Order, Request, System, Track,
+    UpdateSettings, Updates, GO_BACK, REQUEST_BYTES, RESTART, SOCKET, UPDATE, UPDATE_SETTINGS,
+};
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
 use serde::de::DeserializeOwned;
 use std::{
@@ -26,12 +29,19 @@ use uuid::Uuid;
 const RESTART_UNIT: &str = "canaveral-os-restart.timer";
 /// Looks for a new version and installs it, whatever the install rule says.
 const UPDATE_UNIT: &str = "canaveral-os-update-now.service";
+/// Looks for a new version, and installs it when the settings allow.
+const LOOK_UNIT: &str = "canaveral-os-update.service";
+/// Starts the previous version again, and skips the present one from then on.
+const GO_BACK_UNIT: &str = "canaveral-os-go-back.service";
 /// What the updater and the health check of the system write.
 const UPDATES: &str = "run/canaveral-os/update.json";
 const HEALTH: &str = "run/canaveral-os/health.json";
+/// The choices for updates, as lines of NAME=VALUE. The updater reads them. It
+/// has lines of its own there, which stay.
+const SETTINGS: &str = "var/lib/canaveral-os/update.conf";
 /// Holds the operation that asked for a restart. It goes away with the
 /// restart, because it is in memory.
-const RESTART: &str = "run/canaveral-os/restart";
+const RESTARTS: &str = "run/canaveral-os/restart";
 /// A restart that did not happen by then never will, so another may be asked.
 const RESTART_WAIT: Duration = Duration::from_secs(300);
 const FILE_BYTES: u64 = 16 * 1024;
@@ -84,6 +94,8 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             Request::Status {} => Answer::Status(Box::new(self.status()?)),
             Request::Restart(order) => self.restart(order)?,
             Request::Update(order) => self.update(order)?,
+            Request::UpdateSettings(settings) => self.update_settings(&settings)?,
+            Request::GoBack(order) => self.go_back(&order)?,
         })
     }
 
@@ -142,6 +154,7 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
                 Ok(updates) => Updates {
                     track: word(updates.track),
                     install: word(updates.install),
+                    night_hours: self.night_hours(),
                     state: plain(&updates.state, 64),
                     message: updates.message.map(|text| plain(&text, 512)),
                     checked_at: updates.checked_at.filter(|at| *at < 1 << 53),
@@ -152,6 +165,7 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
                 Err(_) => Updates {
                     track: None,
                     install: None,
+                    night_hours: None,
                     state: "failed".into(),
                     message: Some("the report of the updater could not be read".into()),
                     checked_at: None,
@@ -167,21 +181,30 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             boot_id: self.boot_id()?,
             health,
             restarting: self.restart_asked()?.is_some(),
+            actions: [RESTART]
+                .into_iter()
+                .chain(
+                    updates
+                        .iter()
+                        .flat_map(|_| [UPDATE, UPDATE_SETTINGS, GO_BACK]),
+                )
+                .map(Into::into)
+                .collect(),
             updates,
         })
     }
 
     /// The operation whose restart is on its way.
     fn restart_asked(&self) -> io::Result<Option<String>> {
-        let age = match fs::metadata(self.path(RESTART)) {
+        let age = match fs::metadata(self.path(RESTARTS)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             found => found?.modified()?.elapsed().unwrap_or_default(),
         };
         if age > RESTART_WAIT {
-            fs::remove_file(self.path(RESTART))?;
+            fs::remove_file(self.path(RESTARTS))?;
             return Ok(None);
         }
-        self.text(RESTART).map(Some)
+        self.text(RESTARTS).map(Some)
     }
 
     fn restart(&self, order: Order) -> io::Result<Answer> {
@@ -197,14 +220,14 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             });
         }
         // Only one of two requests at the same time creates the file.
-        match fs::File::create_new(self.path(RESTART)) {
+        match fs::File::create_new(self.path(RESTARTS)) {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(Answer::Busy),
             file => file?.write_all(operation.as_bytes())?,
         }
         if (self.start)(RESTART_UNIT) {
             return Ok(Answer::Accepted);
         }
-        fs::remove_file(self.path(RESTART))?;
+        fs::remove_file(self.path(RESTARTS))?;
         Ok(Answer::Refused)
     }
 
@@ -225,6 +248,113 @@ impl<Start: Fn(&'static str) -> bool> Boundary<'_, Start> {
             Answer::Refused
         })
     }
+
+    /// The hours that were chosen, when the machine installs at night.
+    fn night_hours(&self) -> Option<Hours> {
+        let settings = self.text(SETTINGS).ok()?;
+        let line = settings
+            .lines()
+            .rev()
+            .find_map(|line| line.strip_prefix("night="))?;
+        let (from, to) = line.split_once('-')?;
+        let hours = Hours {
+            from: from.parse().ok()?,
+            to: to.parse().ok()?,
+        };
+        hours.valid().then_some(hours)
+    }
+
+    fn update_settings(&self, new: &UpdateSettings) -> io::Result<Answer> {
+        if new.boot_id != self.boot_id()? {
+            return Ok(Answer::Changed);
+        }
+        if !self.path(UPDATES).try_exists()? {
+            return Ok(Answer::Unsupported);
+        }
+        if !new.valid() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let old = match self.text(SETTINGS) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+            read => read?,
+        };
+        let mut text = String::new();
+        for line in old.lines() {
+            let name = line.split('=').next().unwrap_or_default();
+            if !["track", "install", "night", "older"].contains(&name) {
+                text.push_str(line);
+                text.push('\n');
+            }
+        }
+        // Only these words get into the file.
+        text.push_str(match new.track {
+            Track::None => "",
+            Track::Dev => "track=dev\n",
+            Track::Nightly => "track=nightly\n",
+            Track::Stable => "track=stable\n",
+        });
+        text.push_str(match new.install {
+            None => "",
+            Some(Install::AtOnce) => "install=at-once\n",
+            Some(Install::Night) => "install=night\n",
+            Some(Install::Approval) => "install=approval\n",
+        });
+        if let Some(hours) = new.night_hours {
+            text.push_str(&hours_line(hours));
+        }
+        if new.take_older {
+            text.push_str("older=yes\n");
+        }
+        self.replace(SETTINGS, &text)?;
+        // The machine follows them from now on. This only makes it look soon,
+        // and the updater looks by itself later.
+        (self.start)(LOOK_UNIT);
+        Ok(Answer::Accepted)
+    }
+
+    /// Replaces a file in one step, so that a power cut leaves the old or the
+    /// new one.
+    fn replace(&self, name: &str, text: &str) -> io::Result<()> {
+        let path = self.path(name);
+        let new = path.with_extension(format!("{}.new", std::process::id()));
+        let written = (|| {
+            let mut file = fs::File::create(&new)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+            fs::rename(&new, &path)
+        })();
+        if written.is_err() {
+            let _ = fs::remove_file(&new);
+        }
+        written?;
+        fs::File::open(path.parent().unwrap_or(self.root))?.sync_all()
+    }
+
+    fn go_back(&self, order: &GoBack) -> io::Result<Answer> {
+        if order.boot_id != self.boot_id()? {
+            return Ok(Answer::Changed);
+        }
+        let Some(updates) = self.report::<Updates>(UPDATES) else {
+            return Ok(Answer::Unsupported);
+        };
+        if self.restart_asked()?.is_some() {
+            return Ok(Answer::Busy);
+        }
+        // It only compares the version. The updater finds the files itself.
+        if updates?.previous_version.as_deref() != Some(order.version.as_str()) {
+            return Ok(Answer::Changed);
+        }
+        Ok(if (self.start)(GO_BACK_UNIT) {
+            Answer::Accepted
+        } else {
+            Answer::Refused
+        })
+    }
+}
+
+/// The line for hours, as the updater reads it.
+fn hours_line(hours: Hours) -> String {
+    format!("night={:02}-{:02}\n", hours.from, hours.to)
 }
 
 /// A text of at most `most` characters that a terminal shows as it is.
@@ -259,6 +389,7 @@ mod tests {
         write("proc/sys/kernel/random/boot_id", &format!("{BOOT}\n"));
         write("usr/lib/os-release", "ID=debian\nIMAGE_VERSION=\"12\"\n");
         fs::create_dir_all(root.path().join("run/canaveral-os")).unwrap();
+        fs::create_dir_all(root.path().join("var/lib/canaveral-os")).unwrap();
         root
     }
 
@@ -293,6 +424,7 @@ mod tests {
         assert_eq!((first.version.as_str(), first.boot_id), ("12", BOOT));
         assert_eq!(first.health.state, HealthState::Checking);
         assert_eq!((first.restarting, first.updates), (false, None));
+        assert_eq!(first.actions, [RESTART]);
 
         let long = "x".repeat(600);
         fs::write(
@@ -305,12 +437,15 @@ mod tests {
             r#"{"schema":1,"state":"waiting","track":"dev","pendingVersion":"13","checkedAt":5}"#,
         )
         .unwrap();
+        fs::write(root.path().join(SETTINGS), "night=03-05\nnight=22-04\n").unwrap();
         let second = status();
         assert!(second.valid());
+        assert_eq!(second.actions, [RESTART, UPDATE, UPDATE_SETTINGS, GO_BACK]);
         assert_eq!(second.health.state, HealthState::Failed);
         let updates = second.updates.unwrap();
         assert_eq!(updates.pending_version.as_deref(), Some("13"));
         assert_eq!(updates.checked_at, Some(5));
+        assert_eq!(updates.night_hours, Some(Hours { from: 22, to: 4 }));
 
         fs::write(root.path().join(HEALTH), "{").unwrap();
         fs::write(root.path().join(UPDATES), "{}").unwrap();
@@ -352,7 +487,7 @@ mod tests {
         // A restart that never came does not refuse the next one for ever.
         let file = fs::File::options()
             .write(true)
-            .open(root.path().join(RESTART))
+            .open(root.path().join(RESTARTS))
             .unwrap();
         file.set_modified(std::time::SystemTime::now() - RESTART_WAIT - Duration::from_secs(1))
             .unwrap();
@@ -376,6 +511,100 @@ mod tests {
         *works.borrow_mut() = true;
         assert_eq!(ask(Request::Update(order(BOOT, 2))), Answer::Accepted);
         assert_eq!(ask(Request::Restart(order(BOOT, 1))), Answer::Accepted);
+    }
+
+    #[test]
+    fn new_settings_replace_the_old_ones_and_nothing_else() {
+        let root = machine();
+        fs::write(root.path().join(UPDATES), r#"{"state":"idle"}"#).unwrap();
+        let started = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            start: |unit| {
+                started.borrow_mut().push(unit);
+                false
+            },
+        };
+        let file = root.path().join(SETTINGS);
+        let set = |boot, track, install, night_hours, take_older| {
+            let settings = UpdateSettings {
+                boot_id: boot,
+                operation_id: Uuid::from_u128(1),
+                track,
+                install,
+                night_hours,
+                take_older,
+            };
+            boundary.answer(Request::UpdateSettings(settings))
+        };
+        let hours = Some(Hours { from: 2, to: 5 });
+        let night = Some(Install::Night);
+        assert_eq!(
+            set(BOOT, Track::Stable, night, hours, true).unwrap(),
+            Answer::Accepted
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "track=stable\ninstall=night\nnight=02-05\nolder=yes\n"
+        );
+        assert_eq!(*started.borrow(), [LOOK_UNIT]);
+
+        // What only the updater knows stays.
+        fs::write(
+            &file,
+            "source=https://example.test\ntrack=dev\nrestart=no\n",
+        )
+        .unwrap();
+        let other = Uuid::from_u128(2);
+        assert_eq!(
+            set(other, Track::None, None, None, false).unwrap(),
+            Answer::Changed
+        );
+        assert!(set(BOOT, Track::Stable, None, hours, false).is_err());
+        assert!(fs::read_to_string(&file).unwrap().contains("track=dev"));
+        assert_eq!(
+            set(BOOT, Track::None, None, None, false).unwrap(),
+            Answer::Accepted
+        );
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "source=https://example.test\nrestart=no\n"
+        );
+        let left = fs::read_dir(file.parent().unwrap()).unwrap().count();
+        assert_eq!(left, 1);
+    }
+
+    #[test]
+    fn going_back_names_the_version_that_was_seen() {
+        let root = machine();
+        let started = RefCell::new(Vec::new());
+        let boundary = Boundary {
+            root: root.path(),
+            start: |unit| {
+                started.borrow_mut().push(unit);
+                true
+            },
+        };
+        let go_back = |boot, version: &str| {
+            let order = GoBack {
+                boot_id: boot,
+                operation_id: Uuid::from_u128(1),
+                version: version.into(),
+            };
+            boundary.answer(Request::GoBack(order)).unwrap()
+        };
+        assert_eq!(go_back(BOOT, "11"), Answer::Unsupported);
+        fs::write(root.path().join(UPDATES), r#"{"state":"idle"}"#).unwrap();
+        assert_eq!(go_back(BOOT, "11"), Answer::Changed);
+        let report = r#"{"state":"idle","previousVersion":"11"}"#;
+        fs::write(root.path().join(UPDATES), report).unwrap();
+        assert_eq!(go_back(BOOT, "10"), Answer::Changed);
+        assert_eq!(go_back(Uuid::from_u128(2), "11"), Answer::Changed);
+        assert!(started.borrow().is_empty());
+        assert_eq!(go_back(BOOT, "11"), Answer::Accepted);
+        assert_eq!(*started.borrow(), [GO_BACK_UNIT]);
+        fs::write(root.path().join(RESTARTS), "").unwrap();
+        assert_eq!(go_back(BOOT, "11"), Answer::Busy);
     }
 
     #[test]
