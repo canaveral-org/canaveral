@@ -162,7 +162,10 @@ fn shifted(character: char) -> bool {
 
 /// The keysym of a key that writes no character, and of the space bar.
 fn named(key: &str) -> Option<u32> {
-    if let Some(number) = key.strip_prefix('f').and_then(|rest| rest.parse().ok()) {
+    if let Some(number) = key
+        .strip_prefix('f')
+        .and_then(|rest| rest.parse::<u32>().ok())
+    {
         return (1..=12).contains(&number).then(|| 0xffbd + number);
     }
     Some(match key {

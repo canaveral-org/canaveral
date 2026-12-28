@@ -4,11 +4,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    canvas, component::ActiveTheme as _, div, point, px, size, App, AppContext as _, Bounds,
-    Context, Corners, Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement,
-    KeyUpEvent, KeystrokeEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    canvas, component::ActiveTheme as _, div, px, App, AppContext as _, Bounds, Context, Corners,
+    Entity, FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyUpEvent,
+    KeystrokeEvent, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, Pixels, Point, Render, RenderImage, Role, ScrollDelta,
-    ScrollWheelEvent, SharedString, Styled as _, Subscription, TestSupportExt as _, Window,
+    ScrollEvent, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Window,
 };
 use image::{Frame, RgbaImage};
 
@@ -69,8 +70,9 @@ impl Screen {
                 on_input: Box::new(on_input),
                 _watching: [
                     // Before the Console's own keys, such as Tab.
-                    cx.intercept_keystrokes(move |event, window, cx| {
-                        let taken = this.update(cx, |this, cx| this.key_down(event, window, cx));
+                    cx.intercept_keystrokes(move |event, window, cx: &mut App| {
+                        let taken =
+                            this.update(cx, |this: &mut Self, cx| this.key_down(event, window, cx));
                         if taken.unwrap_or_default() {
                             cx.stop_propagation();
                         }
@@ -195,7 +197,7 @@ impl Screen {
 
     /// Turns the machine's wheel while the screen has the focus. Otherwise the
     /// page scrolls, so a person can get past the screen.
-    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         if !self.focus.is_focused(window) {
             return;
         }
@@ -297,6 +299,8 @@ impl Render for Screen {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::{point, size};
+
     use super::*;
 
     #[gpui_kit::test]
