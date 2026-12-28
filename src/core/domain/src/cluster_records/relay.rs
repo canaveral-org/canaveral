@@ -236,6 +236,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RefreshHostnameProof { .. }
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -322,6 +323,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RedeemSetup { .. }
         | Mutation::AcceptSetup { .. }
         | Mutation::SignOut
+        | Mutation::PlaceCanvasBlocks { .. }
         | Mutation::SetEphemeralCeiling { .. }
         | Mutation::SetEphemeralPolicy { .. }
         | Mutation::SubmitEphemeral { .. }

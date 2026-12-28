@@ -5,12 +5,13 @@ use std::rc::Rc;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
+        label::Label,
         ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, Bounds, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString,
+    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
 };
 
@@ -44,13 +45,23 @@ pub fn large_cards(
     grid(id, name, cards, 280., 520.)
 }
 
+/// The same for cards of very different heights, such as one with a form: each
+/// is as tall as what it holds.
+pub fn uneven_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, 260., 400.).items_start()
+}
+
 fn grid(
     id: &'static str,
     name: &'static str,
     cards: Vec<AnyElement>,
     least: f32,
     most: f32,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     let place = move || {
         div()
             .flex()
@@ -196,6 +207,14 @@ pub fn card_head(
                         .child(detail.into()),
                 ),
         )
+}
+
+/// A quiet line or two of text on a card.
+pub fn card_text(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(text)
+        .id(id)
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
 }
 
 /// A few words of less weight, which are never cut off.

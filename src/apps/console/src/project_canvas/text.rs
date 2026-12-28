@@ -20,7 +20,7 @@ use crate::{
 
 pub use crate::model::text::{routes::audience, volumes::name as volume_name};
 
-pub const NODE: &str = "Node";
+pub const NODE: &str = "Machine";
 pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
@@ -67,13 +67,13 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
             let node = known.iter().find(|node| node.id == *id)?;
             Some(node.name.clone())
         }
-        (_, others) => Some(format!("{} nodes", others + 1)),
+        (_, others) => Some(format!("{} machines", others + 1)),
     }
 }
 
-/// A volume of this size, such as "Volume, 20 GiB".
+/// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
-    format!("{VOLUME}, {}", volumes::size_of(bytes))
+    format!("{VOLUME}, {}", format::bytes(bytes))
 }
 
 /// Where a service runs.
@@ -143,14 +143,14 @@ pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
         WithdrawalPending => (Tone::Busy, "Being closed"),
         BackendUnresolved => (Tone::Warning, "Its service is not found yet"),
         NoReadyReplica => (Tone::Warning, "No healthy copy to send to"),
-        NodeUnavailable => (Tone::Warning, "Its node does not answer"),
+        NodeUnavailable => (Tone::Warning, "Its machine does not answer"),
         NodeBindingWithdrawn | BindAddressRevoked | DelegationRevoked => {
             (Tone::Danger, "Its port was taken back")
         }
         ProjectConnectionShareExhausted | NodeConnectionLimitExhausted => {
             (Tone::Danger, "Full, new visitors are refused")
         }
-        DescriptorLimitInsufficient => (Tone::Danger, "The node has no room for it"),
+        DescriptorLimitInsufficient => (Tone::Danger, "The machine has no room for it"),
         ListenerAddressInUse => (Tone::Danger, "Its port is already in use"),
         Serving => (Tone::Busy, "Being opened"),
         Unknown(other) => return state(Tone::Idle, format!("Other state ({other})")),
@@ -215,11 +215,11 @@ pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
     }
     let (ready, all) = (claim.ready_nodes.len(), claim.nodes.len());
     match (ready, &claim.state) {
-        (0, HostnameState::Active) => state(Tone::Danger, "No node takes its traffic"),
+        (0, HostnameState::Active) => state(Tone::Danger, "No machine takes its traffic"),
         (0, _) => state(Tone::Busy, "Being opened"),
         _ if ready < all => state(
             Tone::Warning,
-            format!("{ready} of {all} nodes take its traffic"),
+            format!("{ready} of {all} machines take its traffic"),
         ),
         _ => state(Tone::Active, "Published"),
     }

@@ -2732,6 +2732,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Before schema 66, so was a route's HTTP redirect choice.
+            if !rules.route_redirects()
+                && matches!(
+                    &spec.workload,
+                    PermanentConfig::Route(RouteSpec {
+                        listener: RouteListener::Https {
+                            redirect_http: Some(_),
+                            ..
+                        },
+                        ..
+                    })
+                )
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             validate_spec(kind, &spec, *manager)?;
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;

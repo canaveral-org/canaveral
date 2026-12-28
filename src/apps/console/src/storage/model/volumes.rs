@@ -118,7 +118,7 @@ mod tests {
         ];
         let row = row(json!({}), Some(&services));
         assert_eq!(row.name, "/var/lib/uploads");
-        assert_eq!(row.size, "10 GiB");
+        assert_eq!(row.size, "10 GB");
         assert_eq!(row.services, Some(vec!["web".into(), "worker".into()]));
         assert_eq!((row.tone, row.state.as_str()), (Tone::Active, "In use"));
         // The name of its node is not known, so none is made up.

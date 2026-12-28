@@ -267,6 +267,38 @@ impl Fits for BucketUsage {
 
 pub type CaFingerprint = String;
 
+string_enum! {
+    CanvasKind {
+        Service => "service",
+        Vm => "vm",
+        Route => "route",
+        Volume => "volume",
+        Database => "database",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CanvasPlace {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "kind")]
+    pub kind: CanvasKind,
+    #[serde(rename = "x")]
+    pub x: i64,
+    #[serde(rename = "y")]
+    pub y: i64,
+}
+
+impl Fits for CanvasPlace {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.kind.fits()
+            && self.x.fits()
+            && self.y.fits()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityByteRange {
     #[serde(rename = "data")]
@@ -3172,6 +3204,8 @@ pub struct HostnameCertificateStatus {
     pub failure_reason: Option<HostnameCertificateStatusFailureReason>,
     #[serde(rename = "lastAttemptAt")]
     pub last_attempt_at: Option<u64>,
+    #[serde(rename = "nextAttemptAt", default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<u64>,
     #[serde(rename = "state")]
     pub state: HostnameCertificateStatusState,
     #[serde(rename = "wrappingKeyIssue", default, skip_serializing_if = "Option::is_none")]
@@ -3184,6 +3218,7 @@ impl Fits for HostnameCertificateStatus {
             && self.expires_at.fits()
             && self.failure_reason.fits()
             && self.last_attempt_at.fits()
+            && self.next_attempt_at.fits()
             && self.state.fits()
             && self.wrapping_key_issue.fits()
     }
@@ -3200,6 +3235,12 @@ string_enum! {
         FinalisationRejected => "finalisation_rejected",
         CertificateRejected => "certificate_rejected",
         HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+        AddressNotFound => "address_not_found",
+        PortUnreachable => "port_unreachable",
+        WrongAnswer => "wrong_answer",
+        AuthorityLimited => "authority_limited",
+        OrderLimitReached => "order_limit_reached",
+        ControlClockWrong => "control_clock_wrong",
     }
 }
 
@@ -3244,6 +3285,41 @@ impl Fits for HostnameLimits {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HostnameNodeStatus {
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "reason")]
+    pub reason: HostnameNodeStatusReason,
+}
+
+impl Fits for HostnameNodeStatus {
+    fn fits(&self) -> bool {
+        true
+            && self.node_id.fits()
+            && self.reason.fits()
+    }
+}
+
+string_enum! {
+    HostnameNodeStatusReason {
+        VerificationRequired => "verification_required",
+        NodeUnavailable => "node_unavailable",
+        ListenerRequired => "listener_required",
+        NodeUpgradeRequired => "node_upgrade_required",
+        NetworkAddressUnavailable => "network_address_unavailable",
+        NetworkPending => "network_pending",
+        CertificateRequired => "certificate_required",
+        CertificatePending => "certificate_pending",
+        ListenerPending => "listener_pending",
+        ListenerAddressInUse => "listener_address_in_use",
+        DescriptorLimitInsufficient => "descriptor_limit_insufficient",
+        NoReadyReplica => "no_ready_replica",
+        Serving => "serving",
+        WithdrawalPending => "withdrawal_pending",
+    }
+}
+
 string_enum! {
     HostnameState {
         Pending => "pending",
@@ -3262,6 +3338,8 @@ pub struct HostnameStatus {
     pub generation: Version,
     #[serde(rename = "hostname")]
     pub hostname: String,
+    #[serde(rename = "nodeStatus", default, skip_serializing_if = "Option::is_none")]
+    pub node_status: Option<Vec<HostnameNodeStatus>>,
     #[serde(rename = "nodes")]
     pub nodes: Vec<Id>,
     #[serde(rename = "readyNodes")]
@@ -3284,6 +3362,7 @@ impl Fits for HostnameStatus {
             && self.certificate.fits()
             && self.generation.fits()
             && self.hostname.fits()
+            && self.node_status.fits()
             && self.nodes.fits()
             && self.ready_nodes.fits()
             && self.route_id.fits()
@@ -5790,6 +5869,8 @@ pub struct PermanentRouteConfigListenerHttps {
     pub hostname: String,
     #[serde(rename = "kind")]
     pub kind: String,
+    #[serde(rename = "redirectHttp", default, skip_serializing_if = "Option::is_none")]
+    pub redirect_http: Option<bool>,
 }
 
 impl Fits for PermanentRouteConfigListenerHttps {
@@ -5797,6 +5878,7 @@ impl Fits for PermanentRouteConfigListenerHttps {
         true
             && self.hostname.fits()
             && crate::generated_support::is_const(&self.kind, "\"https\"")
+            && self.redirect_http.fits()
     }
 }
 
@@ -6266,6 +6348,19 @@ impl Fits for Project {
             && self.name.fits()
             && self.project.fits()
             && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectCanvas {
+    #[serde(rename = "places")]
+    pub places: Vec<CanvasPlace>,
+}
+
+impl Fits for ProjectCanvas {
+    fn fits(&self) -> bool {
+        true
+            && self.places.fits()
     }
 }
 
@@ -8482,6 +8577,8 @@ pub fn round_trip(
         "BrowserSession" => again::<BrowserSession>(value),
         "BucketUsage" => again::<BucketUsage>(value),
         "CaFingerprint" => again::<CaFingerprint>(value),
+        "CanvasKind" => again::<CanvasKind>(value),
+        "CanvasPlace" => again::<CanvasPlace>(value),
         "CapabilityByteRange" => again::<CapabilityByteRange>(value),
         "CapabilityBytes" => again::<CapabilityBytes>(value),
         "CapabilityCall" => again::<CapabilityCall>(value),
@@ -8667,6 +8764,8 @@ pub fn round_trip(
         "HostnameCertificateStatusState" => again::<HostnameCertificateStatusState>(value),
         "HostnameCertificateStatusWrappingKeyIssue" => again::<HostnameCertificateStatusWrappingKeyIssue>(value),
         "HostnameLimits" => again::<HostnameLimits>(value),
+        "HostnameNodeStatus" => again::<HostnameNodeStatus>(value),
+        "HostnameNodeStatusReason" => again::<HostnameNodeStatusReason>(value),
         "HostnameState" => again::<HostnameState>(value),
         "HostnameStatus" => again::<HostnameStatus>(value),
         "HostnameVerification" => again::<HostnameVerification>(value),
@@ -8844,6 +8943,7 @@ pub fn round_trip(
         "PlacementProblemCode" => again::<PlacementProblemCode>(value),
         "Problem" => again::<Problem>(value),
         "Project" => again::<Project>(value),
+        "ProjectCanvas" => again::<ProjectCanvas>(value),
         "ProjectKey" => again::<ProjectKey>(value),
         "ProjectKeyPage" => again::<ProjectKeyPage>(value),
         "ProjectKeyPut" => again::<ProjectKeyPut>(value),

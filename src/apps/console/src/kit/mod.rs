@@ -7,6 +7,7 @@ pub mod card;
 mod cards;
 mod charts;
 mod colors;
+pub mod gauge;
 pub mod hue;
 mod look;
 pub mod machine;
@@ -16,11 +17,12 @@ pub mod meter;
 mod miniature;
 mod paint;
 pub mod ring;
+pub mod search;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -37,9 +39,9 @@ use gpui_kit::{
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
-    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
+    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
@@ -47,13 +49,13 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_title, cards, empty, large_cards, person, quiet, quiet_name, side_panel,
-    small_cards, spoken, technical,
+    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
+    side_panel, small_cards, spoken, technical, uneven_cards,
 };
 pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
-pub use menu::{pick, Pick};
+pub use menu::{more, pick, Pick};
 pub use miniature::{miniature, Picture};
 
 pub use colors::colors;
@@ -250,6 +252,25 @@ pub fn main_action(
     )
 }
 
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_main_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    name: String,
+    enabled: bool,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .primary()
+            .label(label)
+            .accessibility_label(name)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A one-line text field with a visible label, which is also its name for a
 /// screen reader. A secret field hides what is typed and does not expose it.
 /// A clone is the same field.
@@ -375,6 +396,7 @@ pub fn pressable(
         surface,
         expanded: None,
         focus: None,
+        on_point: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -389,11 +411,21 @@ pub struct Pressable {
     surface: Div,
     expanded: Option<bool>,
     focus: Option<FocusHandle>,
+    on_point: Option<OnPoint>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
 
+/// Hears whether the pointer or the keyboard is on something.
+type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 impl Pressable {
+    /// Hears when the pointer or the keyboard comes to the button or leaves it.
+    pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(on_point));
+        self
+    }
+
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -419,9 +451,22 @@ impl RenderOnce for Pressable {
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
         let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
+        if let Some(on_point) = self.on_point.clone() {
+            // The window draws again whenever the focus moves.
+            let id = ElementId::NamedChild(Arc::new(self.id.clone()), "pointed".into());
+            let was = window.use_keyed_state(id, cx, |_, _| false);
+            let is = focus.is_focused(window);
+            if *was.read(cx) != is {
+                was.update(cx, |was, _| *was = is);
+                window.defer(cx, move |window, cx| on_point(is, window, cx));
+            }
+        }
         self.surface
             .id(self.id)
             .test_support()
+            .when_some(self.on_point, |this, on_point| {
+                this.on_hover(move |over, window, cx| on_point(*over, window, cx))
+            })
             .role(match self.chosen {
                 Some(_) => Role::RadioButton,
                 None => Role::Button,
@@ -520,17 +565,18 @@ pub fn section(
     wide_section(id, title, content, cx).max_w_128()
 }
 
-/// The same as wide as the screen, for cards.
+/// A titled part of a screen or a card that uses its whole width.
 pub fn wide_section(
     id: &'static str,
-    title: &'static str,
+    title: impl Into<SharedString>,
     content: impl IntoElement,
     cx: &App,
 ) -> Stateful<Div> {
+    let title = title.into();
     div()
         .id(id)
         .role(Role::Group)
-        .aria_label(title)
+        .aria_label(title.clone())
         .flex()
         .flex_col()
         .gap_3()

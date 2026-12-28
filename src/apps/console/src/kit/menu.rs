@@ -8,11 +8,15 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+        Disableable as _, IconName,
     },
-    deferred, div, px, App, Context, DismissEvent, Entity, FocusHandle, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
+    deferred, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _,
+    Window,
 };
+
+use super::OnSelect;
 
 /// An entry of a [`Menu`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,6 +121,34 @@ fn item(entry: MenuEntry) -> PopupMenuItem {
     })
     .accessibility_label(name)
     .disabled(true)
+}
+
+/// Three dots that open a menu of what is seldom done, such as removing.
+/// `name` says what the menu is about.
+pub fn more(
+    id: impl Into<ElementId>,
+    name: String,
+    enabled: bool,
+    entries: Vec<(String, OnSelect)>,
+) -> impl IntoElement {
+    let title = name.clone();
+    Button::new(id)
+        .ghost()
+        .icon(IconName::Ellipsis)
+        .accessibility_label(name)
+        .disabled(!enabled)
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            entries.iter().fold(
+                menu.accessibility_label(title.clone()),
+                |menu, (label, on_select)| {
+                    let on_select = on_select.clone();
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .on_click(move |_, window, cx| on_select(window, cx)),
+                    )
+                },
+            )
+        })
 }
 
 /// One thing to choose in a [`pick`].

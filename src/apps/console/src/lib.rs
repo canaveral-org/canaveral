@@ -44,12 +44,12 @@ pub fn run() {
             ..window_options()
         };
         let window = gpui_kit::open_window(options, cx, Shell::build);
-        cx.spawn(async move |cx| {
+        cx.spawn(async move |cx| match window.await {
+            // An update waits for this before it gives up the older version.
+            Ok(_) => update::install::confirm(std::env::args_os().skip(1)),
             // Without its window the application has nothing to show and no
             // way to be closed.
-            if let Err(error) = window.await {
-                desktop::give_up(&format!("{error:#}"), cx).await;
-            }
+            Err(error) => desktop::give_up(&format!("{error:#}"), cx).await,
         })
         .detach();
         cx.activate(true);
@@ -61,6 +61,7 @@ pub fn run() {
 pub fn init(connection: api::Connection, cx: &mut App) {
     kit::init(cx);
     api::init(connection, cx);
+    update::init(cx);
     shell::init(cx);
 }
 

@@ -19,11 +19,7 @@ pub fn name(volume: &VolumeResource) -> String {
 
 /// Its size, such as "20 GB".
 pub fn size(volume: &VolumeResource) -> String {
-    size_of(volume.spec.size_bytes)
-}
-
-pub fn size_of(bytes: u64) -> String {
-    format::bytes(bytes).replace(".0 ", " ")
+    format::bytes(volume.spec.size_bytes)
 }
 
 pub fn on(node: &str) -> String {

@@ -87,6 +87,7 @@ pub enum RecordKey {
     HostnameCertificateMaterial(Object, Version),
     HostnameAcmeAccount(AcmeEnvironment),
     HostnameWrappingKey,
+    CertificateClock,
     HostnameOwner(String),
     HostnameEpoch(String),
     HostnameEpochMaintenance,
@@ -127,6 +128,7 @@ pub enum RecordKey {
     AssignmentNode(Uuid),
     EphemeralAssignment(Uuid),
     LeaseCredential(Object),
+    ProjectCanvas(ProjectScope),
     EphemeralPolicy(EphemeralScope),
     EphemeralCeiling(Uuid),
     PermanentUsage(EphemeralScope),
@@ -231,6 +233,9 @@ pub enum ReceiptBudget {
     Scheduler(NodeActor),
     Observation(NodeActor),
     Terminal(NodeActor),
+    /// Moves on a project's canvas, which come far more often than any other
+    /// change of an account or a key and must not use up its room for those.
+    Canvas(ReceiptPrincipal),
 }
 
 /// Terminal commands record a one-time fact: a stop, a fence, a removal, or
@@ -271,7 +276,10 @@ fn receipt_budget(
     mutation: &Mutation,
 ) -> StorageResult<ReceiptBudget> {
     let ReceiptPrincipal::Node(node) = principal else {
-        return Ok(ReceiptBudget::Ordinary(principal));
+        return Ok(match mutation {
+            Mutation::PlaceCanvasBlocks { .. } => ReceiptBudget::Canvas(principal),
+            _ => ReceiptBudget::Ordinary(principal),
+        });
     };
     Ok(match mutation {
         _ if terminal(reader, mutation)? => ReceiptBudget::Terminal(node),
@@ -364,6 +372,7 @@ pub enum Record {
     HostnameCertificateMaterial(Box<HostnameCertificateMaterial>),
     HostnameAcmeAccount(Box<HostnameAcmeAccount>),
     HostnameWrappingKey(HostnameWrappingKeyStatus),
+    CertificateClock(i64),
     HostnameOrderTimes(Vec<Timestamp>),
     IngressLimits(IngressLimits),
     IngressBudget(network::IngressBudget),
@@ -393,6 +402,7 @@ pub enum Record {
     AssignmentNode(Uuid),
     EphemeralObject(Object),
     LeaseCredential(LeaseCredential),
+    ProjectCanvas(ProjectCanvas),
     EphemeralPolicy(EphemeralPolicy),
     PermanentUsage(EphemeralCapacity),
     PermanentObject(Object),
@@ -838,22 +848,28 @@ pub enum CommandRules {
     ServiceInputs,
     /// Also recognizes a stopped service in an edit.
     ServiceStop,
+    /// Also recognizes a route's HTTP redirect choice in an edit.
+    RouteRedirects,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceStop;
+    pub const CURRENT: Self = Self::RouteRedirects;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::ServiceStop => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => true,
         }
     }
 
@@ -864,7 +880,19 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop => true,
+            Self::ServiceStop | Self::RouteRedirects => true,
+        }
+    }
+
+    fn route_redirects(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
+            Self::RouteRedirects => true,
         }
     }
 
@@ -872,7 +900,7 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop => {
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::RouteRedirects => {
                 ProjectRules::AdminsBuild
             }
         }
@@ -1381,6 +1409,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             limit,
         } => View::Page(list(reader, identity, collection, after, limit, at)?),
         kind @ (QueryKind::GrantCandidates { .. }
+        | QueryKind::ProjectCanvas(_)
         | QueryKind::LeaseKeyPrevious { .. }
         | QueryKind::Me
         | QueryKind::CheckSetup

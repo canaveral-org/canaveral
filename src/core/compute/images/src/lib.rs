@@ -7,6 +7,7 @@ pub mod download;
 mod journal;
 pub mod models;
 mod origin;
+mod qcow2;
 pub mod system;
 #[cfg(test)]
 mod tests;
