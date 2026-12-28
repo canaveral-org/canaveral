@@ -637,6 +637,41 @@ fn a_block_that_breaks_or_is_unknown_leaves_the_rest_working(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_drag_goes_on_from_a_new_place_and_stops_when_its_block_is_gone(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        let change = |cx: &mut App, change: &dyn Fn(&mut Canvas) -> Result<(), Refusal>| {
+            stage
+                .view
+                .update(cx, |view, cx| view.update(cx, change).unwrap());
+        };
+        let from = stage.on(READOUT, 60., 30., cx);
+        let to = from + point(px(43.), px(28.));
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+        let place = BlockPosition { x: 500., y: 150. };
+        change(cx, &|canvas| canvas.place_block(READOUT, place));
+        glide(from, to, window, cx);
+        release(to, window, cx);
+        assert_eq!(stage.position(READOUT, cx), (540., 180.));
+
+        let from = stage.on(READOUT, 60., 30., cx);
+        let to = from + point(px(43.), px(28.));
+        press(from, Modifiers::none(), window, cx);
+        glide(from, to, window, cx);
+        change(cx, &|canvas| canvas.forget_block(READOUT));
+        assert!(stage.selection(cx).is_empty());
+        assert_eq!(
+            stage.notice(cx).as_deref(),
+            Some("This block is no longer shown.")
+        );
+        release(to, window, cx);
+        assert!(stage.view.read(cx).block_bounds(READOUT).is_none());
+    });
+    let moved = |event: &&CanvasEvent| matches!(event, CanvasEvent::Moved(_));
+    assert_eq!(events.iter().filter(moved).count(), 1);
+}
+
+#[gpui_kit::test]
 fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         let drawn = |window: &mut Window, cx: &mut App| {
