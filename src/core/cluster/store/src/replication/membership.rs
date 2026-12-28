@@ -888,6 +888,11 @@ impl SqliteStore {
         let Some(lane) = &self.replication else {
             return Ok(Err(unavailable));
         };
+        // Another node need not ask the leader first: the host asks the next one.
+        let leads = super::timeout(lane, lane.local_leader()).await;
+        if !leads.unwrap_or(false) {
+            return Ok(Err(unavailable));
+        }
         let confirmed = self.leader_barrier().await;
         if !confirmed.is_ok_and(|barrier| barrier.leader == lane.local) {
             return Ok(Err(unavailable));
