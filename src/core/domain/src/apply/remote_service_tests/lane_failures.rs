@@ -759,11 +759,37 @@ fn a_host_that_lost_a_replica_is_not_called_silent() {
     let now = maintenance::clock(&tx).unwrap().at;
     maintenance::advance(&mut tx, now + 60).unwrap();
     let mut value = permanent::row(&tx, object).ok().unwrap();
-    container::readiness::project_silence(&tx, object, &mut value).unwrap();
+    container::readiness::project_silence(&tx, object, &mut value)
+        .ok()
+        .unwrap();
     assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
     let reasons: Vec<_> = (value.conditions.iter())
         .filter(|condition| condition.kind == PermanentConditionType::HostUncertain)
         .map(|condition| condition.reason.as_str())
         .collect();
     assert_eq!(reasons, [PermanentHold::SUPERVISION_LOST]);
+}
+
+/// A host in contact that ends a replica which has to go is not silent,
+/// although it sends nothing that keeps the replica ready. One that is away is.
+#[test]
+fn a_host_that_ends_a_replica_is_not_called_silent() {
+    let (mut tx, object, _) = ready_service(1, 1, true);
+    let later = maintenance::clock(&tx).unwrap().at + 60;
+    maintenance::advance(&mut tx, later).unwrap();
+    let read = |tx: &MemoryTransaction, state| {
+        let mut value = permanent::row(tx, object).ok().unwrap();
+        value.state = state;
+        container::readiness::project_silence(tx, object, &mut value)
+            .ok()
+            .unwrap();
+        assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+        (value.conditions.iter()).any(|condition| condition.reason == "execution_unreported")
+    };
+    assert!(read(&tx, PermanentState::Deleting));
+    attest(&mut tx, HOST);
+    attest(&mut tx, SECOND);
+    assert!(!read(&tx, PermanentState::Deleting));
+    // Nobody asked this one to end.
+    assert!(read(&tx, PermanentState::Desired));
 }

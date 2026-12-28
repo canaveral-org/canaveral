@@ -38,12 +38,13 @@ pub(in crate::apply) fn require_ready(
 /// names have stopped using it by then. The stored state stays, because only
 /// its host may change it. The checks of a copy of an earlier generation are
 /// no longer known, so only the age of its last report counts. A condition
-/// that already says why its host is unsure of the copy says enough.
+/// that already says why its host is unsure of the copy says enough, so this
+/// comes before `project_expected_holds`, which leaves such conditions out.
 pub(in crate::apply) fn project_silence(
     reader: &impl Reader,
     object: Object,
     value: &mut PermanentResource,
-) -> StorageResult<()> {
+) -> Decision<()> {
     let now = maintenance::clock(reader)?.at;
     for index in 0..value.observed.len() {
         let report = &value.observed[index];
@@ -63,12 +64,16 @@ pub(in crate::apply) fn project_silence(
         ) {
             continue;
         }
+        let leaving = service.is_none()
+            || value.state == PermanentState::Deleting
+            || replica >= value.spec.replica_count();
         let seen = last_seen(service, &health);
         value.observed[index].state = ReplicaState::Uncertain;
         let message = Some(refusal_message(replica, permit));
-        if !value.conditions.iter().any(|condition| {
+        let explained = value.conditions.iter().any(|condition| {
             condition.kind == PermanentConditionType::HostUncertain && condition.message == message
-        }) {
+        });
+        if !explained && !(leaving && in_contact(reader, object, replica, permit, now)?) {
             value.conditions.push(PermanentCondition {
                 reason: "execution_unreported".into(),
                 message,
@@ -78,6 +83,28 @@ pub(in crate::apply) fn project_silence(
         }
     }
     Ok(())
+}
+
+/// Whether control hears from the host of an execution. While such a host
+/// ends one that has to go, it sends nothing that keeps it ready.
+fn in_contact(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    permit: Version,
+    now: Timestamp,
+) -> Decision<bool> {
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|held| held.id == permit)
+    else {
+        return Ok(false);
+    };
+    match mutation::cluster_view::node_at(reader, permit.node) {
+        Ok(host) if host.cluster.state != NodeState::Removed => {
+            Ok(network::mesh_admitted(reader, &host, now, Gate::Committed)?)
+        }
+        Ok(_) | Err(Failure::Rejected(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub(in crate::apply) fn observe(
