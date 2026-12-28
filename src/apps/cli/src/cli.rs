@@ -39,6 +39,8 @@ mod permanent;
 mod recovery_key;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/service_image.rs"]
+mod service_image;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "storage/volume.rs"]
@@ -340,6 +342,8 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// The image can't run as asked. Says what to do about it.
+    Image(String),
     Network,
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
@@ -353,7 +357,7 @@ pub enum Failure {
 impl Failure {
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) => 2,
+            Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
             Self::Network | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
@@ -424,6 +428,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Image(message) => out.write_str(message),
             Self::Network => out.write_str("could not complete request to Canaveral"),
             Self::Uncertain {
                 operation_id,

@@ -2328,6 +2328,29 @@ pub fn register_look_up_model<R: Registrar + ?Sized>(registrar: &mut R, handler:
     registrar.add(operation(OperationId::LookUpModel), call);
 }
 
+/// `lookupImage`: GET /organisations/{organisationId}/projects/{projectId}/image-lookup.
+pub trait LookupImage: Send + Sync {
+    fn lookup_image(&self, cx: &Context, params: LookupImageParams) -> impl Future<Output = Result<LookupImageResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `lookupImage`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_lookup_image<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl LookupImage + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.lookup_image(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::LookupImage), call);
+}
+
 /// `manageControlMembership`: PUT /installation/control-membership.
 pub trait ManageControlMembership: Send + Sync {
     fn manage_control_membership(&self, cx: &Context, params: ManageControlMembershipParams, body: ManageControlMembershipRequest) -> impl Future<Output = Result<ManageControlMembershipResponse, Problem>> + Send;
@@ -3195,9 +3218,9 @@ pub fn register_compute<R: Registrar + ?Sized, H: ComputeApi + 'static>(registra
 
 /// Every `container` operation the API registers: implement each trait and
 /// pass the handler to [`register_container`].
-pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + ManageService {}
+pub trait ContainerApi: CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + LookupImage + ManageService {}
 
-impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + ManageService> ContainerApi for T {}
+impl<T: ?Sized + CreateService + DeleteService + EditService + GetService + GetServiceLogs + ListServices + LookupImage + ManageService> ContainerApi for T {}
 
 /// Registers every `container` operation of `handler`.
 pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -3207,6 +3230,7 @@ pub fn register_container<R: Registrar + ?Sized, H: ContainerApi + 'static>(regi
     register_get_service(registrar, Arc::clone(&handler));
     register_get_service_logs(registrar, Arc::clone(&handler));
     register_list_services(registrar, Arc::clone(&handler));
+    register_lookup_image(registrar, Arc::clone(&handler));
     register_manage_service(registrar, Arc::clone(&handler));
 }
 

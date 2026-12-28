@@ -1,13 +1,18 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations and the two service output reads. They run on the
+//! The six service operations, the two service output reads and the image lookup.
+//! The service operations run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output and `logs` answers getServiceLogs. The node-protocol output messages
 //! (`container_output::Read` and `Tail`) are not part of the contract.
 
+mod image;
 mod logs;
 mod output;
+
+pub(super) use image::Lookups as ImageLookups;
+pub use image::{ImageInspection, ImageRegistry};
 
 use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
@@ -41,6 +46,7 @@ pub(super) const BINDINGS: &[Binding] = &[
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
     (OperationId::GetServiceLogs, Endpoint::ServiceLogs),
+    (OperationId::LookupImage, Endpoint::ImageLookup),
 ];
 
 /// Endpoints served outside `query` and `mutation`: none.
@@ -62,6 +68,9 @@ pub(super) async fn query<S: Store>(
         }
         Endpoint::ServiceLogs => {
             Read::Response(logs::get(state, actor, endpoint.object(ids)?, query).await?)
+        }
+        Endpoint::ImageLookup => {
+            Read::Response(image::get(state, actor, ids.project()?, query).await?)
         }
         _ => return Ok(None),
     }))
