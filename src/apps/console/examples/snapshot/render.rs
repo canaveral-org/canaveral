@@ -73,6 +73,9 @@ pub enum FakeService {
     Broken,
     /// No node can take its copies.
     Waiting,
+    /// Someone stopped it, and a copy still has to.
+    Stopping,
+    Stopped,
 }
 
 impl FakeService {
@@ -84,6 +87,8 @@ impl FakeService {
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
+            Self::Stopping => [fixture::stopping_service(), fixture::stopping_service()],
+            Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
         }
     }
 }
@@ -211,9 +216,26 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
-            fixture
-                .api
-                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
+            if matches!(snapshot.route, Route::NewService(..)) {
+                // One machine of each kind that the image is for.
+                let mut nodes = fixture::nodes();
+                nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
+                let nodes = FakeResponse::new(200, nodes);
+                fixture.api.reply("listNodes", nodes);
+            }
+            // The healthy one is an image with nothing in its way, and the
+            // broken one is not there.
+            let mut image = fixture::nginx();
+            let version = &mut image["platforms"][0];
+            version["problems"] = serde_json::json!([]);
+            version["ports"] = serde_json::json!([8080]);
+            let ready = serde_json::json!([version.clone()]);
+            let answer = match snapshot.service {
+                FakeService::Healthy => FakeResponse::new(200, fixture::found_image(ready)),
+                FakeService::Broken => FakeResponse::problem(404, "image_not_found"),
+                _ => FakeResponse::new(200, fixture::nginx()),
+            };
+            fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();

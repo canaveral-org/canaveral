@@ -2690,7 +2690,9 @@ async fn tenant_matrix() {
                             f.auth("project_admin")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_admin"),
+                        _ if kind.is_some() || volumes || snapshots || databases => {
+                            f.auth("project_admin")
+                        }
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {
@@ -5228,6 +5230,39 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         .await;
     queue.assert_status(200);
     assert_eq!(queue.json(), json!({"waiting": 0}));
+
+    // A key that may read apps but not environments is not told that
+    // environments run.
+    let path = format!("{}/work-queue", f.project_path());
+    let read = |path: String, auth: Auth| {
+        let server = &server;
+        async move {
+            let reply = server.send(Method::GET, &path, &auth, None, None).await;
+            reply.assert_status(200);
+            let value = reply.json();
+            check_schema(
+                "getWorkQueue/200".to_owned(),
+                &contract()["components"]["schemas"]["WorkQueue"],
+                &value,
+            );
+            value["running"].as_array().unwrap().clone()
+        }
+    };
+    let own = read(path.clone(), f.auth("project_key").clone()).await;
+    assert_eq!(own.len(), 4);
+    assert!(own
+        .iter()
+        .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
+    assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
+    let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
+    assert_eq!(seen.len(), 4);
+    for item in seen {
+        assert_eq!(item["nodeId"], f.node.to_string());
+        assert_eq!(item["work"]["organisationId"], f.org.to_string());
+        for hidden in ["id", "projectId", "name"] {
+            assert!(item["work"].get(hidden).is_none(), "{hidden}");
+        }
+    }
     server.stop().await;
 }
 
@@ -7053,6 +7088,14 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
         .any(|item| item["id"] == request));
     assert!(run(&owner, env(&["explain", &request])).await.is_object());
     assert!(run(&operator, words(&["queue"])).await["waiting"].is_u64());
+    let mut own = words(&["work", "--organisation", &org, "--project", &project]);
+    let work = run(&owner, own.clone()).await;
+    assert_eq!(work["waiting"][0]["work"]["id"], request);
+    assert_eq!(work["waiting"][0]["position"], 1);
+    assert_eq!(work["waiting"][0]["reason"], "turn");
+    let everything = run(&operator, words(&["work"])).await;
+    assert_eq!(everything["waiting"].as_array().unwrap().len(), 1);
+    assert_eq!(everything["waiting"][0]["work"].get("id"), None);
     let cancelled = run(
         &owner,
         env(&["cancel", &request, "--generation", &generation]),
@@ -7132,6 +7175,9 @@ async fn environment_cli_requests_reads_and_bounds_environments() {
     let refused = |session: &std::path::Path, args: Vec<String>| {
         assert_eq!(offline(session, &args), Some(2), "{args:?}");
     };
+    // A project is named with its organisation, never alone.
+    own.truncate(3);
+    refused(&offline_session, own);
     // A valid spec does reach the transport and fails there.
     let sent = offline(
         &offline_session,
@@ -8152,14 +8198,7 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
     let f = Fixture::build().await;
     let host = seed_used_volumes(&f, &[6060]).await;
     let owner = session_actor(f.auth("project_admin"));
-    let token = key(
-        &f.s,
-        owner,
-        f.project,
-        995,
-        vec![KeyAction::ProjectRead, KeyAction::PermanentWrite],
-    )
-    .await;
+    let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     let (deploy, owner) = (Auth::key(&token), f.auth("project_admin"));
     let server = f.serve().await;
     let (project, volume) = (f.project_path(), id(6060));
@@ -8204,7 +8243,7 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
     server
         .send(Method::DELETE, &path, &deploy, None, Some(2))
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     let gone = server
         .send(Method::DELETE, &path, owner, None, Some(2))
         .await;
