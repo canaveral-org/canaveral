@@ -39,14 +39,18 @@ impl Drawing {
         Thing::Volume(parsed(&self.volume))
     }
 
-    /// Selects the volume, with the keyboard on the canvas.
     fn at_volume(&self, cx: &mut TestAppContext) {
+        self.at(cx, self.volume());
+    }
+
+    /// Selects a block, with the keyboard on the canvas.
+    fn at(&self, cx: &mut TestAppContext, thing: Thing) {
         cx.update_window(self.window, |_, window, cx| {
             let view = self.screen.read(cx).view().unwrap().clone();
             window.focus(&view.focus_handle(cx), cx);
         })
         .unwrap();
-        choose(cx, self.window, &self.screen, self.volume());
+        choose(cx, self.window, &self.screen, thing);
     }
 
     /// Draws a line from the volume to the service, which is left of it.
@@ -93,6 +97,21 @@ impl Drawing {
 }
 
 const WAITS: &str = "1 change is not applied yet.";
+
+#[gpui_kit::test]
+async fn a_line_can_start_at_the_service_too(cx: &mut TestAppContext) {
+    let drawing = Drawing::new(cx, |_, _| {}).await;
+    let service = drawing.shop.services[0]["id"].as_str().unwrap();
+    drawing.shop.answer_panel(&drawing.fixture, 0);
+    drawing.at(cx, Thing::Service(parsed(service)));
+    // The first point is for addresses, and the next one for volumes.
+    press(cx, drawing.window, &["c", "c", "right", "enter"]);
+    let tree = drawing.says(cx);
+    assert!(
+        tree.contains("api finds the volume in this folder"),
+        "{tree}"
+    );
+}
 
 #[gpui_kit::test]
 async fn a_drawn_line_becomes_real_once_it_is_applied(cx: &mut TestAppContext) {
