@@ -3520,6 +3520,16 @@ coverage:
         tests:
           - canaveral_store::replication::tests::rejects_lagging_promotion_and_serializes_leader_removal
   - capabilities:
+      - feature:slow-control-node-gets-no-vote
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_store::replication::tests::a_node_that_stores_writes_too_slowly_gets_no_vote
+      - job: core/foundation
+        tests:
+          - canaverald::control_membership::tests::only_a_new_voter_with_slow_writes_is_refused
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::slow_voter::a_slow_learner_is_refused_a_vote_until_it_answers_in_time_again
+  - capabilities:
       - membership-error:Unavailable
     checks:
       - job: core/foundation-store
