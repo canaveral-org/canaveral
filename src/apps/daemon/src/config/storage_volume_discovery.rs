@@ -85,6 +85,7 @@ async fn admit(f: &Fixture, object: Object) -> PermanentWork {
     remote(
         f,
         RemotePlacement::ResolveImages {
+            failure: None,
             object,
             generation: 1,
             images: Some([(Uuid::from_u128(50), image)].into()),
@@ -316,7 +317,7 @@ async fn discovery_keeps_live_writers_through_launch_and_lost_final_reports() {
     };
     assert!(
         matches!(launch::replica_spec_with_volumes(service,&BTreeMap::new(),64,bindings),
-        Err(launch::LaunchRefusal::ImageMissing(id)) if id == service.containers[0].image.id)
+        Err(launch::LaunchRefusal::ImageMissing(id)) if id == service.containers[0].image.key())
     );
     stop(&f, work).await;
     *mounts.busy.lock().unwrap() = Some(last);

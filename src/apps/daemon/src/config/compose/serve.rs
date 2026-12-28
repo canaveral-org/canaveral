@@ -389,7 +389,7 @@ pub(super) struct Control {
     installation_name: String,
     node_name: String,
     certificate_seconds: u64,
-    imports: Option<crate::remote_placement::ImportCatalogue>,
+    images: crate::remote_placement::ImageResolver,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -469,9 +469,7 @@ pub(super) async fn compose(
     if !control {
         return Err(local("a host-only daemon must enrol before starting"));
     }
-    let imports = registry_imports
-        .map(|path| crate::remote_placement::ImportCatalogue::open(&path, &state))
-        .transpose()?;
+    let images = crate::remote_placement::ImageResolver::open(registry_imports.as_deref(), &state)?;
     let listener = if control {
         Some(
             BoundListener::bind(listen)
@@ -619,7 +617,7 @@ pub(super) async fn compose(
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -706,7 +704,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -997,7 +995,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 result = control_plane => result,
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
+                _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
                 error = fence.stopped() => Err(error),
