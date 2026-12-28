@@ -170,6 +170,11 @@ impl Screens {
         {
             form.update(cx, |form, _| form.leave());
         }
+        if let (Some((_, canvas)), false) =
+            (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
+        {
+            canvas.update(cx, |canvas, cx| canvas.leave(cx));
+        }
         if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
         {
             nodes.update(cx, |nodes, cx| nodes.leave(cx));
@@ -356,7 +361,6 @@ impl Screens {
         }
     }
 
-    /// The canvas of a project, if it is the one kept.
     /// The canvas of a project. It is made when it is not the one kept.
     pub fn open_canvas(
         &mut self,
@@ -375,6 +379,7 @@ impl Screens {
         screen
     }
 
+    /// The canvas of a project, if it is the one kept.
     pub fn project_canvas(&self, organisation: Id, project: Id) -> Option<&Entity<ProjectCanvas>> {
         self.canvas
             .as_ref()
