@@ -4598,6 +4598,15 @@ async fn request_deadlines_and_header_limits() {
     )
     .await;
     let address = &server.base[7..];
+    // The socket accepts connections before the server is ready, which takes
+    // seconds on a busy machine. The deadlines count from the first answer.
+    let mut ready = TcpStream::connect(address).await.unwrap();
+    let request = format!("GET /api/v1/me HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n");
+    ready.write_all(request.as_bytes()).await.unwrap();
+    let mut reply = Vec::new();
+    ready.read_to_end(&mut reply).await.unwrap();
+    assert!(reply.starts_with(b"HTTP/1.1 401"));
+
     let mut stream = TcpStream::connect(address).await.unwrap();
     let headers = format!(
         "PUT /api/v1/auth/sessions/{} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: 100\r\nOperation-Id: {}\r\n\r\n{{",
