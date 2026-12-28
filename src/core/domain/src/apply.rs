@@ -815,6 +815,8 @@ pub enum CommandRules {
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
+    /// Also recognizes a stopped service in an edit.
+    ServiceStop,
     /// A drain also accepts hosts with services, and moves them.
     HostDrain,
 }
@@ -825,14 +827,29 @@ impl CommandRules {
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::HostDrain => true,
+            Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::HostDrain => true,
         }
     }
 
     fn service_inputs(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
-            Self::ServiceInputs | Self::HostDrain => true,
+            Self::ServiceInputs | Self::ServiceStop | Self::HostDrain => true,
+        }
+    }
+
+    fn service_stop(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::ServiceStop | Self::HostDrain => true,
         }
     }
 
@@ -843,7 +860,8 @@ impl CommandRules {
             | Self::OwnersBuild
             | Self::ServiceEdit
             | Self::AdminsBuild
-            | Self::ServiceInputs => false,
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
             Self::HostDrain => true,
         }
     }
@@ -852,7 +870,9 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild | Self::ServiceInputs | Self::HostDrain => ProjectRules::AdminsBuild,
+            Self::AdminsBuild | Self::ServiceInputs | Self::ServiceStop | Self::HostDrain => {
+                ProjectRules::AdminsBuild
+            }
         }
     }
 }
@@ -1541,10 +1561,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     return Err(StoreError::Corrupt.into());
                 };
                 let value = permanent::row(reader, object)?;
+                let retiring = permanent::retiring_replica(reader, object, &value)?;
                 items.push(PermanentReconcileItem {
                     object,
-                    replicas: value.spec.replica_count(),
-                    retiring: permanent::retiring_replica(reader, object, &value)?,
+                    // Replicas of a stopped service retire together.
+                    replicas: match retiring {
+                        Some(last) if value.spec.stopped() => last,
+                        _ => value.visited_slots(),
+                    },
+                    retiring,
                     standins: container::moves::standin_slots(reader, object)?,
                     moving: container::moves::moving(reader, object, &value)?,
                 });

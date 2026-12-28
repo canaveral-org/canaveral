@@ -18,6 +18,9 @@ pub struct ServiceSlot<R> {
     pub generation: Version,
     pub replicas: u16,
     pub retiring_replica: Option<u16>,
+    /// The service is stopped: every replica retires at once, not only the
+    /// highest one.
+    pub stopped: bool,
     /// An extra copy outside the desired slots.
     pub standin: bool,
     /// Told to stop and give up its reservation: a copy that leaves a
@@ -69,6 +72,13 @@ pub enum VisitAction {
     Done,
 }
 
+impl<R> ServiceSlot<R> {
+    fn retiring(&self, replica: u16) -> bool {
+        self.retiring_replica
+            .is_some_and(|last| replica == last || (self.stopped && replica < last))
+    }
+}
+
 /// Whether a visit to this slot can act, and if so whether the slot is
 /// being withdrawn for good (its service deleted, this replica scaled down or
 /// this extra copy no longer needed).
@@ -77,7 +87,7 @@ pub fn slot_withdrawing(
     replica: u16,
 ) -> Option<bool> {
     let deleting = view.state == PermanentState::Deleting;
-    let scaling_down = view.retiring_replica == Some(replica);
+    let scaling_down = view.retiring(replica);
     if !scaling_down && !view.standin && replica >= view.replicas {
         return None;
     }
@@ -100,7 +110,7 @@ fn cleanup_ready(view: &ServiceSlot<impl AsRef<[PermanentRun]>>, permit: ReportP
     let deleting = view.state == PermanentState::Deleting;
     view.runs.as_ref().iter().any(|run| {
         // The view is one slot's, so a run's replica is the visited one.
-        let scaling_down = view.retiring_replica == Some(run.work.replica);
+        let scaling_down = view.retiring(run.work.replica);
         run.work.permit == permit
             && ((run.retiring
                 && run.hold.is_none()
@@ -133,7 +143,6 @@ pub fn plan_visit(
     let Some(withdrawing) = slot_withdrawing(view, replica) else {
         return VisitAction::Done;
     };
-    let scaling_down = view.retiring_replica == Some(replica);
     if withdrawing {
         // Renewal is withdrawn. A possibly running permit waits for
         // the host's ordered report before reconciliation can release it.
@@ -143,7 +152,8 @@ pub fn plan_visit(
                 withdrawing,
             },
             Some(_) => VisitAction::Done,
-            None if scaling_down
+            // The span contracts from the highest replica down.
+            None if view.retiring_replica == Some(replica)
                 || view.standin
                 || view.reservation.is_some()
                 || replica + 1 == view.replicas =>

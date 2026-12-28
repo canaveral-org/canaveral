@@ -202,6 +202,28 @@ pub(in crate::apply) fn retire(
     save(plan, reader, object, moves)
 }
 
+/// Ends the extra copies that an edit to `value` leaves without a use. A later
+/// edit, such as a start right after a stop, does not bring them back.
+pub(in crate::apply) fn end_unneeded(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+) -> Decision<()> {
+    let mut moves = moves(reader, object)?;
+    let mut changed = false;
+    for copy in moves.standins.values_mut() {
+        if !copy.retiring && over(value, copy) {
+            copy.retiring = true;
+            changed = true;
+        }
+    }
+    if changed {
+        save(plan, reader, object, moves)?;
+    }
+    Ok(())
+}
+
 /// Forgets an extra copy that holds nothing any more, or the withdrawal of a
 /// slot whose reservation this plan gives back.
 pub(in crate::apply) fn forget(

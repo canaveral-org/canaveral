@@ -1366,6 +1366,7 @@ mod tests {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         };
         let failure = resolver.resolve(project, &spec).await.unwrap_err();
         assert!(failure.settled);

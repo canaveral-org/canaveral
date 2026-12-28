@@ -4400,6 +4400,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceInputs,
         ),
         (
+            serde_json::json!({"service_stop": {"command": bare}}),
+            None,
+            CommandRules::ServiceStop,
+        ),
+        (
             serde_json::json!({"host_drain": {"command": bare}}),
             None,
             CommandRules::HostDrain,
@@ -4440,6 +4445,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
+        serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"host_drain": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());

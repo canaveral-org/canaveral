@@ -578,6 +578,73 @@ fn changing_a_service_during_a_drain_finishes_both() {
     }
 }
 
+/// A stop at any moment of a move ends every copy, the extra one too, and the
+/// service counts as stopped only then. A start at any moment after it brings
+/// back the desired copies, and no extra copy that was already ending.
+#[test]
+fn a_stop_and_a_start_at_any_moment_of_a_move_leave_no_extra_copy() {
+    let stopped = |cluster: &Cluster| {
+        permanent::row(&cluster.tx, cluster.service())
+            .ok()
+            .unwrap()
+            .conditions
+            .iter()
+            .any(|condition| condition.kind == PermanentConditionType::Stopped)
+    };
+    let held = |cluster: &Cluster| {
+        [HOST, SECOND, THIRD]
+            .map(|node| cluster.reserved(node))
+            .iter()
+            .sum::<usize>()
+    };
+    let switch = |cluster: &mut Cluster, stopped: bool, when: &str| {
+        let applied = cluster.edit(serde_json::json!({"workload":{"config":{"stopped": stopped}}}));
+        assert!(
+            matches!(applied, Applied::Resource(_)),
+            "{when}: {applied:?}"
+        );
+    };
+    let mut early = false;
+    for passes in 0..12 {
+        for wait in [0, 1, 2, 3, 40] {
+            let when = format!("stopped after {passes} passes, started after {wait}");
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 2);
+            cluster.drain(HOST, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            switch(&mut cluster, true, &when);
+            for _ in 0..wait {
+                cluster.control();
+                cluster.check(0, "after control");
+                cluster.hosts();
+                cluster.check(0, "after the hosts");
+                assert!(cluster.serving(cluster.service()).is_empty(), "{when}");
+                if stopped(&cluster) {
+                    assert_eq!(held(&cluster), 0, "{when}");
+                    assert!(cluster.moves().standins.is_empty(), "{when}");
+                }
+            }
+            if wait == 40 {
+                assert!(stopped(&cluster), "{when}");
+            }
+            early |= !cluster.moves().standins.is_empty();
+            switch(&mut cluster, false, &when);
+            assert!(
+                cluster.moves().standins.values().all(|copy| copy.retiring),
+                "{when}"
+            );
+            cluster.settle(0);
+            assert_eq!(cluster.serving(cluster.service()).len(), 2, "{when}");
+            assert_eq!(cluster.reserved(HOST), 0, "{when}");
+            assert_eq!(held(&cluster), 2, "{when}");
+            assert_eq!(cluster.moves(), ServiceMoves::default(), "{when}");
+        }
+    }
+    assert!(early, "no start met an extra copy that was still ending");
+}
+
 #[test]
 fn a_scale_up_into_an_extra_copy_is_refused_until_it_is_gone() {
     let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
