@@ -63,6 +63,7 @@ async fn beside_project(
     fixture
         .api
         .reply("listNodes", FakeResponse::new(200, common::nodes()));
+    fixture.answer_no_choice();
     let asked = Asked::default();
     let (closed, went_to) = (asked.closed.clone(), asked.went_to.clone());
     let opened = cx.update(|cx| {

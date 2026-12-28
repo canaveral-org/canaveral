@@ -47,6 +47,7 @@ async fn on_service(
     for answer in answers {
         fixture.api.reply("getService", answer);
     }
+    fixture.answer_no_choice();
     visit(cx, window, &shell, service_route());
     (window, shell)
 }
@@ -115,6 +116,7 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
     );
 
     // The row opens the service, and going back does not read the list again.
+    fixture.answer_no_choice();
     fixture.api.reply("getService", ok(common::api_service()));
     fixture
         .api
@@ -192,6 +194,7 @@ async fn someone_who_is_not_an_admin_learns_who_sees_the_services(cx: &mut TestA
     fixture
         .api
         .reply("getService", FakeResponse::problem(403, "forbidden"));
+    fixture.answer_no_choice();
     visit(cx, window, &shell, service_route());
     let service = screen(cx, &shell);
     let state = cx.update(|cx| service.read(cx).service().read(cx).state().clone());
@@ -260,6 +263,7 @@ async fn an_operator_reads_the_names_of_the_nodes(cx: &mut TestAppContext) {
     let healthy = vec![copy_report(0, "ready", 0, 0)];
     let steps = Some(vec![placed(0, NODE_ONE)]);
     answer_list(&fixture);
+    fixture.answer_no_choice();
     fixture.api.reply(
         "getService",
         ok(running_service(SERVICE, "example-api", 1, healthy, steps)),

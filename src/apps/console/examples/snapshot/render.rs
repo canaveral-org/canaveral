@@ -41,6 +41,10 @@ pub enum FakeSession {
     SignedOut,
     /// Ada Example, a member of two organisations.
     SignedIn,
+    /// Ben Example, who only uses apps.
+    Member,
+    /// Ben Example, as an admin of one of the two projects.
+    ProjectAdmin,
     /// The API is still answering.
     Connecting,
     /// The API no longer accepts the saved session.
@@ -265,6 +269,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_queue(true);
             fixture.answer_routes();
             fixture.answer_databases();
+            fixture.api.reply(
+                "listShownApps",
+                FakeResponse::new(200, fixture::shown_apps(true)),
+            );
+            // The dialog that changes the tile of the service.
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, fixture::api_service()));
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
             fixture
@@ -287,6 +299,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
                     serde_json::json!({ "fits": false, "reason": "ephemeral_quota" }),
                 ),
             );
+        }
+        FakeSession::Member => fixture.answer_member([
+            fixture::shown_apps(false),
+            fixture::no_apps(&["Ada Example", "Lin Example"]),
+        ]),
+        FakeSession::ProjectAdmin => {
+            let mut apps = fixture::shown_apps(true);
+            apps["items"][2]["reportedAt"] = serde_json::json!(1_880);
+            apps["items"][2]["reportedBy"] = serde_json::json!("Lin Example");
+            fixture.answer_member([apps, fixture::other_apps()]);
         }
         FakeSession::Connecting => fixture.api.hang("getMe"),
         FakeSession::Expired => fixture

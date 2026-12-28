@@ -23,7 +23,7 @@ use crate::{
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
-        text::{permanent as shared, services as list_words, TRY_AGAIN},
+        text::{apps, permanent as shared, services as list_words, TRY_AGAIN},
         usage::{self, Measure, Usage},
     },
     screens,
@@ -639,6 +639,15 @@ impl ServicePanel {
         Some(look::part("volumes", words::VOLUMES, None, content, cx))
     }
 
+    /// Whether members see it on their dashboard, for who chooses that.
+    fn members(&self, cx: &App) -> Option<AnyElement> {
+        let tile = self.service.read(cx).tile().clone();
+        tile.read(cx).is_offered(cx).then(|| {
+            let content = div().text_size(px(14.)).child(tile);
+            look::part("members", apps::MEMBERS_SECTION, None, content, cx)
+        })
+    }
+
     fn actions(&self, service: &ServiceResource, cx: &Context<Self>) -> AnyElement {
         let enabled = service.state != PermanentState::Deleting;
         let toggle: Act = |this, window, cx| {
@@ -855,6 +864,7 @@ impl ServicePanel {
                 body.push(self.copies(&service, &copies, cx));
                 body.extend(self.last_error(&copies, cx));
                 body.push(self.addresses(&service, cx));
+                body.extend(self.members(cx));
                 body.extend(self.volumes(&service, cx));
                 body.push(self.technical(&service, cx));
                 let foot = div()
@@ -921,6 +931,7 @@ impl ServicePanel {
         let mut runs = vec![self.usage(&service, cx), self.copies(&service, &copies, cx)];
         runs.extend(self.last_error(&copies, cx));
         let mut reached = vec![self.addresses(&service, cx)];
+        reached.extend(self.members(cx));
         reached.extend(self.volumes(&service, cx));
         div()
             .id("service-panel")

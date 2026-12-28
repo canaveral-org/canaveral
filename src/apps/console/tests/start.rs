@@ -69,7 +69,7 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
     // Its key does nothing, and the others keep their places.
     press(cx, window, &["secondary-2"]);
     assert_eq!(route(cx, &shell), Route::Projects);
-    press(cx, window, &["secondary-4"]);
+    press(cx, window, &["secondary-5"]);
     assert_eq!(route(cx, &shell), Route::Account);
 }
 
@@ -88,7 +88,7 @@ async fn signing_in_leads_to_the_projects_once(cx: &mut TestAppContext) {
     click(cx, window, "sign-in");
     assert_eq!(route(cx, &shell), Route::Projects);
     // The keyboard still works: the form that had the focus is gone.
-    press(cx, window, &["secondary-4"]);
+    press(cx, window, &["secondary-5"]);
     assert_eq!(route(cx, &shell), Route::Account);
 }
 
@@ -191,7 +191,7 @@ async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut 
         .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
     let (window, shell) = launch(cx, fixture.connection()).await;
     click(cx, window, "Account");
-    press(cx, window, &["up", "up"]);
+    press(cx, window, &["up", "up", "up"]);
     assert_eq!(common::focused(cx, window), "Cluster");
 
     sign_in_again(cx, &fixture);

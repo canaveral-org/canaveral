@@ -14,6 +14,8 @@ pub mod account;
 pub mod change_dialog;
 #[path = "../access/screens/connection.rs"]
 pub mod connection;
+#[path = "../dashboard/screens/dashboard.rs"]
+pub mod dashboard;
 #[path = "../storage/screens/databases.rs"]
 pub mod databases;
 #[path = "../compute/screens/ephemeral.rs"]
@@ -50,10 +52,14 @@ pub mod routes;
 pub mod scope;
 #[path = "../access/screens/secret_dialog.rs"]
 pub mod secret_dialog;
+#[path = "../dashboard/screens/sending.rs"]
+mod sending;
 #[path = "../compute/screens/service.rs"]
 pub mod service;
 #[path = "../compute/screens/services.rs"]
 pub mod services;
+#[path = "../dashboard/screens/show_app.rs"]
+pub mod show_app;
 #[path = "../access/screens/start.rs"]
 pub mod start;
 #[path = "../compute/screens/vm.rs"]
@@ -75,13 +81,13 @@ use crate::{
 };
 
 use self::{
-    account::AccountScreen, connection::ConnectionScreen, databases::DatabasesScreen,
-    ephemeral::EphemeralScreen, installation::InstallationScreen, new_service::NewServiceScreen,
-    node::NodeScreen, nodes::NodesScreen, organisation::OrganisationScreen,
-    organisations::OrganisationsScreen, placement::PlacementScreen, project::ProjectScreen,
-    projects::ProjectsScreen, queue::QueueScreen, route::RouteScreen, routes::RoutesScreen,
-    scope::ProjectChoice, service::ServiceScreen, services::ServicesScreen, vm::VmScreen,
-    vms::VmsScreen,
+    account::AccountScreen, connection::ConnectionScreen, dashboard::DashboardScreen,
+    databases::DatabasesScreen, ephemeral::EphemeralScreen, installation::InstallationScreen,
+    new_service::NewServiceScreen, node::NodeScreen, nodes::NodesScreen,
+    organisation::OrganisationScreen, organisations::OrganisationsScreen,
+    placement::PlacementScreen, project::ProjectScreen, projects::ProjectsScreen,
+    queue::QueueScreen, route::RouteScreen, routes::RoutesScreen, scope::ProjectChoice,
+    service::ServiceScreen, services::ServicesScreen, vm::VmScreen, vms::VmsScreen,
 };
 
 /// Goes to a screen, as the navigation does.
@@ -128,6 +134,7 @@ pub struct Screens {
     /// The last route visited.
     route: Option<((Id, Id, Id), Entity<RouteScreen>)>,
     databases: Option<Entity<DatabasesScreen>>,
+    dashboard: Option<Entity<DashboardScreen>>,
 }
 
 impl Screens {
@@ -156,7 +163,13 @@ impl Screens {
             routes: None,
             route: None,
             databases: None,
+            dashboard: None,
         }
+    }
+
+    /// The dashboard, once it has been visited.
+    pub fn dashboard(&self) -> Option<&Entity<DashboardScreen>> {
+        self.dashboard.as_ref()
     }
 
     /// The screen of `route`, made now if this is its first visit.
@@ -168,6 +181,11 @@ impl Screens {
         }
         match route {
             Route::Connection => self.connection.clone().into_any_element(),
+            Route::Dashboard => self
+                .dashboard
+                .get_or_insert_with(|| cx.new(DashboardScreen::new))
+                .clone()
+                .into_any_element(),
             Route::Account => self
                 .account
                 .get_or_insert_with(|| {
@@ -511,6 +529,10 @@ impl Screens {
             }
             Route::Services => ServicesScreen::tools(self.services()?, cx),
             Route::Databases => DatabasesScreen::tools(self.databases()?, cx),
+            Route::Dashboard => {
+                let screen = self.dashboard()?.clone();
+                screen.update(cx, |screen, cx| screen.tools(cx))
+            }
             _ => None,
         }
     }

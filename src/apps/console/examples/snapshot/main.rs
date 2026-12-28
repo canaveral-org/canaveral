@@ -18,8 +18,8 @@ Usage: cargo run --example snapshot -- <file.png> [options]
                          on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
-  --session <name>       signed-out, signed-in, connecting, expired or
-                         unreachable, from a fake API, or saved for the
+  --session <name>       signed-out, signed-in, member, project-admin,
+                         connecting, expired or unreachable, from a fake API, or saved for the
                          sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, starting,
                          broken, waiting, stopping or stopped. An image that
@@ -90,6 +90,8 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 snapshot.session = match value.as_str() {
                     "signed-out" => FakeSession::SignedOut,
                     "signed-in" => FakeSession::SignedIn,
+                    "member" => FakeSession::Member,
+                    "project-admin" => FakeSession::ProjectAdmin,
                     "connecting" => FakeSession::Connecting,
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,

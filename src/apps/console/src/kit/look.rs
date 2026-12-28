@@ -31,7 +31,10 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 // Only these are put in the application, of the more than a thousand there are.
 icon_assets!(
     Pictures,
-    [House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Braces]
+    [
+        House, LayoutGrid, Server, Database, AppWindow, CircleUser, Box, HardDrive, Monitor, Globe,
+        Braces
+    ]
 );
 
 /// A picture for a place, a kind of thing or a way to do something.
@@ -41,6 +44,7 @@ pub enum Symbol {
     Projects,
     Cluster,
     Storage,
+    Apps,
     Account,
     /// The text that a resource is written in.
     Json,
@@ -55,6 +59,7 @@ impl Symbol {
             Symbol::Projects => IconName::LayoutGrid,
             Symbol::Cluster => IconName::Server,
             Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
+            Symbol::Apps => IconName::AppWindow,
             Symbol::Account => IconName::CircleUser,
             Symbol::Json => IconName::Braces,
             Symbol::Kind(Kind::Service) => IconName::Box,
@@ -158,8 +163,8 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Cluster, Home, Json, Projects, Storage};
-        let others = [Home, Projects, Cluster, Storage, Account, Json];
+        use Symbol::{Account, Apps, Cluster, Home, Json, Projects, Storage};
+        let others = [Home, Projects, Cluster, Storage, Apps, Account, Json];
         for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }

@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use canaveral_sdk::types::Me;
 use gpui_kit::{
     div, prelude::FluentBuilder as _, Action as _, AnyElement, App, AppContext as _, Context,
     Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding,
@@ -11,12 +10,14 @@ use gpui_kit::{
 };
 
 use crate::{
-    api::Session,
+    api::{self, Live, Session},
     kit::{self, Icon, Place, Symbol},
     model::{
+        apps::{self, ProjectApps},
         history::History,
+        live::LiveState,
         look::Tone,
-        route::{Area, Route, AREAS},
+        route::{Area, Audience, Route, AREAS},
         session::Session as State,
         text,
     },
@@ -60,19 +61,19 @@ pub(crate) fn init(cx: &mut App) {
         })
         .collect();
     cx.bind_keys(bindings);
-    set_menus(None, cx);
+    set_menus(Audience::Operators, cx);
 }
 
-/// The application menu, with what this person is offered.
-fn set_menus(me: Option<&Me>, cx: &mut App) {
+/// The application menu, with what these people are offered.
+fn set_menus(audience: Audience, cx: &mut App) {
     // The main places first, and then what is inside them.
     let main = AREAS
         .iter()
-        .filter(|area| area.entrance(me).is_some())
+        .filter(|area| area.entrance(audience).is_some())
         .map(|area| MenuItem::action(area.title, GoTo(area.main())));
     let deeper = AREAS.iter().flat_map(|area| &area.routes[1..]);
     let deeper = deeper
-        .filter(|route| route.is_offered(me))
+        .filter(|route| route.is_offered(audience))
         .map(|route| MenuItem::action(route.title(), GoTo(*route)));
     cx.set_menus([
         Menu::new(text::APP_NAME).items([MenuItem::action(text::QUIT, Quit)]),
@@ -104,8 +105,14 @@ pub struct Shell {
     /// Whether the next sign-in leads from the Connection screen to where the
     /// person works. A connection that comes back does not move them.
     leads_home: bool,
-    /// Whether the menu is made for an operator, while someone is signed in.
-    menus_for: Option<bool>,
+    /// Whom the bars and the menu are for. While nobody is signed in they
+    /// offer everything, and no screen shows anything.
+    audience: Audience,
+    /// The sign-in that `audience` belongs to.
+    epoch: Option<u64>,
+    /// What the projects show, which tells whom the window is for when the
+    /// account does not.
+    apps: Option<(Entity<Live<Vec<ProjectApps>>>, Subscription)>,
     _appearance: Subscription,
     _focus: Subscription,
     _session: Subscription,
@@ -129,16 +136,7 @@ impl Shell {
             if home {
                 shell.follow_sign_in(window, cx);
             }
-            // Someone else may be offered other places and tabs.
-            if shell.on_hidden_place(window, cx) {
-                window.focus(&shell.content, cx);
-            }
-            let me = shell.session.read(cx).state().me().cloned();
-            let menus_for = me.as_ref().map(|me| me.account.operator);
-            if menus_for != std::mem::replace(&mut shell.menus_for, menus_for) {
-                set_menus(me.as_ref(), cx);
-            }
-            cx.notify();
+            shell.follow_audience(window, cx);
         });
         let content = cx.focus_handle();
         // Keys reach the window's actions only while something has focus.
@@ -147,7 +145,7 @@ impl Shell {
         let navigate: crate::screens::Navigate = Rc::new(move |route, window, cx| {
             let _ = shell.update(cx, |shell, cx| shell.go_to(route, window, cx));
         });
-        Self {
+        let mut this = Self {
             session,
             screens: Screens::new(navigate, window, cx),
             history: History::new(Route::Connection),
@@ -157,7 +155,9 @@ impl Shell {
             places: AREAS.iter().map(|_| cx.focus_handle()).collect(),
             tabs: Route::all().map(|_| cx.focus_handle()).collect(),
             leads_home: home,
-            menus_for: None,
+            audience: Audience::Operators,
+            epoch: None,
+            apps: None,
             _appearance: kit::theme::follow_system(window, cx),
             // What had the focus can go away, such as the button that opened
             // another screen. Without a focus no key would reach the window.
@@ -166,7 +166,55 @@ impl Shell {
                 window.focus(nearest.as_ref().unwrap_or(&shell.content), cx);
             }),
             _session: observing,
+        };
+        this.follow_audience(window, cx);
+        this
+    }
+
+    /// Offers the person the screens that are for them. Someone who signs in
+    /// is a member until their account or a project says otherwise.
+    fn follow_audience(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let epoch = session.epoch();
+        let known = match session.state().me() {
+            None => Some(Audience::Operators),
+            // Nobody has a role in a project without one in its organisation.
+            Some(me) if me.memberships.is_empty() && !me.account.operator => {
+                Some(Audience::Members)
+            }
+            Some(me) => apps::runs(me),
+        };
+        let arrived = epoch != std::mem::replace(&mut self.epoch, epoch);
+        let audience = if let Some(audience) = known {
+            self.apps = None;
+            audience
+        } else {
+            let (live, _) = self.apps.get_or_insert_with(|| {
+                let live = api::shown_apps(cx);
+                let observing = cx.observe_in(&live, window, |shell, _, window, cx| {
+                    shell.follow_audience(window, cx);
+                });
+                (live, observing)
+            });
+            match live.read(cx).state() {
+                LiveState::Loaded(projects) => apps::audience(projects),
+                LiveState::Empty => Audience::Members,
+                // A read that fails takes no screen away.
+                _ if arrived => Audience::Members,
+                _ => self.audience,
+            }
+        };
+        if audience != std::mem::replace(&mut self.audience, audience) {
+            set_menus(audience, cx);
         }
+        if !audience.may_visit(self.route()) {
+            // Nothing that they may not see stays behind Back.
+            self.history = History::new(Route::Dashboard);
+            window.focus(&self.content, cx);
+        } else if self.on_hidden_place(window) {
+            window.focus(&self.content, cx);
+        }
+        cx.notify();
     }
 
     /// Goes from the Connection screen to where the person works, once each
@@ -211,6 +259,9 @@ impl Shell {
     }
 
     pub fn go_to(&mut self, route: Route, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.audience.may_visit(route) {
+            return;
+        }
         let moved = self.history.visit(route);
         self.moved(moved, window, cx);
     }
@@ -248,37 +299,36 @@ impl Shell {
         }
         // Keys reach the window's actions only while something has the focus.
         // What had it on the last screen is gone, and so may be its tab or place.
-        if !self.keeps_focus(window, cx) {
+        if !self.keeps_focus(window) {
             window.focus(&self.content, cx);
         }
         cx.notify();
     }
 
     /// Whether the focus is on something that is still there on this screen.
-    fn keeps_focus(&self, window: &Window, cx: &App) -> bool {
+    fn keeps_focus(&self, window: &Window) -> bool {
         let mut bars = [&self.back, &self.forward]
             .into_iter()
             .chain(&self.places)
             .chain(&self.tabs);
-        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window, cx)
+        bars.any(|focus| focus.is_focused(window)) && !self.on_hidden_place(window)
     }
 
     /// Whether a place or a tab that the bars do not show has the focus.
-    fn on_hidden_place(&self, window: &Window, cx: &App) -> bool {
-        let shown = self.tab_routes(cx);
+    fn on_hidden_place(&self, window: &Window) -> bool {
+        let shown = self.tab_routes();
         let mut tabs = Route::all().zip(&self.tabs);
         let mut places = AREAS.iter().zip(&self.places);
         tabs.any(|(tab, focus)| focus.is_focused(window) && !shown.contains(&tab))
-            || places.any(|(area, focus)| {
-                focus.is_focused(window) && self.place_route(area, cx).is_none()
-            })
+            || places
+                .any(|(area, focus)| focus.is_focused(window) && self.place_route(area).is_none())
     }
 
     /// Where a place in the side bar leads. A place that this person is not
     /// offered is left out, except while they are in it.
-    fn place_route(&self, area: &Area, cx: &App) -> Option<Route> {
+    fn place_route(&self, area: &Area) -> Option<Route> {
         let current = self.route();
-        let entrance = area.entrance(self.session.read(cx).state().me());
+        let entrance = area.entrance(self.audience);
         entrance.or_else(|| (area == current.area()).then_some(current))
     }
 
@@ -311,7 +361,7 @@ impl Shell {
             .zip(&self.places)
             .filter_map(|(area, focus)| {
                 let symbol = Some(symbol(area));
-                let route = self.place_route(area, cx)?;
+                let route = self.place_route(area)?;
                 Some(self.place(area.title, symbol, route, area == current, focus, cx))
             })
             .collect();
@@ -322,15 +372,14 @@ impl Shell {
 
     /// The screens beside this one in its place. A screen of one thing has
     /// none: Back leads from it to where it was opened.
-    fn tab_routes(&self, cx: &App) -> Vec<Route> {
+    fn tab_routes(&self) -> Vec<Route> {
         let current = self.route();
         let routes = current.area().routes;
         if !routes.contains(&current) {
             return Vec::new();
         }
-        let me = self.session.read(cx).state().me();
         // The current screen keeps its tab, so it is clear where one is.
-        let offered = |route: &Route| *route == current || route.is_offered(me);
+        let offered = |route: &Route| *route == current || route.is_offered(self.audience);
         let shown: Vec<_> = routes.iter().copied().filter(offered).collect();
         if shown.len() > 1 {
             shown
@@ -342,7 +391,7 @@ impl Shell {
     fn tabs(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let route = self.route();
         let area = route.area();
-        let shown = self.tab_routes(cx);
+        let shown = self.tab_routes();
         if shown.is_empty() {
             return None;
         }
@@ -475,7 +524,7 @@ impl Render for Shell {
                 // nothing where there is no button.
                 let area = route.area();
                 let route = if *route == area.main() {
-                    shell.place_route(area, cx)
+                    shell.place_route(area)
                 } else {
                     Some(*route)
                 };
@@ -510,6 +559,7 @@ fn symbol(area: &Area) -> Symbol {
     match area.main() {
         Route::Nodes => Symbol::Cluster,
         Route::Databases => Symbol::Storage,
+        Route::Dashboard => Symbol::Apps,
         Route::Account => Symbol::Account,
         _ => Symbol::Projects,
     }

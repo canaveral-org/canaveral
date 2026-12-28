@@ -8481,6 +8481,25 @@ coverage:
           - canaveral_console::model::databases::tests::a_service_that_is_being_removed_is_not_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-dashboard
+    checks:
+      - job: core/console
+        tests:
+          - dashboard::a_member_lands_on_the_dashboard_and_gets_no_technical_screen
+          - dashboard::an_app_opens_at_its_address_and_becomes_a_favourite
+          - dashboard::a_member_tells_the_admins_that_an_app_does_not_work
+          - dashboard::someone_in_no_project_is_told_what_to_do
+          - dashboard::an_admin_of_one_project_gets_the_canvas_and_the_tiles_of_the_other
+          - dashboard::an_admin_shows_a_service_with_a_preview
+          - dashboard::a_signed_out_window_shows_no_apps
+          - canaveral_console::model::apps::tests::who_builds_gets_the_screens_for_it
+          - canaveral_console::model::apps::tests::a_favourite_is_not_shown_twice
+          - canaveral_console::model::apps::tests::only_a_web_address_of_a_working_app_opens
+          - canaveral_console::model::text::apps::tests::a_time_is_told_in_one_unit
+          - canaveral_console::model::text::apps::tests::names_read_as_a_sentence
+          - canaveral_console::model::route::tests::a_member_gets_no_technical_screen
+          - canaveral_console::kit::app_tile::tests::every_icon_of_an_app_has_a_picture
+  - capabilities:
       - feature:console-update-consent
     checks:
       - job: core/console-app

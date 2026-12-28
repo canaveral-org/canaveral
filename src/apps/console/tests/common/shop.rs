@@ -243,6 +243,7 @@ impl Shop {
             fixture.api.reply("getServiceMetrics", used);
         }
         self.answer_lists(fixture);
+        fixture.answer_no_choice();
     }
 
     /// Answers the lists that the panel shares with other screens. The Console

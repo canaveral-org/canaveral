@@ -59,6 +59,9 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
+/// Draws what the change will make of what the form holds now.
+pub type Preview = Box<dyn Fn(&Values, &App) -> AnyElement>;
+
 /// What a form has besides its text fields: choices, and boxes to tick under
 /// a name. A note under the introduction says what the change is of, such as a
 /// name, or what is lost with it.
@@ -68,6 +71,8 @@ pub struct Form {
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
+    /// Drawn again each time the form changes.
+    pub preview: Option<Preview>,
 }
 
 /// What the form holds when it is sent: what the fields hold, in order, which
@@ -150,6 +155,7 @@ pub struct ChangeDialog {
     fields: Vec<Field>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
+    preview: Option<Preview>,
     checks: (&'static str, Vec<CheckSpec>),
     note: Vec<String>,
     stage: Stage,
@@ -253,6 +259,10 @@ impl ChangeDialog {
             .iter()
             .map(|field| field.on_submit(window, cx, |this, window, cx| this.submit(window, cx)))
             .collect();
+        if form.preview.is_some() {
+            let drawn_again = |_: &mut Self, cx: &mut Context<Self>| cx.notify();
+            subscriptions.extend(fields.iter().map(|field| field.on_change(cx, drawn_again)));
+        }
         let mutations = Mutations::global(cx);
         subscriptions.push(cx.observe_in(&mutations, window, |this, _, window, cx| {
             this.mutation_changed(window, cx);
@@ -272,6 +282,7 @@ impl ChangeDialog {
             fields,
             choices: form.choices,
             choice_help: form.choice_help,
+            preview: form.preview,
             checks: form.checks,
             note: form.note,
             stage: Stage::Editing(None),
@@ -329,17 +340,21 @@ impl ChangeDialog {
         &self.fields
     }
 
+    fn values(&self, cx: &App) -> Values {
+        Values {
+            text: self.fields.iter().map(|field| field.value(cx)).collect(),
+            choices: self.choices.iter().map(|choice| choice.selected).collect(),
+            checks: self.checks.1.iter().map(|check| check.checked).collect(),
+        }
+    }
+
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.stage, Stage::Editing(_)) {
             return;
         }
         // The change sent before has settled: a new one replaces it.
         self.forget_settled(cx);
-        let values = Values {
-            text: self.fields.iter().map(|field| field.value(cx)).collect(),
-            choices: self.choices.iter().map(|choice| choice.selected).collect(),
-            checks: self.checks.1.iter().map(|check| check.checked).collect(),
-        };
+        let values = self.values(cx);
         match (self.send)(&values, cx) {
             Ok(id) => {
                 self.mutation = Some(id);
@@ -532,6 +547,7 @@ impl Render for ChangeDialog {
             .when(!checks.is_empty(), |this| {
                 this.child(kit::group("checks", checks_name, checks, cx))
             })
+            .children(self.preview.as_ref().map(|draw| draw(&self.values(cx), cx)))
             .when_some(problem, |this, wording| {
                 this.child(kit::paragraphs(
                     "problem",
