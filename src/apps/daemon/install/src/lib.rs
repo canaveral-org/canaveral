@@ -1029,8 +1029,8 @@ impl<'a, H: Host> Installer<'a, H> {
     }
 
     /// These run the installed binary. The network they work in stays, and so
-    /// does the keeper, which ends every container when it stops. A new
-    /// executor ends the containers of the one before in any case.
+    /// does the keeper, which ends every container when it stops. A container
+    /// runs on until its deadline, and the new executor takes it over.
     fn stop_workers(&self, deployment: &Deployment) -> Result<()> {
         for (unit, _) in self.companions(deployment).iter().rev() {
             if ![NETWORK_UNIT, KEEPER_UNIT].contains(&unit.service) {

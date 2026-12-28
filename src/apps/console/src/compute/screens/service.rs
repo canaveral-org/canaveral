@@ -11,17 +11,18 @@ use gpui_kit::{
 use crate::{
     api::{self, live, Kind, Live, Session, WithSpec},
     model::{
-        errors,
+        errors::{self, Wording},
         live::LiveState,
         route::Route,
         service_forms::{self, ContainerForm},
         services::{self, Copy, CopyState},
-        text::{permanent as shared, services as words},
+        text::{permanent as shared, services as words, volume_use as volume_words},
+        volume_use::{self, Around, Offer},
     },
 };
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Content, Done, Form, Values},
+    change_dialog::{self, Change, ChangeDialog, ChoiceSpec, Content, Done, Form, Values},
     permanent::{self, field, Reload, Version},
     service_size::SizeForm,
     Navigate,
@@ -278,6 +279,130 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    /// Opens the dialog that gives a container of the service one of these
+    /// volumes. What there is only one of is not asked.
+    pub fn give_volume(&mut self, offers: Vec<Offer>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let service = read.resource.clone();
+        let writers = volume_use::writers(&service);
+        let named = |offer| volume_words::offer(offer, self.nodes(cx));
+        let mut note = Vec::new();
+        let mut choices = Vec::new();
+        let asks_volume = offers.len() > 1;
+        if asks_volume {
+            let options = offers
+                .iter()
+                .map(|offer| (offer.id.to_string(), named(offer)));
+            choices.push(ChoiceSpec {
+                id: "volume-choice",
+                name: volume_words::VOLUME_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        } else {
+            note.extend(offers.first().map(named));
+        }
+        let asks_writer = writers.len() > 1;
+        if asks_writer {
+            let options = writers.iter().map(|(_, name)| (name.clone(), name.clone()));
+            choices.push(ChoiceSpec {
+                id: "writer-choice",
+                name: volume_words::WRITER_CHOICE,
+                options: options.collect(),
+                selected: None,
+            });
+        }
+        if volume_use::moves(&service, &offers) {
+            note.push(volume_words::FOLLOWS.into());
+        }
+        note.push(volume_words::HIDES.into());
+        note.extend(words::managed(&service));
+        let intro = match services::rest(&service) {
+            None => volume_words::GIVE_INTRO,
+            Some(_) => volume_words::GIVE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let screen = cx.weak_entity();
+        let send = Box::new(move |values: &Values, cx: &mut App| {
+            let mut chosen = values.choices.iter().copied();
+            let mut choose = |asked: bool| if asked { chosen.next()? } else { Some(0) };
+            let offer = choose(asks_volume).and_then(|index| offers.get(index));
+            let writer = choose(asks_writer).and_then(|index| writers.get(index));
+            let offer = offer.ok_or(errors::VOLUME_MISSING)?;
+            let (container, _) = writer.ok_or(errors::WRITER_MISSING)?;
+            let folder = volume_use::folder(&values.text[0], &service, *container)?;
+            let (organisation, project, _) = place;
+            // Much may have changed since the dialog opened.
+            if let Err(why) = still_free(place, offer.id, &service, &screen, cx) {
+                live::reload_volumes(organisation, project, cx);
+                return Err(why);
+            }
+            let given = (offer.id, Some((*container, folder)));
+            let (version, reload) = (version(cx)?, reload.clone());
+            let reload = move |cx: &mut App| {
+                reload(cx);
+                live::reload_volumes(organisation, project, cx);
+            };
+            api::edit_volumes(place, version, &read.spec, given, reload, cx)
+        });
+        let folder = field(
+            "volume-folder",
+            volume_words::FOLDER_FIELD,
+            volume_words::FOLDER.into(),
+        );
+        let title = volume_words::GIVE_TITLE;
+        let change = Change::new(title, intro, vec![folder], volume_words::GIVE, send);
+        let form = Form {
+            note,
+            choices,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
+    /// Gives the service a volume that was just made, as the next step.
+    pub fn give_new_volume(&mut self, made: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.give_volume(vec![made], window, cx);
+        change_dialog::start_at_cancel(&self.dialog, window, cx);
+    }
+
+    /// Opens the dialog that takes a volume, which the app has at `folder`,
+    /// from the service. The project keeps it with its data.
+    pub fn take_volume(
+        &mut self,
+        (volume, folder): (Id, String),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(read) = self.loaded(cx) else {
+            return;
+        };
+        let note = volume_words::taking(&folder, &read.resource, self.nodes(cx));
+        let intro = match services::rest(&read.resource) {
+            None => volume_words::TAKE_INTRO,
+            Some(_) => volume_words::TAKE_LATER_INTRO,
+        };
+        let (place, version, reload) = (self.place, self.version(&read), self.reload(cx));
+        let send = Box::new(move |_: &Values, cx: &mut App| -> Result<_, Wording> {
+            let (version, reload) = (version(cx)?, reload.clone());
+            let (organisation, project, _) = place;
+            let reload = move |cx: &mut App| {
+                reload(cx);
+                live::reload_volumes(organisation, project, cx);
+            };
+            api::edit_volumes(place, version, &read.spec, (volume, None), reload, cx)
+        });
+        let title = volume_words::TAKE_TITLE;
+        let change = Change::new(title, intro, Vec::new(), volume_words::TAKE, send);
+        let form = Form {
+            note,
+            ..Form::default()
+        };
+        self.open(change, form, None, window, cx);
+    }
+
     /// Opens the dialog that edits the spec as JSON.
     pub fn edit_as_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(read) = self.loaded(cx) else {
@@ -409,5 +534,45 @@ impl ServiceScreen {
         let service = &self.shown(cx)?.resource;
         let copies = services::with_output(services::copies(service), self.output(cx));
         Some((service.clone(), copies))
+    }
+}
+
+/// Whether the service of `screen` can have a volume, by what was read last.
+fn still_free(
+    (organisation, project, _): (Id, Id, Id),
+    volume: Id,
+    service: &ServiceResource,
+    screen: &WeakEntity<ServiceScreen>,
+    cx: &mut App,
+) -> Result<(), Wording> {
+    let volumes = live::volumes(organisation, project, cx);
+    let services = live::service_resources(organisation, project, cx);
+    // Nothing read them for a volume that was just made, which none has.
+    let vms = match live::known_vms(organisation, project, cx) {
+        Some(vms) => vms.state().items(),
+        None => Some(&[][..]),
+    };
+    let volumes = volumes.read(cx).state().items();
+    let services = services.read(cx).state().items();
+    let (Some(volumes), Some(services), Some(vms)) = (volumes, services, vms) else {
+        return Err(errors::VOLUME_NOT_FREE);
+    };
+    let screen = screen.upgrade();
+    let screen = screen.as_ref().map(|screen| screen.read(cx));
+    let now = screen.and_then(|screen| screen.service.read(cx).state().loaded());
+    let around = Around {
+        volumes,
+        services,
+        vms,
+        nodes: screen.map_or(&[], |screen| screen.nodes(cx)),
+    };
+    let service = now.map_or(service, |now| &now.resource);
+    let unread = screen.is_some_and(|screen| {
+        let nodes = screen.nodes.as_ref();
+        nodes.is_some_and(|nodes| !nodes.live.read(cx).state().has_answered())
+    });
+    match around.check(service, volume) {
+        Err(why) if unread && why == errors::VOLUME_ELSEWHERE => Err(errors::MACHINES_UNREAD),
+        checked => checked.map(|_| ()),
     }
 }

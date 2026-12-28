@@ -414,6 +414,8 @@ impl NodeScreen {
         let gauge = |id, name: &'static str, of: Gauge, amounts: map::Amounts, color| {
             let whole = format!("{name}: {}", amounts.spoken);
             let part = |share: Option<Share>| share.map(Share::fraction);
+            // Another machine has a ring of its own.
+            let ring = SharedString::from(format!("{}-{name}", machine.id));
             div()
                 .id(id)
                 .role(Role::Group)
@@ -423,7 +425,7 @@ impl NodeScreen {
                 .gap_2()
                 .flex_1()
                 .min_w_0()
-                .child(gauge(part(of.used), part(of.reserved), 56., color, cx))
+                .child(gauge(ring, part(of.used), part(of.reserved), 56., color))
                 .child(
                     div()
                         .min_w_0()

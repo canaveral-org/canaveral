@@ -24,6 +24,8 @@ pub mod installation;
 pub mod map;
 #[path = "../compute/screens/new_service.rs"]
 pub mod new_service;
+#[path = "../storage/screens/new_volume.rs"]
+pub mod new_volume;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
