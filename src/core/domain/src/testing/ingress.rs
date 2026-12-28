@@ -488,7 +488,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             Mutation::EditProjectMember {
                 project,
                 member_id: project_member.id,
-                role: ProjectRole::Owner,
+                role: ProjectRole::Admin,
             }
         )
         .await,
@@ -515,7 +515,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
     );
     // Losing the owner role drops the permission, so a later owner role does
     // not bring it back.
-    for (seq, version, role) in [(676, 2, ProjectRole::Member), (677, 3, ProjectRole::Owner)] {
+    for (seq, version, role) in [(676, 2, ProjectRole::Member), (677, 3, ProjectRole::Admin)] {
         assert!(matches!(
             send(
                 store,
