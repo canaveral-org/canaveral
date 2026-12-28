@@ -130,11 +130,12 @@ fn a_damaged_part_is_an_error_and_not_zeros() {
     let first = noise(1);
     let mut bytes = build(CLUSTER as u64, &[Cluster::Packed(&first)]);
     bytes[3 * CLUSTER..][..64].fill(0xff);
-    let error = open(&bytes)
-        .unwrap()
-        .read_to_end(&mut Vec::new())
-        .unwrap_err();
-    assert_eq!(reason(&error), "part of it cannot be unpacked");
+    let mut disk = open(&bytes).unwrap();
+    // Reading on after the error gives the error again.
+    for _ in 0..2 {
+        let error = disk.read_to_end(&mut Vec::new()).unwrap_err();
+        assert_eq!(reason(&error), "part of it cannot be unpacked");
+    }
 
     let bytes = build(CLUSTER as u64, &[Cluster::Plain(&first)]);
     let error = open(&bytes[..bytes.len() - 1])

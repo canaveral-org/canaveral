@@ -229,7 +229,12 @@ impl Read for Disk {
             if self.next << self.cluster_bits >= self.size {
                 return Ok(0);
             }
-            self.decode()?;
+            if let Err(error) = self.decode() {
+                // A caller that reads on gets the error again, never zeros.
+                self.cluster.clear();
+                self.next -= 1;
+                return Err(error);
+            }
         }
         let count = out.len().min(self.cluster.len() - self.used);
         out[..count].copy_from_slice(&self.cluster[self.used..self.used + count]);
