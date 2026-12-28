@@ -172,6 +172,14 @@ pub fn no_line(service: &str, why: &str) -> String {
     format!("{service} cannot have this volume. {why}")
 }
 
+/// Of a volume elsewhere, for someone who may not see the machines.
+pub const MACHINE_NOT_SEEN: &str =
+    "Only an operator can see whether the service can run on the machine that has it.";
+
+/// Of the last volume of a service, for someone who may not see the machines.
+pub const MAY_STRAY: &str =
+    "Without a volume it may start on another machine. Then only an operator can give this one back.";
+
 pub const TWO_MACHINES: &str =
     "All volumes of a service have to be on one machine, and another change gives it one elsewhere.";
 
