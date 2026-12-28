@@ -1845,6 +1845,7 @@ pub(super) mod tests {
                         containers: vec![],
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 images: [(

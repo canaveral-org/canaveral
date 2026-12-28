@@ -227,6 +227,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 replicas: entry.copies,
                 containers: vec![container],
                 stopped: None,
+                internet_access: None,
             },
         },
     }

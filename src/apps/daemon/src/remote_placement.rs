@@ -1298,6 +1298,7 @@ mod tests {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         };
         let failure = resolver.resolve(project, &spec).await.unwrap_err();
         assert!(failure.settled);

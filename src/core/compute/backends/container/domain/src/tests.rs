@@ -35,6 +35,7 @@ fn service() -> ServiceSpec {
             environment: None,
         }],
         stopped: false,
+        internet_access: false,
     }
 }
 
@@ -288,6 +289,11 @@ fn only_the_new_inputs_need_a_newer_host() {
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+    // A host without a connection now is not outdated, so only the setting counts.
+    named.internet_access = true;
+    assert!(!named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+    let newer = [SERVICE_FEATURES.to_vec(), vec![SERVICE_INTERNET_FEATURE]].concat();
+    assert!(named.supported_by(&newer.into_iter().map(Into::into).collect()));
     let earlier = named.for_earlier_host();
     assert!(earlier.supported_by(&none));
     assert_eq!(

@@ -563,6 +563,7 @@ pub fn service_spec() -> Value {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     })
     .unwrap()

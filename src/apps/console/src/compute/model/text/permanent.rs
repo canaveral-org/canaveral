@@ -89,6 +89,9 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
         HostNotEnrolled => "the node is not enrolled",
         HostOutdated => "the node runs an earlier version that cannot run it",
         MeshAdmissionMissing => "the node is not admitted to the mesh",
+        InternetAccessUnavailable => {
+            "it asks for internet access, and no machine has a verified internet connection now"
+        }
         ProjectNetworkPoolExhausted => "the project's network addresses are used up",
         ProjectHostSlicesExhausted => "the project's network slices on nodes are used up",
         ProjectHostAddressesExhausted => "the project's addresses on the node are used up",
