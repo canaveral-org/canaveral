@@ -2055,6 +2055,25 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let replace = json!({"Transition":{"voters":[other],
         "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
     refused(prepare(Uuid::new_v4(), &replace).await);
+    // The command line passes the explanation on.
+    let request = control.path().join("promote.json");
+    let revision = current().await;
+    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
+    std::fs::write(&request, body.to_string()).unwrap();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "membership"])
+        .arg(&request)
+        .args(["--operation-id", &Uuid::new_v4().to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Container services"), "{explained}");
     let left = Uuid::new_v4();
     let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
     assert_eq!(status, 200, "{body}");
