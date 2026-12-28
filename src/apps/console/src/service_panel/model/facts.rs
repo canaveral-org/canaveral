@@ -10,7 +10,7 @@ use canaveral_sdk::types::{
 use crate::model::{
     ingress::Open,
     services::{self, Copy, CopyState, Rest},
-    volumes::{given_name, Room, Space},
+    volumes::{given_name, room, Room},
 };
 
 /// How something does. A tone always comes with a word.
@@ -293,23 +293,26 @@ impl VolumeHealth {
         let has = |conditions: &[VolumeCondition]| {
             volume.conditions.iter().any(|one| conditions.contains(one))
         };
+        let full = room(volume) == Some(Room::Hardly);
         if volume.state == VolumeState::Deleting || has(&[DeletionPending]) {
             Self::Removing
         } else if has(&[Unavailable, EngineRefused]) {
             Self::Unavailable
         } else if has(&[DetachUnconfirmed, StaleCopy]) {
             Self::Held
+        } else if full && has(&[NodeFull]) {
+            // Nothing makes it larger, so it stays full.
+            Self::Full
         } else if has(&[NodeFull]) {
             Self::MachineFull
         } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
             Self::Preparing
         } else if has(&[GrowthPending]) {
             Self::Growing
+        } else if full {
+            Self::Full
         } else if has(&[NearlyFull]) {
-            match Space::of(volume).map(|space| space.room) {
-                Some(Room::Hardly) => Self::Full,
-                _ => Self::NearlyFull,
-            }
+            Self::NearlyFull
         } else {
             match &volume.observed {
                 Some(seen) if seen.attached => Self::InUse,
@@ -328,6 +331,8 @@ pub struct Volume {
     pub name: Option<String>,
     /// Where its container finds it.
     pub folder: Option<String>,
+    /// Whether it has little room left, whatever else happens to it.
+    pub filling: bool,
     /// Its size and how it does, once the volumes are read.
     pub known: Option<(Option<u64>, VolumeHealth)>,
 }
@@ -342,6 +347,9 @@ pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Ve
             id: used.id,
             name: volume.flatten().and_then(given_name).map(str::to_owned),
             folder: used.destination.clone(),
+            filling: volume
+                .flatten()
+                .is_some_and(|volume| room(volume).is_some_and(|room| room != Room::Enough)),
             known: volume.map(|volume| match volume {
                 Some(volume) => (Some(volume.spec.size_bytes), VolumeHealth::of(volume)),
                 None => (None, VolumeHealth::Gone),
@@ -353,10 +361,7 @@ pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Ve
 
 /// Whether one of these volumes is full or almost, which stops what uses it.
 pub fn filling(volumes: &[Volume]) -> bool {
-    volumes.iter().any(|volume| {
-        let health = volume.known.map(|(_, health)| health);
-        matches!(health, Some(VolumeHealth::NearlyFull | VolumeHealth::Full))
-    })
+    volumes.iter().any(|volume| volume.filling)
 }
 
 #[cfg(test)]
@@ -616,6 +621,15 @@ mod tests {
             ]
         );
         assert!(!filling(&volumes(&service, Some(&read))));
+        assert!(filling(&volumes(&service, Some(&[full.clone()]))));
+        // It stays full while its machine has no room to make it larger.
+        full.conditions.push(VolumeCondition::NodeFull);
+        assert_eq!(VolumeHealth::of(&full), Full);
+        full.conditions.push(VolumeCondition::GrowthPending);
+        assert_eq!(VolumeHealth::of(&full), Full);
+        full.conditions
+            .retain(|one| *one != VolumeCondition::NodeFull);
+        assert_eq!(VolumeHealth::of(&full), Growing);
         assert!(filling(&volumes(&service, Some(&[full]))));
     }
 }

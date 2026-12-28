@@ -292,6 +292,15 @@ async fn a_selected_volume_says_how_full_it_is_and_grows(cx: &mut TestAppContext
     for text in ["Volume, 80 GiB", "Growing"] {
         assert!(tree.contains(text), "lacks {text}: {tree}");
     }
+
+    // A stack changes its own volumes: a change here would shut it out.
+    assert!(tree.contains("Make search-data larger"), "{tree}");
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    shop.volumes[1]["managedBy"] = stack;
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Make search-data larger"), "{tree}");
 }
 
 #[gpui_kit::test]

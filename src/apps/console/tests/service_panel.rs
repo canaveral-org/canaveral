@@ -403,6 +403,25 @@ async fn a_volume_grows_while_its_machine_goes_on_reporting(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+async fn a_volume_of_a_stack_is_made_larger_in_the_stack(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_filling_volume(cx, &fixture, 500 << 20).await;
+    let mut volumes = common::filling_volumes(0, 3);
+    let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+    volumes["items"][0]["managedBy"] = stack;
+    let answer = FakeResponse::new(200, volumes);
+    fixture.api.reply("listVolumes", answer);
+    cx.update(|cx| live::reload_volumes(id(LAB), id(PROJECT), cx));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &["Full", "Make it larger in the stack that manages it,"],
+    );
+    assert!(!tree.contains("Make uploads larger"), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn a_volume_that_may_not_grow_says_why(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let window = with_filling_volume(cx, &fixture, 500 << 20).await;

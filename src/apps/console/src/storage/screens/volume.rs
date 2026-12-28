@@ -32,8 +32,7 @@ pub fn space(volume: &VolumeResource, cx: &App) -> Option<AnyElement> {
     if volume.conditions.contains(&VolumeCondition::NodeFull) {
         advice.push(words::MACHINE_FULL_THEN.to_owned());
     }
-    let little = space.and_then(|space| words::little_room(space.room));
-    advice.extend(little.map(str::to_owned));
+    advice.extend(words::little_room(volume));
     if space.is_none() && advice.is_empty() {
         return None;
     }

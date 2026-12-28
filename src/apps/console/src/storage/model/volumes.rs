@@ -77,9 +77,17 @@ pub fn name(volume: &VolumeResource, folders: &[&str]) -> String {
     }
 }
 
-/// Whether a volume can be made larger.
+/// Whether a volume can be made larger here. One that a stack manages grows in
+/// that stack: a change here would keep the stack from changing it again.
 pub fn grows(volume: &VolumeResource) -> bool {
-    volume.state == VolumeState::Desired && volume.spec.size_bytes + GB <= LARGEST
+    volume.state == VolumeState::Desired
+        && !managed(volume)
+        && volume.spec.size_bytes + GB <= LARGEST
+}
+
+/// How much room is left in a volume, once it has said so.
+pub fn room(volume: &VolumeResource) -> Option<Room> {
+    Space::of(volume).map(|space| space.room)
 }
 
 /// The size to propose for a larger volume, in whole GB: twice what it has.
@@ -111,7 +119,7 @@ pub fn growth(text: &str, volume: &VolumeResource) -> Result<u64, Wording> {
     Ok(bytes)
 }
 
-/// Whether something else than people changes it, which a change here ends.
+/// Whether something else than people changes it.
 pub fn managed(volume: &VolumeResource) -> bool {
     !matches!(volume.managed_by, PermanentManager::Direct(_))
 }
@@ -322,6 +330,11 @@ mod tests {
         };
         assert_eq!(state(used(86, 9)), (Tone::Warning, "Nearly full".into()));
         assert_eq!(state(used(95, 0)), (Tone::Danger, "Full".into()));
+        let mut stuck = used(95, 0);
+        stuck
+            .conditions
+            .push(canaveral_sdk::types::VolumeCondition::NodeFull);
+        assert_eq!(state(stuck), (Tone::Danger, "Full".into()));
         // What happens to it says more than how full it is.
         let mut growing = used(95, 0);
         growing
@@ -335,6 +348,8 @@ mod tests {
         let ten = volume(json!({}));
         assert!(grows(&ten));
         assert_eq!(larger(&ten), 20);
+        let stack = json!({ "kind": "stack", "id": "3c000000-0000-4000-8000-000000000001" });
+        assert!(!grows(&volume(json!({ "managedBy": stack }))));
         for typed in ["20", " 20 GB ", "20gb"] {
             assert_eq!(growth(typed, &ten), Ok(20 << 30), "{typed}");
         }

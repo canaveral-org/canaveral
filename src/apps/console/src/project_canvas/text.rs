@@ -15,7 +15,7 @@ use crate::{
         format, look,
         services::{self, Copy, CopyState, Rest},
         text::{permanent, volumes},
-        volumes::{Room, Space},
+        volumes::{room, Room},
     },
 };
 
@@ -178,10 +178,9 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
 pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
     let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, worst)) = worst.max_by_key(|(rank, _)| *rank) {
-        return match Space::of(volume).map(|space| space.room) {
-            Some(Room::Hardly) if worst.text == volumes::NEARLY_FULL => {
-                state(Tone::Danger, volumes::FULL)
-            }
+        let filled = [volumes::NEARLY_FULL, volumes::MACHINE_FULL].contains(&&*worst.text);
+        return match room(volume) {
+            Some(Room::Hardly) if filled => state(Tone::Danger, volumes::FULL),
             _ => worst,
         };
     }

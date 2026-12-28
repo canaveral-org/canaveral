@@ -1,11 +1,10 @@
 //! What the Storage screen says of the volumes of a project.
 
-use canaveral_sdk::types::{VolumeCondition, VolumeResource, VolumeState};
+use canaveral_sdk::types::{PermanentManager, VolumeCondition, VolumeResource, VolumeState};
 
 use crate::model::{
     format,
     look::Tone,
-    text::permanent,
     volumes::{self, Room, Space, VolumeRow},
 };
 
@@ -53,16 +52,21 @@ pub fn space(space: &Space, now: bool) -> String {
 }
 
 /// What little room means, and what to do about it.
-pub fn little_room(room: Room) -> Option<&'static str> {
-    match room {
-        Room::Enough => None,
-        Room::Little => Some(
-            "When it is full, nothing new can be saved in it. Make it larger, or remove something from it.",
-        ),
-        Room::Hardly => Some(
-            "Less than 1% is free, so new data may not be saved. Make it larger, or remove something from it.",
-        ),
-    }
+pub fn little_room(volume: &VolumeResource) -> Option<String> {
+    let means = match volumes::room(volume)? {
+        Room::Enough => return None,
+        Room::Little => "When it is full, nothing new can be saved in it.",
+        Room::Hardly => "Less than 1% is free, so new data may not be saved.",
+    };
+    let place = match &volume.managed_by {
+        PermanentManager::Direct(_) => "",
+        PermanentManager::Stack(_) => " in the stack that manages it",
+        PermanentManager::Gitops(_) => " in the Git repository that manages it",
+        PermanentManager::Terraform(_) => " in the Terraform configuration that manages it",
+    };
+    Some(format!(
+        "{means} Make it larger{place}, or remove something from it."
+    ))
 }
 
 /// What the dialog that makes a volume larger says of it.
@@ -72,14 +76,7 @@ pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
         Some(used) => format!("{name} is {size} now: {}.", space(&used, true)),
         None => format!("{name} is {size} now."),
     };
-    let mut note = vec![now, "It cannot be made smaller later.".into()];
-    if volumes::managed(volume) {
-        let manager = permanent::manager(&volume.managed_by);
-        note.push(format!(
-            "{manager} manages this volume. After a change here it cannot change the volume any more, until you give the volume back to it."
-        ));
-    }
-    note
+    vec![now, "It cannot be made smaller later.".into()]
 }
 
 /// Its size, such as "20 GiB".
@@ -129,8 +126,12 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, &'static str
     }
     let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
-        return match Space::of(volume).map(|space| space.room) {
-            Some(Room::Hardly) if words == NEARLY_FULL => (Tone::Danger, FULL),
+        return match volumes::room(volume) {
+            // Its machine without room is why it cannot grow, and that it is
+            // full is what stops its services.
+            Some(Room::Hardly) if [NEARLY_FULL, MACHINE_FULL].contains(&words) => {
+                (Tone::Danger, FULL)
+            }
             _ => (tone, words),
         };
     }
