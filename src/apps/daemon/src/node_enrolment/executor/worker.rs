@@ -8,7 +8,7 @@ use canaverald::control_renewal::HostRenewalTrust;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    net::Ipv4Addr,
+    net::{Ipv4Addr, SocketAddrV4},
     num::NonZeroU64,
     os::unix::fs::PermissionsExt,
     sync::Mutex,
@@ -16,7 +16,9 @@ use std::{
 
 mod clients;
 mod driver;
+mod images;
 mod ingress;
+mod internet;
 mod models;
 mod routed;
 mod secrets;
@@ -274,6 +276,7 @@ struct FenceFloor {
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    config: PathBuf,
     identity: member::host_trust::Identity,
     daemon: Option<Daemon>,
     queue: Queue,
@@ -728,14 +731,21 @@ impl Worker {
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
+        let routed = settings.routed_network.is_some();
         let network_config = network::LinuxConfig {
             ip: settings.ip.network()?,
             nsenter: settings.nsenter.network()?,
             nft: settings.nft.network()?,
             conntrack: settings.conntrack.network()?,
-            uplink: None,
+            // Named in the rules of a project only once a workload of it asks
+            // for the internet, and none can ask yet.
+            uplink: routed.then(|| network::INTERNET_LINK.to_owned()),
             denied: Vec::new(),
-            upstream: Vec::new(),
+            upstream: network::PUBLIC_RESOLVERS
+                .into_iter()
+                .filter(|_| routed)
+                .map(|resolver| SocketAddrV4::new(resolver, 53))
+                .collect(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
@@ -772,6 +782,7 @@ impl Worker {
         })?;
         let host = Host {
             state_dir: self.state_dir,
+            config: self.config,
             identity,
             daemon,
             queue,
@@ -817,6 +828,7 @@ struct Reaper {
     recovery: Option<std::thread::JoinHandle<()>>,
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
+    images: images::Sweep,
     namespace: NamespaceRetirement,
     settled: settled::Schedule,
     settling: Option<Settling>,
@@ -832,7 +844,20 @@ impl Drop for Background {
 }
 
 impl Host {
+    fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        runtime.namespace_claim().map_err(engine_unavailable)
+    }
+
+    fn report_foreign_namespace(&self, previous: Uuid) {
+        report_foreign_namespace(&self.queue.root, &self.config, previous);
+    }
+
     fn run_loop(&self, finished: impl Fn() -> bool) -> Result<(), Failure> {
+        // Every start would be refused, so say it before the first one.
+        if let Ok(containers::NamespaceClaim::OtherJournal(previous)) = self.namespace_claim() {
+            self.report_foreign_namespace(previous);
+        }
         let mut ingress = ingress::Supervisor::default();
         // Stopped when the loop returns, on every path.
         let mut dns = start_dns(
@@ -843,6 +868,7 @@ impl Host {
             self.queue.subject.actor(),
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
+        let mut internet = internet::keep(self)?;
         let output = Arc::clone(&self.output);
         let identity = self.identity.clone();
         let subject = self.queue.subject;
@@ -898,6 +924,7 @@ impl Host {
             }
             reaper.network_sweep.poll(self, stopping)?;
             reaper.volumes.poll(self, stopping)?;
+            reaper.images.poll(self, stopping)?;
             if stopping
                 && jobs.is_empty()
                 && reaper.query.is_none()
@@ -905,9 +932,10 @@ impl Host {
                 && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
+                && reaper.images.idle()
             {
-                // A host that stops idle, such as one drained before its
-                // removal, does not wait out the settle period.
+                // A host that stops idle and without images does not wait
+                // out the settle period.
                 if self
                     .queue
                     .queued_intents()
@@ -920,6 +948,9 @@ impl Host {
             dns.check();
             if let Some(prefixes) = &mut prefixes {
                 prefixes.check();
+            }
+            if let Some(internet) = &mut internet {
+                internet.check();
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -989,8 +1020,7 @@ impl Host {
         let intents = self.queue.queued_intents()?;
         // With no execution queued or running, nothing can be unpacking
         // images into the namespace, so this journal's emptied one can go
-        // once the host has stayed idle long enough that no replacement is
-        // on its way.
+        // once its last image is gone.
         if !intents.is_empty() || !jobs.is_empty() || reaper.recovery.is_some() {
             reaper.namespace.busy();
         } else if reaper.namespace.due(std::time::Instant::now()) {
@@ -1708,19 +1738,7 @@ impl Host {
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
         // replica of an organisation on this host still unpacks inside create.
-        let preparer = self
-            .runtime
-            .lock()
-            .map_err(engine_unavailable)?
-            .image_preparer(driver.execution);
-        if let Some(Err(error)) = preparer.map(|preparer| preparer.prepare(&images)) {
-            tracing::debug!(
-                condition = "host_executor_image_unpack_in_create",
-                permit = intent.dispatch.work.permit.id,
-                ?error,
-                "images unpack inside create instead"
-            );
-        }
+        self.prepare_images(intent.dispatch.work, driver.execution, &images)?;
         launch.reached("images_ready");
         let work = intent.dispatch.work;
         // As late as possible, so a slow image download does not start the
@@ -1795,13 +1813,9 @@ impl Host {
             )
             .map_err(engine_unavailable)?;
         if result != containers::Outcome::Applied(containers::Effect::Create) {
-            return Err(local(prepare_refusal(&result, || {
-                self.runtime
-                    .lock()
-                    .map_err(engine_unavailable)?
-                    .namespace_claim(driver.execution)
-                    .map_err(engine_unavailable)
-            })));
+            let foreign = |previous| self.report_foreign_namespace(previous);
+            let refusal = prepare_refusal(&result, || self.namespace_claim(), foreign);
+            return Err(local(refusal));
         }
         launch.reached("created");
         let deadline = binding

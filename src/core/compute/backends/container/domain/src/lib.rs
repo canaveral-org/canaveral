@@ -462,6 +462,17 @@ pub fn service_launch_digest(
     Fingerprint::of(&bytes)
 }
 
+/// An image as a project names it: by the digest its services are pinned to.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProjectImage {
+    pub project_id: Uuid,
+    pub digest: String,
+}
+
+/// How many images a host asks about at once. They fit in one request.
+pub const MAX_PROJECT_IMAGES: usize = 100;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PinnedServiceImages {

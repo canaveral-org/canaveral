@@ -928,7 +928,7 @@ async fn run(case: Case) {
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
-                                port: 8080,
+                                port: 80,
                                 clients: None,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
@@ -1729,7 +1729,7 @@ async fn run(case: Case) {
                 if page
                     .items
                     .iter()
-                    .any(|row| row.execution == dispatch.work && row.port == 8080)
+                    .any(|row| row.execution == dispatch.work && row.port == 80)
                 {
                     break;
                 }
@@ -1792,7 +1792,7 @@ async fn run(case: Case) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let offer = Offer {
             work: dispatch.work,
-            port: 8080,
+            port: 80,
         };
         let mut tunnel = client_relay
             .open(offer)

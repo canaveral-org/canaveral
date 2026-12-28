@@ -920,7 +920,7 @@ fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
 }
 
 /// That something could not be read, why, and the button `retry`.
-fn failed<T: Send + 'static>(
+pub(super) fn failed<T: Send + 'static>(
     retry: &'static str,
     what: &str,
     why: &Wording,
@@ -928,15 +928,13 @@ fn failed<T: Send + 'static>(
     cx: &App,
 ) -> AnyElement {
     let live = live.clone();
+    let text = format!("{what} {} {}", why.what, why.then);
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(note(
-            (retry, 0_usize),
-            format!("{what} {} {}", why.what, why.then),
-            cx,
-        ))
+        .child(kit::announcement((retry, 1_usize), text.clone()))
+        .child(note((retry, 0_usize), text, cx))
         .child(kit::button(
             retry,
             crate::model::text::TRY_AGAIN,

@@ -1470,7 +1470,13 @@ mod linux {
             [mode, address, count] if mode == "--flows" => {
                 internet::flows(address.parse().unwrap(), count.parse().unwrap())
             }
-            [mode, address] if mode == "--flood" => internet::flood(address.parse().unwrap()),
+            [mode, address, port] if mode == "--flood" => {
+                let port = port.parse().unwrap();
+                internet::flood(address.parse().unwrap(), port..port + 1)
+            }
+            [mode, address] if mode == "--flood" => {
+                internet::flood(address.parse().unwrap(), 20_000..20_016)
+            }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),

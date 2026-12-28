@@ -53,8 +53,16 @@ async fn a_refused_change_never_reaches_the_log() {
         },
     )
     .await;
-    // A lease key is only issued while the clock runs. It ticks past the count.
+    // A lease key is only issued while the clock runs. It ticks past the count,
+    // and the server must see it move after its own first look at it.
     let server = capability_routes::keep_clock(server, Arc::clone(&f.s)).await;
+    let installation = "/installation";
+    let seen = server
+        .send(Method::GET, installation, f.auth("operator"), None, None)
+        .await;
+    seen.assert_status(200);
+    capability_routes::advance_clock(&*f.s).await;
+    store.take();
     let mut written = Vec::new();
     let mut accepted_or_failed = Vec::new();
     let mut refused = 0;
