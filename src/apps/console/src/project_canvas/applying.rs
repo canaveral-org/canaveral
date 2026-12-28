@@ -125,9 +125,21 @@ impl ProjectCanvas {
         cx.notify();
     }
 
+    /// Whether anything is not applied yet.
+    pub(super) fn has_waiting(&self) -> bool {
+        !self.waiting.changes.is_empty() || self.adding.added().next().is_some()
+    }
+
     /// Takes every change back that is not on its way.
     fn withdraw_all(&mut self, cx: &mut Context<Self>) {
         self.waiting.dropped.clear();
+        let planned: Vec<_> = self.adding.added().collect();
+        for service in &planned {
+            self.adding.take_back(*service);
+        }
+        if !planned.is_empty() {
+            self.draw(cx);
+        }
         for service in self.waiting.changes.services() {
             if self.waiting.sent.contains_key(&service) {
                 continue;
@@ -228,7 +240,7 @@ impl ProjectCanvas {
         self.waiting.changes = changes;
         let drawn = self.on_blocks(cx, |blocks, canvas| blocks.changed(canvas));
         self.waiting.changes.shown(&drawn.unwrap_or_default());
-        if applied && self.waiting.changes.is_empty() {
+        if applied && !self.has_waiting() {
             kit::announce(words::APPLIED, cx);
         }
         for (line, why) in impossible.into_iter().chain(refused.into_iter().flatten()) {
@@ -316,16 +328,44 @@ impl ProjectCanvas {
     }
 
     fn service_name(&self, service: Id) -> String {
-        let service = self.service_of(service);
-        service.map_or_else(|| words::SERVICE.into(), |known| known.spec.name.clone())
+        let known = self.service_of(service).map(|known| &*known.spec.name);
+        let name = known.or_else(|| self.adding.name(service));
+        name.unwrap_or(words::SERVICE).into()
     }
 
-    /// Sends the changes, one edit for each service.
+    /// Asks for a service that is planned here, under the ID that it has here.
+    fn make(&mut self, id: Id, cx: &mut Context<Self>) {
+        let described = self.adding.described(id, cx);
+        let things = self.things().downgrade();
+        let reload = move |cx: &mut App| {
+            let _ = things.update(cx, |things, cx| things.reload(cx));
+        };
+        let place = self.project_place();
+        let sent = described.and_then(|entry| api::create_service(place, id, &entry, reload, cx));
+        match sent {
+            Ok(sent) => {
+                self.waiting.sent.insert(id, sent);
+                self.adding.send(id, cx);
+            }
+            Err(why) => {
+                let why = words::not_created(&self.service_name(id), &why);
+                self.adding.fail(id, why, cx);
+            }
+        }
+    }
+
+    /// Sends the changes: each planned service, and one edit for each of the
+    /// others.
     fn apply(&mut self, cx: &mut Context<Self>) {
         if self.is_lost() {
             return;
         }
         self.waiting.dropped.clear();
+        for id in self.adding.added().collect::<Vec<_>>() {
+            if !self.waiting.sent.contains_key(&id) {
+                self.make(id, cx);
+            }
+        }
         for service in self.waiting.changes.services() {
             let on_its_way = self.waiting.sent.contains_key(&service)
                 || self.waiting.landed.contains_key(&service);
@@ -401,15 +441,23 @@ impl ProjectCanvas {
         let mutations = Mutations::global(cx);
         let mut unknown = false;
         for (service, id) in self.waiting.sent.clone() {
+            let planned = self.adding.has(service);
+            let name = self.service_name(service);
             let outcome = match mutations.read(cx).state(id) {
                 Some(MutationState::Sending) => continue,
                 Some(MutationState::Failed(Error::UncertainMutation(_))) => {
                     unknown = true;
-                    Err(words::maybe_applied(&self.service_name(service)))
+                    Err(match planned {
+                        true => words::maybe_created(&name),
+                        false => words::maybe_applied(&name),
+                    })
                 }
                 Some(MutationState::Failed(error)) => {
                     let why = errors::describe_service_change(error);
-                    Err(words::not_applied(&self.service_name(service), &why))
+                    Err(match planned {
+                        true => words::not_created(&name, &why),
+                        false => words::not_applied(&name, &why),
+                    })
                 }
                 // An answer without a version counts as soon as it is read.
                 Some(MutationState::Done(answer)) => Ok(answer["version"].as_u64().unwrap_or(0)),
@@ -418,6 +466,8 @@ impl ProjectCanvas {
             self.waiting.sent.remove(&service);
             mutations.update(cx, |mutations, _| mutations.forget(id));
             match outcome {
+                Ok(_) if planned => self.adding.made(service, cx),
+                Err(why) if planned => self.adding.fail(service, why, cx),
                 Ok(version) => {
                     self.waiting.landed.insert(service, version);
                 }
@@ -436,11 +486,11 @@ impl ProjectCanvas {
     /// Said below the canvas while changes wait.
     pub(super) fn changes_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let waiting = &self.waiting;
-        let count = waiting.changes.len();
+        let count = waiting.changes.len() + self.adding.added().count();
         if count == 0 && waiting.dropped.is_empty() {
             return None;
         }
-        let sending = waiting.changes.is_sending();
+        let sending = waiting.changes.is_sending() || self.adding.is_sending();
         let mut texts = Vec::new();
         if count > 0 {
             texts.push(if sending {
@@ -449,6 +499,7 @@ impl ProjectCanvas {
                 words::waiting(count)
             });
         }
+        texts.extend(self.adding.failures().map(str::to_owned));
         for service in waiting.changes.services() {
             if let Some(why) = waiting.changes.failure(service) {
                 texts.push(why.into());
@@ -491,7 +542,7 @@ impl ProjectCanvas {
     }
 
     /// What happens to each service, in words.
-    fn plan(&self) -> Vec<(String, Vec<String>)> {
+    fn plan(&self, cx: &App) -> Vec<(String, Vec<String>)> {
         let map = self.map();
         let label = |volume| {
             let block = map.blocks.get(&Thing::Volume(volume));
@@ -499,37 +550,45 @@ impl ProjectCanvas {
         };
         let changes = &self.waiting.changes;
         let services = changes.services().into_iter();
-        services
-            .map(|id| {
-                let service = self.service_of(id);
-                let config = service.map(|service| &service.spec.workload.config);
-                let several = config.is_some_and(|config| config.containers.len() > 1);
-                let mut texts: Vec<_> = changes
-                    .of(id)
-                    .into_iter()
-                    .map(|(volume, change)| match change {
-                        Change::Attach(folder) => {
-                            let inside = several.then_some(folder.container.as_str());
-                            words::attaches(&label(volume), &folder.path, inside)
-                        }
-                        Change::Detach => words::detaches(&label(volume)),
-                    })
-                    .collect();
-                let stopped = config.is_some_and(|config| config.stopped == Some(true));
-                texts.push(if stopped {
-                    words::STAYS_STOPPED.into()
-                } else {
-                    words::RESTARTS.into()
-                });
-                if service.is_some_and(|service| self.follows(service)) {
-                    texts.push(FOLLOWS.into());
-                }
-                if service.is_some_and(|service| self.strays(service)) {
-                    texts.push(words::MAY_STRAY.into());
-                }
-                (self.service_name(id), texts)
-            })
-            .collect()
+        let planned = self.adding.added().map(|id| {
+            let block = map.blocks.get(&Thing::Service(id));
+            let image = block.and_then(|block| block.detail.as_deref());
+            let texts = match self.adding.described(id, cx) {
+                Ok(entry) => vec![words::creates(image, entry.copies)],
+                Err(why) => vec![words::not_ready(&why)],
+            };
+            (self.service_name(id), texts)
+        });
+        let edited = services.map(|id| {
+            let service = self.service_of(id);
+            let config = service.map(|service| &service.spec.workload.config);
+            let several = config.is_some_and(|config| config.containers.len() > 1);
+            let mut texts: Vec<_> = changes
+                .of(id)
+                .into_iter()
+                .map(|(volume, change)| match change {
+                    Change::Attach(folder) => {
+                        let inside = several.then_some(folder.container.as_str());
+                        words::attaches(&label(volume), &folder.path, inside)
+                    }
+                    Change::Detach => words::detaches(&label(volume)),
+                })
+                .collect();
+            let stopped = config.is_some_and(|config| config.stopped == Some(true));
+            texts.push(if stopped {
+                words::STAYS_STOPPED.into()
+            } else {
+                words::RESTARTS.into()
+            });
+            if service.is_some_and(|service| self.follows(service)) {
+                texts.push(FOLLOWS.into());
+            }
+            if service.is_some_and(|service| self.strays(service)) {
+                texts.push(words::MAY_STRAY.into());
+            }
+            (self.service_name(id), texts)
+        });
+        planned.chain(edited).collect()
     }
 }
 
@@ -547,7 +606,7 @@ impl Review {
             applied: false,
             _observing: cx.observe_in(canvas, window, |review, canvas, window, cx| {
                 // Everything was taken back, so nothing is left to read here.
-                if !review.applied && canvas.read(cx).waiting.changes.is_empty() {
+                if !review.applied && !canvas.read(cx).has_waiting() {
                     review.applied = true;
                     kit::close_dialog(window, cx);
                 }
@@ -571,7 +630,7 @@ impl Render for Review {
         let canvas = self.canvas.upgrade();
         let (plan, lost) = canvas.map_or_else(Default::default, |canvas| {
             let canvas = canvas.read(cx);
-            (canvas.plan(), canvas.is_lost())
+            (canvas.plan(cx), canvas.is_lost())
         });
         let services = plan.into_iter().enumerate().map(|(index, (name, texts))| {
             let texts: Vec<_> = std::iter::once(name).chain(texts).collect();

@@ -73,17 +73,15 @@ pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
     places.collect()
 }
 
-/// None for what the project does not have yet, so that is never saved.
-fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
+fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
     let (kind, id) = match thing {
-        Thing::New => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
         Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);
-    Some(CanvasPlace { id, kind, x, y })
+    CanvasPlace { id, kind, x, y }
 }
 
 impl Places {
@@ -205,11 +203,7 @@ impl Places {
         let held = self.held.iter().map(|(thing, at)| (*thing, *at));
         self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
-        Some(
-            sending
-                .filter_map(|(thing, at)| place(*thing, *at))
-                .collect(),
-        )
+        Some(sending.map(|(thing, at)| place(*thing, *at)).collect())
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
@@ -273,7 +267,7 @@ mod tests {
     }
 
     fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
-        in_project(thing, at).expect("the project has it")
+        in_project(thing, at)
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {

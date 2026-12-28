@@ -1,136 +1,241 @@
-//! A service that is being made here: its form beside the canvas, and its
-//! block on the canvas until the project has the service itself. The form is
-//! kept once it was opened, so closing the panel loses nothing that was typed.
+//! The services that are planned here: each has its form beside the canvas and
+//! its block on it, and nothing of it is in the project before it is applied.
+//! It has the ID that the service gets, so its block stays where it is, and
+//! trying again never makes it twice.
+
+use std::collections::BTreeMap;
 
 use canaveral_sdk::types::Id;
-use gpui_kit::{AnyElement, App, AppContext as _, Entity, IntoElement as _, Window};
+use gpui_kit::{AnyElement, App, Entity, IntoElement as _, Subscription, Window};
 
 use super::text as words;
 use crate::{
     canvas::{BlockPosition, BlockVisual},
     kit,
-    screens::{new_service::NewServiceScreen, Navigate},
+    model::{
+        errors::{self, Wording},
+        service_create::ServiceEntry,
+    },
+    screens::new_service::NewServiceScreen,
 };
+
+#[derive(Debug, PartialEq)]
+enum Stage {
+    Draft,
+    Sending,
+    /// It is a draft again, and this is why.
+    Failed(String),
+    /// The project was not read since.
+    Made,
+}
+
+struct Planned {
+    form: Entity<NewServiceScreen>,
+    /// It waits with the other changes. Before that it is only on the canvas
+    /// while its form is open.
+    added: bool,
+    block: BlockVisual,
+    stage: Stage,
+    _changed: Subscription,
+}
 
 #[derive(Default)]
 pub struct Adding {
-    form: Option<Entity<NewServiceScreen>>,
-    open: bool,
-    /// The block of the service, from when the form opens until the project
-    /// has the service.
-    block: Option<BlockVisual>,
-    /// The spot that was chosen for it, until it is drawn there.
-    pub at: Option<BlockPosition>,
-    /// The service was made, and the project was not read since.
-    made: Option<Id>,
-    /// Someone waits for that service, so it is selected when it is there.
-    awaited: bool,
+    planned: BTreeMap<Id, Planned>,
+    /// The one whose form is beside the canvas.
+    open: Option<Id>,
+    /// The spot that was chosen for one, until it is drawn there.
+    pub at: Option<(Id, BlockPosition)>,
 }
 
 impl Adding {
-    pub fn is_open(&self) -> bool {
+    /// The form that is open, or else the one that was left before its service
+    /// was added.
+    pub fn form(&self) -> Option<&Entity<NewServiceScreen>> {
+        let shown = self.open.or(self.unfinished());
+        shown.map(|id| &self.planned[&id].form)
+    }
+
+    /// The service that was not added to the changes yet. What was typed for it
+    /// is there again the next time.
+    pub fn unfinished(&self) -> Option<Id> {
+        let mut planned = self.planned.iter();
+        planned.find_map(|(id, planned)| (!planned.added).then_some(*id))
+    }
+
+    pub fn opened(&self) -> Option<Id> {
         self.open
     }
 
-    pub fn form(&self) -> Option<&Entity<NewServiceScreen>> {
-        self.form.as_ref()
+    pub fn has(&self, id: Id) -> bool {
+        self.planned.contains_key(&id)
     }
 
-    pub fn block(&self) -> Option<&BlockVisual> {
-        self.block.as_ref()
+    pub fn is_added(&self, id: Id) -> bool {
+        self.planned.get(&id).is_some_and(|planned| planned.added)
     }
 
-    pub fn made(&self) -> Option<Id> {
-        self.made
+    /// The services that wait with the other changes, or are on their way.
+    pub fn added(&self) -> impl Iterator<Item = Id> + '_ {
+        let waits = |planned: &Planned| planned.added && planned.stage != Stage::Made;
+        let planned = self.planned.iter();
+        planned.filter_map(move |(id, planned)| waits(planned).then_some(*id))
     }
 
-    pub fn awaited(&self) -> bool {
-        self.awaited
+    pub fn is_sending(&self) -> bool {
+        let mut planned = self.planned.values();
+        planned.any(|planned| planned.stage == Stage::Sending)
     }
 
-    /// Opens the form for a service of `project`. It leaves through
-    /// `navigate`.
-    pub fn open(
+    /// The blocks that are on the canvas and not in the project.
+    pub fn blocks(&self) -> impl Iterator<Item = (Id, &BlockVisual)> {
+        let shown = |id: &Id, planned: &Planned| planned.added || self.open == Some(*id);
+        let planned = self.planned.iter();
+        planned.filter_map(move |(id, planned)| shown(id, planned).then_some((*id, &planned.block)))
+    }
+
+    pub fn name(&self, id: Id) -> Option<&str> {
+        self.planned.get(&id).map(|one| one.block.label.as_str())
+    }
+
+    /// The service as its form describes it, or what is in the way.
+    pub fn described(&self, id: Id, cx: &App) -> Result<ServiceEntry, Wording> {
+        let form = self.planned.get(&id).map(|planned| &planned.form);
+        form.map_or(Err(errors::IMAGE_MISSING), |form| {
+            form.read(cx).described(cx)
+        })
+    }
+
+    pub fn failures(&self) -> impl Iterator<Item = &str> {
+        let planned = self.planned.values();
+        planned.filter_map(|planned| match &planned.stage {
+            Stage::Failed(why) => Some(why.as_str()),
+            _ => None,
+        })
+    }
+
+    pub fn plan(
         &mut self,
-        project: (Id, Id),
-        navigate: Navigate,
-        window: &mut Window,
-        cx: &mut App,
+        id: Id,
+        form: Entity<NewServiceScreen>,
+        changed: Subscription,
+        cx: &App,
     ) {
-        (self.open, self.made) = (true, None);
-        if let Some(form) = &self.form {
-            let image = form.read(cx).image().clone();
-            image.focus(window, cx);
-        } else {
-            let form =
-                cx.new(|cx| NewServiceScreen::new(project, navigate, window, cx).beside_canvas());
-            self.form = Some(form);
-        }
-        self.follow(cx);
+        let block = form.read(cx).block(cx);
+        let planned = Planned {
+            form,
+            added: false,
+            block,
+            stage: Stage::Draft,
+            _changed: changed,
+        };
+        self.planned.insert(id, planned);
     }
 
-    /// Makes the block say what the form says now, and answers whether that is
+    /// Opens the form of a planned service. The keyboard goes to it when
+    /// `window` is given.
+    pub fn open(&mut self, id: Id, window: Option<&mut Window>, cx: &mut App) {
+        let Some(planned) = self.planned.get(&id) else {
+            return;
+        };
+        self.open = Some(id);
+        if let Some(window) = window {
+            let image = planned.form.read(cx).image().clone();
+            image.focus(window, cx);
+        }
+    }
+
+    pub fn close(&mut self) {
+        (self.open, self.at) = (None, None);
+    }
+
+    /// Makes each block say what its form says now, and answers whether that is
     /// something else than before.
     pub fn follow(&mut self, cx: &App) -> bool {
-        let form = self.form.as_ref().filter(|_| self.open);
-        // An empty form after its service was made says nothing of that one.
-        let Some(block) = form.and_then(|form| form.read(cx).block(cx)) else {
-            return false;
-        };
-        let block = Some(block);
-        let changed = self.block != block;
-        self.block = block;
+        let mut changed = false;
+        for planned in self.planned.values_mut() {
+            if planned.stage == Stage::Made {
+                continue;
+            }
+            let block = planned.form.read(cx).block(cx);
+            changed |= planned.block != block;
+            planned.block = block;
+        }
         changed
     }
 
+    /// The service of the form that is open waits with the other changes now.
+    pub fn add(&mut self, id: Id, cx: &mut App) {
+        if let Some(planned) = self.planned.get_mut(&id) {
+            planned.added = true;
+            planned.form.update(cx, |form, cx| form.set_added(cx));
+        }
+    }
+
+    /// Nobody wants the service any more. One that is on its way stays.
+    pub fn take_back(&mut self, id: Id) {
+        let planned = self.planned.get(&id);
+        if planned.is_some_and(|one| matches!(one.stage, Stage::Draft | Stage::Failed(_))) {
+            self.remove(id);
+        }
+    }
+
+    fn remove(&mut self, id: Id) {
+        self.planned.remove(&id);
+        if self.open == Some(id) {
+            self.close();
+        }
+    }
+
+    pub fn send(&mut self, id: Id, cx: &mut App) {
+        self.turn(id, Stage::Sending, cx);
+    }
+
+    /// The service was not made as far as anyone knows, so it waits again.
+    pub fn fail(&mut self, id: Id, why: String, cx: &mut App) {
+        self.turn(id, Stage::Failed(why), cx);
+    }
+
     /// The service was made, and its block waits for the project to have it.
-    /// Nobody is taken to one that is not `awaited`.
-    pub fn finish(&mut self, service: Id, awaited: bool, cx: &mut App) {
-        (self.made, self.awaited) = (Some(service), awaited);
-        if let Some(block) = &mut self.block {
-            block.draft = false;
-            block.state = Some(words::just_made());
-        }
-        self.close(cx);
-    }
-
-    /// The project was read after the service was made.
-    pub fn settle(&mut self) {
-        if self.made.take().is_some() {
-            self.block = None;
+    pub fn made(&mut self, id: Id, cx: &mut App) {
+        self.turn(id, Stage::Made, cx);
+        if let Some(planned) = self.planned.get_mut(&id) {
+            planned.block.draft = false;
+            planned.block.state = Some(words::just_made());
         }
     }
 
-    pub fn close(&mut self, cx: &mut App) {
-        (self.open, self.at) = (false, None);
-        self.give_up(cx);
-        self.leave(cx);
-    }
-
-    /// Takes the block away when its form is closed and no service comes of
-    /// it. Answers whether there was one. The spot of a service that is on its
-    /// way stays taken.
-    pub fn give_up(&mut self, cx: &App) -> bool {
-        let coming = |form: &Entity<NewServiceScreen>| form.read(cx).is_coming();
-        let kept = self.open || self.made.is_some() || self.form.as_ref().is_some_and(coming);
-        !kept && self.block.take().is_some()
-    }
-
-    /// Nobody sees the form for now, so what it makes is not waited for.
-    pub fn leave(&self, cx: &mut App) {
-        if let Some(form) = &self.form {
-            form.update(cx, |form, cx| form.leave(cx));
+    fn turn(&mut self, id: Id, stage: Stage, cx: &mut App) {
+        if let Some(planned) = self.planned.get_mut(&id) {
+            let locked = matches!(stage, Stage::Sending | Stage::Made);
+            let form = &planned.form;
+            form.update(cx, |form, cx| form.set_sending(locked, cx));
+            planned.stage = stage;
         }
     }
 
-    /// The panel with the form, while it is open.
+    /// The project was read, and has these services. Answers which of them were
+    /// planned here. One that was made and is not there was removed right away.
+    pub fn read(&mut self, services: impl IntoIterator<Item = Id>) -> Vec<Id> {
+        let mut there: Vec<_> = services.into_iter().collect();
+        there.retain(|id| self.has(*id));
+        let gone = |one: &Planned| one.stage == Stage::Made;
+        let gone = self.planned.iter().filter(|(_, one)| gone(one));
+        let gone: Vec<_> = gone.map(|(id, _)| *id).collect();
+        for id in there.iter().copied().chain(gone) {
+            self.remove(id);
+        }
+        there
+    }
+
+    /// The panel with the form that is open.
     pub fn panel(
         &self,
         close: impl Fn(&mut Window, &mut App) + 'static,
         low: bool,
         cx: &App,
     ) -> Option<AnyElement> {
-        let form = self.form.clone().filter(|_| self.open)?;
+        let form = self.planned.get(&self.open?)?.form.clone();
         let name = words::NEW_SERVICE;
         let panel = kit::side_panel_of("add-service-panel", name, close, form, low, cx);
         Some(panel.into_any_element())

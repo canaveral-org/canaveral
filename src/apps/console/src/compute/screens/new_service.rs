@@ -2,6 +2,8 @@
 //! the screen says which one that is and for which machines, and fills in the
 //! rest. Once the service is made, its own screen shows it start.
 
+use std::rc::Rc;
+
 use canaveral_sdk::{
     types::{Id, ImageLookup, ImagePlatform, Node},
     Error,
@@ -46,6 +48,20 @@ struct Variable {
     value: Field,
 }
 
+type OnCanvas = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What a canvas does with the form beside it, which plans a service there and
+/// makes nothing by itself.
+#[derive(Clone)]
+pub struct Plan {
+    /// The service is as it should be, so it waits with the other changes.
+    pub add: OnCanvas,
+    /// Nobody wants it any more.
+    pub drop: OnCanvas,
+    /// It waits with the other changes already.
+    pub added: bool,
+}
+
 /// The machines there are, for whoever may know.
 struct Known {
     nodes: Entity<Live<Vec<Node>>>,
@@ -81,15 +97,13 @@ pub struct NewServiceScreen {
     sent: Option<(MutationId, Id)>,
     /// The service that was made. Its screen is next, once this one shows.
     made: Option<Id>,
-    /// The service that was made while nobody saw the form, until the canvas
-    /// beside it takes this.
-    unseen: Option<Id>,
+
     /// Nobody left since it was drawn last.
     showing: bool,
     /// How wide the form is, once it was drawn.
     width: Option<Pixels>,
-    /// Whether the form shows the block that it makes.
-    pictured: bool,
+    /// The canvas that this is beside, which shows the block by itself.
+    plan: Option<Plan>,
     /// Whose session ended before it was known whether their service was made.
     lost: Option<Id>,
     _subscriptions: Vec<Subscription>,
@@ -156,49 +170,51 @@ impl NewServiceScreen {
             stage: Stage::Editing(None),
             sent: None,
             made: None,
-            unseen: None,
+
             showing: false,
             width: None,
-            pictured: true,
+            plan: None,
             lost: None,
         }
     }
 
     /// The form beside a canvas that shows the block of [`Self::block`].
-    pub fn beside_canvas(mut self) -> Self {
-        self.pictured = false;
+    pub fn beside_canvas(mut self, plan: Plan) -> Self {
+        self.plan = Some(plan);
         self
     }
 
-    /// Someone goes to another screen, or closes the panel that this is in. A
-    /// service that was made meanwhile does not take them to its screen.
-    pub fn leave(&mut self, cx: &mut Context<Self>) {
-        self.showing = false;
-        if let Some(made) = self.made.take() {
-            self.unseen = Some(made);
+    /// The service of the form waits with the other changes of its canvas.
+    pub fn set_added(&mut self, cx: &mut Context<Self>) {
+        if let Some(plan) = &mut self.plan {
+            plan.added = true;
             cx.notify();
         }
     }
 
-    /// Whether a service may still come of the form: it was asked for, or made
-    /// without anyone being told.
-    pub fn is_coming(&self) -> bool {
-        let made = self.made.or(self.unseen);
-        made.is_some() || matches!(self.stage, Stage::Sending)
+    /// Nothing can be changed while the canvas makes the service.
+    pub fn set_sending(&mut self, sending: bool, cx: &mut Context<Self>) {
+        self.stage = match sending {
+            true => Stage::Sending,
+            false => Stage::Editing(None),
+        };
+        cx.notify();
     }
 
-    /// The service that was made while nobody saw the form, once.
-    pub fn take_unseen(&mut self) -> Option<Id> {
-        self.unseen.take()
+    /// Someone goes to another screen. A service that was made meanwhile does
+    /// not take them to its screen.
+    pub fn leave(&mut self) {
+        self.showing = false;
+        self.made = None;
     }
 
     /// Starts over with new fields, so that nothing typed before is left, not
     /// even to undo to.
     fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.forget(cx);
-        let pictured = self.pictured;
+        let plan = self.plan.take();
         *self = Self::blank(self.project, self.navigate.clone(), window, cx);
-        self.pictured = pictured;
+        self.plan = plan;
         cx.notify();
     }
 
@@ -485,21 +501,38 @@ impl NewServiceScreen {
         Err(wrong.map(|(part, wording)| (Some(part), wording)).collect())
     }
 
-    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
-        let entry = self.entry(cx).map_err(|wrong| {
+    /// The service as the form describes it, or the first thing in the way.
+    pub fn described(&self, cx: &App) -> Result<ServiceEntry, Wording> {
+        self.entry(cx).map_err(|wrong| {
             let first = wrong.into_iter().next();
             first.map_or(errors::IMAGE_MISSING, |(_, wording)| wording)
-        })?;
-        let (organisation, project) = self.project;
-        let reload = permanent::reload_list(Kind::Service, organisation, project);
-        api::create_service(self.project, &entry, move |cx| reload(cx), cx)
+        })
     }
 
-    fn create(&mut self, cx: &mut Context<Self>) {
+    fn send(&mut self, cx: &mut Context<Self>) -> Result<(MutationId, Id), Wording> {
+        let entry = self.described(cx)?;
+        let (organisation, project) = self.project;
+        let reload = permanent::reload_list(Kind::Service, organisation, project);
+        let id = api::new_id();
+        let sent = api::create_service(self.project, id, &entry, move |cx| reload(cx), cx)?;
+        Ok((sent, id))
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.editing() {
             return;
         }
         self.forget(cx);
+        if let Some(plan) = &self.plan {
+            let add = plan.add.clone();
+            match self.described(cx) {
+                // The canvas changes this form, so it waits until this is done.
+                Ok(_) => window.defer(cx, move |window, cx| add(window, cx)),
+                Err(wording) => self.stage = Stage::Editing(Some(wording)),
+            }
+            cx.notify();
+            return;
+        }
         self.stage = match self.send(cx) {
             Ok(sent) => {
                 self.sent = Some(sent);
@@ -538,7 +571,6 @@ impl NewServiceScreen {
                 let showing = self.showing;
                 self.start_over(window, cx);
                 self.made = showing.then_some(service);
-                self.unseen = (!showing).then_some(service);
             }
             Some(MutationState::Failed(error)) => {
                 let wording = errors::describe_service_change(&error);

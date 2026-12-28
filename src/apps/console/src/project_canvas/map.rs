@@ -23,9 +23,6 @@ pub enum Thing {
     Service(Id),
     Vm(Id),
     Volume(Id),
-    /// The service that the form beside the canvas is about to make. It is not
-    /// in the project yet.
-    New,
 }
 
 /// A line that exists: what is at its start uses what is at its end.
@@ -94,6 +91,8 @@ pub struct Map {
     pub joins: BTreeMap<Thing, Result<(), String>>,
     /// Why the lines of a service to its volumes stay as they are.
     pub fixed: BTreeMap<Thing, String>,
+    /// What is only planned here, and not in the project yet.
+    pub planned: BTreeSet<Thing>,
 }
 
 /// The block of a service that is not made yet: what it will be called, the

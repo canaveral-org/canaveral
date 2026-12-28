@@ -176,12 +176,7 @@ impl Screens {
         if let (Some((_, form)), false) =
             (&self.new_service, matches!(route, Route::NewService(..)))
         {
-            form.update(cx, |form, cx| form.leave(cx));
-        }
-        if let (Some((_, canvas)), false) =
-            (&self.canvas, matches!(route, Route::ProjectCanvas(..)))
-        {
-            canvas.update(cx, |canvas, cx| canvas.leave(cx));
+            form.update(cx, |form, _| form.leave());
         }
         if let (Some(nodes), false) = (&self.nodes, matches!(route, Route::Nodes | Route::Node(_)))
         {
