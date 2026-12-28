@@ -135,6 +135,15 @@ impl ProjectCanvas {
         cx.notify();
     }
 
+    /// Whether this person may look into the project, once that is known.
+    pub fn is_open(&self, cx: &App) -> Option<bool> {
+        let (project, things) = (self.project.read(cx), self.things.read(cx));
+        if project.refused() || things.refused() {
+            return Some(false);
+        }
+        (project.state().has_answered() && things.state().has_answered()).then_some(true)
+    }
+
     pub fn things(&self) -> &Entity<Live<ProjectThings>> {
         &self.things
     }

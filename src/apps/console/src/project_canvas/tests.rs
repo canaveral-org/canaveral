@@ -660,9 +660,25 @@ fn a_card_says_how_a_project_does() {
     project.volume(json!([]));
     assert_eq!(says(&project).1, "No services");
     project.service("web", &[1]);
-    assert_eq!(says(&project), (look::Tone::Active, "Healthy".into(), None));
+    assert_eq!(
+        says(&project),
+        (look::Tone::Active, "Service healthy".into(), None)
+    );
     project.service("api", &[]);
-    assert_eq!(says(&project).1, "All 2 services healthy");
+    assert_eq!(says(&project).1, "2 services healthy");
+    // The lists do not say whether an address takes traffic, so that is not
+    // left to be guessed from healthy services.
+    let mut published = Project::default();
+    published.service("web", &[1]);
+    published.route("shop.example", 1, "http");
+    assert_eq!(
+        says(&published),
+        (
+            look::Tone::Active,
+            "Service healthy".into(),
+            Some("Address unchecked".into())
+        )
+    );
 
     // On its way is no reason to look, so it comes without a name.
     project.services[1].observed = serde_json::from_value(json!([report(0, "starting")])).unwrap();

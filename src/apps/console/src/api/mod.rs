@@ -56,7 +56,7 @@ pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
     set_node_defaults, Membership,
 };
-pub use outlines::{project_lists, ProjectLists};
+pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
     edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,

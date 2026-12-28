@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{errors, live::LiveState, route::Route, text, text::projects as words},
     screens::{change_dialog::Stage, project::ProjectScreen},
@@ -173,17 +175,76 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     fixture
         .api
         .reply("listRoutes", FakeResponse::problem(500, "internal"));
+    for list in ["listRoutes", "listServices", "listVolumes"] {
+        fixture.api.reply(list, page(&[]));
+    }
     visit(cx, window, &shell, Route::Projects);
     settle(cx);
     let tree = spoken(cx, window);
     let unread = format!("Open project Example Website, {}", words::NOT_READ);
-    assert!(tree.contains(&unread), "{tree}");
+    // The other one is read all the same.
+    for expected in [&unread, "Open project Example Docs, Nothing in it yet"] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
     // The project itself opens all the same.
     fixture.answer_project();
     fixture.answer_empty_projects();
     click(cx, window, format!("open-{PROJECT}"));
     let canvas = Route::ProjectCanvas(LAB.parse().unwrap(), PROJECT.parse().unwrap());
     assert_eq!(route(cx, &shell), canvas);
+}
+
+/// A card must not go on saying that all is well once nobody can tell.
+#[gpui_kit::test]
+async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let web = Shop::new(1).services[0].clone();
+    let look = |fixture: &Fixture, website: FakeResponse| {
+        let is_read = website.status == 200;
+        fixture.api.reply("listRoutes", website);
+        if is_read {
+            fixture.api.reply("listServices", page(&[web.clone()]));
+            fixture.api.reply("listVolumes", page(&[]));
+        }
+        // Example Docs.
+        for list in ["listRoutes", "listServices", "listVolumes"] {
+            fixture.api.reply(list, page(&[]));
+        }
+    };
+    let wait = |cx: &mut TestAppContext| {
+        fixture.answer_me();
+        fixture.answer_projects();
+        cx.executor().advance_clock(Duration::from_secs(16));
+        settle(cx);
+        spoken(cx, window)
+    };
+    let healthy = "Open project Example Website, Service healthy, 1 service";
+    let old = format!("Open project Example Website, {}, 1 service", words::OLD);
+    let docs = "Open project Example Docs, Nothing in it yet";
+
+    fixture.answer_projects();
+    look(&fixture, page(&[]));
+    visit(cx, window, &shell, Route::Projects);
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains(healthy), "{tree}");
+
+    // One that fails says so, and does not keep the other from being read.
+    look(&fixture, FakeResponse::problem(500, "internal"));
+    let tree = wait(cx);
+    assert!(tree.contains(&old) && tree.contains(docs), "{tree}");
+    look(&fixture, page(&[]));
+    let tree = wait(cx);
+    assert!(tree.contains(healthy), "{tree}");
+
+    // Nothing answers, so all of them are old.
+    fixture.api.disconnect("listRoutes");
+    let tree = wait(cx);
+    let docs = format!("Open project Example Docs, {}", words::OLD);
+    assert!(tree.contains(&old) && tree.contains(&docs), "{tree}");
 }
 
 /// Every project has a card, but not more than a dozen are looked into.

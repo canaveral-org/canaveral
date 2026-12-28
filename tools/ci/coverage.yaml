@@ -7892,6 +7892,8 @@ coverage:
           - start::a_new_account_stays_where_its_id_is_shown
           - start::the_project_that_was_open_last_opens_again
           - start::the_screen_and_the_project_chosen_last_open_again
+          - start::a_last_project_that_is_gone_is_a_start_at_all_projects
+          - start::where_someone_else_was_is_no_place_to_start
           - start::a_last_place_that_is_gone_is_a_start_at_home
           - start::only_the_window_of_the_application_keeps_the_place
           - start::installed::an_operator_starts_in_an_organisation_of_their_own
@@ -8236,6 +8238,7 @@ coverage:
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
           - projects::a_card_says_that_its_project_could_not_be_read
+          - projects::a_card_says_when_what_it_shows_is_old
           - projects::only_the_first_projects_are_looked_into
           - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small

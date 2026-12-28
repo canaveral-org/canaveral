@@ -221,18 +221,9 @@ impl Screens {
                     .clone()
                     .into_any_element()
             }
-            Route::ProjectCanvas(organisation, project) => {
-                // Another project replaces the one kept, which stops reading.
-                let key = (organisation, project);
-                if self.canvas.as_ref().is_none_or(|(kept, _)| *kept != key) {
-                    let navigate = self.navigate.clone();
-                    let screen =
-                        cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
-                    self.canvas = Some((key, screen));
-                }
-                let (_, screen) = self.canvas.as_ref().expect("just kept");
-                screen.clone().into_any_element()
-            }
+            Route::ProjectCanvas(organisation, project) => self
+                .open_canvas(organisation, project, cx)
+                .into_any_element(),
             Route::Project(organisation, project) => {
                 // Another project replaces the one kept, which stops reading.
                 let key = (organisation, project);
@@ -346,6 +337,24 @@ impl Screens {
     }
 
     /// The canvas of a project, if it is the one kept.
+    /// The canvas of a project. It is made when it is not the one kept.
+    pub fn open_canvas(
+        &mut self,
+        organisation: Id,
+        project: Id,
+        cx: &mut App,
+    ) -> Entity<ProjectCanvas> {
+        // Another project replaces the one kept, which stops reading.
+        let key = (organisation, project);
+        if let Some((_, screen)) = self.canvas.as_ref().filter(|(kept, _)| *kept == key) {
+            return screen.clone();
+        }
+        let navigate = self.navigate.clone();
+        let screen = cx.new(|cx| ProjectCanvas::new(organisation, project, navigate, cx));
+        self.canvas = Some((key, screen.clone()));
+        screen
+    }
+
     pub fn project_canvas(&self, organisation: Id, project: Id) -> Option<&Entity<ProjectCanvas>> {
         self.canvas
             .as_ref()

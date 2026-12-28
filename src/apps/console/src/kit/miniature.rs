@@ -106,7 +106,8 @@ fn paint(map: &Miniature, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut 
         let mut side = place;
         side.size.width = px((10. * down).clamp(2., 3.));
         window.paint_quad(fill(side, color).corner_radii(px(1.5)));
-        // Only what someone has to look at has a mark: all the others are well.
+        // Only what someone has to look at has a mark. Of the others the card
+        // says in words what is known.
         let marked = matches!(block.tone, Tone::Warning | Tone::Danger);
         if marked {
             let dot = Bounds::centered_at(

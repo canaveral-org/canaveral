@@ -86,7 +86,8 @@ impl Outline {
     }
 
     /// How the project is doing: what is wrong first, and otherwise how many
-    /// of its services are healthy.
+    /// of its services are healthy. It says so of the services alone, because
+    /// the lists do not tell whether an address takes traffic.
     pub fn standing(&self) -> (Tone, String) {
         if let Some((name, what, tone)) = self.attention.first() {
             let more = match self.attention.len() {
@@ -98,9 +99,9 @@ impl Outline {
         match (self.healthy, self.services) {
             _ if self.miniature.blocks.is_empty() => (Tone::Idle, "Nothing in it yet".into()),
             (_, 0) => (Tone::Idle, "No services".into()),
-            (1, 1) => (Tone::Active, "Healthy".into()),
+            (1, 1) => (Tone::Active, "Service healthy".into()),
             (healthy, services) if healthy == services => {
-                (Tone::Active, format!("All {services} services healthy"))
+                (Tone::Active, format!("{services} services healthy"))
             }
             (0, 1) => (Tone::Busy, self.other.clone().unwrap_or_default()),
             (healthy, services) => (
@@ -110,11 +111,19 @@ impl Outline {
         }
     }
 
-    /// How many of its services are healthy, beside what is wrong.
+    /// What to say beside [`Self::standing`]: how many services are healthy
+    /// where something is wrong, and where all are, what was not looked at.
     pub fn health(&self) -> Option<String> {
         let (healthy, services) = (self.healthy, self.services);
-        (services > 1 && !self.attention.is_empty())
-            .then(|| format!("{healthy} of {services} healthy"))
+        if !self.attention.is_empty() {
+            return (services > 1).then(|| format!("{healthy} of {services} healthy"));
+        }
+        let unchecked = match self.addresses {
+            0 => return None,
+            1 => "Address unchecked",
+            _ => "Addresses unchecked",
+        };
+        (services > 0 && healthy == services).then(|| unchecked.into())
     }
 
     /// How many there are of each kind that it has, in words.
