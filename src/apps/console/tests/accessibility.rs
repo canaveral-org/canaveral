@@ -283,6 +283,17 @@ async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppCo
     assert!(chosen, "nothing was found: {names:?}");
     let mut problems = walk::problems(cx, window);
 
+    // Each part of the settings opens by itself, the last one stays open.
+    for part in ["size", "ports", "command", "variables"] {
+        let buttons = walk::buttons(&Tree::read(cx, window));
+        let named = format!("\"{part}\"");
+        let head = buttons.iter().find(|it| it.element.contains(&named));
+        let head = head.unwrap_or_else(|| panic!("no {part}: {buttons:?}"));
+        assert!(walk::go_to(cx, window, head), "Tab does not reach {part}");
+        press(cx, window, &["enter"]);
+        let found = walk::problems(cx, window);
+        problems.extend(found.iter().map(|it| format!("with {part} open: {it}")));
+    }
     for _ in 0..2 {
         let buttons = walk::buttons(&Tree::read(cx, window));
         let add = buttons
