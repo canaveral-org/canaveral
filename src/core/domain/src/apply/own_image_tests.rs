@@ -190,17 +190,18 @@ fn an_image_stays_while_a_vm_of_its_project_starts_from_it() {
 #[test]
 fn a_project_with_an_image_stays_until_the_image_is_removed() {
     let mut f = Fixture::new();
-    let image = own_image_object(f.project, id(800));
-    added(f.send(f.owner, None, add(image)));
+    // The one with a single member, so nothing else keeps it.
+    let image = own_image_object(f.foreign_project, id(800));
+    added(f.send(f.other, None, add(image)));
     let delete = Mutation::Delete {
-        object: project_object(f.project),
+        object: project_object(f.foreign_project),
     };
     assert_eq!(
-        f.send(f.owner, Some(1), delete.clone()),
+        f.send(f.other, Some(1), delete.clone()),
         Applied::Rejected(ErrorCode::ParentNotEmpty)
     );
-    assert_eq!(f.send(f.owner, Some(1), remove(image)), Applied::Empty);
-    let gone = f.send(f.owner, Some(1), delete);
+    assert_eq!(f.send(f.other, Some(1), remove(image)), Applied::Empty);
+    let gone = f.send(f.other, Some(1), delete);
     assert!(!matches!(gone, Applied::Rejected(_)), "{gone:?}");
 }
 
