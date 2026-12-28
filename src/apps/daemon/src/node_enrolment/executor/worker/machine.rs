@@ -483,8 +483,8 @@ impl Host {
             .machines
             .clone()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        let image = system_image(intent)
-            .ok_or_else(|| local("host_executor_workload_unsupported"))?;
+        let image =
+            system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
         let [volume] = spec.volumes.as_slice() else {
             return Err(local("host_executor_workload_unsupported"));
         };

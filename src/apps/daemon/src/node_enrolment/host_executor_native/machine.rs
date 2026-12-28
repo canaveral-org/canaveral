@@ -223,12 +223,19 @@ impl Case<'_> {
     }
 
     async fn read(&self, actor: Actor, kind: QueryKind) -> View {
-        let query = Query { actor, at: now(), kind };
+        let query = Query {
+            actor,
+            at: now(),
+            kind,
+        };
         self.store.read(query).await.unwrap().unwrap().value
     }
 
     async fn version(&self, object: Object) -> Version {
-        match self.read(self.operator, QueryKind::Get(Subject::Object(object))).await {
+        match self
+            .read(self.operator, QueryKind::Get(Subject::Object(object)))
+            .await
+        {
             View::Resource(resource) => resource.version(),
             other => panic!("{other:?}"),
         }
@@ -423,8 +430,10 @@ impl Case<'_> {
         assert_eq!(guest.say(clean), "1", "the guest lost its power");
 
         self.edit(vm, serde_json::json!({"stopped": true})).await;
-        self.until("the VM is off", 200, || (seen.machines() == 0).then_some(()))
-            .await;
+        self.until("the VM is off", 200, || {
+            (seen.machines() == 0).then_some(())
+        })
+        .await;
         for _ in 0..30 {
             self.until("the host reports", 30, || Some(())).await;
             if self.disk(volume).await.attachment.is_none() {

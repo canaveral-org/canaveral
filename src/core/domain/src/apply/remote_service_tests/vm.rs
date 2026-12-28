@@ -13,6 +13,7 @@ fn vm_with_disk() -> ServiceWithVolume {
     give_volume_room(&mut tx, 4096);
     provision_service_volume(&mut tx, owner, volume, id(1_404), 2);
     let mut desired = spec(PermanentKind::Vm, 10);
+    desired.name = "build-box".into();
     let PermanentConfig::Vm(settings) = &mut desired.workload else {
         unreachable!()
     };
