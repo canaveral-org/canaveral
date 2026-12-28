@@ -13,8 +13,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click_far, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, LAB,
-    NODE_ONE, PROJECT,
+    click_far, click_far_in_panel, dialog_open, open, operations, retype, settle, spoken, visit,
+    Fixture, LAB, NODE_ONE, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -180,8 +180,16 @@ async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Node(NODE_ONE.parse().unwrap()));
-    click_far(cx, window, "toggle");
-    click_far(cx, window, "reset-example.days");
+    // The part is closed at first, and reads nothing until it is opened.
+    let has_read = || {
+        operations(&fixture)
+            .iter()
+            .any(|it| it == "listNodeSettings")
+    };
+    assert!(!has_read());
+    click_far_in_panel(cx, window, "toggle");
+    assert!(has_read());
+    click_far_in_panel(cx, window, "reset-example.days");
     fixture.api.reply(
         "changeNodeSetting",
         FakeResponse::new(200, common::settings()),
@@ -199,9 +207,8 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
     for admin in [true, false] {
         let fixture = Fixture::signed_in();
         fixture.answer_me();
-        if admin {
-            fixture.answer_project();
-        } else {
+        fixture.answer_projects();
+        if !admin {
             fixture.api.reply(
                 "listProjectSettings",
                 FakeResponse::new(200, common::settings()),
@@ -210,8 +217,8 @@ async fn who_may_only_see_a_project_gets_no_buttons_and_no_history(cx: &mut Test
                 "listProjectSettingChanges",
                 FakeResponse::problem(403, "forbidden"),
             );
-            fixture.answer_project();
         }
+        fixture.answer_project();
         let (window, shell) = open(cx, fixture.connection()).await;
         settle(cx);
         let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());

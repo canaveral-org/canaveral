@@ -239,6 +239,7 @@ async fn a_project_without_keys_says_so(cx: &mut TestAppContext) {
         "listProjectKeys",
         FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
     );
+    fixture.answer_settings("listProjectSettings", Some("listProjectSettingChanges"));
     let (window, _) = on_website(cx, &fixture).await;
     let tree = spoken(cx, window);
     assert!(tree.contains(words::KEYS_EMPTY), "{tree}");

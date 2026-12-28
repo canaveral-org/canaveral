@@ -282,12 +282,35 @@ pub fn press_far(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
+    // The middle of the screen, right of the navigation.
+    press_below(cx, window, id, gpui_kit::px(800.));
+}
+
+/// Like `click_far`, in the panel at the right edge of the window.
+pub fn click_far_in_panel(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    let width = cx
+        .update_window(window, |_, window, _| window.viewport_size().width)
+        .unwrap();
+    press_below(cx, window, id, width - gpui_kit::px(100.));
+    settle(cx);
+}
+
+/// Turns the wheel to the end of what is at `x`, then clicks a control.
+fn press_below(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    x: gpui_kit::Pixels,
+) {
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        // A wheel over the middle of the screen, right of the navigation.
         let event = gpui_kit::ScrollEvent {
-            position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
+            position: gpui_kit::point(x, gpui_kit::px(400.)),
             delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
                 gpui_kit::px(0.),
                 gpui_kit::px(-100_000.),

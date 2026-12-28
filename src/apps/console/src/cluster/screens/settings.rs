@@ -22,7 +22,7 @@ use crate::{
 
 use super::change_dialog::{self, Change, ChangeDialog, FieldSpec, Form, Values};
 
-/// The reads, made once someone who may see the settings is signed in.
+/// The reads, made once someone who may see the settings has them on screen.
 struct Reads {
     settings: Entity<Live<Settings>>,
     /// Of the cluster or a project. The history of a machine is in that of
@@ -42,23 +42,20 @@ pub struct SettingsScreen {
 impl SettingsScreen {
     pub fn new(place: SettingsPlace, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let observing = cx.observe(&session, |this, _, cx| {
-            this.start(cx);
-            cx.notify();
-        });
-        let mut this = Self {
+        let observing = cx.observe(&session, |_, _, cx| cx.notify());
+        Self {
             session,
             place,
             reads: None,
             dialog: None,
             _session: observing,
-        };
-        this.start(cx);
-        this
+        }
     }
 
     /// Starts reading once someone is signed in: an operator, except for the
     /// settings of a project. A sign-in of someone else drops what was read.
+    /// It runs when this is drawn, so that the part of a machine that is
+    /// closed reads nothing.
     fn start(&mut self, cx: &mut Context<Self>) {
         let allowed = match self.session.read(cx).state().me() {
             Some(me) => me.account.operator || matches!(self.place, SettingsPlace::Project(..)),
@@ -332,6 +329,7 @@ impl Render for SettingsScreen {
         if self.session.read(cx).state().me().is_none() {
             return super::signed_out(&self.session, cx);
         }
+        self.start(cx);
         let Some(reads) = &self.reads else {
             return kit::paragraphs("operator-only", installation::operator_only(), cx)
                 .into_any_element();
