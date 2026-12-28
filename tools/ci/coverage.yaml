@@ -17624,14 +17624,14 @@ coverage:
       - feature:linux-microvm-runs-from-the-queue
     checks:
       - job: core/microvm-native
-        tests: [microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
+        tests: [durable::microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind, durable::microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join]
   - capabilities:
       - feature:linux-microvm-never-sent-to-a-node-without-kvm
     checks:
       - job: core/foundation-store
         tests: [canaveral_domain::apply::cluster_tests::ephemeral_tests::a_sandbox_explains_that_no_node_has_kvm]
       - job: core/microvm-native
-        tests: [microvm_host::a_node_without_kvm_never_gets_a_microvm]
+        tests: [durable::microvm_host::a_node_without_kvm_never_gets_a_microvm]
 
   - capabilities:
       - feature:model-local-verified-import
