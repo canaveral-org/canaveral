@@ -2,16 +2,19 @@
 //! made again when the graph or an answer changes, not for each frame, so
 //! moving around never asks a provider anything.
 
-use std::{cell::OnceCell, collections::HashMap};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeSet, HashMap, HashSet},
+};
 
 use gpui_kit::point;
 
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockColor, BlockId, BlockRow, BlockState, BlockView, BlockVisual, Canvas, ConnectionId,
-    ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, Port, RemovalDraftId, RemovalState,
-    Side, Tone, Zoom,
+    BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
+    ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, GroupId, Port,
+    RemovalDraftId, RemovalState, Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
@@ -21,6 +24,8 @@ pub(super) const FOOT: f32 = 30.;
 /// The space below the rows.
 pub(super) const PAD: f32 = 10.;
 const PORT_GAP: f32 = 24.;
+/// The space for the label of a group.
+pub(super) const LABEL: f32 = 20.;
 
 pub(super) fn row_height(row: &BlockRow) -> f32 {
     match row {
@@ -30,15 +35,33 @@ pub(super) fn row_height(row: &BlockRow) -> f32 {
     }
 }
 
+/// What stands on the canvas and can be selected.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(super) enum Item {
+    Block(BlockId),
+    /// A collapsed group.
+    Group(GroupId),
+}
+
+impl From<BlockId> for Item {
+    fn from(id: BlockId) -> Self {
+        Self::Block(id)
+    }
+}
+
 /// A connection point in its place on the canvas.
 pub(super) struct Dot {
+    /// The block that has it, which may be in a collapsed group.
+    pub block: BlockId,
     pub port: Port,
     pub at: Place,
     pub connected: bool,
 }
 
 pub(super) struct Node {
-    pub id: BlockId,
+    pub id: Item,
+    /// The blocks it stands for: itself, or those of the group.
+    pub blocks: Vec<BlockId>,
     pub icon: &'static str,
     /// None for a kind that is not registered.
     pub color: Option<BlockColor>,
@@ -67,11 +90,23 @@ pub(super) struct Line {
     pub drawn: ConnectionState,
 }
 
+/// What is drawn around the blocks of a group that is not collapsed.
+pub(super) struct Frame {
+    pub label: String,
+    nodes: Vec<usize>,
+}
+
 #[derive(Default)]
 pub(super) struct Scene {
     pub nodes: Vec<Node>,
     pub lines: Vec<Line>,
-    index: HashMap<BlockId, usize>,
+    pub frames: Vec<Frame>,
+    /// The lines within collapsed groups, which are not drawn, with the
+    /// removal of each.
+    pub inner: Vec<(ConnectionId, Option<RemovalDraftId>)>,
+    index: HashMap<Item, usize>,
+    /// Which node stands for a block.
+    shown: HashMap<BlockId, usize>,
 }
 
 impl Scene {
@@ -83,21 +118,54 @@ impl Scene {
             .map(|node| (node.id, node))
             .collect();
         let mut scene = Self::default();
+        let lines: Vec<_> = canvas
+            .display_connections()
+            .filter_map(|line| Some((canvas.connection_ends(line.id)?, line)))
+            .collect();
+        let drawn: BTreeSet<_> = lines.iter().map(|(_, line)| line.id).collect();
+        let others = canvas.visible_connections().map(|(id, _)| id);
+        let others = others.filter(|id| !drawn.contains(id));
+        let removal = |id| canvas.removal_of(id).map(|(removal, _)| removal);
+        scene.inner = others.map(|id| (id, removal(id))).collect();
         for shown in canvas.display_nodes(Zoom::Normal) {
-            let DisplayNode::Block { id, view, .. } = shown else {
+            let node = match shown {
+                DisplayNode::Block { id, view, .. } => {
+                    node(canvas, id, view, before.remove(&id.into()))
+                }
+                DisplayNode::Group { id, label } => {
+                    // A line that leaves the group ends at its edge.
+                    let ends: HashSet<_> = lines
+                        .iter()
+                        .flat_map(|(ends, line)| ends.iter().zip([&line.start, &line.end]))
+                        .filter(|(_, shown)| **shown == DisplayEndpoint::Group(id))
+                        .map(|(end, _)| (end.block, end.port.as_str()))
+                        .collect();
+                    group(canvas, id, label, &ends, before.remove(&Item::Group(id)))
+                }
+            };
+            let Some(node) = node else {
                 continue;
             };
-            let Some(node) = node(canvas, id, view, before.remove(&id)) else {
-                continue;
-            };
-            scene.index.insert(id, scene.nodes.len());
+            let index = scene.nodes.len();
+            scene.index.insert(node.id, index);
+            scene
+                .shown
+                .extend(node.blocks.iter().map(|&block| (block, index)));
             scene.nodes.push(node);
         }
-        for line in canvas.display_connections() {
-            let (DisplayEndpoint::Port(start), DisplayEndpoint::Port(end)) = (line.start, line.end)
-            else {
-                continue;
-            };
+        for (id, label, collapsed) in canvas.groups() {
+            let members = canvas.group_members(id);
+            let nodes: Vec<_> = members
+                .filter_map(|block| scene.shown.get(&block).copied())
+                .collect();
+            if !collapsed && !nodes.is_empty() {
+                scene.frames.push(Frame {
+                    label: label.into(),
+                    nodes,
+                });
+            }
+        }
+        for ([start, end], line) in lines {
             let (Some(start), Some(end)) = (scene.tip(start), scene.tip(end)) else {
                 continue;
             };
@@ -120,24 +188,29 @@ impl Scene {
         scene
     }
 
-    pub fn node(&self, id: BlockId) -> Option<&Node> {
-        self.index.get(&id).map(|&index| &self.nodes[index])
+    pub fn node(&self, id: impl Into<Item>) -> Option<&Node> {
+        self.index.get(&id.into()).map(|&index| &self.nodes[index])
+    }
+
+    /// The node that stands for a block: its own, or that of its group.
+    pub fn node_for(&self, block: BlockId) -> Option<&Node> {
+        self.shown.get(&block).map(|&index| &self.nodes[index])
     }
 
     pub fn tip(&self, endpoint: &Endpoint) -> Option<Tip> {
-        let node = *self.index.get(&endpoint.block)?;
+        let node = *self.shown.get(&endpoint.block)?;
         let dot = self.nodes[node]
             .dots
             .iter()
-            .position(|dot| dot.port.name == endpoint.port)?;
+            .position(|dot| dot.block == endpoint.block && dot.port.name == endpoint.port)?;
         Some(Tip { node, dot })
     }
 
     pub fn endpoint(&self, tip: Tip) -> Endpoint {
-        let node = &self.nodes[tip.node];
+        let dot = self.dot(tip);
         Endpoint {
-            block: node.id,
-            port: node.dots[tip.dot].port.name.into(),
+            block: dot.block,
+            port: dot.port.name.into(),
         }
     }
 
@@ -147,14 +220,34 @@ impl Scene {
 
     /// The area of everything, or None on an empty canvas.
     pub fn area(&self) -> Option<Rect> {
+        let frames = self
+            .frames
+            .iter()
+            .map(|frame| self.frame_area(frame, |_| Place::default()));
         self.nodes
             .iter()
             .map(|node| node.area)
+            .chain(frames)
             .reduce(|all, area| all.joined(&area))
     }
 
+    /// Around the blocks of a group, with room for its label above them.
+    pub fn frame_area(&self, frame: &Frame, moved: impl Fn(Item) -> Place) -> Rect {
+        let nodes = frame.nodes.iter().map(|&index| &self.nodes[index]);
+        let area = nodes
+            .map(|node| node.area.moved(moved(node.id)))
+            .reduce(|all, area| all.joined(&area))
+            .unwrap_or_default()
+            .grown(16.);
+        Rect {
+            y: area.y - LABEL,
+            height: area.height + LABEL,
+            ..area
+        }
+    }
+
     /// The end of a line at this port, on a block that is `moved` for now.
-    pub fn end(&self, tip: Tip, moved: impl Fn(BlockId) -> Place) -> End {
+    pub fn end(&self, tip: Tip, moved: impl Fn(Item) -> Place) -> End {
         let node = &self.nodes[tip.node];
         let dot = &node.dots[tip.dot];
         let by = moved(node.id);
@@ -165,7 +258,7 @@ impl Scene {
         }
     }
 
-    pub fn route(&self, line: &Line, moved: impl Fn(BlockId) -> Place) -> Route {
+    pub fn route(&self, line: &Line, moved: impl Fn(Item) -> Place) -> Route {
         Route::new(
             self.end(line.start, &moved),
             self.end(line.end, &moved),
@@ -181,6 +274,31 @@ impl Scene {
         let before = dots[..tip.dot].iter().filter(same).count();
         let all = dots.iter().filter(same).count();
         (before as f32 - (all - 1) as f32 / 2.) * GRID
+    }
+}
+
+fn height(visual: &BlockVisual) -> f32 {
+    let rows: f32 = visual.rows.iter().map(row_height).sum();
+    HEAD + if rows > 0. { rows + PAD } else { 0. } + if visual.state.is_some() { FOOT } else { 0. }
+}
+
+/// A block that is on no canvas, for a picture of it.
+pub(super) fn alone(kind: &BlockKind, visual: BlockVisual) -> Node {
+    Node {
+        id: BlockId(0).into(),
+        blocks: Vec::new(),
+        icon: kind.icon,
+        color: Some(kind.color),
+        area: Rect {
+            x: 0.,
+            y: 0.,
+            width: WIDTH,
+            height: height(&visual),
+        },
+        overview: visual.label.clone(),
+        visual,
+        dots: Vec::new(),
+        texts: OnceCell::new(),
     }
 }
 
@@ -210,27 +328,108 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
             (trouble(kind.clone(), Tone::Danger, refusal.reason), kind)
         }
     };
-    let rows: f32 = visual.rows.iter().map(row_height).sum();
     let area = Rect {
         x: position.x,
         y: position.y,
         width: WIDTH,
-        height: HEAD
-            + if rows > 0. { rows + PAD } else { 0. }
-            + if visual.state.is_some() { FOOT } else { 0. },
+        height: height(&visual),
     };
     let ports = canvas.ports(id).unwrap_or_default();
     let texts = before
         .filter(|before| before.visual == visual && before.overview == overview)
         .map_or_else(OnceCell::new, |before| before.texts);
     Some(Node {
-        id,
+        id: id.into(),
+        blocks: vec![id],
         icon,
         color: kind.map(|kind| kind.color),
         area,
-        dots: dots(ports, area),
+        dots: dots(ports.iter().map(|&port| (id, port)).collect(), area),
         visual,
         overview,
+        texts,
+    })
+}
+
+pub(super) fn count(blocks: usize) -> String {
+    match blocks {
+        1 => "1 block".into(),
+        count => format!("{count} blocks"),
+    }
+}
+
+/// A collapsed group, where the first of its blocks was. It has only the ports
+/// of its blocks where one of these lines `ends`.
+fn group(
+    canvas: &Canvas,
+    id: GroupId,
+    label: &str,
+    ends: &HashSet<(BlockId, &str)>,
+    before: Option<Node>,
+) -> Option<Node> {
+    let blocks: Vec<_> = canvas.group_members(id).collect();
+    let places = || blocks.iter().filter_map(|&id| canvas.block_position(id));
+    let (x, y) = (
+        places().map(|place| place.x).reduce(f32::min)?,
+        places().map(|place| place.y).reduce(f32::min)?,
+    );
+    // What needs attention still shows, the worst first.
+    let mut troubles: Vec<_> = blocks
+        .iter()
+        .filter_map(|&id| match canvas.view(id, Zoom::Normal)? {
+            BlockView::Known(visual) => Some((visual.state?, visual.label)),
+            BlockView::Failed { kind, refusal } => {
+                let (tone, text) = (Tone::Danger, refusal.reason);
+                Some((BlockState { tone, text }, kind))
+            }
+            BlockView::Unknown { .. } => None,
+        })
+        .filter(|(state, _)| matches!(state.tone, Tone::Busy | Tone::Warning | Tone::Danger))
+        .collect();
+    troubles.sort_by_key(|(state, _)| match state.tone {
+        Tone::Danger => 0,
+        Tone::Warning => 1,
+        _ => 2,
+    });
+    let more = match troubles.len() {
+        0 | 1 => String::new(),
+        count => format!(", and {} more", count - 1),
+    };
+    let visual = BlockVisual {
+        label: label.into(),
+        detail: Some(count(blocks.len())),
+        state: troubles.first().map(|(state, label)| BlockState {
+            tone: state.tone,
+            text: format!("{label}: {}{more}", state.text),
+        }),
+        ..Default::default()
+    };
+    let area = Rect {
+        x,
+        y,
+        width: WIDTH,
+        height: HEAD + if visual.state.is_some() { FOOT } else { 0. },
+    };
+    let ports = blocks
+        .iter()
+        .flat_map(|&id| {
+            let ports = canvas.ports(id).unwrap_or_default();
+            ports.iter().map(move |&port| (id, port))
+        })
+        .filter(|(id, port)| ends.contains(&(*id, port.name)))
+        .collect();
+    let texts = before
+        .filter(|before| before.visual == visual)
+        .map_or_else(OnceCell::new, |before| before.texts);
+    Some(Node {
+        id: Item::Group(id),
+        blocks,
+        icon: "icons/gallery-vertical-end.svg",
+        color: None,
+        area,
+        dots: dots(ports, area),
+        overview: visual.label.clone(),
+        visual,
         texts,
     })
 }
@@ -238,13 +437,13 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
 /// Ports start level with the name of their block, so that a line between
 /// two blocks side by side runs straight. When there are too many for that,
 /// they share the whole edge.
-fn dots(ports: &[Port], area: Rect) -> Vec<Dot> {
-    let on = |side| ports.iter().filter(move |port| port.side == side);
+fn dots(ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
+    let on = |side| ports.iter().filter(move |(_, port)| port.side == side);
     [Side::Left, Side::Right, Side::Top, Side::Bottom]
         .into_iter()
         .flat_map(|side| {
             let count = on(side).count();
-            on(side).enumerate().map(move |(index, &port)| {
+            on(side).enumerate().map(move |(index, &(block, port))| {
                 let share = (index + 1) as f32 / (count + 1) as f32;
                 let first = HEAD / 2.;
                 let down = if first + (count - 1) as f32 * PORT_GAP <= area.height - PAD {
@@ -259,6 +458,7 @@ fn dots(ports: &[Port], area: Rect) -> Vec<Dot> {
                     Side::Bottom => point(area.x + area.width * share, area.bottom()),
                 };
                 Dot {
+                    block,
                     port,
                     at,
                     connected: false,
