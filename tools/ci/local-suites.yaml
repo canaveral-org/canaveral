@@ -37,7 +37,12 @@ core/foundation:
       env:
         CANAVERAL_RFB_QEMU_REQUIRED: "1"
       run: cargo test -p canaverald --locked --test http display_qemu_software_smoke -- --nocapture
-    - run: cargo test -p canaverald --locked --test http ssh_openssh_unprivileged_smoke -- --nocapture
+    - run: |-
+        # The directory is there only while a socket or service of the system runs sshd.
+        [[ $(uname) != Linux ]] || sudo -n install -d -m 0755 /run/sshd
+        cargo test -p canaverald --locked --test http ssh_openssh_unprivileged_smoke -- --nocapture 2>&1 | tee "$RUNNER_TEMP/openssh.log"
+        # Without a server the test passes and proves nothing.
+        ! grep -F 'OpenSSH smoke: skipped' "$RUNNER_TEMP/openssh.log"
     - run: node tools/ci/check-coverage.mjs --job core/foundation
 
 core/foundation-store:
@@ -67,6 +72,13 @@ core/host-executor-native:
   steps:
     - run: bash tools/ci/host-executor-fixture.sh
     - run: node tools/ci/check-coverage.mjs --job core/host-executor-native
+
+core/host-executor-vm:
+  platforms: [ubuntu-24.04]
+  requires: Disposable Linux guest with KVM, QEMU, UEFI firmware, nftables and conntrack.
+  steps:
+    - run: bash tools/ci/host-executor-vm-fixture.sh
+    - run: node tools/ci/check-coverage.mjs --job core/host-executor-vm
 
 core/mesh-control:
   platforms: [ubuntu-24.04, macos-15, windows-2025]

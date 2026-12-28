@@ -215,10 +215,11 @@ async fn execute_local(
     }
 }
 
-/// Whether `change` ends the single control node that containers depend on,
-/// and the machines that run under the same lease. A container pins the control configuration it starts under and does not
-/// follow a change of it, and none starts beside a second voter. With a
-/// learner, hosts already lose the names of a project's services.
+/// Whether `change` ends the single control node that containers depend on, and
+/// the machines that run under the same lease. A container pins the control
+/// configuration it starts under and does not follow a change of it, and none
+/// starts beside a second voter. With a learner, hosts already lose the names
+/// of a project's services.
 fn ends_sole_control_node(committed: &Configuration, change: &MembershipChange) -> bool {
     matches!(committed.voter_sets.as_slice(), [voters] if voters.len() == 1)
         && match change {

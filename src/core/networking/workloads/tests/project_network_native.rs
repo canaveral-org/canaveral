@@ -641,22 +641,11 @@ mod linux {
             .unwrap();
     }
 
-    fn arp_probe(sender: &Guest, receiver: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
-        let (source_link, _) = sender.interface();
-        let (target_link, _) = receiver.interface();
-        let filter = format!("arp and src host {forged}");
-        let mut capture = receiver
-            .command(Path::new("/usr/bin/timeout"))
-            .args([
-                "2",
-                "/usr/bin/tcpdump",
-                "-n",
-                "-i",
-                &target_link,
-                "-c",
-                "1",
-                &filter,
-            ])
+    /// Fails when a frame that matches `filter` shows up on `link` while
+    /// `send` sends it. `capture` runs a program where that link is.
+    fn assert_unseen(mut capture: Process, link: &str, filter: &str, send: impl FnOnce()) {
+        let mut capture = capture
+            .args(["2", "/usr/bin/tcpdump", "-n", "-i", link, "-c", "1", filter])
             .stderr(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -671,19 +660,20 @@ mod linux {
                 "tcpdump readiness"
             );
         }
+        send();
+        assert_eq!(
+            capture.wait().unwrap().code(),
+            Some(124),
+            "a forged frame passed: {filter}"
+        );
+    }
+
+    fn arp_query(sender: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
+        let (link, _) = sender.interface();
         let query = sender
             .command(Path::new("/usr/bin/arping"))
-            .args([
-                "-I",
-                &source_link,
-                "-s",
-                &forged.to_string(),
-                "-c",
-                "1",
-                "-w",
-                "1",
-                &target.to_string(),
-            ])
+            .args(["-I", &link, "-s", &forged.to_string()])
+            .args(["-c", "1", "-w", "1", &target.to_string()])
             .output()
             .unwrap();
         assert!(
@@ -691,10 +681,15 @@ mod linux {
             "ARP probe failed to send: {}",
             String::from_utf8_lossy(&query.stderr)
         );
-        assert_eq!(
-            capture.wait().unwrap().code(),
-            Some(124),
-            "forged ARP reached peer"
+    }
+
+    fn arp_probe(sender: &Guest, receiver: &Guest, forged: Ipv4Addr, target: Ipv4Addr) {
+        let (link, _) = receiver.interface();
+        assert_unseen(
+            receiver.command(Path::new("/usr/bin/timeout")),
+            &link,
+            &format!("arp and src host {forged}"),
+            || arp_query(sender, forged, target),
         );
     }
 

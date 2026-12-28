@@ -171,6 +171,9 @@
     "host-executor": [
       "tools/ci/host-executor-fixture.sh"
     ],
+    "host-executor-vm": [
+      "tools/ci/host-executor-vm-fixture.sh"
+    ],
     "boot-bundle": [],
     "apple-native": [],
     "mobile-native": []
@@ -476,6 +479,7 @@
     "tools/ci/dependency-graph.mjs",
     "tools/ci/dependency-graph.test.mjs",
     "tools/ci/host-executor-fixture.sh",
+    "tools/ci/host-executor-vm-fixture.sh",
     "tools/ci/microvm-fixture.sh",
     "tools/ci/linux-mesh-fixture.test.mjs",
     "tools/ci/repeat-tests.sh",
@@ -556,6 +560,13 @@
         "foundation"
       ],
       "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
+    },
+    "tools/ci/host-executor-vm-fixture.sh": {
+      "areas": [
+        "foundation",
+        "vm"
+      ],
+      "reason": "Runs, through sudo env and unshare --net sh -ec, the canaverald test binary that its literal Cargo command builds, with the watchdog example of canaveral-vm that it builds before it. It starts no other Cargo command."
     },
     "tools/ci/microvm-fixture.sh": {
       "areas": [
@@ -683,6 +694,14 @@
     ],
     "core/storage-native": [
       "storage"
+    ],
+    "core/host-executor-vm": [
+      "host-executor-vm",
+      "container",
+      "container-native",
+      "vm",
+      "project-network",
+      "foundation"
     ],
     "core/host-executor-native": [
       "host-executor",

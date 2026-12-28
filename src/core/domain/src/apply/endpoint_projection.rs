@@ -229,8 +229,8 @@ pub(super) fn consumer_project(
     Ok(project)
 }
 
-/// The ready service replicas and virtual machines behind `assignments` of `project`'s network,
-/// in assignment order. Each assignment must be a reservation of exactly that
+/// The ready service replicas and virtual machines behind `assignments` of
+/// `project`'s network, in assignment order. Each assignment must be a reservation of exactly that
 /// node and assignment in `collection`, or the read is `Corrupt`. A replica
 /// that is not ready at `clock`, runs on another node or generation, or
 /// whose host may no longer serve the project is skipped.
