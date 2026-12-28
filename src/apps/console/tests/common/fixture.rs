@@ -1319,6 +1319,7 @@ impl Fixture {
                 ("getProjectKey", project_keys()["items"][0].clone()),
                 ("listDatabases", databases()),
                 ("listServices", service_resources()),
+                ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
                 ("getVm", builder()),
                 ("getRoute", web()),
@@ -1335,3 +1336,80 @@ impl Fixture {
         }
     }
 }
+
+/// What `getServiceMetrics` answers about a service with no copy that was
+/// measured.
+pub fn no_use() -> Value {
+    json!({ "now": 1_798_412_345, "copies": [] })
+}
+
+/// What one copy used in the last minutes, a value for every ten seconds.
+/// Memory is in MiB. `None` is a moment that was not measured.
+fn copy_use(replica: u64, node: &str, points: &[Option<(u64, u64)>]) -> Value {
+    let processor: Vec<_> = points.iter().map(|one| one.map(|one| one.0)).collect();
+    let memory: Vec<_> = points
+        .iter()
+        .map(|one| one.map(|one| one.1 << 20))
+        .collect();
+    let nothing = vec![0; points.len()];
+    let last = points.len() - 1;
+    let end = 1_798_412_340;
+    json!({
+        "replica": replica, "nodeId": node, "state": "current",
+        "latest": { "at": end, "cpuMillicores": processor[last], "memoryBytes": memory[last],
+                    "networkReceiveBytesPerSecond": 0, "networkSendBytesPerSecond": 0 },
+        "points": { "start": end - last as u64 * 10, "stepSeconds": 10,
+                    "cpuMillicores": processor, "memoryBytes": memory,
+                    "networkReceiveBytesPerSecond": nothing, "networkSendBytesPerSecond": nothing },
+    })
+}
+
+/// A made-up curve of `count` points around `middle`, which ends there.
+fn curve(count: u64, middle: u64, swing: u64, seed: u64) -> Vec<u64> {
+    let wave = |index: u64| {
+        let back = (count - 1 - index) as f64;
+        let long = (back / (17. + seed as f64)).sin();
+        let short = (back * (0.9 + seed as f64 / 7.)).sin() * 0.3;
+        (middle as f64 + swing as f64 * (long + short)).max(0.) as u64
+    };
+    (0..count).map(wave).collect()
+}
+
+fn both(processor: Vec<u64>, memory: Vec<u64>) -> Vec<Option<(u64, u64)>> {
+    processor.into_iter().zip(memory).map(Some).collect()
+}
+
+/// What the copies of [`healthy_service`] used. The numbers of copy 0 have a
+/// gap, and copy 2 started 20 minutes ago.
+pub fn healthy_use() -> Value {
+    let mut first = both(curve(360, 190, 60, 1), curve(360, 210, 12, 4));
+    first[200..215].fill(None);
+    let second = both(curve(360, 140, 50, 3), curve(360, 236, 9, 2));
+    let third = both(curve(120, 90, 40, 5), curve(120, 180, 8, 1));
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &first),
+        copy_use(1, NODE_TWO, &second),
+        copy_use(2, NODE_ONE, &third),
+    ] })
+}
+
+/// One copy that fills its memory, for a service with one copy or several.
+pub fn full_use() -> Value {
+    let memory = (0..360).map(|index| 190 + index * 7 / 9).collect();
+    let copy = both(curve(360, 210, 80, 2), memory);
+    json!({ "now": 1_798_412_345, "copies": [copy_use(0, NODE_ONE, &copy)] })
+}
+
+/// A copy that started a minute ago, and one on a machine that does not
+/// measure.
+pub fn first_use() -> Value {
+    let copy = both(vec![480, 310, 120, 60, 45], vec![40, 96, 120, 124, 125]);
+    json!({ "now": 1_798_412_345, "copies": [
+        copy_use(0, NODE_ONE, &copy),
+        { "replica": 1, "nodeId": NODE_TWO, "state": "none", "reason": "not_measured", "message": NOT_MEASURED },
+    ] })
+}
+
+/// What the installation says of a machine that does not measure.
+pub const NOT_MEASURED: &str =
+    "This machine runs an older version of Canaveral that does not measure use. Update it to see numbers.";

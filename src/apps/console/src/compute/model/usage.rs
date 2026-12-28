@@ -166,7 +166,9 @@ impl Usage {
         for copy in &self.copies {
             let said = matches!(
                 copy.reason,
-                Some(MetricsReason::Starting | MetricsReason::NotPlaced)
+                Some(
+                    MetricsReason::Starting | MetricsReason::NotRunning | MetricsReason::NotPlaced
+                )
             );
             let Some(message) = copy.message.as_ref().filter(|_| !said) else {
                 continue;

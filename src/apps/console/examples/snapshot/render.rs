@@ -86,6 +86,16 @@ impl FakeService {
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
         }
     }
+
+    /// What `getServiceMetrics` answers.
+    fn used(self) -> serde_json::Value {
+        match self {
+            Self::Mixed => fixture::full_use(),
+            Self::Healthy => fixture::healthy_use(),
+            Self::Starting => fixture::first_use(),
+            Self::Broken | Self::Waiting => fixture::no_use(),
+        }
+    }
 }
 
 /// What to draw.
@@ -214,6 +224,10 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
+            fixture.api.reply(
+                "getServiceMetrics",
+                FakeResponse::new(200, snapshot.service.used()),
+            );
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
