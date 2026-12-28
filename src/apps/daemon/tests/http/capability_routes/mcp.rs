@@ -786,6 +786,120 @@ async fn mcp_copies_whole_files_to_and_from_the_target() {
 }
 
 #[tokio::test]
+async fn mcp_opens_a_port_of_the_target_on_this_computer() {
+    let f = Fixture::build().await;
+    let (request, lease) = (id(6500), id(6501));
+    seed_ephemeral_matrix(&f, "submitEphemeral").await;
+    reserve(&f, 6500, 6501, 1).await;
+    let folder = tempfile::tempdir().unwrap();
+    let (guest, _exits) = connector(folder.path());
+    let server = start(f.s.clone(), f.node, guest, ChangeSignal::default()).await;
+    let mut agent = Peer::new(&server.base, f.project, &f.key);
+    let lease = json!({"requestId":request,"leaseId":lease});
+    let found = agent.success("capabilities_list", lease.clone()).await;
+    let channel = &found["structuredContent"]["value"]["channel"];
+    let scope = args(lease.clone(), json!({"channel":channel}));
+
+    // The program on the target answers with what it gets.
+    let program = loopback().await;
+    let port = program.local_addr().unwrap().port();
+    let serving = tokio::spawn(async move {
+        loop {
+            let (mut peer, _) = program.accept().await.unwrap();
+            tokio::spawn(async move {
+                let (mut read, mut write) = peer.split();
+                let _ = tokio::io::copy(&mut read, &mut write).await;
+            });
+        }
+    });
+    let ask = args(scope.clone(), json!({"port":port}));
+    let opened = agent.success("ports_open", ask.clone()).await;
+    let opened = &opened["structuredContent"]["value"];
+    assert_eq!(opened["waiting"], false, "{opened}");
+    let address = opened["address"].as_str().unwrap();
+    assert!(address.starts_with("127.0.0.1:"), "{address}");
+    let hello = || async move {
+        let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+        local.write_all(b"hello").await.unwrap();
+        let mut answer = [0; 5];
+        let read = tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer);
+        timeout(RPC_WAIT, read).await.unwrap().unwrap();
+        assert_eq!(&answer, b"hello");
+        local
+    };
+    // A browser keeps connections that it does not use now, and opens more.
+    let mut open = Vec::new();
+    for _ in 0..10 {
+        open.push(hello().await);
+    }
+    // One more waits for its turn.
+    let late = tokio::spawn({
+        let address = address.to_owned();
+        async move {
+            let mut local = tokio::net::TcpStream::connect(address).await.unwrap();
+            local.write_all(b"late").await.unwrap();
+            let mut answer = [0; 4];
+            tokio::io::AsyncReadExt::read_exact(&mut local, &mut answer)
+                .await
+                .unwrap();
+            answer
+        }
+    });
+    // They leave room for other work on the target.
+    agent
+        .success(
+            "files_list",
+            args(scope.clone(), json!({"path":"","limit":1})),
+        )
+        .await;
+    assert!(!late.is_finished());
+    drop(open.remove(0));
+    assert_eq!(&timeout(RPC_WAIT, late).await.unwrap().unwrap(), b"late");
+    drop(open);
+    hello().await;
+    // The same port keeps its address.
+    let again = agent.success("ports_open", ask).await;
+    assert_eq!(&again["structuredContent"]["value"], opened);
+
+    // A program that does not run yet, and a port here that is taken.
+    let free = loopback().await.local_addr().unwrap().port();
+    let early = args(scope.clone(), json!({"port":free}));
+    let early = agent.success("ports_open", early).await;
+    assert_eq!(early["structuredContent"]["value"]["waiting"], true);
+    let taken = args(scope.clone(), json!({"port":free,"localPort":port}));
+    let taken = agent.call("ports_open", taken).await;
+    assert_eq!(taken["structuredContent"]["code"], "local_port_taken");
+
+    let close = args(lease.clone(), json!({"port":port}));
+    for closed in [true, false] {
+        let answer = agent.success("ports_close", close.clone()).await;
+        assert_eq!(answer["structuredContent"]["value"]["closed"], closed);
+    }
+    let gone = || async move { tokio::net::TcpStream::connect(address).await.is_err() };
+    assert!(gone().await);
+
+    // What is still open closes with the lease.
+    let local: u16 = address.rsplit(':').next().unwrap().parse().unwrap();
+    let ask = args(scope.clone(), json!({"port":port,"localPort":local}));
+    agent.success("ports_open", ask).await;
+    hello().await;
+    let status = agent
+        .success("environment_status", json!({"requestId":request}))
+        .await;
+    let generation = &status["structuredContent"]["value"]["generation"];
+    agent
+        .success(
+            "environment_release",
+            json!({"requestId":request,"operationId":id(6502),"generation":generation}),
+        )
+        .await;
+    assert!(gone().await);
+    agent.finish(&[&f.key]).await;
+    serving.abort();
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn mcp_protocol_negotiation_and_framing() {
     let f = Fixture::build().await;
     let server = f.serve().await;
