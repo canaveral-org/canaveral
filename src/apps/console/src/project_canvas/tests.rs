@@ -736,7 +736,7 @@ fn a_miniature_is_the_canvas_in_small() {
     let block = &miniature.blocks[web];
     assert_eq!((block.x, block.y), (place.x, place.y));
     // A volume that nothing uses has no folder, so it goes by its size.
-    named("10 GiB");
+    named("10 GB");
 }
 
 #[test]
