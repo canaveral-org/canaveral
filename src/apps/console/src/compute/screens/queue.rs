@@ -8,8 +8,8 @@ use canaveral_sdk::types::{
     EphemeralPolicy, EphemeralQueue, EphemeralRequest, Id, OrganisationRole,
 };
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -45,7 +45,7 @@ pub struct QueueScreen {
 impl QueueScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let choice = cx.new(ProjectChoice::new);
+        let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |this, _, cx| {
@@ -104,6 +104,11 @@ impl QueueScreen {
             let queue = live::ephemeral_queue(cx);
             let observing = cx.observe(&queue, |_, _, cx| cx.notify());
             self.queue = Some((queue, observing));
+        }
+        // What may be read of a project depends on who asks, so nothing is
+        // chosen until that is known.
+        if self.session.read(cx).state().me().is_none() {
+            return;
         }
         let chosen = self.choice.read(cx).chosen();
         if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
