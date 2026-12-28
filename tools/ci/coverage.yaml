@@ -9681,6 +9681,7 @@ coverage:
           - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_ends_the_borrowed_ones
           - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_needs_no_answer_from_control
           - canaverald-bin::node_enrolment::simulators::tests::a_grant_that_arrives_after_turning_them_off_starts_nothing
+          - canaverald-bin::node_enrolment::simulators::tests::the_simulators_move_only_while_they_are_off_and_gone
           - canaverald-bin::node_enrolment::simulators::tests::a_mac_that_lends_does_not_become_a_control_node
   - capabilities:
       - feature:ios-simulator-leaves-nothing-behind
