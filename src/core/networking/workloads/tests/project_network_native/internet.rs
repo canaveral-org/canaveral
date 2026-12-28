@@ -506,26 +506,29 @@ pub(super) fn run() {
         Ipv4Addr::new(10, 128, 16, 2),
         Egress::None,
     );
-    let mut refused = attachment(asking, 301, "routed", Egress::Outbound);
-    refused.replica = "routed-301".to_owned().try_into().unwrap();
-    let clock = lab.driver.clock().unwrap();
-    refused.deadline = Some(Deadline {
-        millis: n(clock.millis.get() + 60_000),
-        ..clock
-    });
-    lab.id += 1;
-    assert_eq!(
-        lab.driver
-            .execute(
-                n(lab.id),
-                Command::AttachRouted(refused, ask_address),
-                Some(&ask.ns()),
-                &lab.floors
-            )
-            .unwrap(),
-        Outcome::Refused(Refusal::InvalidTarget),
-        "attached a workload that asked before the link exists"
-    );
+    let mut refuse = |link: &str| {
+        let mut refused = attachment(asking, 301, "routed", Egress::Outbound);
+        refused.replica = "routed-301".to_owned().try_into().unwrap();
+        let clock = lab.driver.clock().unwrap();
+        refused.deadline = Some(Deadline {
+            millis: n(clock.millis.get() + 60_000),
+            ..clock
+        });
+        lab.id += 1;
+        assert_eq!(
+            lab.driver
+                .execute(
+                    n(lab.id),
+                    Command::AttachRouted(refused, ask_address),
+                    Some(&ask.ns()),
+                    &lab.floors
+                )
+                .unwrap(),
+            Outcome::Refused(Refusal::InvalidTarget),
+            "attached a workload that asked beside {link}"
+        );
+    };
+    refuse("no link");
     let project_rules =
         || String::from_utf8(routed::nft(&mesh, &["-s", "list", "ruleset"])).unwrap();
     // Every table but the link's own.
@@ -541,6 +544,46 @@ pub(super) fn run() {
         before.iter().all(|table| !table.contains("cvl-wan")),
         "a project that did not ask names the link"
     );
+
+    // Preparing the link changes nothing for the machine or the mesh. The
+    // table of connections stays empty although the machine makes one.
+    let state = tempfile::tempdir().unwrap();
+    let resolvers = RESOLVERS.map(|address| address.parse().unwrap());
+    let denied = [CONTROL.parse().unwrap()];
+    let tracked = || {
+        std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count")
+            .map_or(0, |count| count.trim().parse::<u32>().unwrap())
+    };
+    let forwards = || setting(&format!("net.ipv4.conf.{CARD}.forwarding"));
+    let forwarded = setting("net.ipv4.ip_forward");
+    set("net.ipv4.ip_forward", "0");
+    let mut path = open_path(&mesh, state.path(), false);
+    let connect = || {
+        let _router = Server::start(Some(&router));
+        assert_eq!(reached(None, &["192.168.7.1"]), ["192.168.7.1"]);
+        tracked()
+    };
+    assert_eq!(connect(), 0, "something else tracks connections");
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(connect(), 0, "a prepared link tracks connections");
+    assert_eq!(forwards(), "0");
+    assert!(!project_rules().contains(" ct "), "{}", project_rules());
+    refuse("a prepared link");
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(forwards(), "1");
+    assert_ne!(connect(), 0, "the test sees no tracking");
+    // Nobody asks any more.
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(forwards(), "0");
+    let host_rules = || String::from_utf8(super::nft(&["-s", "list", "ruleset"]).stdout).unwrap();
+    for rules in [host_rules(), project_rules()] {
+        for stateful in [" ct ", " nat ", "masquerade"] {
+            assert!(!rules.contains(stateful), "{stateful} in {rules}");
+        }
+    }
+    path.remove().unwrap();
+    set("net.ipv4.ip_forward", &forwarded);
+    println!("native packet proof: a prepared link tracks no connections, forwards nothing and is no way out for a workload");
 
     // The link opens on a machine where Docker drops forwarded traffic.
     iptables(&["-N", DOCKER_USER]);
@@ -566,9 +609,6 @@ pub(super) fn run() {
         "172.17.0.2:17423",
     ];
     iptables(&publish);
-    let state = tempfile::tempdir().unwrap();
-    let resolvers = RESOLVERS.map(|address| address.parse().unwrap());
-    let denied = [CONTROL.parse().unwrap()];
     let mut path = open_path(&mesh, state.path(), false);
     ip(&["link", "add", "cvl-wan-host", "type", "dummy"]);
     assert!(matches!(path.open(&resolvers, &denied), Err(Error::Engine)));
@@ -579,8 +619,11 @@ pub(super) fn run() {
         Internet::Closed(InternetBlock::Firewall)
     );
     let mut path = open_path(&mesh, state.path(), true);
+    let exceptions = || iptables(&["-S"]).matches("canaveral-internet").count();
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(exceptions(), 0, "a prepared link changed Docker's rules");
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
-    assert_eq!(iptables(&["-S"]).matches("canaveral-internet").count(), 2);
+    assert_eq!(exceptions(), 2);
     assert_eq!(
         project_tables(),
         before,
@@ -1239,6 +1282,10 @@ pub(super) fn run() {
         [""; 0],
         "not proven isolated"
     );
+    assert!(matches!(
+        path.prepare(&resolvers, &denied),
+        Err(Error::InternetNotIsolated)
+    ));
     super::nft(&["delete", "table", "inet", "early"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     println!("native packet proof: the link opens only after every probe to a denied address was seen and refused");
