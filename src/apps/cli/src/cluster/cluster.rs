@@ -106,6 +106,12 @@ impl Machine {
         let client = &api.client;
         let boot_id = match self.boot_id {
             Some(id) => id,
+            // The present start would make a repeat a second request.
+            None if api.operation_id.is_some() => {
+                return Err(local(
+                    "--operation-id repeats an earlier request, so it needs the --boot-id of that request too. Nothing was sent",
+                ))
+            }
             None => {
                 let report = api.send(client.get_node_system(self.node_id)).await?;
                 report["system"]["bootId"]
@@ -123,7 +129,20 @@ impl Machine {
         } else {
             client.restart_node(self.node_id, body)
         };
-        let receipt = api.send(call).await?;
+        let receipt = api.send(call).await.map_err(|failure| match failure {
+            Failure::Uncertain {
+                operation_id,
+                status,
+                refusal,
+                ..
+            } => Failure::Uncertain {
+                operation_id,
+                boot_id: Some(boot_id),
+                status,
+                refusal,
+            },
+            failure => failure,
+        })?;
         if receipt["outcome"] == "accepted" {
             Ok(receipt)
         } else {
@@ -489,6 +508,39 @@ mod tests {
             assert_eq!(result.err().map(|failure| failure.exit_code()), exit);
             assert_eq!(fake.requests()[1].body, json!({"bootId": BOOT}));
         }
+    }
+
+    #[tokio::test]
+    async fn a_repeated_restart_names_the_start_of_the_first_one() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&fake, directory.path());
+        let restart = |boot_id| {
+            Node::Restart(Machine {
+                node_id: NODE,
+                boot_id,
+            })
+        };
+        fake.reply("restartNode", FakeResponse::problem(503, "unavailable"));
+        let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 8);
+        let id = fake.requests()[0].operation_id.unwrap();
+        assert_eq!(failure.json()["bootId"], json!(BOOT));
+        assert!(failure
+            .to_string()
+            .contains(&format!("--operation-id {id} --boot-id {BOOT}")));
+
+        // By now the machine may have restarted. Without the start that was
+        // named first, this would restart it again.
+        api.operation_id = Some(id);
+        let before = fake.requests().len();
+        assert_eq!(restart(None).run(&api).await.unwrap_err().exit_code(), 2);
+        assert_eq!(fake.requests().len(), before);
+        fake.reply("restartNode", receipt("changed"));
+        assert!(restart(Some(BOOT)).run(&api).await.is_err());
+        let last = fake.requests().pop().unwrap();
+        assert_eq!(last.body, json!({"bootId": BOOT}));
+        assert_eq!(last.operation_id, Some(id));
     }
 
     #[tokio::test]

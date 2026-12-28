@@ -74,21 +74,22 @@ pub(in crate::api) async fn change<S: Store>(
         Endpoint::UpdateNodeSystem => crate::node_system::Request::Update(order),
         _ => return Err(ErrorCode::Internal.into()),
     };
-    let outcome = match hub(state) {
-        Some(hub) => hub.ask(node, request, crate::now()).await,
-        None => Outcome::Unknown,
-    };
-    let (outcome, message) = describe(&outcome);
-    // Who asked: the account, never the credential.
+    // Who asked: the account, never the credential. This comes first, because
+    // nothing after it runs when the caller goes away.
     let account = account(state, actor).await;
     tracing::info!(
         node_id = %node.node_id,
         %operation_id,
         account = account.map(tracing::field::display),
         ?request,
-        outcome,
-        "an operator asked something of a machine"
+        "an operator asks something of a machine"
     );
+    let outcome = match hub(state) {
+        Some(hub) => hub.ask(node, request, crate::now()).await,
+        None => Outcome::Unknown,
+    };
+    let (outcome, message) = describe(&outcome);
+    tracing::info!(node_id = %node.node_id, %operation_id, outcome, "a machine was asked");
     Ok(Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response())
 }
 
@@ -97,15 +98,15 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         Outcome::Answered(Answer::Accepted) => ("accepted", "The machine does it now."),
         Outcome::Answered(Answer::Changed) => (
             "changed",
-            "The machine restarted since you looked. Nothing was done.",
+            "The machine restarted since you looked. This request did nothing.",
         ),
         Outcome::Answered(Answer::Unsupported) => (
             "unsupported",
             "The operating system of this machine cannot do this. Nothing was done.",
         ),
         Outcome::Unknown => (
-            "unsupported",
-            "The machine has not reported its operating system in the last minute. Nothing was done.",
+            "undelivered",
+            "The machine has not reported its operating system in the last minute. This request did nothing.",
         ),
         Outcome::Answered(Answer::Busy) => (
             "busy",
@@ -116,7 +117,7 @@ fn describe(outcome: &Outcome) -> (&'static str, &'static str) {
         }
         Outcome::Undelivered => (
             "undelivered",
-            "The machine did not collect the request. Nothing was done.",
+            "The machine did not collect the request. This request did nothing.",
         ),
         // A machine never answers a request with its status.
         Outcome::Unanswered | Outcome::Answered(Answer::Status(_)) => (

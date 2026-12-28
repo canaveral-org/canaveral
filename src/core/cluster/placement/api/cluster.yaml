@@ -507,7 +507,7 @@ paths:
       operationId: restartNode
       x-domain-binding: "NodeLocal::NodeSystem"
       summary: Restart one machine
-      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Sending the same Operation-Id again does not restart it twice.
+      description: Restarts a machine that runs Canaveral OS. Work on it stops and is not moved away first; drain the machine for that. Send the same Operation-Id and the same bootId again to repeat a request without a second restart.
       x-authorization:
         - action: manage_cluster
           actors: [operator]
@@ -1143,7 +1143,7 @@ components:
       required: [outcome, message]
       properties:
         outcome:
-          description: accepted means that the machine does it. changed means that it restarted since, and nothing was done. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not collect the request, and nothing was done. unknown means that it collected the request and did not answer, so that it may do it.
+          description: What became of this request. An earlier one with the same Operation-Id may have ended differently. accepted means that the machine does it. changed means that it restarted since, and this request did nothing. unsupported means that its system cannot do this. busy means that it is restarting already. refused means that it could not start it. undelivered means that it did not get this request, because it is silent or did not collect it. unknown means that it collected the request and did not answer, so that it may do it.
           enum: [accepted, changed, unsupported, busy, refused, undelivered, unknown]
         message: {type: string, description: The outcome in plain words.}
     NodeUsage:

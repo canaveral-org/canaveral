@@ -429,6 +429,9 @@ pub enum Failure {
     /// been applied.
     Uncertain {
         operation_id: Option<Uuid>,
+        /// The start of the machine that the change was for. A repeat must name
+        /// it, or it would be a new change after a restart.
+        boot_id: Option<Uuid>,
         status: Option<u16>,
         refusal: Option<Refusal>,
     },
@@ -483,12 +486,19 @@ impl Failure {
             }
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
-            } => json!({
-                "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
-                "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
-            }),
+            } => {
+                let mut result = json!({
+                    "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
+                    "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                });
+                if let Some(id) = boot_id {
+                    result["bootId"] = json!(id);
+                }
+                result
+            }
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
     }
@@ -543,6 +553,7 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
             } => {
@@ -552,12 +563,16 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match operation_id {
-                    Some(id) => write!(
+                match (operation_id, boot_id) {
+                    (Some(id), Some(boot_id)) => write!(
+                        out,
+                        "Repeat the same command with --operation-id {id} --boot-id {boot_id}: the machine then does it at most once."
+                    ),
+                    (Some(id), None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    None => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => out.write_str("Read the current state before you repeat it."),
                 }
             }
         }
@@ -644,6 +659,7 @@ impl From<Error> for Failure {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
+                    boot_id: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error),
                 };

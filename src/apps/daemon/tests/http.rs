@@ -8315,7 +8315,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
             reply.json()["outcome"].as_str().unwrap().to_owned()
         }
     };
-    assert_eq!(ask("restart", boot.clone()).await, "unsupported");
+    assert_eq!(ask("restart", boot.clone()).await, "undelivered");
     for wrong in [json!({}), json!({"bootId": id(77), "force": true})] {
         server
             .send(
@@ -8352,6 +8352,7 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         ("restart", Some(Answer::Accepted), "accepted"),
         ("update", Some(Answer::Changed), "changed"),
         ("update", Some(Answer::Busy), "busy"),
+        ("update", Some(Answer::Unsupported), "unsupported"),
         ("restart", Some(Answer::Refused), "refused"),
         ("restart", None, "unknown"),
     ] {
@@ -8377,6 +8378,6 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
     let outdated = read().await.json();
     assert_eq!(outdated["state"], "outdated");
     assert_eq!(outdated["system"]["version"], "7");
-    assert_eq!(ask("update", boot).await, "unsupported");
+    assert_eq!(ask("update", boot).await, "undelivered");
     server.stop().await;
 }

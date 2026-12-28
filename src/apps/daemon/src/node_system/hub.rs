@@ -161,6 +161,13 @@ impl Hub {
         }
     }
 
+    /// The request that waits for a machine already.
+    pub fn take(&self, node: NodeActor) -> Option<Job> {
+        let mut machines = self.machines.lock().expect("node system hub");
+        let waiting = machines.get_mut(&node)?.waiting.pop_front()?;
+        Some(waiting.job)
+    }
+
     /// The next request for a machine that calls now.
     pub async fn collect(&self, node: NodeActor) -> Option<Job> {
         tokio::time::timeout(COLLECT_WAIT, async {
@@ -169,14 +176,8 @@ impl Hub {
                 let wake = self.wake.notified();
                 tokio::pin!(wake);
                 wake.as_mut().enable();
-                let waiting = {
-                    let mut machines = self.machines.lock().expect("node system hub");
-                    machines
-                        .get_mut(&node)
-                        .and_then(|machine| machine.waiting.pop_front())
-                };
-                if let Some(waiting) = waiting {
-                    return waiting.job;
+                if let Some(job) = self.take(node) {
+                    return job;
                 }
                 wake.await;
             }
