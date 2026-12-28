@@ -3,7 +3,7 @@
 //! Each machine gets a key pair of its own, so whoever finds one file can reach
 //! one machine. The private half is saved before the machine hears of it.
 
-use super::{hex, problem, save_private, Failure};
+use super::{hex, problem, save_private, save_private_bytes, Failure};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
@@ -114,13 +114,7 @@ impl Reach {
             // Any machine can claim this id. If it was not this one, the key
             // of the right one is still there.
             if !again && path.exists() {
-                let previous = self.place(id, "previous");
-                remove(&previous)?;
-                // A second name, so that the file is there also when this
-                // program stops here. Not every file system has them.
-                if fs::hard_link(&path, &previous).is_err() {
-                    fs::rename(&path, &previous)?;
-                }
+                self.copy_to_previous(id)?;
             }
             fs::rename(&new, &path)
         };
@@ -155,6 +149,16 @@ impl Reach {
     pub fn finish(&self) -> Result<(), Failure> {
         remove(&self.started)
             .map_err(|error| problem(format!("cannot remove {}: {error}", self.started.display())))
+    }
+
+    /// The file itself stays as it is, so that it still works when this program
+    /// stops here. That is why this is no second name for it: whoever reads a
+    /// key refuses a file with two names.
+    fn copy_to_previous(&self, id: &str) -> io::Result<()> {
+        let previous = self.place(id, "previous");
+        let contents = fs::read(self.place(id, "json"))?;
+        remove(&previous)?;
+        save_private_bytes(&previous, &contents)
     }
 
     fn place(&self, id: &str, kind: &str) -> PathBuf {
@@ -249,12 +253,9 @@ mod tests {
         first.save(&id, &key, Some("node-1")).unwrap();
         first.finish().unwrap();
         // This one was cut off halfway.
-        fs::write(folder.path().join(format!("{id}.new")), "{").unwrap();
-        fs::hard_link(
-            folder.path().join(format!("{id}.json")),
-            folder.path().join(format!("{id}.previous")),
-        )
-        .unwrap();
+        for kind in ["new", "previous"] {
+            fs::write(folder.path().join(format!("{id}.{kind}")), "{").unwrap();
+        }
         let second = Reach::create(folder.path(), "2").unwrap();
         // A machine that was not installed after all has the key before it.
         let path = second.save(&id, &key, None).unwrap();
@@ -288,6 +289,25 @@ mod tests {
             .save(&other, &key, None)
             .unwrap();
         assert_eq!(read(&path).name, other);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_key_still_works_when_saving_the_next_one_stops_halfway() {
+        use std::os::unix::fs::MetadataExt;
+        let folder = tempfile::tempdir().unwrap();
+        let (id, key) = ("ab".repeat(16), "cd".repeat(32));
+        let reach = Reach::create(folder.path(), "1").unwrap();
+        let path = reach.save(&id, &key, Some("node-1")).unwrap();
+        let before = fs::read(&path).unwrap();
+        reach.copy_to_previous(&id).unwrap();
+        let previous = folder.path().join(format!("{id}.previous"));
+        for path in [&path, &previous] {
+            let about = fs::metadata(path).unwrap();
+            // Whoever reads a key refuses a file with two names.
+            assert_eq!((about.nlink(), about.mode() & 0o777), (1, 0o600));
+            assert_eq!(fs::read(path).unwrap(), before);
+        }
     }
 
     #[test]

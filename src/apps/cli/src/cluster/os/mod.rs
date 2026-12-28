@@ -242,13 +242,15 @@ fn private_file(path: &Path) -> io::Result<fs::File> {
 
 /// Saves something in a new file that only this user can read.
 fn save_private(path: &Path, contents: &impl Serialize) -> io::Result<()> {
+    save_private_bytes(path, &serde_json::to_vec(contents)?)
+}
+
+fn save_private_bytes(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         private_folder(folder)?;
     }
     let mut file = private_file(path)?;
-    let saved = file
-        .write_all(&serde_json::to_vec(contents)?)
-        .and_then(|()| file.sync_all());
+    let saved = file.write_all(contents).and_then(|()| file.sync_all());
     if saved.is_err() {
         // Half a key helps nobody.
         let _ = fs::remove_file(path);
