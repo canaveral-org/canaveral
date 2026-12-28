@@ -153,6 +153,7 @@ pub fn detail(name: &str) -> Option<Route> {
         "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
+        "new-service" => Some(Route::NewService(lab, project)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
         "request" => Some(Route::Ephemeral(
             lab,
@@ -215,6 +216,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+            fixture
+                .api
+                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();

@@ -6,14 +6,16 @@
 
 use canaveral_sdk::{
     types::{
-        Id, ImageRef, PermanentManagement, PermanentResourceAmounts, PermanentRouteConfig,
+        Id, ImageRef, PermanentContainer, PermanentHealthCheck, PermanentManagement,
+        PermanentResourceAmounts, PermanentRestartPolicy, PermanentRouteConfig,
         PermanentRouteConfigBackend, PermanentRouteConfigBackendEnvironment,
         PermanentRouteConfigBackendService, PermanentRouteConfigListener,
-        PermanentRouteConfigListenerHttps, PermanentRouteConfigListenerTcp, PermanentVmBoot,
-        PermanentVmBootLinux, PermanentVmBootMacos, PermanentVmBootWindows, PermanentVmConfig,
-        PermanentWriteManager, PermanentWriteManagerDirect, PermanentWriteManagerStack, RouteSpec,
-        RouteSpecWorkload, RouteWrite, SecretRef, ServiceSpec, VmSpec, VmSpecWorkload, VmWrite,
-        VolumeRef,
+        PermanentRouteConfigListenerHttps, PermanentRouteConfigListenerTcp, PermanentServiceConfig,
+        PermanentServicePort, PermanentVmBoot, PermanentVmBootLinux, PermanentVmBootMacos,
+        PermanentVmBootWindows, PermanentVmConfig, PermanentWriteManager,
+        PermanentWriteManagerDirect, PermanentWriteManagerStack, RouteSpec, RouteSpecWorkload,
+        RouteWrite, SecretRef, ServiceImage, ServiceSpec, ServiceSpecWorkload, ServiceWrite,
+        VmSpec, VmSpecWorkload, VmWrite, VolumeRef,
     },
     Body, Call, CanaveralClient, Uuid,
 };
@@ -26,7 +28,8 @@ use super::{
 };
 use crate::model::{
     errors::{self, Wording},
-    service_forms::{ContainerEntry, DEFAULT_SUCCESSES},
+    service_create::ServiceEntry,
+    service_forms::{CheckEntry, ContainerEntry, DEFAULT_SUCCESSES},
     specs::{Backend, Listener, Manager, Platform, RouteEntry, VmEntry},
 };
 
@@ -179,6 +182,71 @@ pub fn create_route(
         },
     );
     Ok(send(call, false, reload, cx))
+}
+
+/// The spec of a new service with one container, as its form describes it.
+fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
+    let check = |check: &CheckEntry| PermanentHealthCheck {
+        port: check.port.clone(),
+        interval_seconds: check.interval_seconds,
+        timeout_seconds: check.timeout_seconds,
+        failure_threshold: check.failure_threshold,
+        success_threshold: Some(check.success_threshold)
+            .filter(|successes| *successes != DEFAULT_SUCCESSES),
+    };
+    let port = |(name, port): &(String, u64)| PermanentServicePort {
+        name: name.clone(),
+        port: *port,
+    };
+    let container = PermanentContainer {
+        name: entry.name.clone(),
+        image: ServiceImage::RegistryImageRef(entry.image.clone()),
+        command: entry.command.clone(),
+        args: None,
+        environment: Some(entry.variables.clone()).filter(|variables| !variables.is_empty()),
+        resources: PermanentResourceAmounts {
+            cpu_millicores: entry.cpu_millicores,
+            memory_bytes: entry.memory_bytes,
+            disk_bytes: 0,
+            gpu_memory_bytes: 0,
+        },
+        ports: entry.ports.iter().map(port).collect(),
+        health_check: entry.check.as_ref().map(|one| Some(check(one))),
+        restart_policy: PermanentRestartPolicy::Always,
+        volumes: Vec::new(),
+        secrets: Vec::new(),
+    };
+    ServiceSpec {
+        name: entry.name.clone(),
+        schema_version: 1,
+        workload: ServiceSpecWorkload {
+            kind: Kind::Service.name().into(),
+            config: PermanentServiceConfig {
+                architecture: entry.architecture.as_str().into(),
+                replicas: entry.copies,
+                containers: vec![container],
+                stopped: None,
+            },
+        },
+    }
+}
+
+/// Creates a service from its form: `createService`. Answers with the change
+/// and the ID that the service gets.
+pub fn create_service(
+    (organisation, project): (Id, Id),
+    entry: &ServiceEntry,
+    reload: impl Fn(&mut App) + 'static,
+    cx: &mut App,
+) -> Result<(MutationId, Id), Wording> {
+    let spec = service_spec(entry);
+    let body = ServiceWrite {
+        manager: None,
+        spec,
+    };
+    let id = Uuid::new_v4();
+    let call = client(cx)?.create_service(organisation, project, id, body);
+    Ok((send(call, false, reload, cx), id))
 }
 
 /// Whether every field of `input` is in `typed`, what the contract's type made

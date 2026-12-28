@@ -6292,6 +6292,144 @@ impl Validate for Me {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MetricsPoints {
+    pub cpu_millicores: Vec<Option<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<Vec<Option<u64>>>,
+    pub memory_bytes: Vec<Option<u64>>,
+    pub network_receive_bytes_per_second: Vec<Option<u64>>,
+    pub network_send_bytes_per_second: Vec<Option<u64>>,
+    pub start: Timestamp,
+    pub step_seconds: u64,
+}
+
+impl Validate for MetricsPoints {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.network_receive_bytes_per_second, "networkReceiveBytesPerSecond", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.network_receive_bytes_per_second.validate().map_err(|e| e.within("networkReceiveBytesPerSecond"))?;
+        validate::field(&self.network_send_bytes_per_second, "networkSendBytesPerSecond", &[Check::MaxItems(361), Check::Items(&[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])])?;
+        self.network_send_bytes_per_second.validate().map_err(|e| e.within("networkSendBytesPerSecond"))?;
+        self.start.validate().map_err(|e| e.within("start"))?;
+        validate::field(&self.step_seconds, "stepSeconds", &[Check::Minimum(Num::Int(10)), Check::Maximum(Num::Int(60))])?;
+        self.step_seconds.validate().map_err(|e| e.within("stepSeconds"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MetricsReason {
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "not_measured")]
+    NotMeasured,
+    #[serde(rename = "unsupported_platform")]
+    UnsupportedPlatform,
+    #[serde(rename = "unreachable")]
+    Unreachable,
+    #[serde(rename = "not_received")]
+    NotReceived,
+    #[serde(rename = "not_running")]
+    NotRunning,
+    #[serde(rename = "wrong_clock")]
+    WrongClock,
+    #[serde(rename = "not_placed")]
+    NotPlaced,
+}
+
+impl MetricsReason {
+    pub const ALL: &'static [Self] = &[Self::Starting, Self::NotMeasured, Self::UnsupportedPlatform, Self::Unreachable, Self::NotReceived, Self::NotRunning, Self::WrongClock, Self::NotPlaced];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::NotMeasured => "not_measured",
+            Self::UnsupportedPlatform => "unsupported_platform",
+            Self::Unreachable => "unreachable",
+            Self::NotReceived => "not_received",
+            Self::NotRunning => "not_running",
+            Self::WrongClock => "wrong_clock",
+            Self::NotPlaced => "not_placed",
+        }
+    }
+}
+
+impl Validate for MetricsReason {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MetricsSample {
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_millicores: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_receive_bytes_per_second: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_send_bytes_per_second: Option<u64>,
+}
+
+impl Validate for MetricsSample {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.network_receive_bytes_per_second, "networkReceiveBytesPerSecond", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.network_receive_bytes_per_second.validate().map_err(|e| e.within("networkReceiveBytesPerSecond"))?;
+        validate::field(&self.network_send_bytes_per_second, "networkSendBytesPerSecond", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.network_send_bytes_per_second.validate().map_err(|e| e.within("networkSendBytesPerSecond"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum MetricsState {
+    #[serde(rename = "current")]
+    Current,
+    #[serde(rename = "outdated")]
+    Outdated,
+    #[serde(rename = "none")]
+    None,
+}
+
+impl MetricsState {
+    pub const ALL: &'static [Self] = &[Self::Current, Self::Outdated, Self::None];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Current => "current",
+            Self::Outdated => "outdated",
+            Self::None => "none",
+        }
+    }
+}
+
+impl Validate for MetricsState {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ModelCommit(String);
@@ -7145,6 +7283,71 @@ impl Validate for NodeInventoryVirtualisation {
         self.nested.validate().map_err(|e| e.within("nested"))?;
         self.windows_uefi.validate().map_err(|e| e.within("windowsUefi"))?;
         self.windows_vtpm.validate().map_err(|e| e.within("windowsVtpm"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetrics {
+    pub capacity: NodeMetricsCapacity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub now: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    pub state: MetricsState,
+}
+
+impl Validate for NodeMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.capacity.validate().map_err(|e| e.within("capacity"))?;
+        self.latest.validate().map_err(|e| e.within("latest"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.now.validate().map_err(|e| e.within("now"))?;
+        self.points.validate().map_err(|e| e.within("points"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetricsCapacity {
+    pub cpu_millicores: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk_bytes: Option<u64>,
+    pub memory_bytes: u64,
+}
+
+impl Validate for NodeMetricsCapacity {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.cpu_millicores, "cpuMillicores", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.cpu_millicores.validate().map_err(|e| e.within("cpuMillicores"))?;
+        validate::field(&self.disk_bytes, "diskBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.disk_bytes.validate().map_err(|e| e.within("diskBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeMetricsList {
+    pub nodes: Vec<NodeMetrics>,
+}
+
+impl Validate for NodeMetricsList {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.nodes.validate().map_err(|e| e.within("nodes"))?;
         Ok(())
     }
 }
@@ -9757,6 +9960,37 @@ impl Validate for SecretRef {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceCopyMetrics {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<MetricsSample>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub points: Option<MetricsPoints>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<MetricsReason>,
+    pub replica: u64,
+    pub state: MetricsState,
+}
+
+impl Validate for ServiceCopyMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.latest.validate().map_err(|e| e.within("latest"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.points.validate().map_err(|e| e.within("points"))?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        validate::field(&self.replica, "replica", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(31))])?;
+        self.replica.validate().map_err(|e| e.within("replica"))?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum ServiceImage {
@@ -9807,6 +10041,22 @@ impl Validate for ServiceMemberOutput {
         self.member.validate().map_err(|e| e.within("member"))?;
         self.stderr.validate().map_err(|e| e.within("stderr"))?;
         self.stdout.validate().map_err(|e| e.within("stdout"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceMetrics {
+    pub copies: Vec<ServiceCopyMetrics>,
+    pub now: Timestamp,
+}
+
+impl Validate for ServiceMetrics {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.copies, "copies", &[Check::MaxItems(32)])?;
+        self.copies.validate().map_err(|e| e.within("copies"))?;
+        self.now.validate().map_err(|e| e.within("now"))?;
         Ok(())
     }
 }
