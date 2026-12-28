@@ -353,7 +353,8 @@ mod linux {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            // The service leaves it for the containers that outlive a restart.
+            // The services leave these for the containers that outlive them.
+            absent(std::fs::remove_dir_all(&self.executor_dir))?;
             absent(std::fs::remove_dir_all(&self.runtime_dir))
         }
 
