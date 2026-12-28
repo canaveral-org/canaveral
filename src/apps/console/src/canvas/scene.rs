@@ -14,8 +14,7 @@ use super::{
     paint::Texts,
     BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
     ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, GroupId, Port,
-    RemovalDraftId,
-    RemovalState, Side, Tone, Zoom,
+    RemovalDraftId, RemovalState, Side, Tone, Zoom,
 };
 
 /// The measures of a block, in canvas units.
