@@ -97,6 +97,7 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, _) = on_lab(cx, &fixture).await;
+    assert_eq!(common::screen_title(cx, window), "Example Lab");
     let tree = spoken(cx, window);
     for expected in [
         "Ada Example, Owner",
@@ -355,6 +356,33 @@ async fn only_an_operator_issues_the_first_owner_setup(cx: &mut TestAppContext) 
     let tree = spoken(cx, window);
     assert!(tree.contains(wording.what.as_ref()), "{tree}");
     assert!(!tree.contains(&credential));
+}
+
+#[gpui_kit::test]
+async fn nobody_is_called_a_former_member_before_the_members_are_read(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_lab(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(
+        tree.contains("Setup credential for Grace Example"),
+        "{tree}"
+    );
+    fixture.api.reply(
+        "listOrganisationMembers",
+        FakeResponse::problem(403, "permission_denied"),
+    );
+    let screen = screen(cx, &shell, LAB);
+    cx.update(|cx| {
+        let members = screen.read(cx).members().unwrap().clone();
+        members.update(cx, |members, cx| members.reload(cx));
+    });
+    settle(cx);
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Setup credential for Member "), "{tree}");
+    for wrong in ["former member", "not a member"] {
+        assert!(!tree.contains(wrong), "{wrong}: {tree}");
+    }
 }
 
 #[gpui_kit::test]
