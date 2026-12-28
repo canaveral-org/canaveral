@@ -45,6 +45,7 @@ export const rustRuns = [
     platformJob: true,
     explicitIgnored: [
       'microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind',
+      'microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join',
       'microvm_host::a_node_without_kvm_never_gets_a_microvm',
     ],
   },

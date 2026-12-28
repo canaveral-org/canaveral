@@ -1,0 +1,80 @@
+[
+  {
+    "id": "3deac636-6b7a-83a2-b0c6-0e96292362ec",
+    "system": "ubuntu",
+    "version": "26.04",
+    "name": "Ubuntu 26.04 LTS",
+    "build": "20261212",
+    "architecture": "x86_64",
+    "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-amd64.img",
+    "checksum": "sha256:3deac6366b7ab3a2f0c60e96292362ec707ea245c8a5d3cbdff02f5afaa6f1c0",
+    "size": 846237696,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "7fd0f52a-d740-82ab-9b17-4b3019eded65",
+    "system": "ubuntu",
+    "version": "26.04",
+    "name": "Ubuntu 26.04 LTS",
+    "build": "20261212",
+    "architecture": "aarch64",
+    "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261212/ubuntu-26.04-server-cloudimg-arm64.img",
+    "checksum": "sha256:7fd0f52ad740e2ab1b174b3019eded655ed9334a5815098eb0e8c0056b9ee950",
+    "size": 929249792,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "ce8aacfc-51dc-8262-8edf-87901336f21d",
+    "system": "ubuntu",
+    "version": "24.04",
+    "name": "Ubuntu 24.04 LTS",
+    "build": "20261213",
+    "architecture": "x86_64",
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-amd64.img",
+    "checksum": "sha256:ce8aacfc51dca2628edf87901336f21d0443bb9961d8523e727f33d76c2c77e2",
+    "size": 607870464,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "ea34206e-23c0-8054-be95-45654f3ac936",
+    "system": "ubuntu",
+    "version": "24.04",
+    "name": "Ubuntu 24.04 LTS",
+    "build": "20261213",
+    "architecture": "aarch64",
+    "url": "https://cloud-images.ubuntu.com/releases/noble/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img",
+    "checksum": "sha256:ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7",
+    "size": 604539392,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "9f1a8c1f-bca4-8007-8086-a4c815400a9e",
+    "system": "debian",
+    "version": "13",
+    "name": "Debian 13",
+    "build": "20261217-2695",
+    "architecture": "x86_64",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-amd64-20261217-2695.qcow2",
+    "checksum": "sha512:9f1a8c1fbca490070086a4c815400a9e6da6815aabe14cc855f295177feb51b4d24eb88beeafcd8979231f7b0571b03cea264aa4a1c4eb8e18fcbcf8fb953c96",
+    "size": 437321728,
+    "packing": "qcow2",
+    "superseded": false
+  },
+  {
+    "id": "659b0c99-4ed7-8fc7-8aee-b1b199b25c58",
+    "system": "debian",
+    "version": "13",
+    "name": "Debian 13",
+    "build": "20261217-2695",
+    "architecture": "aarch64",
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-generic-arm64-20261217-2695.qcow2",
+    "checksum": "sha512:659b0c994ed75fc74aeeb1b199b25c584caac2128726546343165e9b5bf5598f838cd6ed72c0a8114498722b796bb5cb3b39fce2a7c435f7f431b3ba03b10a9d",
+    "size": 432603136,
+    "packing": "qcow2",
+    "superseded": false
+  }
+]

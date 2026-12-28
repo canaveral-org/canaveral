@@ -183,15 +183,15 @@ pub(super) async fn held(
     })
 }
 
-/// Ask control for this node's leases, over the node's own certificate.
+/// Ask control for the leases of the node that `member` is, over that node's
+/// own certificate.
 #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub(super) async fn exchange(
-    state_dir: &Path,
-    expected: SubjectId,
+    member: Result<(MemberState, SubjectId), Failure>,
     request: Request,
 ) -> Result<Leases, Failure> {
-    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
-    let mut stream = member::connect_as(&state, expected).await?;
+    let (state, subject) = member?;
+    let mut stream = member::connect_as(&state, subject).await?;
     write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
     match read_frame(&mut stream, REPLY_BYTES).await? {
         Reply::MicroVmV1 { leases } | Reply::SimulatorsV1 { leases } => Ok(leases),

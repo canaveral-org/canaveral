@@ -120,7 +120,8 @@ Logs are JSON lines on stderr.
 
 A worker with `/dev/kvm` runs sandbox requests as microVMs while
 `canaverald microvm-host` runs beside its daemon, as root. The process
-downloads the engine this version pins and checks its digest. It reads
+downloads the engine this version pins and checks its digest. `--state-dir` is
+the [state directory](#state-and-backups) of the daemon. It reads
 `/etc/canaveral/microvm.json`, or the file from `--config`. Only root may be
 able to change it:
 
@@ -143,6 +144,9 @@ ephemeral budget bounds all of them together. An image directory is the output
 of `tools/build/microvm-image/build.sh`. A request uses the image by its name
 and asks for whole processors and whole mebibytes. Without internet access, set
 `engineArchive` to a local copy of the engine's release archive.
+
+Restart the process after you change the file or an image, and after the node
+joins again. Running microVMs stay when the node is still the same.
 
 A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
 Control hands out requests only while it has one voter.

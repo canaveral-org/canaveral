@@ -171,10 +171,11 @@ impl Worker<'_> {
         // The deadlines in the answer count from this sample.
         let sampled = host::continuous();
         let request = Request::SimulatorsV1 { poll };
-        let answer =
-            tokio::time::timeout(DEADLINE, exchange(self.state_dir, self.subject, request))
-                .await
-                .unwrap_or(Err(Failure::Network))?;
+        let state = MemberState::read(self.state_dir)?.ok_or_else(crypto_error)?;
+        let member = Ok((state, self.subject));
+        let answer = tokio::time::timeout(DEADLINE, exchange(member, request))
+            .await
+            .unwrap_or(Err(Failure::Network))?;
         if let Some(problem) = problem {
             self.failing(&problem);
         } else if self.failing.take().is_some() {
