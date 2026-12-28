@@ -18537,6 +18537,7 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_paused_environment_holds_only_its_disk_until_its_node_has_room_again
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_resumed_environment_that_cannot_start_keeps_its_files
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_key_claimed_during_a_start_ends_when_the_start_fails
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::paused_environments_share_a_part_of_the_disk_of_their_node
           - canaveral_domain::apply::cluster_tests::ephemeral_tests::pause::a_starting_environment_keeps_its_part_of_the_disk_for_paused_ones
