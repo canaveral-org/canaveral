@@ -345,16 +345,20 @@ components:
           management_drift,
           deletion_pending,
           scaling_down,
+          stopping,
+          stopped,
           placement_blocked
         ]
     PermanentCondition:
       type: object
+      description: Only stopping and stopped carry since. It is when the stop was requested, or when the last replica was confirmed gone.
       required: [type, reason]
       properties:
         type: {$ref: '#/components/schemas/PermanentConditionType'}
         reason: {type: string}
         message: {type: string}
         choices: {type: array, items: {type: string}}
+        since: {$ref: '#/components/schemas/Timestamp'}
     PermanentWriteReceipt:
       type: object
       additionalProperties: false

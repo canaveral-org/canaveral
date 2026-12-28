@@ -65,6 +65,14 @@ impl Execution {
             self.permit.0
         )
     }
+    /// The name of the replica's cgroup under the delegated parent.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn group(self, root: uuid::Uuid) -> String {
+        let mut hash = Sha256::new();
+        hash.update(root.as_bytes());
+        hash.update(self.owner());
+        format!("r-{:x}", hash.finalize())
+    }
     /// The engine object name of `member`: its container ID, snapshot key,
     /// task ID and member cgroup.
     pub(crate) fn object(self, prefix: ObjectPrefix, member: &MemberName) -> String {
