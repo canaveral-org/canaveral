@@ -1,6 +1,8 @@
 //! `service logs`: the output lines that the nodes of a service hold. The
 //! API returns them with a cursor, so following asks only for new lines.
-use super::{ingress_client::Scope, output, Api, Failure, Output};
+use super::{
+    ingress_client::Scope, output, permanent::Kind, reference::Reference, Api, Failure, Output,
+};
 use canaveral_sdk::{
     types::{ServiceLogLine, ServiceLogRunState, ServiceLogs, ServiceReplicaLogsState},
     ErrorCode, GetServiceLogsOptions,
@@ -21,8 +23,9 @@ const MAX_READS: usize = 300;
 
 #[derive(Args)]
 pub(super) struct Logs {
-    /// The service.
-    id: Uuid,
+    /// Name in this project, or ID.
+    #[arg(value_name = "NAME_OR_ID")]
+    id: Reference,
     /// Keep printing new lines until interrupted.
     #[arg(long, short)]
     follow: bool,
@@ -64,6 +67,12 @@ impl Logs {
         out: &mut impl Write,
         notices: &mut impl Write,
     ) -> Result<(), Failure> {
+        // Once, so that following stays with the service that the name led to.
+        let id = self
+            .id
+            .clone()
+            .find(api, scope.organisation, scope.project, Kind::Service)
+            .await?;
         let search = self.search.as_ref().map(|text| text.to_lowercase());
         let mut cursor = None;
         let mut seen = Seen::default();
@@ -74,9 +83,9 @@ impl Logs {
                 replica: self.copy,
                 cursor: cursor.clone(),
             };
-            let call =
-                api.client
-                    .get_service_logs(scope.organisation, scope.project, self.id, options);
+            let call = api
+                .client
+                .get_service_logs(scope.organisation, scope.project, id, options);
             let logs = match api.send(call).await {
                 Ok(value) => {
                     interrupted = false;
@@ -486,6 +495,43 @@ mod tests {
         let (result, out, _) = print(&fake, &[], Output::Text).await;
         assert_eq!(result.unwrap_err().exit_code(), 2);
         assert!(out.is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_name_is_looked_up_once_and_every_read_uses_its_id() {
+        let service =
+            |id: &str, name: &str| json!({"id": id, "state": "desired", "spec": {"name": name}});
+        let list = json!({"items": [service(SERVICE, "web"), service("00000000-0000-0000-0000-000000000004", "db")],
+            "nextCursor": null, "watchCursor": "0"});
+        let fake = FakeApi::new();
+        fake.reply("listServices", FakeResponse::new(200, list.clone()));
+        fake.reply("getServiceLogs", page("a", false, crash_loop()));
+        fake.reply("getServiceLogs", FakeResponse::problem(403, "forbidden"));
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let (scope, mut logs) = parse(&["--follow"]);
+        logs.id = "web".parse().unwrap();
+        let (mut out, mut notices) = (Vec::new(), Vec::new());
+        let result = logs.run(&api, scope.clone(), Output::Text, &mut out, &mut notices);
+        assert_eq!(result.await.unwrap_err().exit_code(), 3);
+        let paths: Vec<_> = fake
+            .requests()
+            .iter()
+            .map(|request| request.path.clone())
+            .collect();
+        assert_eq!(paths.len(), 3);
+        assert!(
+            paths[1..].iter().all(|path| path.contains(SERVICE)),
+            "{paths:?}"
+        );
+
+        // A name that no service has reads nothing.
+        fake.reply("listServices", FakeResponse::new(200, list));
+        let (_, mut logs) = parse(&[]);
+        logs.id = "wbe".parse().unwrap();
+        let result = logs.run(&api, scope, Output::Text, &mut out, &mut notices);
+        assert!(matches!(result.await, Err(Failure::UnknownName { .. })));
+        assert_eq!(fake.requests().len(), 4);
     }
 
     #[test]

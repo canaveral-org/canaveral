@@ -540,25 +540,58 @@ pub(super) fn valid(snapshot: &ProjectEndpointSnapshot) -> bool {
 /// host asks with readable names and learns from the reply. All executions
 /// of a host share one.
 #[derive(Default)]
-pub(super) struct Exchange(std::sync::Mutex<Option<std::time::Instant>>);
+pub(super) struct Exchange(std::sync::Mutex<Known>);
+
+#[derive(Default)]
+struct Known {
+    /// Control's last answer had readable names.
+    names: bool,
+    /// Such a control has since left a read for them unanswered, noticed then.
+    unanswered: Option<std::time::Instant>,
+    /// Control answers only without them. Do not ask for them before then.
+    without: Option<std::time::Instant>,
+}
 
 impl Exchange {
     fn asks_for_names(&self, now: std::time::Instant) -> bool {
         self.0
             .lock()
-            .is_ok_and(|without| without.is_none_or(|until| now >= until))
+            .is_ok_and(|known| known.without.is_none_or(|until| now >= until))
+    }
+
+    /// Control closed the connection on a read for readable names, asked at
+    /// `asked`. Returns whether to conclude that it does not know them. One
+    /// that published names before may just have stopped, so that takes a
+    /// second read in a row, asked after the first one failed.
+    fn unanswered(&self, asked: std::time::Instant, now: std::time::Instant) -> bool {
+        let Ok(mut known) = self.0.lock() else {
+            return false;
+        };
+        !known.names || asked >= *known.unanswered.get_or_insert(now)
+    }
+
+    /// A read for readable names failed in another way, which says nothing
+    /// about them and ends a row of unanswered ones.
+    fn failed(&self) {
+        if let Ok(mut known) = self.0.lock() {
+            known.unanswered = None;
+        }
     }
 
     /// Record a control that answered with readable names, or one that
     /// answered only without them. Neither is concluded from a failed read.
     fn answered(&self, names: bool, now: std::time::Instant) {
-        let Ok(mut without) = self.0.lock() else {
+        let Ok(mut known) = self.0.lock() else {
             return;
         };
-        if !names && without.is_none() {
+        if !names && known.without.is_none() {
             tracing::info!("control does not publish readable service names yet");
         }
-        *without = (!names).then(|| now + NAMES_RETRY);
+        *known = Known {
+            names,
+            unanswered: None,
+            without: (!names).then(|| now + NAMES_RETRY),
+        };
     }
 }
 
@@ -568,7 +601,9 @@ impl Exchange {
 ///
 /// A control that predates readable names closes the connection on a request
 /// for them. The same read then asks again without them, so technical names
-/// never wait for the outcome.
+/// never wait for the outcome. So does a control that stops while it
+/// answers: once it has published names, the first such read only fails, and
+/// the last page keeps answering until the next one.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) async fn request(
     member: &member::MemberState,
@@ -585,11 +620,19 @@ pub(super) async fn request(
         member::contact_placement(member, &key, request, probe).await
     };
     let (nonce, consumer) = (Uuid::new_v4(), work);
-    let names = exchange.asks_for_names(std::time::Instant::now());
+    let asked = std::time::Instant::now();
+    let names = exchange.asks_for_names(asked);
     if names {
         match contact(placement::Request::ProjectEndpointsV2 { nonce, consumer }).await {
-            Err(Failure::Local(placement::NAMES_UNANSWERED)) => {}
-            Err(error) => return Err(error),
+            Err(Failure::Local(placement::NAMES_UNANSWERED)) => {
+                if !exchange.unanswered(asked, std::time::Instant::now()) {
+                    return Err(Failure::Network);
+                }
+            }
+            Err(error) => {
+                exchange.failed();
+                return Err(error);
+            }
             Ok(placement::Reply::ProjectEndpointsV2 {
                 snapshot,
                 aliases,
@@ -643,16 +686,21 @@ impl ReadingHost {
     ) -> Result<(), Failure> {
         let sent = Instant(self.reads * Self::PERIOD);
         self.reads += 1;
-        let page = request(member, expected, work, &self.exchange).await?;
-        self.evidence.set(page, sent, sent);
+        match request(member, expected, work, &self.exchange).await {
+            Ok(page) => self.evidence.set(page, sent, sent),
+            Err(error) => {
+                self.evidence.failed(sent, &error);
+                return Err(error);
+            }
+        }
         Ok(())
     }
 
     /// Ask for readable names again now, as after [`NAMES_RETRY`].
     pub(in crate::node_enrolment) fn retry_names(&self) {
-        let mut without = self.exchange.0.lock().unwrap();
-        assert!(without.is_some(), "the host already asks for names");
-        *without = Some(std::time::Instant::now());
+        let mut known = self.exchange.0.lock().unwrap();
+        assert!(known.without.is_some(), "the host already asks for names");
+        known.without = Some(std::time::Instant::now());
     }
 
     pub(in crate::node_enrolment) fn answer(&self, name: &str) -> ProjectAnswer {
@@ -1179,6 +1227,35 @@ mod tests {
             ask(&evidence, now, &technical),
             (ProjectAnswer::Records(Vec::new(), vec![REMOTE]), vec![3])
         );
+    }
+
+    /// Only a control that never published names is taken at its first
+    /// silence. After that it takes two reads in a row: reads in flight
+    /// together, or with another outcome between them, are not.
+    #[test]
+    fn a_control_that_published_names_must_leave_two_reads_in_a_row_unanswered() {
+        let start = std::time::Instant::now();
+        let at = |millis| start + Duration::from_millis(millis);
+        let exchange = Exchange::default();
+        assert!(exchange.unanswered(at(0), at(1)));
+
+        exchange.answered(true, at(10));
+        assert!(!exchange.unanswered(at(20), at(30)));
+        assert!(!exchange.unanswered(at(25), at(31)));
+        assert!(exchange.unanswered(at(40), at(41)));
+
+        for between in [Exchange::failed, |exchange: &Exchange| {
+            exchange.answered(true, std::time::Instant::now())
+        }] {
+            between(&exchange);
+            assert!(!exchange.unanswered(at(50), at(51)));
+            assert!(exchange.unanswered(at(60), at(61)));
+        }
+
+        exchange.answered(false, at(70));
+        assert!(!exchange.asks_for_names(at(71)));
+        assert!(exchange.asks_for_names(at(70) + NAMES_RETRY));
+        assert!(exchange.unanswered(at(80), at(81)));
     }
 
     /// A control without readable names proves nothing about them: they are

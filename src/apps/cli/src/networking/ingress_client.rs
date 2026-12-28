@@ -1,4 +1,4 @@
-use super::{permanent, Api, Failure};
+use super::{permanent, reference::Reference, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -140,7 +140,9 @@ pub(super) enum Hostname {
 #[derive(Subcommand)]
 pub(super) enum Service {
     Show {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
     /// Print the recent output lines of a service, oldest first.
     Logs(super::logs::Logs),
@@ -498,7 +500,7 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id }, ..
+            command: Service::Show { id: Reference::Id(id) }, ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);
