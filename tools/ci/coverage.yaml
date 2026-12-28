@@ -8149,6 +8149,22 @@ coverage:
           - canaveral_console::model::databases::tests::a_connection_names_one_of_the_services_offered
           - canaveral_console::model::text::databases::tests::a_database_reads_its_engine_and_its_service_by_name
   - capabilities:
+      - feature:console-app-bundle
+    checks:
+      - job: core/console-app
+        tests:
+          - console-app::a bundle is complete, signed with the hardened runtime and runs
+          - console-app::a bundle that would not run on a supported Mac is refused
+          - console-app::a changed bundle is refused
+      - job: core/tools
+        tests:
+          - release::the Console version is a plain version of its own
+          - release::the build number counts the commits of main
+          - release::Info.plist escapes what it is given
+      - job: core/console
+        tests:
+          - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
+  - capabilities:
       - feature:release-reproducible-packages
     checks:
       - job: core/tools
@@ -16419,6 +16435,8 @@ coverage:
           - canaveral_console::canvas::tests::invalid_endpoints_and_port_capacity_are_checked_before_drafting
           - canaveral_console::canvas::tests::the_first_provider_refusal_is_preserved_and_absence_refuses_either_end
           - canaveral_console::canvas::tests::every_action_has_its_own_answer_and_missing_answers_disable_it
+          - canaveral_console::canvas::tests::removal::applied_connection_undo_dispatches_only_after_approval_to_its_original_provider
+          - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
           - canaveral_console::canvas::tests::revoking_look_blocks_move_and_undo_until_access_returns
