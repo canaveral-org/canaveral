@@ -123,7 +123,7 @@ impl Change {
             Err(Failure::Api(refusal)) if refusal.code.as_str().starts_with("setting_") => {
                 Err(Failure::Setting {
                     refusal,
-                    allowed: setting["allowed"].as_str().unwrap_or_default().to_owned(),
+                    allowed: setting["allowed"].as_str().unwrap_or_default().into(),
                 })
             }
             // Repeating with the ID alone would read a newer version.

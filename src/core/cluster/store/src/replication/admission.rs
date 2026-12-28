@@ -111,6 +111,7 @@ mod tests {
             "refresh_operator_setup"
             | "refresh_hostname_proof"
             | "authorize_hostname_serving"
+            | "set_certificate_clock"
             | "check_hostname_wrapping_key"
             | "update_hostname_acme_account"
             | "begin_hostname_order"
@@ -125,6 +126,7 @@ mod tests {
             | "issue_ingress_projection"
             | "confirm_ingress_withdrawal"
             | "observe_host"
+            | "report_model"
             | "rotate_node_identity"
             | "confirm_control_set" => Some(Relay::OwnNode),
             "begin_volume_operation"
@@ -162,7 +164,10 @@ mod tests {
             | "confirm_permanent_removal"
             | "sign_in"
             | "unassign" => Some(Relay::Voter),
-            "create_database"
+            "add_model"
+            | "set_model_nodes"
+            | "remove_model"
+            | "create_database"
             | "bind_database"
             | "create_volume"
             | "grow_volume"
@@ -208,6 +213,7 @@ mod tests {
             | "issue_lease_key"
             | "issue_setup"
             | "manage_permanent"
+            | "place_canvas_blocks"
             | "redeem_setup"
             | "register_recovery_key"
             | "release_ephemeral"
@@ -450,6 +456,7 @@ mod tests {
             | Mutation::IssueIngressProjection { node, .. }
             | Mutation::ConfirmIngressWithdrawal { node, .. }
             | Mutation::ObserveHost { node, .. }
+            | Mutation::ReportModel { node, .. }
             | Mutation::ConfirmControlSet { node, .. }
             | Mutation::ActivateNode { node, .. }
             | Mutation::PublishControlCa { node, .. }
@@ -499,7 +506,7 @@ mod tests {
         let learner = peer(3, 1);
         let commands = fixtures();
         let kinds: BTreeSet<_> = commands.iter().map(|(kind, _)| kind.as_str()).collect();
-        assert_eq!(kinds.len(), 111, "the fixture names every mutation kind");
+        assert_eq!(kinds.len(), 117, "the fixture names every mutation kind");
         for (kind, command) in &commands {
             let Command::V2(envelope) = command;
             let control_only = matches!(
@@ -689,6 +696,7 @@ mod tests {
                     | "issue_ingress_projection"
                     | "confirm_ingress_withdrawal"
                     | "observe_host"
+                    | "report_model"
                     | "confirm_control_set"
             );
             assert_eq!(

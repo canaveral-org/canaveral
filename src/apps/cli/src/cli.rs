@@ -224,7 +224,7 @@ enum Operation {
         #[command(subcommand)]
         command: resources::Project,
     },
-    /// Look up AI models for this installation.
+    /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
         command: model::Command,
@@ -380,7 +380,7 @@ pub enum Failure {
     /// A setting was refused; `allowed` says what can be chosen.
     Setting {
         refusal: Refusal,
-        allowed: String,
+        allowed: Box<str>,
     },
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),

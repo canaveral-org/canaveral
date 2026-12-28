@@ -1576,9 +1576,13 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 64 knows settings. An earlier version cannot read the entry.
+    // Schema 67 knows settings. An earlier version cannot read the entry.
     Settings {
         settings: RuleCommand,
+    },
+    // Schema 66 recognizes a redirect choice in raw route patches.
+    RouteRedirects {
+        route_redirects: RuleCommand,
     },
     // Schema 62 recognizes a stopped service in raw service patches.
     ServiceStop {
@@ -1647,6 +1651,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(settings.command),
                 forwarded_by: settings.forwarded_by,
                 rules: CommandRules::Settings,
+            },
+            EncodedCommand::RouteRedirects { route_redirects } => Self::Command {
+                command: Box::new(route_redirects.command),
+                forwarded_by: route_redirects.forwarded_by,
+                rules: CommandRules::RouteRedirects,
             },
             EncodedCommand::ServiceStop { service_stop } => Self::Command {
                 command: Box::new(service_stop.command),
@@ -1732,6 +1741,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::Settings,
             } => Self::Settings {
                 settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::RouteRedirects,
+            } => Self::RouteRedirects {
+                route_redirects: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

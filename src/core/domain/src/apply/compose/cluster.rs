@@ -157,6 +157,7 @@ pub(in crate::apply) fn prepare(
                     node_id: node.node_id,
                 },
             )?;
+            storage::models::forget_node(&mut plan, reader, node.node_id)?;
             plan.outcome = Applied::Empty;
             Ok(plan)
         }

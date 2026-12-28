@@ -175,10 +175,12 @@ async fn only_an_operator_reads_the_settings_of_the_cluster(cx: &mut TestAppCont
 async fn a_machine_changes_only_itself(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
+    fixture.answer_nodes();
     fixture.answer_node();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Node(NODE_ONE.parse().unwrap()));
+    click_far(cx, window, "toggle");
     click_far(cx, window, "reset-example.days");
     fixture.api.reply(
         "changeNodeSetting",

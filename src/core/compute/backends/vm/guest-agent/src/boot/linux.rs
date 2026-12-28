@@ -2,8 +2,8 @@
 
 use super::{discover, launch_mount, mkfs, require_blank, watch, Candidate, MKFS};
 use canaveral_agent_protocol::boot::{
-    boot_attempt, launch_serial, Launch, Result, AGENT_PATH, AGENT_VSOCK_PORT, LAUNCH_DIRECTORY,
-    LAUNCH_FILE, MAX_LAUNCH_BYTES,
+    boot_attempt, launch_serial, sandbox_target, Launch, Result, AGENT_PATH, AGENT_VSOCK_PORT,
+    LAUNCH_DIRECTORY, LAUNCH_FILE, MAX_LAUNCH_BYTES,
 };
 use rustix::fs::{fstatfs, fstatvfs, major, minor, openat, statvfs, Mode, OFlags};
 use rustix::fs::{StatVfs, StatVfsMountFlags};
@@ -18,6 +18,7 @@ use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
+use uuid::Uuid;
 
 const WORKSPACE: &str = "/workspace";
 /// The user and group of the agent and of everything it starts.
@@ -25,11 +26,16 @@ const WORKLOAD: u32 = 1000;
 const EXT4_MAGIC: u64 = 0xef53;
 const POLL: Duration = Duration::from_millis(5);
 
-/// Boot the guest and supervise its agent. Returns only when the boot was
-/// refused; the kernel panics once PID 1 exits.
+/// Boot the guest and supervise its agent. Returns when the boot was refused
+/// or a sandbox's agent ended; the kernel panics once PID 1 exits.
 pub fn run() -> ExitCode {
     match boot() {
-        Ok(agent) => supervise(&agent),
+        Ok((agent, Guest::Launched)) => supervise(&agent),
+        // The panic ends the machine, so the node sees it stop.
+        Ok((agent, Guest::Sandbox)) => {
+            eprintln!("{}", watch(Pid::from_child(&agent), rustix::process::wait));
+            ExitCode::FAILURE
+        }
         Err(error) => {
             eprintln!("guest boot refused: {error}");
             ExitCode::FAILURE
@@ -37,7 +43,14 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn boot() -> Result<Child> {
+enum Guest {
+    /// A read-only root filesystem, a launch medium and a workspace disk.
+    Launched,
+    /// One private root disk that the node discards after this boot.
+    Sandbox,
+}
+
+fn boot() -> Result<(Child, Guest)> {
     if std::process::id() != 1 || !rustix::process::geteuid().is_root() {
         return Err("guest boot requires root Linux PID 1".into());
     }
@@ -45,13 +58,17 @@ fn boot() -> Result<Child> {
     let fixed = base | MountFlags::NOEXEC;
     mount("proc", "/proc", "proc", fixed, "")?;
     mount("sysfs", "/sys", "sysfs", fixed | MountFlags::RDONLY, "")?;
-    mount(
-        "devtmpfs",
-        "/dev",
-        "devtmpfs",
-        MountFlags::NOSUID,
-        "mode=0755",
-    )?;
+    let sandbox = sandbox_target(&fs::read_to_string("/proc/cmdline")?)?;
+    // Without a bootstrap in front of it, the kernel mounts /dev itself.
+    if sandbox.is_none() || !mounted_at(&fs::read_to_string("/proc/self/mountinfo")?, "/dev") {
+        mount(
+            "devtmpfs",
+            "/dev",
+            "devtmpfs",
+            MountFlags::NOSUID,
+            "mode=0755",
+        )?;
+    }
     // Terminals need pseudo-terminals.
     mount(
         "devpts",
@@ -60,16 +77,75 @@ fn boot() -> Result<Child> {
         MountFlags::NOSUID | MountFlags::NOEXEC,
         "mode=0620,ptmxmode=0666",
     )?;
-    if !flag(&statvfs("/")?, StatVfsMountFlags::RDONLY) {
-        return Err("root must be read-only".into());
-    }
-    let launch = read_launch()?;
+    let launch = if sandbox.is_some() {
+        grow_root()?;
+        None
+    } else {
+        if !flag(&statvfs("/")?, StatVfsMountFlags::RDONLY) {
+            return Err("root must be read-only".into());
+        }
+        Some(read_launch()?)
+    };
     mount("tmpfs", "/tmp", "tmpfs", base, "size=16777216,mode=1777")?;
     mount("tmpfs", "/run", "tmpfs", fixed, "size=1048576,mode=0755")?;
     // Network streams reach services on the guest's loopback interface.
     loopback()?;
-    prepare_workspace(&launch)?;
-    start_agent(&launch)
+    match (launch, sandbox) {
+        (Some(launch), _) => {
+            prepare_workspace(&launch)?;
+            Ok((start_agent(launch.target)?, Guest::Launched))
+        }
+        (None, Some(target)) => {
+            bind_workspace()?;
+            Ok((start_agent(target)?, Guest::Sandbox))
+        }
+        (None, None) => Err("missing launch".into()),
+    }
+}
+
+fn mounted_at(mountinfo: &str, path: &str) -> bool {
+    mountinfo
+        .lines()
+        .any(|line| line.split_whitespace().nth(4) == Some(path))
+}
+
+/// Grow the root filesystem to the size of its disk. The node made the disk as
+/// large as the lease allows, and the image inside it is usually smaller.
+fn grow_root() -> Result<()> {
+    // _IOW('f', 16, __u64) from the kernel's fs/ext4/ext4.h.
+    const EXT4_IOC_RESIZE_FS: u32 = 0x4008_6610;
+    let root = File::open("/")?;
+    let filesystem = fstatfs(&root)?;
+    if filesystem.f_type as u64 != EXT4_MAGIC
+        || flag(&fstatvfs(&root)?, StatVfsMountFlags::RDONLY)
+        || filesystem.f_bsize <= 0
+    {
+        return Err("a sandbox needs a writable ext4 root".into());
+    }
+    let disk = root.metadata()?.dev();
+    let sectors: u64 = fs::read_to_string(format!("/sys/dev/block/{}/size", device(disk)))?
+        .trim()
+        .parse()?;
+    let blocks = sectors.checked_mul(512).ok_or("block size overflow")? / filesystem.f_bsize as u64;
+    // SAFETY: the operation reads one u64, and the descriptor is open.
+    if unsafe { libc::ioctl(root.as_raw_fd(), EXT4_IOC_RESIZE_FS as _, &blocks) } != 0 {
+        let error = io::Error::last_os_error();
+        return Err(format!("cannot grow the root filesystem: {error}").into());
+    }
+    Ok(())
+}
+
+/// Make the workspace directory of a sandbox the root of its own mount, as
+/// the agent requires. It shares the disk with the root filesystem.
+fn bind_workspace() -> Result<()> {
+    fs::create_dir_all(WORKSPACE)?;
+    let root = File::open(WORKSPACE)?;
+    fchown(&root, Some(WORKLOAD), Some(WORKLOAD))?;
+    root.set_permissions(fs::Permissions::from_mode(0o700))?;
+    let flags = MountFlags::NOSUID | MountFlags::NODEV;
+    mount(WORKSPACE, WORKSPACE, "", MountFlags::BIND, "")?;
+    rustix::mount::mount_remount(WORKSPACE, MountFlags::BIND | flags, "")
+        .map_err(|error| format!("cannot restrict {WORKSPACE}: {error}").into())
 }
 
 fn mount(source: &str, target: &str, kind: &str, flags: MountFlags, data: &str) -> Result<()> {
@@ -325,11 +401,11 @@ fn loopback() -> Result<()> {
 /// Start this executable again as the workload user. Everything that can
 /// refuse the boot has run by now, so the node reaches the port only on a
 /// guest that can serve it.
-fn start_agent(launch: &Launch) -> Result<Child> {
+fn start_agent(target: Uuid) -> Result<Child> {
     let id = WORKLOAD.to_string();
     let mut agent = Command::new(AGENT_PATH);
     agent
-        .args([WORKSPACE, &id, &id, &launch.target.to_string()])
+        .args([WORKSPACE, &id, &id, &target.to_string()])
         .arg(format!("vsock:{AGENT_VSOCK_PORT}"))
         .env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
