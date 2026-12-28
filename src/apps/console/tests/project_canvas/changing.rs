@@ -484,6 +484,8 @@ async fn a_line_is_taken_away_once_that_is_applied(cx: &mut TestAppContext) {
     click(cx, window, "review");
     let tree = drawing.says(cx);
     assert!(tree.contains("What is in the volume stays."), "{tree}");
+    let stray = "Then only an operator can give this one back.";
+    assert!(tree.contains(stray), "{tree}");
     let answer = drawing.fixture.api.reply_later("editService");
     let asked = drawing.send(cx, "apply");
     assert_eq!(asked.expected_version, Some(2));
@@ -504,12 +506,48 @@ async fn a_volume_on_another_machine_gets_no_line(cx: &mut TestAppContext) {
     let drawing = Drawing::new(cx, |shop, _| shop.keeps_on(0, NODE_ONE)).await;
     drawing.draw(cx);
     let tree = drawing.says(cx);
-    let why =
-        "api cannot have this volume. The service cannot run on the machine that has this volume.";
+    // Someone who does not see the machines is not told that it cannot.
+    let why = "api cannot have this volume. Only an operator can see whether";
     assert!(tree.contains(why), "{tree}");
     assert!(!tree.contains("finds the volume in this folder"), "{tree}");
     assert!(!tree.contains(WAITS), "{tree}");
     assert_eq!(drawing.lines(cx), []);
+}
+
+#[gpui_kit::test]
+async fn an_operator_reads_that_a_machine_cannot_run_the_service(cx: &mut TestAppContext) {
+    let drawing = Drawing::of_operator(cx, |shop, _| {
+        shop.keeps_on(0, NODE_ONE);
+        shop.services[0]["spec"]["workload"]["config"]["architecture"] = json!("x86_64");
+    })
+    .await;
+    drawing.draw(cx);
+    let tree = drawing.says(cx);
+    let why =
+        "api cannot have this volume. The service cannot run on the machine that has this volume.";
+    assert!(tree.contains(why), "{tree}");
+    assert_eq!(drawing.lines(cx), []);
+}
+
+#[gpui_kit::test]
+async fn a_line_is_not_refused_for_what_is_wrong_with_another(cx: &mut TestAppContext) {
+    let mut drawing = Drawing::new(cx, |shop, _| {
+        shop.free_volume();
+    })
+    .await;
+    drawing.draw(cx);
+    press(cx, drawing.window, &["enter"]);
+    // The machine of the first one has trouble with it.
+    drawing.shop.volumes[0]["observed"] = Value::Null;
+    drawing.shop.answer(&drawing.fixture);
+    reload(cx, &drawing.screen);
+    let other = drawing.shop.volumes[1]["id"].as_str().unwrap().to_owned();
+    drawing.at(cx, Thing::Volume(parsed(&other)));
+    press(cx, drawing.window, &["c", "left", "enter"]);
+    press(cx, drawing.window, &["enter"]);
+    let tree = drawing.says(cx);
+    assert!(tree.contains("2 changes are not applied yet."), "{tree}");
+    assert!(!tree.contains("cannot have this volume"), "{tree}");
 }
 
 #[gpui_kit::test]

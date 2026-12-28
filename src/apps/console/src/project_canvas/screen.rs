@@ -207,9 +207,14 @@ impl ProjectCanvas {
         &self.known_nodes
     }
 
+    /// Whether the machines are for this person to see.
+    pub(super) fn sees_nodes(&self) -> bool {
+        self.nodes.is_some()
+    }
+
     /// Whether the machines are for this person to see, and not read yet.
     pub(super) fn nodes_unread(&self) -> bool {
-        self.nodes.is_some() && self.known_nodes.is_empty()
+        self.sees_nodes() && self.known_nodes.is_empty()
     }
 
     /// What was read last.
