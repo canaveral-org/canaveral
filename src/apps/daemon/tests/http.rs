@@ -1590,7 +1590,7 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         "ephemeral_key",
     ] {
         // Only who submitted a request may resume it.
-        let submitter = if operation == "resumeEphemeral" {
+        let submitter = if operation == "resumeEphemeral" && f.auth.contains_key(role) {
             role
         } else {
             "project_admin"
