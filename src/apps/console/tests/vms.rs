@@ -139,10 +139,8 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // What the API does not offer is said where a person would look for it.
-    for gap in words::gaps() {
-        assert!(tree.contains(&gap), "lacks {gap}: {tree}");
-    }
+    // One of them runs, so nothing says that no machine runs them.
+    assert!(!tree.contains(words::NOT_RUN), "{tree}");
     assert!(!tree.contains(r#""label": "Start""#), "{tree}");
 
     // Another project lists its own; this one has none.
@@ -161,7 +159,22 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
         screen.vms().unwrap().read(cx).state().clone()
     });
     assert_eq!(vms, LiveState::Empty);
-    assert!(spoken(cx, window).contains(words::EMPTY));
+    let tree = spoken(cx, window);
+    for expected in [words::EMPTY, words::NOT_RUN] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+
+    // Beside virtual machines that no machine reported, it is said too.
+    let waiting = json!({ "items": [common::mac()], "nextCursor": null, "watchCursor": "v2" });
+    fixture
+        .api
+        .reply("listVms", FakeResponse::new(200, waiting));
+    common::choose(cx, window, "project-choice", "Example Website");
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in ["Open virtual machine Example Mac", words::NOT_RUN] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
 }
 
 #[gpui_kit::test]
@@ -185,8 +198,13 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    for gap in words::gaps() {
-        assert!(tree.contains(&gap), "lacks {gap}: {tree}");
+    // It runs, so only what the Console does not offer yet is missing.
+    for (gap, said) in [
+        ("cannot be started or stopped from here yet", true),
+        ("screen, terminal and logs are not available yet", true),
+        (words::NOT_RUN, false),
+    ] {
+        assert_eq!(tree.contains(gap), said, "{gap}: {tree}");
     }
 }
 

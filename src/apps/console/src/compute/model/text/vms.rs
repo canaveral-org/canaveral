@@ -48,14 +48,23 @@ pub const VOLUMES_LABEL: &str = "Volumes";
 pub const NONE: &str = "None";
 pub const GAPS_SECTION: &str = "Not offered yet";
 
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub fn gaps() -> Vec<String> {
-    vec![
-        "A virtual machine is saved here, but the installation does not run it yet.".into(),
-        "Starting and stopping one is not possible yet.".into(),
+/// Said while no machine reported that it runs one.
+pub const NOT_RUN: &str = "Virtual machines are saved here, but no machine runs them yet.";
+
+/// Whether any machine ever reported that it runs one of these.
+pub fn any_reported(vms: &[VmResource]) -> bool {
+    vms.iter().any(|vm| !vm.observed.is_empty())
+}
+
+/// What a person may look for on the page of a virtual machine and not find,
+/// because the Console does not offer it yet.
+pub fn gaps(vm: &VmResource) -> Vec<String> {
+    let unrun = vm.observed.is_empty().then(|| NOT_RUN.into());
+    let missing = [
+        "It cannot be started or stopped from here yet.".into(),
         "Its screen, terminal and logs are not available yet.".into(),
-    ]
+    ];
+    unrun.into_iter().chain(missing).collect()
 }
 
 pub fn architecture(architecture: &PermanentVmConfigArchitecture) -> String {

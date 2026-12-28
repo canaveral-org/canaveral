@@ -1,8 +1,8 @@
 //! The permanent virtual machines of a project. The screen first offers the
 //! organisations and their projects, then lists the virtual machines of the
 //! project chosen, with their state and where their placement stands, and
-//! creates one from a form or from JSON. It says what the API does not offer
-//! yet, where a person would look for it.
+//! creates one from a form or from JSON. While no machine runs any of them, it
+//! says so.
 
 use std::rc::Rc;
 
@@ -163,28 +163,38 @@ impl VmsScreen {
         let (organisation, project) = *key;
         let reload = vms.clone();
         let navigate = self.navigate.clone();
-        let list = kit::live(
-            "vms-data",
-            vms.read(cx).state(),
-            kit::LiveText {
-                loading: words::LOADING,
-                empty: vec![words::EMPTY.into()],
-            },
-            move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-            |vms| {
-                let cards = vms.iter().map(|vm| {
-                    let navigate = navigate.clone();
-                    let route = Route::Vm(organisation, project, vm.id);
-                    card(
-                        vm,
-                        Rc::new(move |window, cx| navigate(route, window, cx)),
-                        cx,
-                    )
-                });
-                kit::cards("vms", words::LIST, cards.collect()).into_any_element()
-            },
-            cx,
-        );
+        let list =
+            kit::live(
+                "vms-data",
+                vms.read(cx).state(),
+                kit::LiveText {
+                    loading: words::LOADING,
+                    empty: vec![words::EMPTY.into(), words::NOT_RUN.into()],
+                },
+                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                |vms| {
+                    let cards = vms.iter().map(|vm| {
+                        let navigate = navigate.clone();
+                        let route = Route::Vm(organisation, project, vm.id);
+                        card(
+                            vm,
+                            Rc::new(move |window, cx| navigate(route, window, cx)),
+                            cx,
+                        )
+                    });
+                    let unrun = !words::any_reported(vms);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(kit::cards("vms", words::LIST, cards.collect()))
+                        .children(unrun.then(|| {
+                            kit::paragraphs("vms-not-run", vec![words::NOT_RUN.into()], cx)
+                        }))
+                        .into_any_element()
+                },
+                cx,
+            );
         Some(list.into_any_element())
     }
 }
@@ -340,12 +350,6 @@ impl Render for VmsScreen {
             .gap_6()
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
-            .child(kit::section(
-                "vm-gaps",
-                words::GAPS_SECTION,
-                kit::paragraphs("gaps", words::gaps(), cx),
-                cx,
-            ))
             .into_any_element()
     }
 }
