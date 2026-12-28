@@ -31,6 +31,9 @@ fn unavailable(error: impl std::fmt::Display) -> Failure {
     local("host_executor_secrets_directory_unavailable")
 }
 
+/// The mount of each container that names a secret, by its name.
+pub(super) type Mounts = BTreeMap<String, containers::VolumeMount>;
+
 /// The directories of one start. They are pinned while they are empty and
 /// filled just before the containers are created.
 pub(super) struct Directory {
@@ -156,12 +159,12 @@ impl Host {
         scope: registry::RegistryProject,
         execution: containers::Execution,
         private: &Path,
-    ) -> Result<Option<(Directory, BTreeMap<String, containers::VolumeMount>)>, Failure> {
+    ) -> Result<Option<(Directory, Mounts)>, Failure> {
         if names_secrets(service).next().is_none() {
             return Ok(None);
         }
         let directory = Directory::create(private)?;
-        let mut mounts = BTreeMap::new();
+        let mut mounts = Mounts::new();
         for (container, member) in names_secrets(service) {
             let source = directory.member(container)?;
             let name = member.name.clone().try_into().map_err(engine_unavailable)?;

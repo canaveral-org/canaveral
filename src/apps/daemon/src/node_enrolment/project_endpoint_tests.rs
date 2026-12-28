@@ -17,8 +17,7 @@ async fn offer_service(
     host: &Issued,
     time: PlacementTime,
     object: Object,
-    name: &str,
-    secrets: Vec<SecretRef>,
+    (name, secrets): (&str, Vec<SecretRef>),
 ) -> PermanentWork {
     let node = host.subject.actor();
     let image = ImageRef {
@@ -423,8 +422,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(project, 96),
-        "web",
-        Vec::new(),
+        ("web", Vec::new()),
     )
     .await;
     let waiting = offer_service(
@@ -434,8 +432,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(project, 97),
-        "waiting",
-        Vec::new(),
+        ("waiting", Vec::new()),
     )
     .await;
     let foreign = offer_service(
@@ -445,8 +442,7 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         &host,
         time,
         object(other, 98),
-        "web",
-        Vec::new(),
+        ("web", Vec::new()),
     )
     .await;
     for work in [web, foreign] {
@@ -785,8 +781,7 @@ async fn an_accepted_start_receives_its_secrets_once_they_are_on_record() {
             },
             id: Uuid::from_u128(96),
         },
-        "web",
-        vec![SecretRef { id: secret.id }],
+        ("web", vec![SecretRef { id: secret.id }]),
     )
     .await;
     let report = async |sequence, result| {

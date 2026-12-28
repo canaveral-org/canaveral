@@ -2189,7 +2189,7 @@ impl Host {
         service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
-        secrets: BTreeMap<String, containers::VolumeMount>,
+        secrets: secrets::Mounts,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
