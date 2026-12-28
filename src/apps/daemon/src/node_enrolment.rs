@@ -44,6 +44,7 @@ pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_state, run_member, Join, MemberState};
+pub(crate) use mesh::Advertise as MeshAdvertise;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.

@@ -509,6 +509,7 @@ mod tests {
             incarnation: 2,
         };
         let inventory = NodeInventory {
+            features: Default::default(),
             platform: HostPlatform::Linux,
             architecture: "aarch64".into(),
             logical_cpus: 1,
