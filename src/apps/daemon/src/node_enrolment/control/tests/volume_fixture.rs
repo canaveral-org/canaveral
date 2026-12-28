@@ -2,6 +2,7 @@
 //! supplies synthetic host inventories and a placement probe.
 use super::*;
 use crate::remote_placement::{boot_time, submit};
+use canaveral_domain::VolumeCondition;
 use canaverald::member_volumes::{MemberDisk, Reply, Request};
 use std::os::unix::fs::PermissionsExt;
 
@@ -412,17 +413,41 @@ pub(super) async fn writer(
     let service = execution().await.resource;
     let id = service.spec.volume_ids().into_iter().next().unwrap();
     let pin = canaveral_domain::volume_object(service.project, id);
-    let kind = QueryKind::VolumeCopy { object: pin };
-    let actor = Actor::Node(worker);
-    let query = Query { actor, at: 0, kind };
-    let View::VolumeCopy { volume, .. } = store.read(query).await.unwrap().unwrap().value else {
-        panic!("missing volume")
+    let volume = async || {
+        let kind = QueryKind::VolumeCopy { object: pin };
+        let actor = Actor::Node(worker);
+        let query = Query { actor, at: 0, kind };
+        match store.read(query).await.unwrap().unwrap().value {
+            View::VolumeCopy { volume, .. } => *volume,
+            _ => panic!("missing volume"),
+        }
     };
-    assert_eq!(volume.usage, Some(used));
-    let nearly_full = canaveral_domain::VolumeCondition::NearlyFull;
-    assert!(volume.conditions.contains(&nearly_full));
+    let told = volume().await;
+    assert_eq!(told.usage, Some(used));
+    assert!(told.conditions.contains(&VolumeCondition::NearlyFull));
     if closed {
         close(store, operator, controller, worker).await;
+    } else {
+        // Its host has no room to grow it now, and has it a moment later.
+        let grow = Mutation::EditVolume {
+            object: pin,
+            name: None,
+            size_bytes: Some(16384),
+            manager: Default::default(),
+        };
+        change(store, operator, Some(told.version), grow).await;
+        let grow = next().await.expect("grow");
+        let mut full = serde_json::to_value(grow).unwrap();
+        full["no_room"] = serde_json::json!(true);
+        let full = serde_json::from_value(full).unwrap();
+        let reply = rpc(1, tenant, step(Some(full))).await;
+        assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
+        let waits = volume().await.conditions;
+        assert!(waits.contains(&VolumeCondition::NodeFull));
+        assert!(waits.contains(&VolumeCondition::GrowthPending));
+        let reply = rpc(1, tenant, step(Some(grow))).await;
+        assert!(matches!(reply, Ok(Reply::Reported)), "{reply:?}");
+        assert_eq!(volume().await.conditions, [VolumeCondition::NearlyFull],);
     }
     let version = execution().await.resource.version;
     let result = store

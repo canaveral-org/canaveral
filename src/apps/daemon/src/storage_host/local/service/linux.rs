@@ -569,7 +569,7 @@ fn io_fault(error: io::Error) -> VolumeFault {
 /// Needs root, loop devices, `mke2fs` and a mount namespace of its own.
 #[cfg(all(test, feature = "native-host-fixture"))]
 mod native {
-    use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
+    use super::{attach_request, fault, format_ext4, io_fault, ServiceMount, ServiceVolume};
     use crate::storage_host::{
         local::service::tests::{attach_in, fixture},
         VolumeFault,
@@ -864,7 +864,7 @@ mod native {
         // Another volume does not fit. That is said before it is recorded, so
         // the same request works for a size that does.
         let refused = engine.provision(request(1), 24 * MIB, &none);
-        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(fault(refused.unwrap_err()), VolumeFault::Full);
         let made = engine.provision(request(1), 6 * MIB, &none).unwrap();
         assert!(matches!(made, Outcome::Provisioned(..)), "{made:?}");
         // Make it one from before space was reserved, on a disk with less room
