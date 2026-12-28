@@ -1032,6 +1032,19 @@ pub fn volumes() -> Value {
     })
 }
 
+/// The same volumes, of which the first has `free` bytes left and the version
+/// `version`.
+pub fn filling_volumes(free: u64, version: u64) -> Value {
+    let mut volumes = volumes();
+    let filling = &mut volumes["items"][0];
+    filling["version"] = json!(version);
+    filling["conditions"] = json!(["nearly_full"]);
+    let total = 10_464_022_528_u64;
+    filling["usage"] = json!({ "totalBytes": total, "usedBytes": total - 536_870_912 - free,
+                               "availableBytes": free });
+    volumes
+}
+
 fn with_volumes(mut service: Value) -> Value {
     service["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([
         { "id": UPLOADS, "destination": "/var/lib/uploads" },

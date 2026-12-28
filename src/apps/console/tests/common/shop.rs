@@ -167,15 +167,24 @@ impl Shop {
                 }] } } },
         }));
         if let Some((_, size)) = folder {
+            // The third is nearly full, and the others have room.
+            let percent = if number == 3 {
+                95
+            } else {
+                20 + number as u64 * 3 % 50
+            };
+            let used = (size << 30) / 100 * percent;
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
-                "spec": { "name": part.name, "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null,
+                "usage": { "totalBytes": size << 30, "usedBytes": used,
+                           "availableBytes": (size << 30) - used },
+                "spec": { "name": format!("{}-data", part.name), "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
-                "conditions": [],
+                "conditions": if number == 3 { json!(["nearly_full"]) } else { json!([]) },
             }));
         }
         if let Some(hostname) = hostname {

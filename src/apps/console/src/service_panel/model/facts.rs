@@ -10,6 +10,7 @@ use canaveral_sdk::types::{
 use crate::model::{
     ingress::Open,
     services::{self, Copy, CopyState, Rest},
+    volumes::{given_name, Room, Space},
 };
 
 /// How something does. A tone always comes with a word.
@@ -263,6 +264,12 @@ pub enum VolumeHealth {
     Preparing,
     Growing,
     Removing,
+    /// Less than a tenth of it is free.
+    NearlyFull,
+    /// Hardly anything of it is free.
+    Full,
+    /// Its machine has no room for it, or for its new size.
+    MachineFull,
     /// A node may still hold an older copy of it.
     Held,
     Unavailable,
@@ -276,8 +283,8 @@ impl VolumeHealth {
             Self::InUse => Tone::Active,
             Self::Unattached => Tone::Idle,
             Self::Preparing | Self::Growing | Self::Removing => Tone::Busy,
-            Self::Held => Tone::Warning,
-            Self::Unavailable | Self::Gone => Tone::Danger,
+            Self::NearlyFull | Self::MachineFull | Self::Held => Tone::Warning,
+            Self::Full | Self::Unavailable | Self::Gone => Tone::Danger,
         }
     }
 
@@ -292,10 +299,17 @@ impl VolumeHealth {
             Self::Unavailable
         } else if has(&[DetachUnconfirmed, StaleCopy]) {
             Self::Held
+        } else if has(&[NodeFull]) {
+            Self::MachineFull
         } else if has(&[AllocationPending, ProvisionPending, AttachmentPending]) {
             Self::Preparing
         } else if has(&[GrowthPending]) {
             Self::Growing
+        } else if has(&[NearlyFull]) {
+            match Space::of(volume).map(|space| space.room) {
+                Some(Room::Hardly) => Self::Full,
+                _ => Self::NearlyFull,
+            }
         } else {
             match &volume.observed {
                 Some(seen) if seen.attached => Self::InUse,
@@ -310,6 +324,8 @@ impl VolumeHealth {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Volume {
     pub id: Id,
+    /// The name that someone gave it, once the volumes are read.
+    pub name: Option<String>,
     /// Where its container finds it.
     pub folder: Option<String>,
     /// Its size and how it does, once the volumes are read.
@@ -320,22 +336,32 @@ pub struct Volume {
 pub fn volumes(service: &ServiceResource, read: Option<&[VolumeResource]>) -> Vec<Volume> {
     let containers = &service.spec.workload.config.containers;
     let used = containers.iter().flat_map(|container| &container.volumes);
-    used.map(|used| Volume {
-        id: used.id,
-        folder: used.destination.clone(),
-        known: read.map(
-            |read| match read.iter().find(|volume| volume.id == used.id) {
+    used.map(|used| {
+        let volume = read.map(|read| read.iter().find(|volume| volume.id == used.id));
+        Volume {
+            id: used.id,
+            name: volume.flatten().and_then(given_name).map(str::to_owned),
+            folder: used.destination.clone(),
+            known: volume.map(|volume| match volume {
                 Some(volume) => (Some(volume.spec.size_bytes), VolumeHealth::of(volume)),
                 None => (None, VolumeHealth::Gone),
-            },
-        ),
+            }),
+        }
     })
     .collect()
 }
 
+/// Whether one of these volumes is full or almost, which stops what uses it.
+pub fn filling(volumes: &[Volume]) -> bool {
+    volumes.iter().any(|volume| {
+        let health = volume.known.map(|(_, health)| health);
+        matches!(health, Some(VolumeHealth::NearlyFull | VolumeHealth::Full))
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use canaveral_sdk::types::PlacementBlockReason;
+    use canaveral_sdk::types::{PlacementBlockReason, VolumeUsage};
     use serde_json::{json, Value};
 
     use super::*;
@@ -562,6 +588,16 @@ mod tests {
         assert_eq!(health("desired", &both, Some(false)), Held);
         assert_eq!(health("desired", &["unavailable"], Some(true)), Unavailable);
         assert_eq!(health("deleting", &["unavailable"], None), Removing);
+        let waiting = ["provision_pending", "node_full"];
+        assert_eq!(health("desired", &waiting, None), MachineFull);
+        let mut full = volume("desired", &["nearly_full"], Some(true));
+        assert_eq!(VolumeHealth::of(&full), NearlyFull);
+        full.usage = Some(VolumeUsage {
+            total_bytes: 1000,
+            used_bytes: 950,
+            available_bytes: 9,
+        });
+        assert_eq!(VolumeHealth::of(&full), Full);
 
         let service = service("web", "desired");
         assert!(volumes(&service, None)
@@ -579,5 +615,7 @@ mod tests {
                 (None, Some((None, Gone))),
             ]
         );
+        assert!(!filling(&volumes(&service, Some(&read))));
+        assert!(filling(&volumes(&service, Some(&[full]))));
     }
 }

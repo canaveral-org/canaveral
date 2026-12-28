@@ -129,7 +129,9 @@ fn state(map: &Map, thing: Thing) -> (Tone, &str) {
 
 fn value<'a>(map: &'a Map, thing: Thing, name: &str) -> Option<&'a str> {
     let rows = map.blocks[&thing].rows.iter().filter_map(|row| match row {
-        BlockRow::Text { name, value } => Some((name.as_str(), value)),
+        BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+            Some((name.as_str(), value))
+        }
         _ => None,
     });
     let facts = map.facts[&thing].iter().map(|(name, value)| (*name, value));
@@ -171,7 +173,10 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
     assert_eq!(detail, Some("Volume, 10 GiB"));
-    assert_eq!(map.blocks[&volume].label, "/data-1");
+    assert_eq!(map.blocks[&volume].label, "volume-1");
+    assert_eq!(value(&map, volume, "Folder"), Some("/data-1"));
+    // Nobody measured it yet.
+    assert!(map.blocks[&volume].rows.is_empty());
 }
 
 #[test]
@@ -397,6 +402,33 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
     assert!(map.blocks[&thing].copies.is_empty());
+}
+
+#[test]
+fn a_volume_shows_how_full_it_is() {
+    let mut project = Project::default();
+    for free in [12, 0] {
+        let nearly_full = if free == 0 {
+            json!(["nearly_full"])
+        } else {
+            json!([])
+        };
+        let volume = project.volume(nearly_full);
+        let usage = json!({ "totalBytes": 100, "usedBytes": 36, "availableBytes": free });
+        volume.usage = serde_json::from_value(usage).unwrap();
+    }
+    // One that nobody gave a name goes by the folder it is in.
+    let unnamed = project.volume(json!([]));
+    unnamed.spec.name = format!("volume-{:012}", 3);
+    project.service("web", &[3]);
+    let map = project.map();
+    let (some, full) = (Thing::Volume(id(3, 1)), Thing::Volume(id(3, 2)));
+    assert_eq!(value(&map, some, "Space"), Some("75% used"));
+    assert_eq!(value(&map, full, "Space"), Some("100% used"));
+    assert_eq!(state(&map, full), (Tone::Danger, "Full"));
+    let unnamed = Thing::Volume(id(3, 3));
+    assert_eq!(map.blocks[&unnamed].label, "/data-3");
+    assert_eq!(value(&map, unnamed, "Folder"), None);
 }
 
 #[test]

@@ -2,7 +2,12 @@
 
 use canaveral_sdk::types::{VolumeCondition, VolumeResource, VolumeState};
 
-use crate::model::{format, look::Tone, volumes::VolumeRow};
+use crate::model::{
+    format,
+    look::Tone,
+    text::permanent,
+    volumes::{self, Room, Space, VolumeRow},
+};
 
 pub const LIST: &str = "Volumes";
 pub const LOADING: &str = "Loading volumes…";
@@ -11,10 +16,70 @@ pub const UNUSED: &str = "Not used by a service";
 pub const MAYBE_MACHINE: &str = "A virtual machine may use it";
 pub const SERVICES_UNKNOWN: &str = "Services not read";
 
-/// The name a volume gets when nothing else names it.
-pub fn name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
-    format!("volume-{}", &id[id.len() - 12..])
+pub const SPACE: &str = "Space";
+pub const GROW: &str = "Make larger";
+pub const GROW_TITLE: &str = "Make a volume larger";
+pub const GROW_INTRO: &str =
+    "What uses the volume keeps running, and gets the space without a restart.";
+pub const GROW_FIELD: &str = "New size in GB";
+pub const FULL: &str = "Full";
+pub const NEARLY_FULL: &str = "Nearly full";
+pub const MACHINE_FULL: &str = "Its machine is full";
+/// What a machine without room means for a volume on it.
+pub const MACHINE_FULL_THEN: &str =
+    "The machine has no room for this size. Canaveral tries again until there is. The data already in the volume is safe.";
+
+/// The name of the button that makes one volume larger.
+pub fn grow_name(name: &str) -> String {
+    format!("Make {name} larger")
+}
+
+/// A size with the units that people know: "20 GB" is what the API calls
+/// 20 GiB.
+pub fn plain_size(bytes: u64) -> String {
+    let size = format::bytes(bytes);
+    size.replacen(".0 ", " ", 1).replacen("iB", "B", 1)
+}
+
+/// How much is used and free. `now` says whether something uses the volume,
+/// because it is measured only then.
+pub fn space(space: &Space, now: bool) -> String {
+    let (used, free) = (plain_size(space.used), plain_size(space.free));
+    let text = format!("{used} used, {free} free");
+    match now {
+        true => text,
+        false => format!("{text} when it was last used"),
+    }
+}
+
+/// What little room means, and what to do about it.
+pub fn little_room(room: Room) -> Option<&'static str> {
+    match room {
+        Room::Enough => None,
+        Room::Little => Some(
+            "When it is full, nothing new can be saved in it. Make it larger, or remove something from it.",
+        ),
+        Room::Hardly => Some(
+            "Less than 1% is free, so new data may not be saved. Make it larger, or remove something from it.",
+        ),
+    }
+}
+
+/// What the dialog that makes a volume larger says of it.
+pub fn growing(name: &str, volume: &VolumeResource) -> Vec<String> {
+    let size = plain_size(volume.spec.size_bytes);
+    let now = match Space::of(volume) {
+        Some(used) => format!("{name} is {size} now: {}.", space(&used, true)),
+        None => format!("{name} is {size} now."),
+    };
+    let mut note = vec![now, "It cannot be made smaller later.".into()];
+    if volumes::managed(volume) {
+        let manager = permanent::manager(&volume.managed_by);
+        note.push(format!(
+            "{manager} manages this volume. After a change here it cannot change the volume any more, until you give the volume back to it."
+        ));
+    }
+    note
 }
 
 /// Its size, such as "20 GiB".
@@ -64,7 +129,10 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, &'static str
     }
     let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, tone, words)) = worst.max_by_key(|(rank, ..)| *rank) {
-        return (tone, words);
+        return match Space::of(volume).map(|space| space.room) {
+            Some(Room::Hardly) if words == NEARLY_FULL => (Tone::Danger, FULL),
+            _ => (tone, words),
+        };
     }
     match (&volume.observed, used) {
         (None, _) => (Tone::Idle, "Not reported yet"),
@@ -81,15 +149,15 @@ const REMOVING: &str = "Being removed";
 fn condition(condition: &VolumeCondition) -> Option<(u8, Tone, &'static str)> {
     use VolumeCondition::*;
     Some(match condition {
-        AllocationPending => (1, Tone::Busy, "Choosing a node"),
-        ProvisionPending => (1, Tone::Busy, "Being made"),
-        AttachmentPending => (1, Tone::Busy, "Being attached"),
+        AllocationPending => (2, Tone::Busy, "Choosing a node"),
+        ProvisionPending => (2, Tone::Busy, "Being made"),
+        AttachmentPending => (2, Tone::Busy, "Being attached"),
         GrowthPending => (2, Tone::Busy, "Growing"),
         DeletionPending => (3, Tone::Busy, REMOVING),
         DetachUnconfirmed => (4, Tone::Warning, "Its old node still holds it"),
         StaleCopy => (4, Tone::Warning, "An old copy is left on a node"),
-        NearlyFull => (4, Tone::Warning, "Nearly full"),
-        NodeFull => (4, Tone::Warning, "Its machine is full"),
+        NearlyFull => (1, Tone::Warning, NEARLY_FULL),
+        NodeFull => (4, Tone::Warning, MACHINE_FULL),
         Unavailable => (5, Tone::Danger, "Not available"),
         EngineRefused => (5, Tone::Danger, "The node refused it"),
         // Who manages it says nothing about how it does.

@@ -12,15 +12,17 @@ use super::map::Thing;
 use crate::{
     canvas::{BlockState, BlockVisual, Tone},
     model::{
-        format,
+        format, look,
         services::{self, Copy, CopyState, Rest},
-        text::permanent,
+        text::{permanent, volumes},
+        volumes::{Room, Space},
     },
 };
 
 pub use crate::model::text::routes::audience;
 
 pub const NODE: &str = "Node";
+pub const FOLDER: &str = "Folder";
 pub const PORT: &str = "Port";
 pub const AUDIENCE: &str = "Open to";
 pub const SENDS_TO: &str = "Sends to";
@@ -82,10 +84,9 @@ pub fn on(nodes: String) -> String {
     format!("On {nodes}")
 }
 
-/// The name a volume gets when nobody gives it one.
-pub fn volume_name(volume: &VolumeResource) -> String {
-    let id = volume.id.to_string();
-    format!("volume-{}", &id[id.len() - 12..])
+/// How full a volume is, for its block.
+pub fn volume_used(share: f32) -> String {
+    format!("{} used", look::percent(share))
 }
 
 fn state(tone: Tone, text: impl Into<String>) -> BlockState {
@@ -177,7 +178,12 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
 pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
     let worst = volume.conditions.iter().filter_map(condition);
     if let Some((_, worst)) = worst.max_by_key(|(rank, _)| *rank) {
-        return worst;
+        return match Space::of(volume).map(|space| space.room) {
+            Some(Room::Hardly) if worst.text == volumes::NEARLY_FULL => {
+                state(Tone::Danger, volumes::FULL)
+            }
+            _ => worst,
+        };
     }
     match (&volume.observed, used) {
         (Some(seen), _) if seen.attached => state(Tone::Active, "In use"),
@@ -190,15 +196,15 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
 fn condition(condition: &VolumeCondition) -> Option<(u8, BlockState)> {
     use VolumeCondition::*;
     Some(match condition {
-        AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
-        ProvisionPending => (1, state(Tone::Busy, "Being made")),
-        AttachmentPending => (1, state(Tone::Busy, "Being attached")),
+        AllocationPending => (2, state(Tone::Busy, "Choosing a node")),
+        ProvisionPending => (2, state(Tone::Busy, "Being made")),
+        AttachmentPending => (2, state(Tone::Busy, "Being attached")),
         GrowthPending => (2, state(Tone::Busy, "Growing")),
         DeletionPending => (3, removing()),
         DetachUnconfirmed => (4, state(Tone::Warning, "Its old node still holds it")),
         StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
-        NearlyFull => (4, state(Tone::Warning, "Nearly full")),
-        NodeFull => (4, state(Tone::Warning, "Its machine is full")),
+        NearlyFull => (1, state(Tone::Warning, volumes::NEARLY_FULL)),
+        NodeFull => (4, state(Tone::Warning, volumes::MACHINE_FULL)),
         Unavailable => (5, state(Tone::Danger, "Not available")),
         EngineRefused => (5, state(Tone::Danger, "The node refused it")),
         // Who manages it says nothing about how it does.
