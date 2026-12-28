@@ -339,16 +339,14 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
 #[test]
 fn a_paused_environment_is_found_at_once_among_many_others() {
     let mut world = World::new();
-    let mut node = fixture_node(&world.tx, HOST);
-    node.cluster.budgets.ephemeral = size(720, 1_000);
-    put_node(&mut world.tx, node);
+    // The node has room for 850: the rest is its failover reserve.
     for request in 1..=12 {
-        world.ready(request, size(60, 0));
+        world.ready(request, size(70, 0));
     }
     let last = |world: &World| (1..=12).max_by_key(|&other| world.lease(other).id).unwrap();
     let paused = last(&world);
     world.paused(paused);
-    world.ready(13, size(60, 0));
+    world.ready(13, size(70, 0));
     state(world.resume(world.owner, paused), EphemeralState::Resuming);
     assert!(world.resuming().is_empty());
     state(world.release(13), EphemeralState::Released);

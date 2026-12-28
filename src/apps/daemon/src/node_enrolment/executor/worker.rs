@@ -25,6 +25,7 @@ use driver::{ContainerDriver, Phase};
 use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
 use socket::{Daemon, Served};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -267,6 +268,11 @@ struct FenceFloor {
     fenced: BTreeSet<network::AssignmentId>,
 }
 
+/// Together longer than the five seconds in which control counts requests,
+/// and shorter than the eight in which a start needs its authority.
+const RATE_LIMIT_RETRIES: u32 = 11;
+const RATE_LIMIT_PAUSE: Duration = Duration::from_millis(500);
+
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
@@ -276,6 +282,8 @@ struct Host {
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
+    /// Executions cleaned up since the volume worker last looked.
+    containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
     usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
@@ -782,6 +790,7 @@ impl Worker {
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            containers_ended: Arc::default(),
             usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
@@ -1543,7 +1552,7 @@ impl Host {
             let (control, roster, epoch) = sole_control_voter(checkpoint)?;
             let trust = HostRenewalTrust::from_verified_checkpoint(checkpoint, epoch.0)
                 .ok_or_else(crypto_error)?;
-            self.refresh_floor(vec![intent.generation])?;
+            after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
             if self
                 .networks()?
                 .floors
@@ -1651,31 +1660,31 @@ impl Host {
                 retry: false,
             };
             let (probe, _unused) = mesh::probe_channel();
-            let reply = self
-                .io
-                .block_on(member::contact_placement(
+            let reply = after_rate_limit(|| {
+                self.io.block_on(member::contact_placement(
                     &member,
                     &key,
                     placement::Request::Authorize {
                         claim: Box::new(challenge),
                     },
-                    probe,
+                    probe.clone(),
                 ))
-                .inspect_err(|error| {
-                    let field = match error {
-                        Failure::Api(ErrorCode::InvalidRequest) => "admission",
-                        Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
-                        _ => "",
-                    };
-                    tracing::warn!(
-                        condition = "host_executor_execution_held",
-                        request = "authorize",
-                        path = "placement_v1/authorize",
-                        field,
-                        %error,
-                        "container execution held at first-placement authority"
-                    );
-                })?;
+            })
+            .inspect_err(|error| {
+                let field = match error {
+                    Failure::Api(ErrorCode::InvalidRequest) => "admission",
+                    Failure::Api(ErrorCode::PermanentReportAuthority) => "claim.work",
+                    _ => "",
+                };
+                tracing::warn!(
+                    condition = "host_executor_execution_held",
+                    request = "authorize",
+                    path = "placement_v1/authorize",
+                    field,
+                    %error,
+                    "container execution held at first-placement authority"
+                );
+            })?;
             let placement::Reply::Authority { grant } = reply else {
                 return Err(crypto_error());
             };
@@ -1898,7 +1907,7 @@ impl Host {
         if let Some(binding) = network_binding {
             self.activate_routed(work, binding)?;
         }
-        self.refresh_floor(vec![intent.generation])?;
+        after_rate_limit(|| self.refresh_floor(vec![intent.generation]))?;
         if self
             .networks()?
             .floors
@@ -2650,6 +2659,7 @@ impl Host {
         }
         cut.done = true;
         save(cut_file, cut, true)?;
+        self.containers_ended.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
     fn recover_attachment(
@@ -2843,6 +2853,20 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     }
 }
 
+/// Asks again when control already took this host's requests for the period.
+/// Control refuses those before it looks at them, and a start that gave up
+/// on one would have to begin again with a new permit. The period is five
+/// seconds, so one of these falls in the next.
+fn after_rate_limit<T>(mut ask: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+    for _ in 0..RATE_LIMIT_RETRIES {
+        match ask() {
+            Err(Failure::Api(ErrorCode::RateLimited)) => std::thread::sleep(RATE_LIMIT_PAUSE),
+            answer => return answer,
+        }
+    }
+    ask()
+}
+
 fn refusal_condition(error: &Failure) -> &'static str {
     match error {
         Failure::Local(condition) => condition,
@@ -2869,4 +2893,44 @@ fn timing() -> Result<ss::Timing, Failure> {
         timer_quantum_ns: 25_000_000,
     })
     .map_err(engine_unavailable)
+}
+
+#[cfg(test)]
+mod rate_limit_tests {
+    use super::*;
+
+    /// A start whose request comes too much in this period goes on in the
+    /// next one. Every other refusal still ends it at once, and so does a
+    /// limit that stays.
+    #[test]
+    fn a_start_waits_for_the_next_period_instead_of_giving_up() {
+        let limited = || Err::<i32, _>(Failure::Api(ErrorCode::RateLimited));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            if asked < 3 {
+                limited()
+            } else {
+                Ok(asked)
+            }
+        });
+        assert!(matches!(answer, Ok(3)));
+        let mut asked = 0;
+        let answer = after_rate_limit(|| {
+            asked += 1;
+            Err::<(), _>(Failure::Api(ErrorCode::PermanentReportAuthority))
+        });
+        assert!(matches!(
+            answer,
+            Err(Failure::Api(ErrorCode::PermanentReportAuthority))
+        ));
+        assert_eq!(asked, 1);
+        let mut asked = 0;
+        assert!(after_rate_limit(|| {
+            asked += 1;
+            limited()
+        })
+        .is_err());
+        assert_eq!(asked, RATE_LIMIT_RETRIES + 1);
+    }
 }

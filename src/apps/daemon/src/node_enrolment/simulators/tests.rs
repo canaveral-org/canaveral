@@ -161,6 +161,9 @@ fn request() -> EphemeralRequest {
             notice_hold: None,
             ended_as: None,
             fenced: false,
+            kept_until: None,
+            resumed_until: None,
+            pause_problem: None,
         }),
     }
 }
