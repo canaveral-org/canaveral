@@ -93,7 +93,7 @@ pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
 
 /// A volume of this size, such as "Volume, 20 GB".
 pub fn volume_of(bytes: u64) -> String {
-    let size = format::bytes(bytes).replace(".0 ", " ").replace("iB", "B");
+    let size = format::bytes(bytes);
     format!("{VOLUME}, {size}")
 }
 

@@ -6,6 +6,9 @@ use std::fs::File;
 use std::path::PathBuf;
 use uuid::Uuid;
 
+pub mod listed;
+pub mod node;
+
 /// The system images of one node.
 ///
 /// An image is named by the ID that a machine's `ImageRef` holds. A listed
