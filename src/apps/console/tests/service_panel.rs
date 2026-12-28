@@ -123,7 +123,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
         &[
             "example-api",
             "Healthy. 3 of 3 copies healthy",
-            "Processor: 0.5 CPUs",
+            "Processor: 0.5 CPU",
             "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
@@ -182,9 +182,9 @@ async fn escape_closes_a_dialog_before_the_panel(cx: &mut TestAppContext) {
     click(cx, window, "change");
     expect(
         &said(cx, window),
-        &[words::CHANGES, "Number of copies. Now 3"],
+        &[words::CHANGES, "Size. 3 copies, 0.5 CPU, 512 MB each"],
     );
-    click(cx, window, "change-copies");
+    click(cx, window, "change-size");
     assert!(dialog_open(cx, window));
     press(cx, window, &["escape"]);
     assert!(!dialog_open(cx, window));
@@ -354,7 +354,7 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
         &tree,
         &[
             // The copy that uses the most, against what it may use.
-            "Processor, busiest copy: 38% of 0.5 CPUs now. The most in the last hour was",
+            "Processor, busiest copy: 38% of 0.5 CPU now. The most in the last hour was",
             "Memory, busiest copy: 236 MB of 512 MB now. The most in the last hour was",
         ],
     );
@@ -426,7 +426,7 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
         .reply("getServiceMetrics", FakeResponse::problem(403, "forbidden"));
     read_again(cx, &fixture, common::starting_service());
     let tree = said(cx, window);
-    expect(&tree, &[words::USE_UNREAD, "Processor: 0.5 CPUs"]);
+    expect(&tree, &[words::USE_UNREAD, "Processor: 0.5 CPU"]);
     assert!(!tree.contains("9%"), "keeps numbers: {tree}");
 
     // Without any number there is no chart, only what a copy may use.
@@ -437,11 +437,7 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
     let tree = said(cx, window);
     expect(
         &tree,
-        &[
-            "Processor: 0.5 CPUs",
-            "Memory: 512 MB",
-            common::NOT_MEASURED,
-        ],
+        &["Processor: 0.5 CPU", "Memory: 512 MB", common::NOT_MEASURED],
     );
     for wrong in ["last hour", "0%"] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
@@ -476,7 +472,7 @@ async fn a_copy_that_runs_no_more_has_no_use_of_now(cx: &mut TestAppContext) {
         let fixture = Fixture::signed_in();
         let window = with_use(cx, &fixture, common::broken_service(), used).await;
         let tree = said(cx, window);
-        expect(&tree, &["Processor: 0.5 CPUs", "Memory: 512 MB"]);
+        expect(&tree, &["Processor: 0.5 CPU", "Memory: 512 MB"]);
         for wrong in ["last hour", "0%", common::ENDED] {
             assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
         }

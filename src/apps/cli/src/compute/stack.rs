@@ -3,8 +3,8 @@ use super::{
     Api, Failure,
 };
 use canaveral_sdk::stack::{
-    read, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done, File, Item, Kind,
-    Listener, Plan, State, Step,
+    export, read, stack_id, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done,
+    Exported, File, Item, Kind, Listener, Live, Plan, State, Step,
 };
 use canaveral_sdk::Error;
 use clap::{Args, Subcommand};
@@ -33,6 +33,18 @@ pub(super) enum Command {
         /// Do not ask. Needed for such a plan without a terminal.
         #[arg(long)]
         yes: bool,
+    },
+    /// Write a stack file for what already runs.
+    ///
+    /// The file goes to standard output and has the values of environment
+    /// variables and arguments in it. Without KIND/NAME it has everything
+    /// that this stack manages or that no stack manages.
+    Export {
+        /// The name of the stack.
+        name: String,
+        /// Only these resources, such as service/web.
+        #[arg(value_name = "KIND/NAME")]
+        items: Vec<Item>,
     },
 }
 
@@ -71,6 +83,20 @@ impl Command {
         let (options, apply, yes) = match self {
             Self::Plan(options) => (options, false, false),
             Self::Apply { options, yes } => (options, true, yes),
+            Self::Export { name, items } => {
+                let client = api.client.with_credentials(api.session()?);
+                let live = client.stack_project(organisation, project).await?.live;
+                let file = exported(&name, project, &live, &items)?;
+                // A pipe is where the file goes, so only a request gives JSON.
+                if format == Format::Json {
+                    return Ok(Some(json!({"file": file.text, "notes": file.left_out})));
+                }
+                print!("{}", file.text);
+                for note in file.left_out {
+                    eprintln!("Note: {}.", safe(&note));
+                }
+                return Ok(None);
+            }
         };
         let shown = options.file.display().to_string();
         let file = read(&open(&options.file)?).map_err(|problems| Failure::StackFile {
@@ -166,6 +192,19 @@ fn agreed(question: &str) -> bool {
     let mut answer = String::new();
     let _ = std::io::stdin().read_line(&mut answer);
     ["y", "yes"].contains(&answer.trim().to_lowercase().as_str())
+}
+
+/// The file for a stack, from what a project has.
+fn exported(name: &str, project: Uuid, live: &Live, items: &[Item]) -> Result<Exported, Failure> {
+    let has = |item: &Item| match item.kind {
+        Kind::Volume => live.volumes.iter().any(|row| row.name == item.name),
+        Kind::Service => live.services.iter().any(|row| row.name == item.name),
+        Kind::Route => live.routes.iter().any(|row| row.name == item.name),
+    };
+    if let Some(item) = items.iter().find(|item| !has(item)) {
+        return Err(Failure::StackMissing(title(item)));
+    }
+    Ok(export(name, stack_id(project, name), live, items))
 }
 
 fn open(path: &Path) -> Result<String, Failure> {
@@ -272,6 +311,7 @@ impl From<ApplyError> for Failure {
                     _ => format!("--remove {kind}/{}", safe(name)),
                 }
             }),
+            down: error.stopped,
             cause,
         }
     }
@@ -681,12 +721,79 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             item: "service/old".parse().unwrap(),
             cause: ApplyFailure::StillInUse,
             released: true,
+            stopped: false,
         });
         let text = failure.to_string();
         assert!(
             text.ends_with("the same command again with --remove service/old to continue."),
             "{text}"
         );
+
+        let failure = Failure::from(ApplyError {
+            item: "service/web".parse().unwrap(),
+            cause: ApplyFailure::Changed,
+            released: false,
+            stopped: true,
+        });
+        assert_eq!(failure.json()["mayBeStopped"], true);
+        let text = failure.to_string();
+        assert!(
+            text.contains(". The service web may not be running now. What was"),
+            "{text}"
+        );
+    }
+
+    fn exported(live: &Live, items: &[&str]) -> Result<(String, Vec<String>), Failure> {
+        let items: Vec<_> = items.iter().map(|item| item.parse().unwrap()).collect();
+        let file = super::exported("shop", PROJECT, live, &items)?;
+        Ok((file.text, file.left_out))
+    }
+
+    #[test]
+    fn an_export_has_what_is_free_or_its_own_and_names_the_rest() {
+        let live = || {
+            let mine = json!({"kind": "stack", "id": stack_id(PROJECT, "shop")});
+            let other = json!({"kind": "stack", "id": Uuid::from_u128(77)});
+            let mut services = [
+                service("free", json!({"kind": "direct"}), 1),
+                service("gone", json!({"kind": "direct"}), 1),
+                service("mine", mine, 1),
+                service("taken", other, 1),
+            ];
+            services[1]["state"] = json!("deleting");
+            let mut live = Live::from_api(&[], &services, &[]).unwrap();
+            let mut web = read(&shop()).unwrap().stack.services["web"].clone();
+            web.containers.get_mut("web").unwrap().volumes.clear();
+            for row in &mut live.services {
+                row.spec = Ok(web.clone());
+            }
+            live
+        };
+        let names = |text: &str| {
+            let rows = text.lines().filter_map(|line| line.strip_prefix("  "));
+            let rows = rows.filter(|line| !line.starts_with(' '));
+            rows.map(|line| line.trim_end_matches(':').to_owned())
+                .collect::<Vec<_>>()
+        };
+        let left_out = format!("with the ID {} is not in the file", Uuid::from_u128(9));
+        let (text, notes) = exported(&live(), &[]).unwrap();
+        assert_eq!(names(&text), ["free", "mine"]);
+        assert_eq!(
+            notes,
+            [
+                format!("service \"gone\" {left_out}, because it is being removed"),
+                format!("service \"taken\" {left_out}, because something else manages it"),
+            ]
+        );
+
+        let (text, notes) = exported(&live(), &["service/free"]).unwrap();
+        assert_eq!(names(&text), ["free"]);
+        let effect = "because it was not asked for. Applying the file removes it";
+        assert_eq!(notes, [format!("service \"mine\" {left_out}, {effect}")]);
+
+        let failure = exported(&live(), &["route/free"]).unwrap_err();
+        assert_eq!(failure.to_string(), "this project has no route free");
+        assert_eq!(failure.exit_code(), 4);
     }
 
     #[test]
