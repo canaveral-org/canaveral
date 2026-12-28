@@ -127,14 +127,13 @@ impl ServicePanel {
 
     /// Reads what the copies use, and the volumes once the service names one.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let uses_volumes = || {
-            let read = self.service.read(cx).service().read(cx).state().loaded()?;
-            let containers = &read.resource.spec.workload.config.containers;
-            Some(containers.iter().any(|one| !one.volumes.is_empty()))
-        };
         let service = self.service.read(cx);
-        let generation = service.service().read(cx).state().loaded();
-        let generation = generation.map(|read| read.resource.generation);
+        let read = service.service().read(cx).state().loaded();
+        let generation = read.map(|read| read.resource.generation);
+        let uses_volumes = read.is_some_and(|read| {
+            let containers = &read.resource.spec.workload.config.containers;
+            containers.iter().any(|one| !one.volumes.is_empty())
+        });
         if !service.signed_in(cx) {
             // Someone else may sign in, who may not read this.
             (self.usage, self.used) = (None, None);
@@ -152,7 +151,7 @@ impl ServicePanel {
             self.usage = Some((generation, usage, observing));
             self.used = None;
         }
-        if self.volumes.is_none() && uses_volumes() == Some(true) {
+        if self.volumes.is_none() && uses_volumes {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);
             self._observing
