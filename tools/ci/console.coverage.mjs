@@ -6,7 +6,7 @@ export const rustRuns = [{
   job: 'core/console',
   command: 'cargo test --locked --features daemon-integration',
   cwd: 'src/apps/console',
-  targets: ['canaveral_console', 'boundaries', 'session', 'window', 'sign_in', 'profiles', 'setup', 'live', 'dialogs', 'invitations', 'installation', 'organisations', 'nodes', 'cluster_map', 'control', 'join', 'placement', 'members', 'projects', 'keys', 'services', 'vms', 'queue', 'routes', 'databases', 'start'],
+  targets: ['canaveral_console', 'boundaries', 'session', 'window', 'sign_in', 'profiles', 'setup', 'live', 'dialogs', 'invitations', 'installation', 'organisations', 'nodes', 'cluster_map', 'control', 'join', 'placement', 'members', 'projects', 'keys', 'services', 'vms', 'queue', 'routes', 'databases', 'start', 'versions'],
   platformJob: true,
 }, {
   // Replacing an app needs the tools of macOS. On Linux these tests are ignored.

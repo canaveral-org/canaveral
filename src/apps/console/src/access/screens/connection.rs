@@ -423,6 +423,10 @@ impl Render for ConnectionScreen {
         let session = self.session.read(cx);
         let state = session.state().clone();
         let paragraphs = text::connection(&state, session.address(), session.profile());
+        let difference = session
+            .compatibility()
+            .map(text::compatibility::difference)
+            .unwrap_or_default();
         let new_account = session.new_account();
         let sending = session.attempt().is_sending();
         let uses_profiles = session.uses_profiles();
@@ -434,6 +438,9 @@ impl Render for ConnectionScreen {
             .flex_col()
             .gap_6()
             .child(kit::paragraphs("connection", paragraphs, cx))
+            .when(!difference.is_empty(), |this| {
+                this.child(kit::paragraphs("other-version", difference, cx))
+            })
             .when_some(new_account, |this, account_id| {
                 this.child(kit::paragraphs(
                     "new-account",

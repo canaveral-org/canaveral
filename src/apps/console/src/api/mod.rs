@@ -3,6 +3,8 @@
 //! module, and gets plain data and [`canaveral_sdk::Error`] back.
 
 mod changes;
+#[path = "../update/api/compatibility.rs"]
+mod compatibility;
 #[path = "../storage/api/databases.rs"]
 mod databases;
 #[path = "../compute/api/ephemeral.rs"]
@@ -57,6 +59,7 @@ pub use permanent::{
 use crate::{
     bridge,
     model::{
+        compatibility::Compatibility,
         errors::{self, Wording},
         session::{self as model, Attempt, ProfileRow, SignedOut},
     },
@@ -399,6 +402,11 @@ pub struct Session {
     /// Looks for changes by other programs while profiles are in use.
     /// Dropping the session ends it.
     poll: Option<Task<()>>,
+    /// How the installation differs from this Console, once it was compared.
+    compatibility: Option<Compatibility>,
+    /// The sign-in for which it was compared.
+    compared: Option<u64>,
+    comparing: Option<Task<()>>,
 }
 
 struct SessionGlobal(Entity<Session>);
@@ -428,6 +436,9 @@ pub fn init(connection: Connection, cx: &mut App) {
             new_account: None,
             connecting: None,
             poll: None,
+            compatibility: None,
+            compared: None,
+            comparing: None,
         };
         session.connect(cx);
         session
@@ -560,6 +571,8 @@ impl Session {
     pub fn report(&mut self, error: &Error, cx: &mut Context<Self>) {
         if self.client.is_some() && expired(error) {
             self.failed(error, cx);
+        } else {
+            self.suspect(error, false, cx);
         }
     }
 
@@ -614,6 +627,9 @@ impl Session {
                         let state = model::Session::SignedIn(me);
                         if this.state.me().is_none() {
                             this.epoch += 1;
+                            // The installation may have been updated meanwhile.
+                            this.compatibility = None;
+                            this.comparing = None;
                         }
                         if this.state != state {
                             this.set(state, cx);

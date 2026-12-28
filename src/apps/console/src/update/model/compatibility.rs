@@ -1,0 +1,109 @@
+//! What an installation of another version than the Console can and cannot do.
+//! The API lists its own operations, so nothing here compares version numbers.
+
+use std::collections::BTreeSet;
+
+use super::route::Route;
+
+/// How the operations of an installation differ from the ones that this
+/// Console knows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compatibility {
+    /// Operations that this Console knows and the installation does not have.
+    missing: BTreeSet<String>,
+    /// Whether the installation has operations that this Console does not know.
+    pub newer: bool,
+}
+
+impl Compatibility {
+    pub fn compare<'a>(
+        known: impl IntoIterator<Item = &'a str>,
+        offered: &BTreeSet<String>,
+    ) -> Self {
+        let known: BTreeSet<&str> = known.into_iter().collect();
+        Self {
+            missing: known
+                .iter()
+                .filter(|operation| !offered.contains(**operation))
+                .map(|operation| (*operation).to_owned())
+                .collect(),
+            newer: offered.iter().any(|one| !known.contains(one.as_str())),
+        }
+    }
+
+    pub fn older(&self) -> bool {
+        !self.missing.is_empty()
+    }
+
+    /// Whether the installation lacks what this screen reads first.
+    pub fn lacks(&self, route: Route) -> bool {
+        reads(route).is_some_and(|operation| self.missing.contains(operation))
+    }
+
+    /// The screens that do not work with the installation.
+    pub fn missing_screens(&self) -> impl Iterator<Item = Route> + '_ {
+        Route::all().filter(|route| self.lacks(*route))
+    }
+}
+
+/// The operation without which a screen, or the list it belongs to, has
+/// nothing to show.
+pub fn reads(route: Route) -> Option<&'static str> {
+    match route.parent() {
+        Route::Installation => Some("getInstallation"),
+        Route::Organisations => Some("listOrganisations"),
+        Route::Nodes => Some("listNodes"),
+        Route::Projects => Some("listProjects"),
+        Route::Services => Some("listServices"),
+        Route::VirtualMachines => Some("listVms"),
+        Route::Queue => Some("listEphemeral"),
+        Route::Routes => Some("listRoutes"),
+        Route::Databases => Some("listDatabases"),
+        // The Console's own, and what signing in reads.
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn set(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|name| (*name).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_same_operations_are_no_difference() {
+        let same = Compatibility::compare(["getMe", "listVms"], &set(&["getMe", "listVms"]));
+        assert_eq!(same, Compatibility::default());
+        assert!(!same.older());
+    }
+
+    #[test]
+    fn an_older_installation_lacks_the_screens_it_has_no_operation_for() {
+        let older = Compatibility::compare(
+            ["getMe", "listVms", "listDatabases", "createVm"],
+            &set(&["getMe", "listVms"]),
+        );
+        assert!(older.older() && !older.newer);
+        let missing: Vec<_> = older.missing_screens().collect();
+        assert_eq!(missing, [Route::Databases]);
+        assert!(!older.lacks(Route::VirtualMachines));
+        assert!(!older.lacks(Route::Connection));
+    }
+
+    #[test]
+    fn a_newer_installation_has_operations_of_its_own() {
+        let newer = Compatibility::compare(["getMe"], &set(&["getMe", "listFuture"]));
+        assert!(newer.newer && !newer.older());
+        assert_eq!(newer.missing_screens().count(), 0);
+    }
+
+    #[test]
+    fn every_screen_but_the_consoles_own_names_what_it_reads() {
+        let none: Vec<_> = Route::all()
+            .filter(|route| reads(*route).is_none())
+            .collect();
+        assert_eq!(none, [Route::Connection, Route::Account]);
+    }
+}

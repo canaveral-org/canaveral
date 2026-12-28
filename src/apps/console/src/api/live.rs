@@ -105,6 +105,9 @@ pub struct Live<T> {
     /// The pending read or the wait before the next one.
     reading: Option<Task<()>>,
     refresh: Refresh,
+    /// Every installation of this version has it, so "not found" means that
+    /// the installation is older.
+    always_there: bool,
     _session: Subscription,
 }
 
@@ -123,6 +126,7 @@ impl<T: Send + 'static> Live<T> {
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
+            always_there: false,
             _session: observing,
         };
         this.session_changed(cx);
@@ -151,6 +155,11 @@ impl<T: Send + 'static> Live<T> {
     /// here than on every screen.
     fn described(mut self, describe: fn(&Error) -> Wording) -> Self {
         self.describe = describe;
+        self
+    }
+
+    fn always_there(mut self) -> Self {
+        self.always_there = true;
         self
     }
 
@@ -205,6 +214,11 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.report(error, cx));
                     return None;
                 }
+                if let Err(error) = &answer {
+                    let listed = this.always_there;
+                    this.session
+                        .update(cx, |session, cx| session.suspect(error, listed, cx));
+                }
                 let delay = this.refresh.next(&answer);
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
@@ -252,7 +266,7 @@ fn pages<T: Send + 'static, R: 'static>(
                 .collect()
         })
     });
-    Live::new(read, Vec::is_empty, cx)
+    Live::new(read, Vec::is_empty, cx).always_there()
 }
 
 /// The organisations that the account can see, shared by every screen that

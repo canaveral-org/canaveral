@@ -298,6 +298,14 @@ impl Shell {
 impl Shell {
     /// What the current screen shows below its title.
     fn content(&mut self, route: Route, cx: &mut Context<Self>) -> AnyElement {
+        let session = self.session.read(cx);
+        if session
+            .compatibility()
+            .is_some_and(|found| found.lacks(route))
+        {
+            let texts = text::compatibility::missing_screen(route);
+            return kit::paragraphs("missing-screen", texts, cx).into_any_element();
+        }
         self.screens.content(route, cx)
     }
 }
