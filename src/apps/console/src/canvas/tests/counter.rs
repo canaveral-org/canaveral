@@ -1,9 +1,9 @@
 //! Example provider. Register its descriptor and implementation together.
 
 use super::super::{
-    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest,
-    Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Rgb, Side,
-    SubmissionId, Tone, Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, Command,
+    ConnectionRequest, Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId,
+    Rgb, Side, SubmissionId, Tone, Zoom,
 };
 use std::{cell::RefCell, rc::Rc};
 
@@ -20,6 +20,7 @@ pub(super) struct CounterState {
     pub(super) rule_override: RefCell<Option<Answer>>,
     pub(super) submissions: RefCell<Vec<Submission>>,
     pub(super) removal: RefCell<Option<(RemovalSubmissionId, Submission)>>,
+    pub(super) commands: RefCell<Vec<Command>>,
 }
 
 pub(super) struct Counter(Rc<CounterState>);
@@ -90,6 +91,10 @@ impl Provider for Counter {
             Some((target, answer)) if *target == action => answer.clone(),
             _ => Some(Ok(())),
         }
+    }
+
+    fn commands(&self, _: BlockId) -> Vec<Command> {
+        self.0.commands.borrow().clone()
     }
 
     fn connection(&self, _: BlockId, _: &Port, _: PortType) -> Answer {

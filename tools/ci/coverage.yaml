@@ -16474,6 +16474,8 @@ coverage:
           - canaveral_console::canvas::tests::every_action_has_its_own_answer_and_missing_answers_disable_it
           - canaveral_console::canvas::tests::removal::applied_connection_undo_dispatches_only_after_approval_to_its_original_provider
           - canaveral_console::canvas::tests::removal::changed_removal_permissions_and_provider_failure_keep_applied_line
+          - canaveral_console::canvas::tests::removal::undo_goes_back_through_moves_lines_and_removals_in_order
+          - canaveral_console::canvas::tests::removal::a_line_is_removed_and_a_block_is_removed_by_their_own_answers
           - canaveral_console::canvas::tests::committed_moves_undo_in_order_without_changing_connections
           - canaveral_console::canvas::tests::denied_or_invalid_moves_preserve_position_and_undo_history
           - canaveral_console::canvas::tests::a_connection_from_the_app_is_real_without_asking_and_can_go_again
@@ -16498,6 +16500,13 @@ coverage:
           - canaveral_console::canvas::tests::geometry::a_value_that_was_not_measured_leaves_a_gap
           - canaveral_console::canvas::tests::geometry::a_moved_block_settles_in_line_with_others_before_the_grid
           - canaveral_console::canvas::tests::geometry::the_camera_moves_no_further_than_needed_to_show_a_block
+          - canaveral_console::canvas::tests::menu::the_menu_of_a_block_has_what_its_provider_offers
+          - canaveral_console::canvas::tests::menu::the_menu_is_about_one_block_and_a_press_beside_it_closes_it
+          - canaveral_console::canvas::tests::menu::escape_closes_only_the_menu
+          - canaveral_console::canvas::tests::menu::an_open_menu_asks_again_and_closes_with_its_block
+          - canaveral_console::canvas::tests::menu::the_menu_of_an_empty_spot_has_the_commands_of_the_application
+          - canaveral_console::canvas::tests::menu::removing_a_line_is_a_draft_that_can_be_taken_back
+          - canaveral_console::canvas::tests::menu::a_drawn_line_is_taken_back_from_its_menu
           - canaveral_console::canvas::tests::view::scrolling_moves_around_and_pinching_zooms_around_the_pointer
           - canaveral_console::canvas::tests::view::clicks_select_blocks_and_an_empty_spot_selects_none
           - canaveral_console::canvas::tests::view::blocks_dragged_together_settle_and_come_back_in_one_step

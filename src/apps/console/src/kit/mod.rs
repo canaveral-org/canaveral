@@ -2,6 +2,7 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod menu;
 pub mod theme;
 
 use std::rc::Rc;
