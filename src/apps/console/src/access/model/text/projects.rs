@@ -83,10 +83,11 @@ pub const REVOKE_SUBMIT: &str = "Revoke key";
 pub const ASSIGNABLE_ROLES: [ProjectRole; 2] = [ProjectRole::Admin, ProjectRole::Member];
 
 /// What a key may be allowed to do, in order.
-pub const ACTIONS: [KeyAction; 3] = [
+pub const ACTIONS: [KeyAction; 4] = [
     KeyAction::ProjectRead,
     KeyAction::EphemeralUse,
     KeyAction::PermanentWrite,
+    KeyAction::ClientConnect,
 ];
 
 pub fn role(role: &ProjectRole) -> &'static str {

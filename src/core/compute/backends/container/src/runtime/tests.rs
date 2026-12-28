@@ -92,6 +92,8 @@ struct Fixture {
     /// Members that would not act on SIGTERM, and those that were asked.
     deaf: BTreeSet<MemberName>,
     asked: Vec<MemberName>,
+    /// How many images the namespace has.
+    images: usize,
 }
 
 #[derive(Clone, Default)]
@@ -177,7 +179,7 @@ impl Engine for Fake {
         })
     }
 
-    fn namespace_claim(&mut self, root: Uuid, _: Execution) -> Result<NamespaceClaim, Error> {
+    fn namespace_claim(&mut self, root: Uuid, _: Id) -> Result<NamespaceClaim, Error> {
         Ok(match self.0.lock().unwrap().namespace {
             None => NamespaceClaim::Absent,
             Some(label) if label == root => NamespaceClaim::ThisJournal,
@@ -189,6 +191,7 @@ impl Engine for Fake {
         &mut self,
         root: Uuid,
         _: Id,
+        keep_images: bool,
     ) -> Result<Result<usize, ClearRefusal>, Error> {
         let mut fixture = self.0.lock().unwrap();
         if fixture.unavailable {
@@ -204,8 +207,11 @@ impl Engine for Fake {
                 fixture.objects.keys().cloned().collect(),
             )));
         }
+        if keep_images && fixture.images > 0 {
+            return Ok(Err(ClearRefusal::ImagesKept(fixture.images)));
+        }
         fixture.namespace = None;
-        Ok(Ok(0))
+        Ok(Ok(std::mem::take(&mut fixture.images)))
     }
 
     fn prune(
@@ -2214,6 +2220,23 @@ impl PrepareImages for Fake {
         self.0.lock().unwrap().looked_up.push(found);
         Ok(LocalImage::Damaged)
     }
+
+    fn unused(&self, _: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error> {
+        Ok(BTreeSet::new())
+    }
+
+    fn sweep(&self, _: &UnusedImages, _: Duration) -> Result<usize, Error> {
+        Ok(0)
+    }
+
+    fn make_room(
+        &self,
+        _: &UnusedImages,
+        _: u64,
+        _: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error> {
+        Ok(0)
+    }
 }
 
 /// Images unpack before create without the runtime, so another execution
@@ -2275,15 +2298,30 @@ fn images_unpack_outside_the_runtime_only_into_its_owned_namespace() {
 }
 
 #[test]
+fn the_images_of_replicas_in_the_journal_are_not_unused() {
+    let (_dir, fake, mut driver) = fixture();
+    fake.0.lock().unwrap().preparer = true;
+    // Until this journal owns the namespace, none of its images are its own.
+    assert!(driver.unused_images().is_none());
+    advance(&mut driver, 1);
+    let images = driver.unused_images().unwrap();
+    assert_eq!((images.root, images.owner), (driver.root, req(1).execution));
+    let used = replica().containers.into_iter();
+    let used = used.map(|member| member.image.as_str().to_owned());
+    assert_eq!(images.reserved, used.collect());
+    for (index, effect) in EFFECTS.into_iter().enumerate().skip(1) {
+        run(&mut driver, effect, req(1 + index as u64)).unwrap();
+    }
+    assert!(driver.unused_images().unwrap().reserved.is_empty());
+}
+
+#[test]
 fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
     let (_dir, fake, mut previous) = fixture();
-    assert_eq!(
-        previous.namespace_claim(req(1).execution).unwrap(),
-        NamespaceClaim::Absent
-    );
+    assert_eq!(previous.namespace_claim().unwrap(), NamespaceClaim::Absent);
     advance(&mut previous, EFFECTS.len());
     assert_eq!(
-        previous.namespace_claim(req(1).execution).unwrap(),
+        previous.namespace_claim().unwrap(),
         NamespaceClaim::ThisJournal
     );
     // A re-joined host opens a fresh journal against the same engine.
@@ -2298,7 +2336,7 @@ fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
         Outcome::Refused(Refusal::Ownership)
     );
     assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
+        driver.namespace_claim().unwrap(),
         NamespaceClaim::OtherJournal(previous.root)
     );
     assert_eq!(fake.0.lock().unwrap().calls.len(), EFFECTS.len());
@@ -2335,14 +2373,13 @@ fn an_operator_clears_only_an_empty_namespace_another_journal_labelled() {
     );
     assert_eq!(fake.0.lock().unwrap().namespace, Some(previous.root));
     fake.0.lock().unwrap().objects.clear();
+    // The other journal's images go with it.
+    fake.0.lock().unwrap().images = 2;
     assert_eq!(
         driver.clear_foreign_namespace(previous.root).unwrap(),
-        Ok(0)
+        Ok(2)
     );
-    assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
-        NamespaceClaim::Absent
-    );
+    assert_eq!(driver.namespace_claim().unwrap(), NamespaceClaim::Absent);
     assert_eq!(
         driver.clear_foreign_namespace(previous.root).unwrap(),
         Err(ClearRefusal::Absent)
@@ -2353,7 +2390,7 @@ fn an_operator_clears_only_an_empty_namespace_another_journal_labelled() {
         Outcome::Applied(Effect::Create)
     );
     assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
+        driver.namespace_claim().unwrap(),
         NamespaceClaim::ThisJournal
     );
 }
@@ -2391,6 +2428,13 @@ fn an_emptied_namespace_is_retired_only_after_the_last_destroy() {
     fake.0.lock().unwrap().unavailable = true;
     assert!(driver.retire_empty_namespace().is_err());
     fake.0.lock().unwrap().unavailable = false;
+    // So does an image that a stopped service may start from again.
+    fake.0.lock().unwrap().images = 2;
+    assert_eq!(
+        driver.retire_empty_namespace().unwrap(),
+        Some(Err(ClearRefusal::ImagesKept(2)))
+    );
+    fake.0.lock().unwrap().images = 0;
     assert_eq!(driver.state.namespace_owner, Some(req(1).execution));
     assert_eq!(driver.retire_empty_namespace().unwrap(), Some(Ok(0)));
     assert_eq!(fake.0.lock().unwrap().namespace, None);

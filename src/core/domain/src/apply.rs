@@ -1519,6 +1519,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
+        }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
@@ -1858,6 +1862,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
         QueryKind::PlanEphemeralAdmission => {
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at)?)
+        }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
         }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;

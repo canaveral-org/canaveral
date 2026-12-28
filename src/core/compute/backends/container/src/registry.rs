@@ -7,6 +7,8 @@ mod network;
 mod roots;
 mod summary;
 mod transport;
+#[cfg(any(target_os = "linux", test))]
+pub(crate) mod unused;
 
 #[cfg(any(target_os = "linux", test))]
 pub use local::LocalImage;
@@ -23,7 +25,7 @@ use std::io::{self, Seek, Write};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use transport::Session;
@@ -398,6 +400,9 @@ pub struct PulledImage {
     /// `None` when this machine already has the image, checked and unpacked.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) archive: Option<Archive>,
+    /// Keeps the image on this machine until its container is there.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) hold: OnceLock<Arc<()>>,
 }
 
 /// The staged OCI archive has no name in the filesystem.
@@ -817,6 +822,7 @@ impl RegistryClient {
                 _permit: permit,
                 _staged: staged,
             }),
+            hold: OnceLock::new(),
         })
     }
 
@@ -974,5 +980,6 @@ pub(crate) fn fixture_image_with_process(
         mark: String::new(),
         layers: Vec::new(),
         archive: None,
+        hold: OnceLock::new(),
     }
 }

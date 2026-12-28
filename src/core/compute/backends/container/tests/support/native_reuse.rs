@@ -4,8 +4,11 @@ use super::linux::{ctr, require_started};
 use super::native_registry;
 use canaveral_container::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use canaveral_container::*;
+use canaveral_domain::ProjectImage;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub const CASE: &str = "a_pinned_image_starts_again_without_its_registry";
@@ -91,6 +94,11 @@ impl Fixture<'_> {
                 .unwrap(),
             Outcome::Applied(Effect::Destroy)
         );
+    }
+
+    fn unused(&self, runtime: &Runtime) -> UnusedImages {
+        let unused = runtime.unused_images();
+        unused.expect("the namespace of this organisation is owned")
     }
 
     /// Leaves 8 MiB on the engine's disk.
@@ -242,18 +250,58 @@ pub fn after_reboot(
     fixture.start(&mut runtime, 7, image);
     fixture.end(&mut runtime, 7);
 
-    // Removing the image gives its room back, layers and documents alike.
-    let name = pin.image_digest().unwrap();
-    let prune = fixture.request(5, 7);
+    // Nothing used it for six days, twice, with a start in between.
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    for permit in [8, 9] {
+        assert_eq!(fixture.unused(&runtime).sweep(DAY).unwrap(), 0);
+        assert_eq!(fixture.unused(&runtime).sweep(6 * DAY).unwrap(), 0);
+        let image = fixture.ready(&runtime, &pin);
+        fixture.start(&mut runtime, permit, image);
+        assert_eq!(fixture.unused(&runtime).sweep(8 * DAY).unwrap(), 0);
+        fixture.end(&mut runtime, permit);
+    }
     assert_eq!(
-        runtime.prune_cached_image(prune, name, floors).unwrap(),
-        Outcome::CachePruned
+        runtime.retire_empty_namespace().unwrap(),
+        Some(Err(ClearRefusal::ImagesKept(1)))
     );
+
+    // A new image does not fit, so the unused one goes, layers and all.
+    let filler = fixture.fill();
+    let (_, fetched) = native_registry::pinned(root, project);
+    let preparer = runtime.image_preparer(fixture.request(1, 1).execution);
+    let preparer = preparer.unwrap();
+    let images = [fetched];
+    let Err(Error::ImageRoom(bytes)) = preparer.prepare(&images) else {
+        panic!("an image was unpacked onto a full disk");
+    };
+    let unused = fixture.unused(&runtime);
+    let stopped = BTreeSet::from([ProjectImage {
+        project_id: project.project.into(),
+        digest: serde_json::to_value(&pin).unwrap()["root"]["digest"]
+            .as_str()
+            .unwrap()
+            .into(),
+    }]);
+    assert_eq!(unused.fetched().unwrap(), stopped);
+    assert_eq!(unused.make_room(u64::MAX, &stopped).unwrap(), 0);
+    fixture.ready(&runtime, &pin);
+    assert_eq!(unused.make_room(bytes, &stopped).unwrap(), 1);
     assert_eq!(fixture.unpacked(), Vec::<PathBuf>::new());
     assert!(ctr(root, &["content", "list", "--quiet"]).is_empty());
     assert!(matches!(
         fixture.find(&runtime, project, &pin),
         LocalImage::Absent
     ));
+    fs::remove_file(filler).unwrap();
+    preparer.prepare(&images).unwrap();
+    assert_eq!(unused.make_room(bytes, &stopped).unwrap(), 0);
+
+    // It goes by itself after a week, and the namespace goes with it.
+    assert_eq!(unused.sweep(8 * DAY).unwrap(), 0);
+    drop(images);
+    assert_eq!(unused.sweep(8 * DAY).unwrap(), 0);
+    assert_eq!(unused.sweep(8 * DAY).unwrap(), 1);
+    assert_eq!(runtime.retire_empty_namespace().unwrap(), Some(Ok(0)));
+    assert_eq!(runtime.namespace_claim().unwrap(), NamespaceClaim::Absent);
     println!("{REBOOT_CASE} passed");
 }
