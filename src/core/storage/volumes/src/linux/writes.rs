@@ -18,6 +18,7 @@ const BLKTRACESETUP: u32 = 0xc048_1273;
 const BLKTRACESTART: u32 = 0x1274;
 const BLKTRACESTOP: u32 = 0x1275;
 const BLKTRACETEARDOWN: u32 = 0x1276;
+const BLKTRACESETUP2: u32 = 0xc0c0_128e;
 /// The two kinds of a record that count here. Their bits are the same in the
 /// mask of a trace and, shifted, in the action of its records. A write that is
 /// only queued may still reach the disk after somebody copied that part, so
@@ -68,6 +69,9 @@ impl DiskWrites {
     /// An error when the kernel or its settings do not allow it.
     pub fn new(directory: BorrowedFd<'_>) -> io::Result<Self> {
         let device = device_of(directory)?;
+        if skips_writes(&device) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
         let mut setup = Setup {
             name: [0; 32],
             kinds: COMPLETE as u16,
@@ -122,8 +126,8 @@ impl DiskWrites {
     }
 
     fn read_last(mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
-        // After this no record is on its way, also not in a buffer that is not
-        // full.
+        // Writes are held back, so after this the record of every write is
+        // whole, also in a buffer that is not full.
         request(&self.device, BLKTRACESTOP)?;
         let mut written = false;
         for trace in &mut self.traces {
@@ -136,14 +140,16 @@ impl DiskWrites {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         File::from(fs::openat(&self.folder, "dropped", flags, Mode::empty())?)
             .read_to_string(&mut dropped)?;
+        let dropped = dropped.trim();
+        // A CPU that came in the meantime has records of its own.
+        let (cpus, followed) = (self.cpus()?.len(), self.traces.len());
         // The pause itself writes to the disk. The kernel hands every record to
         // somebody else while its own tracer is on.
-        let complete = written
-            && dropped.trim() == "0"
-            // A CPU that came in the meantime has records of its own.
-            && self.cpus()?.len() == self.traces.len();
-        if !complete {
-            return Err(io::Error::other("the kernel did not record every write"));
+        if !written || dropped != "0" || cpus != followed {
+            return Err(io::Error::other(format!(
+                "the kernel did not record every write: {dropped} dropped, {followed} of \
+                 {cpus} CPUs followed, the pause recorded: {written}"
+            )));
         }
         Ok(())
     }
@@ -186,7 +192,8 @@ impl Drop for DiskWrites {
 }
 
 fn request(device: &File, request: u32) -> io::Result<()> {
-    // SAFETY: The requests that come here have no argument.
+    // SAFETY: No request here has an argument, except BLKTRACESETUP2. That one
+    // gets a null pointer, which the kernel refuses.
     if unsafe { libc::ioctl(device.as_raw_fd(), request as _, 0) } == 0 {
         Ok(())
     } else {
@@ -249,9 +256,34 @@ fn kernel_files(filesystem: &str) -> io::Result<OwnedFd> {
     )?)
 }
 
+/// Since Linux 6.19 a trace of this form leaves out the writes of zeros, and
+/// nothing in it says so. Such a kernel also knows the request for the newer
+/// form, and then looks for its argument.
+fn skips_writes(device: &File) -> bool {
+    !matches!(
+        request(device, BLKTRACESETUP2)
+            .err()
+            .and_then(|error| error.raw_os_error()),
+        Some(libc::EINVAL | libc::ENOTTY)
+    )
+}
+
+/// Whether a trace on this machine can name every write to a disk.
+pub fn can_follow() -> bool {
+    let disk = || {
+        let disks = std::fs::read_dir("/sys/block").ok()?;
+        disks.flatten().find_map(|disk| {
+            let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+            let path = std::path::Path::new("/dev").join(disk.file_name());
+            fs::open(path, flags, Mode::empty()).ok().map(File::from)
+        })
+    };
+    !locked_down() && disk().is_some_and(|disk| !skips_writes(&disk))
+}
+
 /// Whether the kernel keeps its traces from everybody, as it does on many
 /// machines with Secure Boot.
-pub fn locked_down() -> bool {
+fn locked_down() -> bool {
     let read = || {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         let root = kernel_files("securityfs")?;
