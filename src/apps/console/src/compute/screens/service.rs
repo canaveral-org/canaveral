@@ -379,7 +379,7 @@ impl ServiceScreen {
         let Some(read) = self.loaded(cx) else {
             return;
         };
-        let note = volume_words::taking(&folder, &read.resource);
+        let note = volume_words::taking(&folder, &read.resource, self.nodes(cx));
         let intro = match services::rest(&read.resource) {
             None => volume_words::TAKE_INTRO,
             Some(_) => volume_words::TAKE_LATER_INTRO,
@@ -567,5 +567,12 @@ fn still_free(
         nodes: screen.map_or(&[], |screen| screen.nodes(cx)),
     };
     let service = now.map_or(service, |now| &now.resource);
-    around.check(service, volume).map(|_| ())
+    let unread = screen.is_some_and(|screen| {
+        let nodes = screen.nodes.as_ref();
+        nodes.is_some_and(|nodes| !nodes.live.read(cx).state().has_answered())
+    });
+    match around.check(service, volume) {
+        Err(why) if unread && why == errors::VOLUME_ELSEWHERE => Err(errors::MACHINES_UNREAD),
+        checked => checked.map(|_| ()),
+    }
 }

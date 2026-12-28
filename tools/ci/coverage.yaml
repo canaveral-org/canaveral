@@ -8816,6 +8816,8 @@ coverage:
           - service_panel::volumes::a_volume_of_the_project_is_given_and_taken_away
           - service_panel::volumes::a_volume_that_something_else_got_is_not_given
           - service_panel::volumes::a_machine_that_cannot_run_the_service_gets_no_volume_for_it
+          - service_panel::volumes::who_does_not_see_the_machines_is_offered_what_is_where_the_service_runs
+          - service_panel::volumes::who_does_not_see_the_machines_is_told_that_the_volume_may_need_an_operator
           - service_panel::volumes::the_machine_is_chosen_only_when_it_is_not_known
           - service_panel::volumes::without_a_machine_for_volumes_the_panel_says_what_helps
           - service_panel::a_name_that_two_services_have_is_no_address

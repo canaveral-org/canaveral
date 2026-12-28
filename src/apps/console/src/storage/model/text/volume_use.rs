@@ -49,6 +49,10 @@ pub const TAKE_LATER_INTRO: &str =
 /// What becomes of the data.
 pub const KEPT: &str =
     "The volume stays in the project with everything in it. You can give it back.";
+/// The same for the last volume of a service, for someone who may give it back
+/// only while the service runs on its machine.
+pub const KEPT_THERE: &str =
+    "The volume stays in the project with everything in it. Without it, the service may start on another machine. Then only an operator can give it back.";
 
 /// Why nothing can be added.
 pub fn full(several: bool) -> String {
@@ -78,9 +82,16 @@ pub fn named(words: &str, folder: &str) -> String {
     format!("{words}: {folder}")
 }
 
-/// The note of the dialog that takes a volume away.
-pub fn taking(folder: &str, service: &ServiceResource) -> Vec<String> {
-    let mut note = vec![folder.to_owned(), KEPT.into()];
+/// The note of the dialog that takes a volume away. `nodes` are the machines,
+/// for whoever may see them.
+pub fn taking(folder: &str, service: &ServiceResource, nodes: &[Node]) -> Vec<String> {
+    let containers = service.spec.workload.config.containers.iter();
+    let last = containers.map(|one| one.volumes.len()).sum::<usize>() <= 1;
+    let kept = match last && nodes.is_empty() {
+        true => KEPT_THERE,
+        false => KEPT,
+    };
+    let mut note = vec![folder.to_owned(), kept.into()];
     note.extend(services::managed(service));
     note
 }

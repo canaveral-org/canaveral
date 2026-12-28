@@ -370,6 +370,12 @@ pub const VOLUME_ELSEWHERE: Wording = w(
     "Close this and choose another volume. An operator can see on the machine what is wrong.",
 );
 
+/// A volume on another machine, while the machines are not read.
+pub const MACHINES_UNREAD: Wording = w(
+    "The Console could not read yet whether the service can run on the machine that has this volume.",
+    "Try again in a moment.",
+);
+
 /// The folder of a volume in a container is not one the contract takes.
 pub const FOLDER_INVALID: Wording = w(
     "This is not a folder that a volume can have.",

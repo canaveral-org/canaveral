@@ -281,6 +281,39 @@ async fn a_machine_that_cannot_run_the_service_gets_no_volume_for_it(cx: &mut Te
 }
 
 #[gpui_kit::test]
+async fn who_does_not_see_the_machines_is_offered_what_is_where_the_service_runs(
+    cx: &mut TestAppContext,
+) {
+    // Ada is no operator here.
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let volumes = [volume(FREE, NODE_ONE, true), volume(TAKEN, NODE_TWO, true)];
+    let read = (one_copy(json!([])), &volumes[..]);
+    let window = with_volumes(cx, &fixture, read, machines(&[])).await;
+    click(cx, window, "use-volume");
+    let tree = said(cx, window);
+    expect(&tree, &["volume-000000000003, 10 GB"]);
+    assert!(!tree.contains("volume-000000000004"), "{tree}");
+    assert!(!tree.contains(volume_words::FOLLOWS), "{tree}");
+    assert!(sent(&fixture, "listNodes").is_empty());
+}
+
+#[gpui_kit::test]
+async fn who_does_not_see_the_machines_is_told_that_the_volume_may_need_an_operator(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let used = one_copy(json!([{ "id": FREE, "destination": "/data" }]));
+    let read = (used, &[volume(FREE, NODE_ONE, true)][..]);
+    let window = with_volumes(cx, &fixture, read, machines(&[])).await;
+    click(cx, window, "take");
+    let tree = said(cx, window);
+    expect(&tree, &["/data", volume_words::KEPT_THERE]);
+    assert!(!tree.contains(volume_words::KEPT), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext) {
     // Node One runs the service and takes no volumes.
     let fixture = Fixture::signed_in();
