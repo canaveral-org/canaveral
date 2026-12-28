@@ -16797,6 +16797,7 @@ coverage:
           - canaveral_console::project_canvas::tests::saved_places_stay_and_new_blocks_find_a_free_one
           - canaveral_console::project_canvas::tests::the_canvas_follows_the_project
           - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
+          - canaveral_console::project_canvas::tests::a_service_names_the_public_image_that_it_runs
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
 
   - capabilities:

@@ -107,6 +107,13 @@ impl Map {
         let copies = services::copies(service);
         let nodes: BTreeSet<_> = copies.iter().filter_map(|copy| copy.node).collect();
         let nodes = text::nodes(&nodes, answers.nodes);
+        let containers = &service.spec.workload.config.containers;
+        let image = containers
+            .first()
+            .and_then(|first| text::image(&first.image, containers.len() - 1));
+        let detail = image
+            .or(nodes.map(text::on))
+            .unwrap_or_else(|| text::what(thing).into());
         let mut missing = false;
         for volume in used_volumes(service) {
             if answers.volumes.iter().any(|known| known.id == volume) {
@@ -129,7 +136,7 @@ impl Map {
             thing,
             BlockVisual {
                 label: service.spec.name.clone(),
-                detail: Some(nodes.map_or_else(|| text::what(thing).into(), text::on)),
+                detail: Some(detail),
                 state: Some(state),
                 copies: text::copies(&copies),
                 ..Default::default()

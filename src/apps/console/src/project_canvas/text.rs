@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, PermanentState,
-    ServiceResource, VolumeCondition, VolumeResource,
+    ServiceImage, ServiceResource, VolumeCondition, VolumeResource,
 };
 
 use super::map::Thing;
@@ -70,6 +70,24 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
         }
         (_, others) => Some(format!("{} nodes", others + 1)),
     }
+}
+
+/// The image that a service runs, such as "nginx:1.29", with how many `others`
+/// run beside it. An imported image has only an ID, which would say nothing.
+pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
+    let ServiceImage::RegistryImageRef(image) = image else {
+        return None;
+    };
+    let name = image.repository.rsplit('/').next()?;
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    let more = (others > 0).then(|| format!(" and {others} more"));
+    Some(
+        [name.to_owned()]
+            .into_iter()
+            .chain(tag)
+            .chain(more)
+            .collect(),
+    )
 }
 
 /// A volume of this size, such as "Volume, 20 GiB".

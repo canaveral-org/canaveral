@@ -621,6 +621,32 @@ fn only_what_works_may_be_done_with_a_block() {
 }
 
 #[test]
+fn a_service_names_the_public_image_that_it_runs() {
+    let public = |repository: &str, tag: Option<&str>| {
+        let digest = format!("sha256:{}", "a".repeat(64));
+        let mut image = json!({
+            "registry": "registry.example.com:5000", "repository": repository, "digest": digest,
+        });
+        if let Some(tag) = tag {
+            image["tag"] = json!(tag);
+        }
+        serde_json::from_value(image).unwrap()
+    };
+    let mut project = Project::default();
+    let web = project.service("web", &[]);
+    web.spec.workload.config.containers[0].image = public("library/nginx", Some("1.29"));
+    let thing = Thing::Service(id(2, 1));
+    let detail = |project: &Project| project.map().blocks[&thing].detail.clone().unwrap();
+    assert_eq!(detail(&project), "nginx:1.29");
+
+    let containers = &mut project.services[0].spec.workload.config.containers;
+    containers[0].image = public("shop", None);
+    let beside = containers[0].clone();
+    containers.push(beside);
+    assert_eq!(detail(&project), "shop and 1 more");
+}
+
+#[test]
 fn a_thing_is_described_in_one_line_without_repeating_it() {
     let (service, volume) = (Thing::Service(id(2, 1)), Thing::Volume(id(3, 1)));
     let about = [
