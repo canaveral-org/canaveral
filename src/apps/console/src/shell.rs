@@ -232,6 +232,7 @@ impl Shell {
                 choice.choose_project(project, cx);
             });
         }
+        self.screens.reopened(self.route(), cx);
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.
         if self.back.is_focused(window) && !self.history.can_go_back() {

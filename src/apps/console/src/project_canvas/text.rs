@@ -231,6 +231,10 @@ pub const LIST: &str = "List";
 pub const SHOW_ALL: &str = "Show all";
 pub const SETTINGS: &str = "Settings";
 pub const LOADING: &str = "Loading the project…";
+/// The start of why a move is not saved.
+pub const NOT_SAVED: &str = "Where you put the blocks is not saved yet.";
+/// Of a cluster from before places were kept.
+pub const NOT_KEPT: &str = "This cluster is too old to keep where you put the blocks, so they go back when you leave. Upgrade it to keep them.";
 pub const READING_AGAIN: &str = "Trying again…";
 pub const EMPTY: &str = "This project is empty.";
 pub const EMPTY_THEN: &str =

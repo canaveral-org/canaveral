@@ -37,7 +37,7 @@ use crate::{
 #[path = "../project_canvas/api/read.rs"]
 mod project_canvas;
 
-pub use project_canvas::{project_things, ProjectThings};
+pub use project_canvas::{project_places, project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
