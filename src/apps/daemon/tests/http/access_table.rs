@@ -137,6 +137,7 @@ issueLeaseKey                     401   401   401   404   404   404   404   404 
 issueSetupCredential              401   401   401   404   404   404   404   404   404   ok    404   404   404   404   404   404   404   404
 listDatabases                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   404   404   404   404   404
 listEphemeral                     401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
+listEphemeralChoices              401   401   401   404   404   404   404   ok    ok    403   404   404   403   ok    404   404   404   404
 listGrantCandidates               404   404   404   404   404   404   404   404   ok    ok    404   404   404   404   404   404   404   404
 listJoinTokens                    404   404   404   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
 listModels                        401   401   401   404   404   404   404   404   404   404   ok    404   404   404   404   404   404   404
@@ -531,11 +532,11 @@ async fn lease_and_recovery_key_answers() {
         // Refusals come before the accepted change.
         actors.sort_by_key(|actor| answers.answer(operation, policy, actor) == Some("ok"));
         // A server that just started issues no lease key before it has seen the
-        // clock move.
+        // clock move. It tells that to someone signed in who gets no key.
         let deadline = Instant::now() + Duration::from_secs(20);
         while *name == "issueLeaseKey"
             && server
-                .send(method.clone(), &path, &Auth::default(), body.clone(), None)
+                .send(method.clone(), &path, f.auth("member"), body.clone(), None)
                 .await
                 .status
                 == ErrorCode::EphemeralClockUnavailable.status()

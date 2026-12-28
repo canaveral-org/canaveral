@@ -44,6 +44,7 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+pub(crate) mod simulators;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) mod system;
@@ -310,6 +311,9 @@ enum Request {
     ModelsV1 {
         request: models::Request,
     },
+    SimulatorsV1 {
+        poll: simulators::Poll,
+    },
 }
 
 impl Request {
@@ -328,6 +332,7 @@ impl Request {
             | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
+            | Self::SimulatorsV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
             | Self::SystemV1 { .. }
@@ -426,6 +431,9 @@ enum Reply {
     MicroVmAgentV1 {},
     ModelsV1 {
         reply: models::Reply,
+    },
+    SimulatorsV1 {
+        leases: microvm::Leases,
     },
 }
 

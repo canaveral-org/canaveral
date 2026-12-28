@@ -129,6 +129,7 @@ fn diagnostics(relay: &Arc<Relay>) -> Diagnostics<Access> {
         clients: Some(Arc::clone(relay)),
         secrets: None,
         models: None,
+        offers: Arc::default(),
     }
 }
 

@@ -1976,6 +1976,7 @@ coverage:
           - http::tenant_matrix
           - http::hidden_nested_objects_are_indistinguishable_from_missing
           - http::refused_changes::a_refused_change_never_reaches_the_log
+          - http::unknown_callers::a_request_without_a_credential_reads_nothing
   - capabilities:
       - error:invalid_credentials
     checks:
@@ -2056,6 +2057,7 @@ coverage:
         tests:
           - http::signin_rate_limit
           - http::setup_source_budget_is_independent_of_sign_in
+          - http::unknown_callers::unknown_credentials_are_limited_and_known_ones_are_not
           - http::four_hundred_watches_are_bounded_and_idle_watches_do_not_poll
   - capabilities:
       - error:internal
@@ -2523,6 +2525,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::local_status::tests::a_start_clears_reports_that_a_killed_daemon_did_not_finish
           - durable::acknowledged_cli_writes_survive_sigkill
       - job: core/foundation-store
         tests:
@@ -5668,9 +5671,11 @@ coverage:
       - job: core/lease-proofs
         tests:
           - lease-model::proofs/CommittedClockInterval/none/pass
+          - lease-model::proofs/CommittedClockCarry/none/pass
       - job: core/lease-mutations
         tests:
           - lease-model::mutations/CommittedClockInterval/one-cap-margin/PerInterval
+          - lease-model::mutations/CommittedClockCarry/whole-seconds-margin/PerInterval
       - job: core/lease-witnesses
         tests:
           - lease-model::witnesses/CommittedClockCapFive/none/NoTightMargin/NoTightMargin
@@ -8021,6 +8026,13 @@ coverage:
           - ios::workers_take_a_new_memory_sample_only_after_the_previous_boot_is_ready
           - ios::an_uncertain_boot_holds_off_new_starts_until_stop_is_proven
           - ios::a_foreign_simulator_in_the_set_is_never_deleted
+          - ios::a_removal_takes_what_macos_kept_about_its_simulator
+  - capabilities:
+      - feature:ios-simulator-stop-proof-after-a-restart
+    checks:
+      - job: core/mobile-native
+        tests:
+          - ios::a_restart_of_the_host_settles_a_stop_that_its_processes_cannot_prove
   - capabilities:
       - feature:swift-package-build
       - feature:swift-package-hosted-suites
@@ -8134,6 +8146,7 @@ coverage:
         tests:
           - window::a_click_goes_to_every_screen
           - window::back_and_forward_retrace_the_screens
+          - window::a_signed_out_screen_leads_to_the_sign_in
           - canaveral_console::model::history::tests::starts_with_nowhere_to_go
           - canaveral_console::model::history::tests::back_and_forward_retrace_the_visits
           - canaveral_console::model::history::tests::a_new_visit_drops_what_was_ahead
@@ -8511,6 +8524,7 @@ coverage:
           - placement::a_query_is_sent_as_the_contract_encodes_it
           - placement::work_for_a_while_cannot_ask_for_the_failover_reserve
           - placement::a_chosen_node_that_is_no_longer_listed_is_still_shown
+          - placement::a_short_disconnect_keeps_what_was_asked
           - placement::another_installation_starts_without_the_choices_of_the_last
           - placement::no_node_selected_says_why
           - placement::the_form_is_checked_before_anything_is_sent
@@ -8537,6 +8551,7 @@ coverage:
       - job: core/console
         tests:
           - members::an_audit_record_shows_its_details
+          - members::nobody_is_called_a_former_member_before_the_members_are_read
           - canaveral_console::model::text::members::tests::an_audit_record_names_people_it_knows
   - capabilities:
       - feature:console-projects
@@ -8546,9 +8561,11 @@ coverage:
           - projects::an_organisation_is_chosen_and_its_projects_are_listed
           - projects::a_card_says_what_is_in_its_project
           - projects::a_card_says_that_its_project_could_not_be_read
+          - projects::a_card_without_the_places_of_its_blocks_says_so
           - projects::a_card_says_when_what_it_shows_is_old
           - projects::only_the_first_projects_are_looked_into
           - canaveral_console::project_canvas::tests::a_card_says_how_a_project_does
+          - canaveral_console::project_canvas::tests::a_miniature_has_the_blocks_where_people_put_them
           - canaveral_console::project_canvas::tests::a_miniature_is_the_canvas_in_small
           - projects::without_organisations_there_is_nothing_to_choose
           - projects::an_owner_creates_a_project
@@ -8564,6 +8581,8 @@ coverage:
       - job: core/console
         tests:
           - projects::access_is_granted_to_a_candidate
+          - projects::someone_with_access_is_not_offered_it_again
+          - projects::with_access_for_everyone_nobody_is_offered
           - projects::a_role_is_changed_and_access_removed
           - projects::unknown_roles_require_an_explicit_choice
           - projects::last_admin_refusals_name_the_project_role
@@ -8579,6 +8598,7 @@ coverage:
           - keys::a_new_key_is_registered_then_shown_once
           - keys::a_lost_answer_sends_the_same_key_again_before_showing_it
           - keys::a_refused_key_is_never_shown
+          - keys::a_key_that_may_do_nothing_is_not_made
           - keys::a_key_is_revoked
           - keys::a_project_without_keys_says_so
           - keys::a_key_shows_its_details
@@ -8723,6 +8743,10 @@ coverage:
           - routes::a_hostname_is_claimed_verified_and_withdrawn
           - routes::a_tcp_publication_is_withdrawn_and_published
           - routes::a_route_is_created_from_the_form_and_from_json
+          - routes::a_route_finds_its_service_by_name
+          - routes::a_target_is_looked_up_only_where_that_can_work
+          - routes::an_edit_keeps_its_service_when_another_takes_its_name
+          - routes::an_edit_keeps_its_service_while_the_services_cannot_be_read
           - routes::a_route_edited_meanwhile_is_read_again
           - routes::a_route_is_managed_and_its_deletion_refused_while_published
           - canaveral_console::model::specs::tests::a_route_form_is_checked_before_it_is_sent
@@ -8788,10 +8812,29 @@ coverage:
           - canaveral_console::update::tests::the_track_is_kept_on_the_app
           - canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
           - canaveral_console::update::tests::panel::quitting_before_the_new_build_has_started_puts_this_one_back
+          - canaveral_console::update::tests::quitting_stops_a_download_and_leaves_nothing_of_it
           - canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
       - job: core/console
         tests:
           - canaveral_console::update::tests::a_started_build_says_so_only_in_an_update_folder
+  - capabilities:
+      - feature:console-other-version
+    checks:
+      - job: core/console
+        tests:
+          - versions::a_screen_that_an_older_installation_lacks_says_so
+          - versions::an_answer_of_a_newer_installation_says_to_update_the_console
+          - versions::an_installation_that_answers_as_expected_is_not_compared
+          - versions::a_lasting_difference_is_looked_at_less_and_less
+          - versions::a_screen_comes_back_once_the_installation_is_updated
+          - versions::another_profile_does_not_get_the_difference_of_the_last_one
+          - placement::an_older_installation_that_explains_no_placement_says_so
+          - cluster_map::an_older_installation_without_measurements_is_noticed
+          - canaveral_console::model::compatibility::tests::the_same_operations_are_no_difference
+          - canaveral_console::model::compatibility::tests::an_older_installation_lacks_the_screens_it_has_no_operation_for
+          - canaveral_console::model::compatibility::tests::a_newer_installation_has_operations_of_its_own
+          - canaveral_console::api::compatibility::tests::every_screen_but_the_consoles_own_names_what_it_reads
+          - canaveral_console::api::compatibility::tests::every_screen_reads_an_operation_that_the_sdk_has
   - capabilities:
       - feature:console-app-bundle
     checks:
@@ -9706,6 +9749,60 @@ coverage:
       - job: core/foundation
         tests:
           - http::tenant_matrix
+  - capabilities:
+      - api:listEphemeralChoices
+      - query:EphemeralChoices
+      - feature:ephemeral-choices-without-the-nodes
+      - feature:ios-simulator-borrow
+      - cli:simulator
+      - cli:simulator list
+      - cli:simulator borrow
+      - cli:simulator return
+      - mcp-tool:simulator_list
+      - mcp-tool:simulator_borrow
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::capability_routes::simulator::a_project_borrows_a_simulator_with_the_api_the_client_and_an_agent
+          - canaveral-bin::cli::simulator::tests::a_family_is_its_newest_plain_model_and_a_name_is_exact
+          - canaveral-bin::cli::simulator::tests::an_absent_simulator_is_answered_with_what_there_is
+          - canaveral-bin::cli::simulator::tests::a_request_asks_for_what_the_choice_says
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_simulator_is_offered_to_every_project_but_only_as_what_it_is
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_project_reads_what_it_can_ask_for_without_the_nodes
+  - capabilities:
+      - daemon:simulators
+      - feature:ios-simulators-off-until-the-owner-accepts
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::simulators_are_off_until_the_owner_turns_them_on
+          - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_ends_the_borrowed_ones
+          - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_needs_no_answer_from_control
+          - canaverald-bin::node_enrolment::simulators::tests::a_grant_that_arrives_after_turning_them_off_starts_nothing
+          - canaverald-bin::node_enrolment::simulators::tests::the_simulators_move_only_while_they_are_off_and_gone
+          - canaverald-bin::node_enrolment::simulators::tests::a_mac_that_lends_does_not_become_a_control_node
+  - capabilities:
+      - feature:ios-simulator-leaves-nothing-behind
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::a_borrowed_simulator_goes_with_everything_in_it
+          - canaverald-bin::node_enrolment::simulators::tests::control_and_a_worker_take_a_simulator_from_its_request_to_its_removal
+          - canaverald-bin::node_enrolment::simulators::tests::a_restarted_daemon_finds_or_removes_every_simulator_it_started
+          - canaverald-bin::node_enrolment::simulators::tests::a_lease_in_its_last_moments_is_left_to_control
+          - canaverald-bin::node_enrolment::simulators::tests::a_lease_without_its_simulator_or_a_known_device_fails
+  - capabilities:
+      - feature:ios-simulators-stay-within-free-memory
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::a_simulator_waits_for_memory_but_not_for_ever
+          - canaverald-bin::node_enrolment::simulators::tests::one_offer_starts_one_simulator
+          - canaverald-bin::node_enrolment::simulators::tests::a_full_list_of_devices_fits_one_poll
+          - canaverald-bin::node_enrolment::simulators::tests::a_failed_listing_does_not_hide_what_the_mac_lends
   - capabilities:
       - feature:ephemeral-tenant-isolation
       - feature:ephemeral-project-key-action
@@ -18368,6 +18465,16 @@ coverage:
       - job: core/console
         # The harnessless snapshot program also draws the canvas in both appearances.
         tests:
+          - canaveral_console::canvas::tests::arrange::all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step
+          - canaveral_console::canvas::tests::arrange::a_block_that_may_not_move_stays_while_the_others_are_arranged
+          - canaveral_console::canvas::tests::arrange::what_is_fixed_stays_and_is_not_covered
+          - canaveral_console::canvas::tests::arrange::any_canvas_is_arranged_once_and_covers_nothing
+          - canaveral_console::canvas::tests::arrange::a_collapsed_group_is_arranged_as_one_block
+          - canaveral_console::canvas::tests::arrange::a_group_stays_together_with_nothing_else_in_it
+          - canaveral_console::canvas::tests::arrange::what_lines_join_stands_from_left_to_right
+          - canaveral_console::canvas::tests::arrange::lines_do_not_cross_when_another_order_prevents_it
+          - canaveral_console::canvas::tests::arrange::circles_doubled_lines_and_lines_to_itself_are_arranged
+          - canaveral_console::canvas::tests::arrange::many_blocks_fit_the_shape_of_a_window
           - canaveral_console::canvas::tests::find::the_map_shows_what_is_out_of_sight_and_goes_there
           - canaveral_console::canvas::tests::find::a_block_that_is_shown_is_not_below_the_map
           - canaveral_console::canvas::tests::find::the_map_makes_way_for_the_one_selected_block
@@ -18483,6 +18590,8 @@ coverage:
           - project_canvas::adding::closing_the_form_keeps_what_was_typed_and_the_canvas
           - project_canvas::adding::the_coming_block_can_be_moved_before_its_service_is_made
           - project_canvas::adding::the_place_of_a_made_service_is_saved_with_the_others
+          - project_canvas::adding::the_next_service_waits_until_the_last_one_has_its_spot
+          - project_canvas::adding::a_service_made_while_nobody_looks_gets_its_spot
           - project_canvas::adding::the_coming_block_is_brought_into_sight_beside_the_form
           - project_canvas::adding::a_service_that_is_gone_right_after_it_was_made_leaves_no_block
           - project_canvas::adding::the_first_service_of_a_project_has_the_canvas_to_itself
@@ -18659,6 +18768,8 @@ unhosted:
     reason: The default fixture targets x86-64. ARM64 needs the nested KVM lab
   - capability: firecracker-physical-host-reboot
     reason: Requires an authorized reboot with persistent state on a physical Linux host
+  - capability: ios-simulator-native-borrow
+    reason: The a_worker_lends_a_simulator_and_leaves_nothing_behind and a_real_simulator_starts_clean_and_leaves_nothing_behind tests boot real simulators. They need a Mac with Xcode, an installed iOS, idb and free memory, whose owner accepts that simulator apps reach its files
   - capability: container-shared-host-and-macos-native
     reason: Requires the per-organisation Linux execution VM and authorized Linux and physical Mac trials
 

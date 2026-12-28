@@ -3,14 +3,14 @@
 use std::{collections::BTreeMap, sync::Arc};
 
 use canaveral_sdk::{
-    types::{Id, RouteResource, ServiceResource, VolumeResource},
+    types::{CanvasPlace, Id, RouteResource, ServiceResource, VolumeResource},
     CanaveralClient, Error,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 
 use super::{
     expired,
-    live::Live,
+    live::{read_places, Live},
     map::{all, visible},
 };
 
@@ -21,6 +21,8 @@ pub struct ProjectLists {
     pub services: Vec<ServiceResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
+    /// Where people put them on the canvas of the project.
+    pub places: Vec<CanvasPlace>,
 }
 
 /// What came of a look into one project.
@@ -33,9 +35,9 @@ pub enum Look {
     Failed,
 }
 
-/// What is in each of `projects`. A project takes three requests however much
-/// is in it, and the projects are read one after the other, because this is
-/// repeated while their cards are on screen.
+/// What is in each of `projects`. A project takes four requests however much
+/// is in it, and three when it is empty. The projects are read one after the
+/// other, because this is repeated while their cards are on screen.
 pub fn project_lists(
     organisation: Id,
     projects: Vec<Id>,
@@ -99,9 +101,15 @@ async fn lists(
         |value| serde_json::from_value(value).ok(),
     )
     .await?;
+    let places = if routes.is_empty() && services.is_empty() && volumes.is_empty() {
+        None
+    } else {
+        read_places(client, organisation, project).await?
+    };
     Ok(ProjectLists {
         services,
         volumes,
         routes,
+        places: places.unwrap_or_default(),
     })
 }

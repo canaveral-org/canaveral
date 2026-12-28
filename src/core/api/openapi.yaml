@@ -2056,6 +2056,49 @@ components:
       - count
       - resources
       type: object
+    EphemeralChoice:
+      additionalProperties: false
+      properties:
+        access:
+          $ref: '#/components/schemas/EphemeralNetworkAccess'
+          description: The network access that this image always has. A request has to name exactly this.
+        architecture:
+          maxLength: 64
+          minLength: 1
+          type: string
+        image:
+          maxLength: 512
+          minLength: 1
+          type: string
+        kind:
+          $ref: '#/components/schemas/EphemeralKind'
+        minimum:
+          $ref: '#/components/schemas/ResourceAmounts'
+          description: The least resources that a request for this image may ask for.
+        workloadKind:
+          enum:
+          - general
+          - macos_guest
+          - ios_simulator
+      required:
+      - kind
+      - workloadKind
+      - image
+      - architecture
+      - access
+      - minimum
+      type: object
+    EphemeralChoices:
+      additionalProperties: false
+      properties:
+        items:
+          description: 'What machines offer to this project now, such as an iPhone model with an iOS version. A machine without room still counts: a request for its images waits.'
+          items:
+            $ref: '#/components/schemas/EphemeralChoice'
+          type: array
+      required:
+      - items
+      type: object
     EphemeralGeneration:
       additionalProperties: false
       description: Names the request generation the command acts on.
@@ -7951,6 +7994,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8246,6 +8291,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8460,6 +8507,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -8748,6 +8797,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9258,6 +9309,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9350,6 +9403,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9514,6 +9569,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -9985,6 +10042,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10034,6 +10093,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10119,6 +10180,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10226,6 +10289,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10272,6 +10337,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10725,6 +10792,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10811,6 +10880,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -10980,6 +11051,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -11068,6 +11141,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -11230,6 +11305,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -11548,6 +11625,66 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::CreateDatabase
+  /organisations/{organisationId}/projects/{projectId}/ephemeral-choices:
+    get:
+      operationId: listEphemeralChoices
+      parameters:
+      - in: path
+        name: organisationId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      - in: path
+        name: projectId
+        required: true
+        schema:
+          $ref: '#/components/schemas/Id'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EphemeralChoices'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List what an ephemeral request can name
+      x-authorization:
+      - action: read_ephemeral
+        actors:
+        - project_admin
+        - member
+        - project_key
+        scope: project
+      x-domain-binding: QueryKind::EphemeralChoices
   /organisations/{organisationId}/projects/{projectId}/ephemeral-policy:
     get:
       operationId: getProjectEphemeralPolicy
@@ -12806,6 +12943,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -12905,6 +13044,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -12992,6 +13133,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13094,6 +13237,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13181,6 +13326,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13340,6 +13487,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -13445,6 +13594,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -14173,6 +14324,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -15099,6 +15252,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -16210,6 +16365,8 @@ paths:
           $ref: '#/components/responses/Problem408'
         '410':
           $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
@@ -16260,6 +16417,8 @@ paths:
           $ref: '#/components/responses/Problem405'
         '408':
           $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
         '500':
           $ref: '#/components/responses/Problem500'
         '503':
