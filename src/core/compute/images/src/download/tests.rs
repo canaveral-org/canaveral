@@ -223,6 +223,105 @@ async fn damaged_earlier_bytes_cost_one_fresh_start() {
 }
 
 #[tokio::test]
+async fn a_server_cannot_keep_a_download_going_for_ever() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut changed: Vec<u8> = content().repeat(8);
+    let mut request = request("", &changed);
+    request.max_bytes = 1 << 22;
+    changed[7] ^= 1;
+    let half = changed.len() / 2;
+    assert!(half as u64 > PROGRESS);
+    let (first, rest) = (serve(&changed, half), serve(&changed, changed.len()));
+    let first_again = serve(&changed, half);
+
+    // Every pass is interrupted, so every wrong result has earlier bytes in it.
+    let server = Server::start(vec![Box::new(move |offset| match offset {
+        None => first(None),
+        offset => rest(offset),
+    })])
+    .await;
+    request.url = server.url.clone();
+    assert_eq!(
+        fetch(&request, &folder).await.unwrap_err(),
+        DownloadError::Changed
+    );
+    let half = Some(half as u64);
+    assert_eq!(server.offsets(), [None, half, None, half]);
+
+    // Every second answer throws away what arrived.
+    let refuse = say("416 Range Not Satisfiable", b"");
+    let server = Server::start(vec![Box::new(move |offset| match offset {
+        None => first_again(None),
+        offset => refuse(offset),
+    })])
+    .await;
+    request.url = server.url.clone();
+    fetch(&request, &folder).await.unwrap_err();
+    assert_eq!(server.offsets().len(), ATTEMPTS as usize);
+}
+
+#[tokio::test]
+async fn a_trickle_is_given_up() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/disk.img", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            tokio::spawn(async move {
+                let head = b"HTTP/1.1 200 OK\r\nContent-Length: 400000\r\n\r\n";
+                let mut sent = socket.write_all(head).await;
+                while sent.is_ok() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    sent = socket.write_all(b"x").await;
+                }
+            });
+        }
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let hasty = Downloader {
+        patience: Duration::from_millis(30),
+        ..downloader()
+    };
+    let (progress, never) = (watch::Sender::default(), Cancellation::default());
+    let request = request(&url, b"anything");
+    let work = hasty.fetch(&request, folder.path(), &progress, &never);
+    let result = tokio::time::timeout(Duration::from_secs(30), work).await;
+    server.abort();
+    assert_eq!(result.unwrap().unwrap_err(), DownloadError::Unreachable);
+}
+
+/// Someone else holds the file, then moves it away while others wait for it.
+#[tokio::test]
+async fn a_file_that_moved_while_waiting_is_not_taken_for_the_download() {
+    let folder = tempfile::tempdir().unwrap();
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let request = request(&server.url, &content);
+    let path = folder.path().join(request.checksum.file_name());
+    let elsewhere = folder.path().join("moved");
+
+    let held = open_locked(&path, OFlags::CREATE).unwrap();
+    let (result, ()) = tokio::join!(fetch(&request, &folder), async {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        std::fs::rename(&path, &elsewhere).unwrap();
+        drop(held);
+    });
+    let done = result.unwrap();
+    assert_eq!(std::fs::read(&done.path).unwrap(), content);
+    assert_eq!(elsewhere.metadata().unwrap().len(), 0);
+
+    // A discard that waited must not remove the next download's file.
+    let (target, checksum) = (folder.path().to_owned(), request.checksum);
+    let waiting = tokio::task::spawn_blocking(move || discard(&target, checksum));
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    std::fs::rename(&path, &elsewhere).unwrap();
+    let _next = open_locked(&path, OFlags::CREATE).unwrap();
+    drop(done);
+    assert_eq!(waiting.await.unwrap(), Err(DownloadError::Busy));
+    assert!(path.exists());
+}
+
+#[tokio::test]
 async fn a_server_without_ranges_starts_over() {
     let folder = tempfile::tempdir().unwrap();
     let content = content();
@@ -458,13 +557,24 @@ async fn a_download_keeps_to_the_rate() {
     let content = content();
     let server = Server::start(vec![serve(&content, content.len())]).await;
     let options = Options {
-        bytes_per_second: std::num::NonZeroU64::new(1_000_000),
+        bytes_per_second: std::num::NonZeroU64::new(400_000),
         ..Options::default()
     };
+    // The whole download takes longer than a slow server gets.
+    let limited = Downloader {
+        patience: Duration::from_millis(400),
+        ..Downloader::with(options).unwrap()
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (progress, never) = (watch::Sender::default(), Cancellation::default());
+    let request = request(&server.url, &content);
     let start = std::time::Instant::now();
-    let (_, error) = fetch_with(options, &request(&server.url, &content)).await;
-    assert_eq!(error, None);
-    assert!(start.elapsed() >= Duration::from_millis(390));
+    limited
+        .fetch(&request, folder.path(), &progress, &never)
+        .await
+        .unwrap();
+    assert!(start.elapsed() >= Duration::from_millis(900));
+    assert_eq!(server.offsets().len(), 1);
 }
 
 #[test]
