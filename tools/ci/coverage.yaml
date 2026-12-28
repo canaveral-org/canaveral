@@ -12399,7 +12399,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
-          - canaveral-bin::cli::serve::tests::the_service_reads_the_model_and_asks_for_the_projects_key
+          - canaveral-bin::cli::serve::tests::the_service_reads_the_model_and_asks_for_the_projects_keys
           - canaveral-bin::cli::serve::tests::the_first_file_is_chosen_only_when_there_is_one
           - canaveral-bin::cli::serve::tests::machines_of_two_architectures_need_a_choice
           - canaverald-bin::node_enrolment::executor::probes::tests::an_http_check_asks_for_its_path_and_wants_a_success

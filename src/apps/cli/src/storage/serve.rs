@@ -118,7 +118,7 @@ impl Serve {
     ) -> Result<Value, Failure> {
         let file = first_file(model, self.file.as_deref())?;
         let (registry, repository, digest) = ENGINE;
-        let mut args = vec![
+        let args = vec![
             "--model".to_owned(),
             format!("/run/model/{file}"),
             "--alias".into(),
@@ -132,12 +132,14 @@ impl Serve {
             "--threads-http".into(),
             "8".into(),
             "--offline".into(),
-            "--no-webui".into(),
+            "--no-ui".into(),
+            // One option with every file: of a repeated one only the last counts.
+            "--api-key-file".into(),
+            keys.iter()
+                .map(|(_, name)| format!("/run/secrets/{name}"))
+                .collect::<Vec<_>>()
+                .join(","),
         ];
-        for (_, name) in keys {
-            args.push("--api-key-file".into());
-            args.push(format!("/run/secrets/{name}"));
-        }
         Ok(json!({
             "schemaVersion": 1,
             "name": self.name,
@@ -252,8 +254,8 @@ mod tests {
     }
 
     fn serve(more: &[&str]) -> Serve {
-        let ids = [1, 2, 3, 4].map(|id| Uuid::from_u128(id).to_string());
-        let [model, organisation, project, key] = ids.each_ref().map(String::as_str);
+        let ids = [1, 2, 3, 4, 5].map(|id| Uuid::from_u128(id).to_string());
+        let [model, organisation, project, key, other] = ids.each_ref().map(String::as_str);
         let required = [
             "serve",
             model,
@@ -265,6 +267,8 @@ mod tests {
             "chat",
             "--key",
             key,
+            "--key",
+            other,
         ];
         Command::try_parse_from([&required[..], more].concat())
             .unwrap()
@@ -292,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_service_reads_the_model_and_asks_for_the_projects_key() {
+    async fn the_service_reads_the_model_and_asks_for_the_projects_keys() {
         let fake = FakeApi::new();
         let directory = tempfile::tempdir().unwrap();
         let api = fake_api(&fake, directory.path());
@@ -303,9 +307,11 @@ mod tests {
         );
         let project =
             json!({"organisationId": Uuid::from_u128(2), "projectId": Uuid::from_u128(3)});
-        let secret = json!({"id": Uuid::from_u128(4), "name": "chat-key", "project": project,
-            "version": 1});
-        fake.reply("getSecret", FakeResponse::new(200, secret));
+        for (id, name) in [(4, "chat-key"), (5, "batch-key")] {
+            let secret = json!({"id": Uuid::from_u128(id), "name": name, "project": project,
+                "version": 1});
+            fake.reply("getSecret", FakeResponse::new(200, secret));
+        }
         fake.reply(
             "createService",
             FakeResponse::new(201, json!({"version": 1})),
@@ -313,10 +319,10 @@ mod tests {
         serve(&["--cpu", "2500"]).run(&api).await.unwrap();
 
         let sent = fake.requests();
-        assert_eq!(sent.len(), 4);
+        assert_eq!(sent.len(), 5);
         // The machine that is deleting its copy is not asked.
         assert!(sent[1].path.ends_with(&Uuid::from_u128(8).to_string()));
-        let created = &sent[3];
+        let created = &sent[4];
         assert!(created
             .path
             .ends_with(&created.operation_id.unwrap().to_string()));
@@ -329,7 +335,10 @@ mod tests {
         assert_eq!(config["architecture"], "aarch64");
         let engine = &config["containers"][0];
         assert_eq!(engine["model"], json!({"id": Uuid::from_u128(1)}));
-        assert_eq!(engine["secrets"], json!([{"id": Uuid::from_u128(4)}]));
+        assert_eq!(
+            engine["secrets"],
+            json!([{"id": Uuid::from_u128(4)}, {"id": Uuid::from_u128(5)}])
+        );
         assert_eq!(engine["resources"]["memoryBytes"], (500 << 20) + GIB);
         let args: Vec<_> = engine["args"]
             .as_array()
@@ -340,7 +349,10 @@ mod tests {
         for pair in [
             ["--model", "/run/model/tiny.gguf"],
             ["--threads", "3"],
-            ["--api-key-file", "/run/secrets/chat-key"],
+            [
+                "--api-key-file",
+                "/run/secrets/chat-key,/run/secrets/batch-key",
+            ],
         ] {
             assert!(
                 args.windows(2).any(|words| words == pair),
