@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::task::{Context, Poll};
+use std::time::Duration;
 use tokio::net::UnixListener;
 
 /// A portrait screen of 390 by 844 points, shown in a view of 1280 by 1024.
@@ -119,6 +120,15 @@ impl Fake {
                     async move {
                         let path = request.uri().path().to_owned();
                         let method = path.strip_prefix("/idb.CompanionService/").unwrap();
+                        // One that cannot record does not wait for the end of the request.
+                        let status = match lock(&scripted).get(method) {
+                            Some(Answer::Status(status)) if method == "record" => Some(*status),
+                            _ => None,
+                        };
+                        if let Some(status) = status {
+                            let refused = Parts(parts(Some(&Answer::Status(status))));
+                            return Ok(hyper::Response::new(refused));
+                        }
                         let body = http_body_util::BodyExt::collect(request.into_body()).await?;
                         let sent = messages(&body.to_bytes());
                         // It has its file once it was told to stop.
@@ -675,6 +685,35 @@ async fn a_device_has_only_the_buttons_that_it_names() {
 }
 
 #[tokio::test]
+async fn a_press_that_is_cut_off_is_let_go_with_its_channel() {
+    let fake = Fake::new();
+    for (operation, arguments, up) in [
+        (
+            Operation::DevicePress,
+            json!({"button": "lock", "hold_ms": 9000}),
+            vec!["button 2 up"],
+        ),
+        (
+            Operation::InputText,
+            json!({"text": "A"}),
+            vec!["key 4 up", "key 225 up"],
+        ),
+    ] {
+        let press = fake.call(operation, 1, arguments.clone());
+        assert!(tokio::time::timeout(Duration::ZERO, press).await.is_err());
+        fake.control.release(CHANNEL).await;
+        let calls: Vec<Vec<w::Event>> = fake.sent("hid");
+        let last: Vec<_> = calls.last().unwrap().iter().map(told).collect();
+        assert_eq!(last, up, "{operation:?}");
+        // One that ends well leaves nothing to let go of.
+        fake.call(operation, 2, arguments).await.unwrap();
+        fake.events();
+        fake.control.release(CHANNEL).await;
+        assert_eq!(fake.events(), [""; 0]);
+    }
+}
+
+#[tokio::test]
 async fn a_test_sets_the_device_up() {
     use Operation::DeviceSet;
     let fake = Fake::new();
@@ -859,6 +898,13 @@ async fn a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac() {
             "modelCode": "SECRET", "crashReporterKey": "SECRET", "userID": 501,
             "osVersion": {"train": "SECRET"}, "procPath": "/Users/SECRET/Hello.app/Hello",
             "exception": {"signal": "SIGTRAP"}, "faultingThread": 0,
+            "termination": {"code": 1, "reasons": [
+                "Library not loaded: @rpath/Own.framework/Own\nReferenced from: <u> \
+                 /Users/SECRET/x y/Hello.app/Hello",
+                "tried: '/Users/SECRET/Own' (no such file), '/Volumes/SECRET's disk/Own' (no \
+                 such file)",
+                format!("cannot read {}", fake.folder.path().display())]},
+            "asi": {"/Users/SECRET/dyld": ["/Volumes/SECRET/a: Fatal error: As asked"]},
             "threads": [{"frames": [{"imageOffset": 4, "imageIndex": 0}]}],
             "usedImages": [{"name": "Hello", "path": "/Users/SECRET/Hello", "base": 1,
                 "size": 2, "uuid": "u", "arch": "arm64"}]});
@@ -895,6 +941,18 @@ async fn a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac() {
     let report = String::from_utf8(report).unwrap();
     assert!(!report.contains("SECRET"), "{report}");
     let report: Value = serde_json::from_str(&report).unwrap();
+    assert_eq!(
+        report["termination"]["reasons"],
+        json!([
+            "Library not loaded: @rpath/…/Own\nReferenced from: <u> /…/Hello",
+            "tried: '/…/Own' (no such file)",
+            "cannot read ~"
+        ])
+    );
+    assert_eq!(
+        report["asi"],
+        json!({"/…/dyld": ["/…/a: Fatal error: As asked"]})
+    );
     assert_eq!(report["exception"]["signal"], "SIGTRAP");
     assert_eq!(report["usedImages"][0]["name"], "Hello");
     let other = json!({"crash": "other", "offset": 0, "limit": 100});
@@ -939,6 +997,33 @@ async fn a_recording_is_read_after_it_was_stopped() {
         json!({"recording": 2})
     );
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
-    record(7, stop(2)).await.unwrap();
+    // A stop that is cut off leaves the video to the next one.
+    let cut = tokio::time::timeout(Duration::ZERO, record(7, stop(2)));
+    assert!(cut.await.is_err());
+    record(8, stop(2)).await.unwrap();
     assert_eq!(record(0, read(1, 0)).await, Err(Error::NotFound));
+    lock(&fake.answers).insert("record", Answer::Status(12));
+    let refused = record(9, start.clone()).await;
+    assert_eq!(refused, Err(Error::CapabilityUnsupported));
+    assert_eq!(record(10, stop(3)).await, Err(Error::Io));
+    lock(&fake.answers).remove("record");
+    assert_eq!(record(11, start).await.unwrap(), json!({"recording": 4}));
+}
+
+#[tokio::test]
+async fn a_recording_ends_when_nobody_can_stop_it_any_more() {
+    let fake = Fake::new();
+    let start = json!({"step": "start"});
+    fake.call(Operation::DisplayRecord, 1, start).await.unwrap();
+    let Fake {
+        control,
+        calls,
+        folder: _folder,
+        ..
+    } = fake;
+    drop(control);
+    recordings_ended().await;
+    // It was told to start and to stop.
+    let calls = lock(&calls);
+    assert_eq!((&*calls[0].0, calls[0].1.len()), ("record", 2));
 }

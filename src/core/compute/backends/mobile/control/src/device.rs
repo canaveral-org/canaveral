@@ -47,7 +47,7 @@ impl SimulatorControl {
         }
     }
 
-    pub(super) async fn press(&self, request: &Request) -> Result<Empty> {
+    pub(super) async fn press(&self, channel: Uuid, request: &Request) -> Result<Empty> {
         let args: DevicePress = request.args()?;
         if !self.controls().buttons.contains(&args.button) {
             return Err(Error::CapabilityUnsupported);
@@ -55,20 +55,21 @@ impl SimulatorControl {
         if args.hold_ms > GESTURE_MS {
             return Err(Error::LimitExceeded);
         }
-        let button = w::Button {
-            button: match args.button {
-                DeviceButton::Home => 1,
-                DeviceButton::Lock => 2,
-                DeviceButton::Siri => 4,
-                DeviceButton::VolumeUp => 6,
-                DeviceButton::VolumeDown => 7,
-                DeviceButton::Unknown => return Err(Error::CapabilityUnsupported),
-            },
+        let number = match args.button {
+            DeviceButton::Home => 1,
+            DeviceButton::Lock => 2,
+            DeviceButton::Siri => 4,
+            DeviceButton::VolumeUp => 6,
+            DeviceButton::VolumeDown => 7,
+            DeviceButton::Unknown => return Err(Error::CapabilityUnsupported),
         };
-        let button = |direction| press(w::action::Kind::Button(button), direction);
         let hold = (f64::from(args.hold_ms) / 1000.0).max(TAP);
-        self.send(vec![button(DOWN), delay(hold), button(UP)])
-            .await?;
+        let events = vec![button(number, DOWN), delay(hold), button(number, UP)];
+        let pressed = Held {
+            buttons: [number].into(),
+            ..Held::default()
+        };
+        self.press_briefly(channel, pressed, events).await?;
         Ok(Empty {})
     }
 

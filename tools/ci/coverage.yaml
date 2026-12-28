@@ -9978,11 +9978,13 @@ coverage:
       - job: core/mobile-native
         tests:
           - canaveral_mobile_control::tests::a_device_has_only_the_buttons_that_it_names
+          - canaveral_mobile_control::tests::a_press_that_is_cut_off_is_let_go_with_its_channel
           - canaveral_mobile_control::tests::a_test_sets_the_device_up
           - canaveral_mobile_control::tests::links_messages_and_removals_reach_only_what_is_there
           - canaveral_mobile_control::tests::a_log_goes_on_where_it_was_read_last
           - canaveral_mobile_control::tests::a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac
           - canaveral_mobile_control::tests::a_recording_is_read_after_it_was_stopped
+          - canaveral_mobile_control::tests::a_recording_ends_when_nobody_can_stop_it_any_more
   - capabilities:
       - feature:ios-simulator-line-from-its-mac
     checks:

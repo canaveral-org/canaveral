@@ -5,7 +5,7 @@ use canaveral_capability::{
     ByteRange, Bytes, Manifest, Recording, RecordingId, RecordingRead, RecordingReady, CHUNK_BYTES,
 };
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, Semaphore};
 use tokio::task::JoinHandle;
 
 /// A recording that nobody stops ends after this. It takes about 300 MB.
@@ -13,6 +13,16 @@ const LONGEST: Duration = Duration::from_secs(600);
 const BITS_PER_SECOND: f64 = 4e6;
 /// A simulator that cannot record says so at once.
 const REFUSED: Duration = Duration::from_millis(500);
+
+/// A permit for each recording that runs in this process.
+static RUNNING: Semaphore = Semaphore::const_new(MOST as usize);
+const MOST: u32 = 1024;
+
+/// Waits until the companions were told to stop the recordings of every control that is
+/// gone. They would go on without this process.
+pub async fn recordings_ended() {
+    let _ = RUNNING.acquire_many(MOST).await;
+}
 
 pub(super) struct Film {
     id: u64,
@@ -22,10 +32,12 @@ pub(super) struct Film {
 
 enum State {
     Running {
-        /// Dropping it stops the recording too.
-        stop: oneshot::Sender<()>,
+        /// Dropping it stops the recording.
+        stop: Option<oneshot::Sender<()>>,
         done: JoinHandle<std::result::Result<Vec<w::Empty>, Fault>>,
     },
+    /// The file is whole.
+    Stopped,
     Ready(Manifest),
     Failed,
 }
@@ -73,6 +85,7 @@ impl SimulatorControl {
         let (stop, stopped) = oneshot::channel();
         let companion = self.companion.clone();
         let mut done = tokio::spawn(async move {
+            let _running = RUNNING.acquire().await;
             let control = |control| w::Record {
                 control: Some(control),
             };
@@ -88,15 +101,19 @@ impl SimulatorControl {
                 })
                 .await
         });
-        if let Ok(ended) = tokio::time::timeout(REFUSED, &mut done).await {
+        let ended = tokio::time::timeout(REFUSED, &mut done).await;
+        let state = match &ended {
+            Ok(_) => State::Failed,
+            Err(_) => State::Running {
+                stop: Some(stop),
+                done,
+            },
+        };
+        *film = Some(Film { id, path, state });
+        if let Ok(ended) = ended {
             ended.map_err(|_| Error::Io)??;
             return Err(Error::Io);
         }
-        *film = Some(Film {
-            id,
-            path,
-            state: State::Running { stop, done },
-        });
         Ok(RecordingId { recording: id })
     }
 
@@ -106,29 +123,29 @@ impl SimulatorControl {
             .as_mut()
             .filter(|film| film.id == recording)
             .ok_or(Error::NotFound)?;
-        let ready = |manifest| RecordingReady {
+        // A call that is cut off at any point leaves the video to the next one.
+        if let State::Running { stop, done } = &mut film.state {
+            drop(stop.take());
+            let ended = done.await;
+            film.state = State::Failed;
+            ended.map_err(|_| Error::Io)??;
+            film.state = State::Stopped;
+        }
+        if let State::Stopped = film.state {
+            let path = film.path.clone();
+            let manifest = tokio::task::spawn_blocking(move || measure(&path))
+                .await
+                .map_err(|_| Error::Io)?
+                .map_err(|_| Error::Io)?;
+            film.state = State::Ready(manifest);
+        }
+        let State::Ready(manifest) = &film.state else {
+            return Err(Error::Io);
+        };
+        Ok(RecordingReady {
             recording,
-            manifest,
-        };
-        let done = match std::mem::replace(&mut film.state, State::Failed) {
-            State::Ready(manifest) => {
-                film.state = State::Ready(manifest.clone());
-                return Ok(ready(manifest));
-            }
-            State::Running { stop, done } => {
-                let _ = stop.send(());
-                done
-            }
-            State::Failed => return Err(Error::Io),
-        };
-        done.await.map_err(|_| Error::Io)??;
-        let path = film.path.clone();
-        let manifest = tokio::task::spawn_blocking(move || measure(&path))
-            .await
-            .map_err(|_| Error::Io)?
-            .map_err(|_| Error::Io)?;
-        film.state = State::Ready(manifest.clone());
-        Ok(ready(manifest))
+            manifest: manifest.clone(),
+        })
     }
 
     async fn watch(&self, read: RecordingRead) -> Result<ByteRange> {

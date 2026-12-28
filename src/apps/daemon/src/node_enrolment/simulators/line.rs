@@ -2,7 +2,7 @@
 //! the borrower asks and the worker writes each answer when it is there.
 
 use super::*;
-use canaveral_capability::{Advertisement, Reply as Outcome, Request as Call};
+use canaveral_capability::{Advertisement, Operation, Reply as Outcome, Request as Call};
 use canaveral_mobile_control::SimulatorControl;
 use canaverald::capability_lines::{contract_error, Answer, Ask, Carrier, DISPLAY_FRAME_BYTES};
 use std::{
@@ -27,6 +27,8 @@ const PARALLEL: usize = 8;
 /// How long a call may take. Control has given up on it by then, so that one the
 /// companion never answers does not keep its place.
 const LONGEST: Duration = Duration::from_secs(35);
+/// An app goes on being installed after control has given up, because its upload is gone.
+const LONGEST_INSTALL: Duration = Duration::from_secs(300);
 /// The wait before a line is opened again. An older control does not know the request.
 const RETRY: Duration = Duration::from_secs(2);
 /// How long a look at the lease counts. Its supervisor ends the companion in time
@@ -250,7 +252,13 @@ impl Simulator {
             Down::Call { id, .. } | Down::Picture { id, .. } | Down::Release { id, .. } => *id,
         };
         let code = ErrorCode::CapabilityDeadlineExceeded;
-        timeout(LONGEST, self.carry_out(id, down))
+        let longest = match &down {
+            Down::Call { request, .. } if request.operation == Operation::AppsInstall => {
+                LONGEST_INSTALL
+            }
+            _ => LONGEST,
+        };
+        timeout(longest, self.carry_out(id, down))
             .await
             .unwrap_or((Up::Failed { id, code }, Vec::new()))
     }
