@@ -432,6 +432,16 @@ pub(super) struct MarkerState {
     attached: Option<Exposure>,
 }
 
+impl MarkerState {
+    pub(super) fn is_attached(&self) -> bool {
+        self.attached.is_some()
+    }
+
+    pub(super) fn had_writer(&self) -> bool {
+        self.last_holder.is_some()
+    }
+}
+
 /// Owns the advisory lock on the disk's open file description.
 #[derive(Debug)]
 pub struct Attachment {
@@ -615,7 +625,7 @@ pub(super) enum Boundary {
 }
 
 pub struct LocalVolumes {
-    root: Root,
+    pub(crate) root: Root,
     limits: Limits,
     floors: Mutex<Floors>,
     #[cfg(test)]
@@ -800,6 +810,50 @@ impl LocalVolumes {
             return Ok(Outcome::Refused(Refusal::Stale));
         }
         Ok(Outcome::Observed(self.inspect(entry)?))
+    }
+
+    /// Open the data file of an exact live copy for a transfer, if its
+    /// fencing record agrees with the journal and passes `admit`. `lock` then
+    /// decides on the data lock. Both run under the root lock, so no writer
+    /// can attach between the two.
+    pub(super) fn transfer_file(
+        &self,
+        id: Identity,
+        floors: &Floors,
+        admit: impl FnOnce(&MarkerState) -> bool,
+        lock: impl FnOnce(&File) -> Result<bool, Error>,
+    ) -> Result<Result<(File, MarkerState, u64), Refusal>, Error> {
+        let _lock = self.root.lock_existing()?;
+        let (journal, known) = self.current_journal(floors)?;
+        let Some(slot) = journal.slot(id) else {
+            return Ok(Err(Refusal::Missing));
+        };
+        let entry = journal.entries[slot];
+        if entry.deleted {
+            return Ok(Err(Refusal::Missing));
+        }
+        if !known.admits(id) || !entry.accepts(id) {
+            return Ok(Err(Refusal::Stale));
+        }
+        let (file, marker) = match self.root.data(&entry.identity.name(), entry.binding)? {
+            Ok(data) => data,
+            Err(refusal) => return Ok(Err(refusal)),
+        };
+        if marker != entry.marker() {
+            return Ok(Err(Refusal::JournalBehind));
+        }
+        if usage(&file)?.logical != entry.logical {
+            return Ok(Err(Refusal::Ownership));
+        }
+        if !admit(&marker) {
+            return Ok(Err(Refusal::NotDetached));
+        }
+        #[cfg(test)]
+        self.root.hook(crate::disk::Hook::BeforeTransferLock);
+        if !lock(&file)? {
+            return Ok(Err(Refusal::Busy));
+        }
+        Ok(Ok((file, marker, entry.logical)))
     }
 
     /// The device and inode of the data file bound to this copy, to find what

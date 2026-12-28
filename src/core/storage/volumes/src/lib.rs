@@ -6,6 +6,8 @@ mod disk;
 pub mod linux;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod local;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod transfer;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use local::snapshot;
@@ -15,3 +17,5 @@ pub use local::{
     Identity, Limits, LocalVolumes, Observation, OperationId, Outcome, ProofId, Refusal, Request,
     StopAttestation, Usage, VolumeId, VolumeState,
 };
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub use transfer::{Copied, CopySource, CopyTarget, Pass, BLOCK_BYTES};

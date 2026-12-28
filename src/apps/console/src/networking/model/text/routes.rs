@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
 };
 
 use super::permanent;
-use crate::model::{format, specs};
+use crate::model::{format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
 pub const LOADING: &str = "Loading routes…";
@@ -121,8 +121,11 @@ pub fn is_https(route: &RouteResource) -> bool {
     )
 }
 
-fn publication_state(state: &IngressStatusState) -> String {
-    match state {
+fn publication_state(status: &IngressStatus) -> String {
+    if Open::of(status) == Some(Open::Full) {
+        return "full, new visitors are refused".into();
+    }
+    match &status.state {
         IngressStatusState::Inert => "not published".into(),
         IngressStatusState::Pending => "publication pending".into(),
         IngressStatusState::Serving => "serving".into(),
@@ -154,21 +157,22 @@ fn publication_reason(reason: &IngressStatusReason) -> String {
     text.into()
 }
 
-/// Where publication stands, as the route reports it, for its row.
-fn route_publication(route: &RouteResource) -> String {
-    match route.ingress_routes.as_deref().and_then(<[_]>::first) {
-        Some(status) => publication_state(&status.state),
+/// Where the publication of a TCP route stands, as the route itself reports it.
+fn route_publication(route: &RouteResource) -> Option<String> {
+    let status = route.ingress_routes.as_deref().and_then(<[_]>::first);
+    (!is_https(route)).then(|| match status {
+        Some(status) => publication_state(status),
         None => "not published".into(),
-    }
+    })
 }
 
+/// The API leaves the publication out of a list, so a row does not tell it.
 pub fn row_detail(route: &RouteResource) -> String {
     format!(
-        "{}, to {}, {}, {}",
+        "{}, to {}, {}",
         listener(route),
         backend(route),
-        permanent::state(&route.state),
-        route_publication(route)
+        permanent::state(&route.state)
     )
 }
 
@@ -182,13 +186,15 @@ pub fn open(route: &RouteResource) -> String {
 
 /// Every part of a route, under a plain label.
 pub fn details(route: &RouteResource) -> Vec<(&'static str, String)> {
-    vec![
+    let mut details = vec![
         (super::NAME, route.spec.name.clone()),
         (permanent::STATE, permanent::state(&route.state)),
         (LISTENER, listener(route)),
         (BACKEND, backend(route)),
         (AUDIENCE, audience(&route.spec.workload.config.audience)),
-        (PUBLICATION_SECTION, route_publication(route)),
+    ];
+    details.extend(route_publication(route).map(|state| (PUBLICATION_SECTION, state)));
+    details.extend([
         (permanent::MANAGED_BY, permanent::manager(&route.managed_by)),
         (
             permanent::DRIFT,
@@ -205,7 +211,8 @@ pub fn details(route: &RouteResource) -> Vec<(&'static str, String)> {
         (permanent::VERSION, route.version.to_string()),
         (permanent::GENERATION, route.generation.to_string()),
         (permanent::ID, route.id.to_string()),
-    ]
+    ]);
+    details
 }
 
 fn hostname_state(state: &HostnameState) -> String {
@@ -294,7 +301,7 @@ pub fn proof(status: &HostnameStatus) -> Vec<String> {
 
 /// Where a TCP publication stands, under plain labels.
 pub fn publication(status: &IngressStatus) -> Vec<(&'static str, String)> {
-    let mut state = publication_state(&status.state);
+    let mut state = publication_state(status);
     if let Some(first) = state.get_mut(..1) {
         first.make_ascii_uppercase();
     }

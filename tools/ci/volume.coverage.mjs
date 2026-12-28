@@ -30,9 +30,12 @@ export function derive(add, rustMembers) {
   }
   add('volume-limit', rustMembers(local, 'pub struct Limits\\b', /^    pub (\w+):/gm));
   add('volume-floor', rustMembers(local, 'impl Floors\\b', /^    pub (?:const )?fn (\w+)\b/gm));
-  add('volume-operation', rustMembers(local, 'impl LocalVolumes\\b', /^    pub fn (\w+)\b/gm));
   const snapshot = 'src/core/storage/volumes/src/local/snapshot.rs';
-  add('volume-operation', rustMembers(snapshot, 'impl LocalVolumes\\b', /^    pub fn (\w+)\b/gm));
+  const transfer = 'src/core/storage/volumes/src/transfer.rs';
+  for (const file of [local, snapshot, transfer]) {
+    add('volume-operation', rustMembers(file, 'impl LocalVolumes\\b', /^    pub fn (\w+)\b/gm));
+  }
+  add('volume-pass', rustMembers(transfer, 'pub enum Pass\\b', /^    ([A-Z]\w*)[ {(,]/gm));
   add('snapshot-error', rustMembers(snapshot, 'pub enum SnapshotError\\b', /^    ([A-Z]\w*)[ {(,]/gm));
   add('snapshot-operation', rustMembers(snapshot, 'impl Snapshots\\b', /^    pub fn (\w+)\b/gm));
   add('volume-attachment', rustMembers(local, 'impl Attachment\\b', /^    pub fn (\w+)\b/gm));
