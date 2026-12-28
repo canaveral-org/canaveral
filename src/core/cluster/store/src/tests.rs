@@ -593,7 +593,7 @@ async fn foreign_or_newer_store_refused() {
             }
         );
         assert_eq!(error.to_string(), format!(
-            "store has schema {schema} and Raft format {found}, expected schema 50 through 65 and Raft format 47. Recreate the store in a fresh state directory."
+            "store has schema {schema} and Raft format {found}, expected schema 50 through 66 and Raft format 47. Recreate the store in a fresh state directory."
         ));
         if [(22, 19), (23, 20)].contains(&(schema, found)) {
             use crate::replication::{MemoryNetwork, PeerIdentity, ReplicationOptions, TokioClock};
@@ -700,6 +700,208 @@ async fn corrupt_store_refused() {
         SqliteStore::open(&path, OpenOptions::default()).await.err(),
         Some(OpenError::CorruptDatabase)
     );
+}
+
+/// A store whose last changes are only in its log: the database file before
+/// them, the same file after them, and the log.
+struct Logged {
+    directory: tempfile::TempDir,
+    identity: Identity,
+    page: usize,
+    before: Vec<u8>,
+    after: Vec<u8>,
+    log: Vec<u8>,
+}
+
+impl Logged {
+    /// `fresh` leaves everything since the store was made in the log.
+    async fn new(fresh: bool, change: impl FnOnce(&Connection)) -> Self {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("store.db");
+        let store = create(&path).await;
+        let identity = store.identity();
+        let made = (fs::read(&path).unwrap(), fs::read(wal(&path)).unwrap());
+        store.shutdown().await.unwrap();
+        let (before, log) = if fresh {
+            made
+        } else {
+            let before = fs::read(&path).unwrap();
+            let db = Connection::open(&path).unwrap();
+            db.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+            change(&db);
+            let log = fs::read(wal(&path)).unwrap();
+            drop(db);
+            (before, log)
+        };
+        let db = Connection::open(&path).unwrap();
+        let page: u32 = db
+            .pragma_query_value(None, "page_size", |r| r.get(0))
+            .unwrap();
+        drop(db);
+        let after = fs::read(&path).unwrap();
+        Self {
+            directory,
+            identity,
+            page: page as usize,
+            before,
+            after,
+            log,
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.directory.path().join("store.db")
+    }
+
+    /// Stop the copy of the log into the database after `bytes`.
+    fn interrupt(&self, bytes: usize, log: &[u8]) {
+        let mut database = self.after[..bytes].to_vec();
+        database.extend(self.before.iter().skip(bytes));
+        fs::write(self.path(), database).unwrap();
+        fs::write(wal(&self.path()), log).unwrap();
+        let _ = fs::remove_file(self.directory.path().join("store.db-shm"));
+    }
+
+    fn files(&self) -> std::collections::BTreeMap<std::ffi::OsString, Vec<u8>> {
+        fs::read_dir(self.directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .map(|entry| (entry.file_name(), fs::read(entry.path()).unwrap()))
+            .collect()
+    }
+
+    async fn open(&self) -> Result<Identity, OpenError> {
+        let store = SqliteStore::open(self.path(), OpenOptions::default()).await?;
+        let identity = store.identity();
+        store.shutdown().await.unwrap();
+        Ok(identity)
+    }
+}
+
+fn wal(path: &Path) -> std::path::PathBuf {
+    path.with_extension("db-wal")
+}
+
+fn add_rows(db: &Connection) {
+    db.execute_batch(
+        "CREATE TABLE filler (data BLOB);
+         INSERT INTO filler WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 40)
+         SELECT randomblob(3000) FROM n;
+         DROP TABLE filler;",
+    )
+    .unwrap();
+}
+
+#[tokio::test]
+async fn store_opens_after_an_interrupted_checkpoint() {
+    for fresh in [true, false] {
+        let store = Logged::new(fresh, add_rows).await;
+        let pages = store.after.len() / store.page;
+        assert!(store.before.len() < store.after.len());
+        // A new transaction that stopped halfway, and a write that did.
+        let frame = store.page + 24;
+        let mut torn = store.log.clone();
+        torn.extend_from_within(32..32 + frame + frame / 2);
+        for cut in [1, 2, pages / 2, pages - 1, pages] {
+            for bytes in [cut * store.page, cut * store.page - store.page / 2] {
+                for log in [&store.log, &torn] {
+                    store.interrupt(bytes, log);
+                    assert_eq!(store.open().await, Ok(store.identity), "{bytes} bytes");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
+    let store = Logged::new(true, |_| ()).await;
+    // Nothing in a log counts after its first damaged frame.
+    let mut damaged = store.log.clone();
+    damaged[40] ^= 1;
+    for log in [&damaged, &b"no log".to_vec(), &Vec::new()] {
+        store.interrupt(store.page, log);
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::CorruptDatabase));
+        assert!(files == store.files());
+    }
+}
+
+#[tokio::test]
+async fn empty_store_keeps_its_log() {
+    let store = Logged::new(false, add_rows).await;
+    let lock = store.directory.path().join("store.db-lock");
+    // SQLite takes a file of one byte for an empty one too.
+    for database in [&b""[..], b"S"] {
+        store.interrupt(0, &store.log);
+        fs::write(store.path(), database).unwrap();
+        fs::write(&lock, b"").unwrap();
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
+        assert!(files == store.files());
+
+        fs::remove_file(&lock).unwrap();
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
+        assert!(files == store.files());
+    }
+}
+
+/// SQLite writes the header of a new log before its first entry.
+#[tokio::test]
+async fn store_opens_beside_a_log_that_sqlite_ignores() {
+    let store = Logged::new(false, add_rows).await;
+    let damaged = |byte: usize| {
+        let mut log = store.log.clone();
+        log[byte] ^= 1;
+        log
+    };
+    for log in [
+        store.log[..31].to_vec(),
+        store.log[..32].to_vec(),
+        store.log[..33].to_vec(),
+        store.log[..32 + 24 + store.page - 1].to_vec(),
+        damaged(0),
+        damaged(3),
+        damaged(16),
+        damaged(31),
+    ] {
+        store.interrupt(store.after.len(), &log);
+        assert_eq!(
+            store.open().await,
+            Ok(store.identity),
+            "{} bytes",
+            log.len()
+        );
+    }
+}
+
+#[tokio::test]
+async fn newer_store_is_refused_without_touching_its_log() {
+    let newer = database::SCHEMA_VERSION + 1;
+    let store = Logged::new(false, |db| {
+        add_rows(db);
+        db.pragma_update(None, "user_version", newer).unwrap();
+    })
+    .await;
+    let index = store.directory.path().join("store.db-shm");
+    for bytes in [0, store.page, store.after.len() / 2, store.after.len()] {
+        for with_index in [false, true] {
+            store.interrupt(bytes, &store.log);
+            if with_index {
+                fs::write(&index, vec![7; 32768]).unwrap();
+            }
+            let files = store.files();
+            assert_eq!(
+                store.open().await,
+                Err(OpenError::NewerSchema {
+                    found: newer,
+                    supported: database::SCHEMA_VERSION,
+                })
+            );
+            assert!(files == store.files(), "{bytes} bytes");
+        }
+    }
 }
 
 #[tokio::test]
@@ -2573,7 +2775,7 @@ async fn current_layout_can_snapshot_and_restore() {
         database::require_supported_schema(version, 2)
             .unwrap_err()
             .to_string(),
-        "store schema 65 is newer than supported schema 2"
+        "store schema 66 is newer than supported schema 2"
     );
     drop(newer);
     let built = snapshot::build(&reopened.database).await.unwrap();
@@ -4103,7 +4305,7 @@ async fn fresh_store_reaches_the_scheduler_format_with_earlier_state() {
     let version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!((version, database::SCHEMA_VERSION), (65, 65));
+    assert_eq!((version, database::SCHEMA_VERSION), (66, 66));
     // Schema 3 adds the epoch and schema 4 the bootstrap flag.
     let (epoch, bootstrap_pending, raft_format): (i64, bool, u32) = db
         .query_row(
@@ -4323,7 +4525,7 @@ async fn assert_snapshot_restores(source: &SqliteStore, keys: impl IntoIterator<
     image.snapshot.rewind().unwrap();
     let mut magic = [0; 8];
     image.snapshot.read_exact(&mut magic).unwrap();
-    assert_eq!(&magic, b"CNVSNP53");
+    assert_eq!(&magic, b"CNVSNP54");
     let dir = tempdir().unwrap();
     let restored = SqliteStore::create_empty_member(dir.path().join("restored.db"), marker)
         .await

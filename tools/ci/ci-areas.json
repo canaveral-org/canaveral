@@ -392,6 +392,7 @@
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
     "tools/release/console-update.mjs",
+    "tools/release/fixtures/console-update.json",
     "tools/release/assets.mjs",
     "tools/release/cargo.mjs",
     "tools/release/licenses.mjs",
@@ -402,6 +403,7 @@
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
+    ".github/workflows/round.yaml",
     ".github/workflows/validate.yaml",
     "src/core/api/fixtures/exchanges/first-release.json",
     "src/core/api/fixtures/join-string-v1.json",
@@ -643,6 +645,8 @@
       "foundation"
     ],
     "core/console-app": [
+      "console",
+      "sdk",
       "console-app"
     ],
     "core/lease-proofs": [

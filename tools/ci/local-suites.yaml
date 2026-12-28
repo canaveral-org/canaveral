@@ -6,7 +6,7 @@
 validate:
   platforms: [ubuntu-24.04]
   steps:
-    - run: node --test --test-concurrency=4 tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs
+    - run: node --test --test-concurrency=4 tools/ci/check-no-python.test.mjs tools/ci/check-boundaries.test.mjs tools/ci/ci-plan.test.mjs tools/ci/ci-gate.test.mjs tools/ci/ci-integration.test.mjs tools/ci/check-stack.test.mjs tools/ci/check-coverage.test.mjs tools/ci/workflow-startup.test.mjs tools/ci/renovate.test.mjs tools/ci/check-links.test.mjs tools/ci/check-evidence.test.mjs tools/ci/dependency-graph.test.mjs tools/ci/pr-description.test.mjs tools/ci/round.test.mjs
 
 core/foundation:
   platforms: [ubuntu-24.04, macos-15]
@@ -324,4 +324,6 @@ core/console:
 core/console-app:
   platforms: [macos-26]
   steps:
+    - working-directory: src/apps/console
+      run: cargo test --locked --lib update::tests
     - run: node tools/ci/check-coverage.mjs --job core/console-app
