@@ -1422,6 +1422,7 @@ impl Fixture {
                 ("listServices", service_resources()),
                 ("getServiceMetrics", healthy_use()),
                 ("listVolumes", json!({ "items": [], "nextCursor": null })),
+                ("getProjectCanvas", json!({ "places": [] })),
                 ("getVm", builder()),
                 ("getRoute", web()),
                 ("getHostname", hostname()),
