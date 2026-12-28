@@ -1025,6 +1025,40 @@ fn interrupted_and_hostile_transfers_leave_no_stage_and_can_restart() {
 }
 
 #[test]
+fn a_layer_may_carry_the_names_that_public_registries_send() {
+    let blob = document::Blob {
+        digest: digest(b"layer"),
+        size: 5,
+        media_type: LAYER.into(),
+        urls: Vec::new(),
+        data: None,
+    };
+    for (name, accepted) in [
+        (LAYER, true),
+        ("application/octet-stream", true),
+        ("binary/octet-stream", true),
+        ("application/gzip", true),
+        ("application/x-gzip; charset=binary", true),
+        ("text/html; charset=utf-8", false),
+        ("application/json", false),
+    ] {
+        let headers: reqwest::header::HeaderMap =
+            [(reqwest::header::CONTENT_TYPE, name.parse().unwrap())]
+                .into_iter()
+                .collect();
+        assert_eq!(
+            transport::check_blob_type(&headers, &blob),
+            if accepted {
+                Ok(())
+            } else {
+                Err(PullError::MediaType)
+            },
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn project_credentials_are_scoped_and_never_follow_a_cross_origin_redirect() {
     run(async {
         let image = Image::new(b"hello", false);

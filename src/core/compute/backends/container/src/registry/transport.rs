@@ -415,15 +415,23 @@ fn content_type(headers: &HeaderMap) -> Option<&str> {
         })
 }
 
-fn check_blob_type(headers: &HeaderMap, blob: &Blob) -> Result<(), PullError> {
+pub(super) fn check_blob_type(headers: &HeaderMap, blob: &Blob) -> Result<(), PullError> {
     if single_header(headers, CONTENT_TYPE.as_str())?.is_some_and(|media| {
         let media = media
             .split_once(';')
             .map_or(media, |(media, _)| media)
             .trim();
-        // The digest decides what the bytes are. Amazon S3 uses the second name
-        // for a file without a type, and Quay sends some layers from there.
-        !["application/octet-stream", "binary/octet-stream"].contains(&media)
+        // The digest decides what the bytes are; this only names a wrong
+        // answer, such as a sign-in page, before reading it. Quay sends some
+        // layers from Amazon S3, which uses the second name for a file without
+        // a type. Amazon ECR sends the empty layer under a gzip name.
+        ![
+            "application/octet-stream",
+            "binary/octet-stream",
+            "application/gzip",
+            "application/x-gzip",
+        ]
+        .contains(&media)
             && media != blob.media_type
     }) {
         return Err(PullError::MediaType);
