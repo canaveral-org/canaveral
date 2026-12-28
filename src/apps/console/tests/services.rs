@@ -464,7 +464,10 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     let mut refused = one_copy("ready", 0);
     refused["conditions"] = condition("no_executor", Some("Replica 0, permit 1"));
     read_again(cx, &fixture, &shell, refused);
-    expect(&spoken(cx, window), &["A machine refused to start copy 1."]);
+    expect(
+        &spoken(cx, window),
+        &["A machine refused to start copy 1. The log of canaverald on that machine says why."],
+    );
 }
 
 #[gpui_kit::test]

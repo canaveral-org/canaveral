@@ -259,6 +259,28 @@ async fn a_hostname_is_claimed_verified_and_withdrawn(cx: &mut TestAppContext) {
         stage(cx, &verify),
         refused(ErrorCode::HostnameVerificationLimited)
     );
+    // A check that finds no proof is accepted too. What is said is the result.
+    let mut unproven = common::hostname();
+    unproven["verification"] = json!({
+        "generation": 4, "observedAt": 1_765_756_000, "result": "token_missing",
+        "verifier": { "nodeId": NODE_ONE, "incarnation": 1 },
+    });
+    fixture
+        .api
+        .reply("verifyHostname", FakeResponse::new(200, unproven.clone()));
+    answer_reload(
+        &fixture,
+        common::web(),
+        ("getHostname", FakeResponse::new(200, unproven)),
+    );
+    click(cx, window, "submit");
+    assert!(!dialog_open(cx, window));
+    let tree = spoken(cx, window);
+    let said = "Hostname check: the record was not found, or its value differs.";
+    assert!(tree.contains(said), "{tree}");
+    assert!(!tree.contains("Accepted: Verify"), "{tree}");
+    click(cx, window, "verify");
+
     let mut verified = common::hostname();
     verified["state"] = json!("verified");
     verified["verification"] = json!({

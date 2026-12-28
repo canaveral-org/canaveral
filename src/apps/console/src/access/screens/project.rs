@@ -372,6 +372,7 @@ impl ProjectScreen {
                         "key-may-read",
                         "key-may-use-ephemeral",
                         "key-may-write-permanent",
+                        "key-may-connect",
                     ])
                     .map(|(action, id)| CheckSpec {
                         id,

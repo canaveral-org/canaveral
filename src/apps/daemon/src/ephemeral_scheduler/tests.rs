@@ -6,9 +6,9 @@ use canaveral_domain::{
         journal::{first_release_journal, operator_session, INSTALLATION_ID, NODE_ID, START},
         tick_to,
     },
-    Collection, EphemeralKind, EphemeralLease, EphemeralRequest, EphemeralSpec, HostPlatform,
-    HostRole, ImageSource, MemoryStore, NodeBudgets, NodeRoles, NodeTenancy, Object, Resources,
-    Store, Subject, WorkloadKind,
+    Collection, DiskInventory, EphemeralAdmission, EphemeralImage, EphemeralKind, EphemeralLease,
+    EphemeralRequest, EphemeralSpec, HostPlatform, HostRole, ImageSource, MemoryStore, NodeBudgets,
+    NodeRoles, NodeTenancy, Object, Resources, Store, Subject, WorkloadKind,
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 use std::sync::{
@@ -20,18 +20,19 @@ const NODE: NodeActor = NodeActor {
     node_id: NODE_ID,
     incarnation: 1,
 };
-const CPU: Resources = Resources {
-    cpu_millicores: 100,
-    memory_bytes: 0,
-    disk_bytes: 0,
+const SLOT: Resources = Resources {
+    cpu_millicores: 1000,
+    memory_bytes: 1 << 20,
+    disk_bytes: 1 << 20,
     gpu_memory_bytes: 0,
 };
+const IMAGE: &str = "fixture:1";
 
 struct Fixture<S = MemoryStore> {
     store: S,
     actor: NodeActor,
     gate: Result<(), ErrorCode>,
-    offer: Option<EphemeralAdmission>,
+    offers: Vec<EphemeralOffer>,
     before_commit: Mutex<Option<Command>>,
     lose_commit_reply: AtomicBool,
     proposals: Mutex<Vec<Mutation>>,
@@ -50,8 +51,8 @@ impl<S: Store> Control for Fixture<S> {
         Ok(self.store.read(query).await?.map(|reply| reply.value))
     }
 
-    async fn verified_offer(&self, expected: EphemeralAdmission) -> StorageResult<bool> {
-        Ok(self.offer == Some(expected))
+    fn offers(&self) -> Vec<EphemeralOffer> {
+        self.offers.clone()
     }
 
     async fn commit(&self, command: Command) -> StorageResult<Outcome> {
@@ -89,7 +90,7 @@ impl<S: Store> Fixture<S> {
             store,
             actor: NODE,
             gate: Ok(()),
-            offer: None,
+            offers: Vec::new(),
             before_commit: Mutex::default(),
             lose_commit_reply: AtomicBool::default(),
             proposals: Mutex::default(),
@@ -102,6 +103,12 @@ impl<S: Store> Fixture<S> {
             let Command::V2(body) = &mut entry.command;
             if let Mutation::Initialise { inventory, .. } = &mut body.mutation {
                 inventory.platform = platform;
+                inventory.logical_cpus = 16;
+                inventory.memory_bytes = SLOT.memory_bytes * 16;
+                inventory.disk = Some(DiskInventory {
+                    total_bytes: SLOT.disk_bytes * 16,
+                    available_bytes: SLOT.disk_bytes * 16,
+                });
             }
             assert!(matches!(
                 fixture.store.propose(entry.command).await.unwrap(),
@@ -122,8 +129,10 @@ impl<S: Store> Fixture<S> {
                     }),
                     budgets: Some(NodeBudgets {
                         ephemeral: Resources {
-                            cpu_millicores: CPU.cpu_millicores * slots,
-                            ..Default::default()
+                            cpu_millicores: SLOT.cpu_millicores * slots,
+                            memory_bytes: SLOT.memory_bytes * slots,
+                            disk_bytes: SLOT.disk_bytes * slots,
+                            gpu_memory_bytes: 0,
                         },
                         ..Default::default()
                     }),
@@ -179,6 +188,18 @@ impl<S: Store> Fixture<S> {
         kind: EphemeralKind,
         workload_kind: WorkloadKind,
     ) -> EphemeralExpiryTarget {
+        self.enqueue_image(project, id, kind, workload_kind, IMAGE)
+            .await
+    }
+
+    async fn enqueue_image(
+        &self,
+        project: ProjectScope,
+        id: u128,
+        kind: EphemeralKind,
+        workload_kind: WorkloadKind,
+        image: &str,
+    ) -> EphemeralExpiryTarget {
         let request_id = Uuid::from_u128(id);
         let Resource::Ephemeral(request) = self
             .write(
@@ -189,11 +210,11 @@ impl<S: Store> Fixture<S> {
                     request_id,
                     spec: EphemeralSpec {
                         kind,
-                        image: "fixture:1".into(),
+                        image: image.into(),
                         image_source: ImageSource::Installation,
                         architecture: "aarch64".into(),
                         workload_kind,
-                        resources: CPU,
+                        resources: SLOT,
                         duration_seconds: 10,
                         access: Default::default(),
                         priority: 1,
@@ -251,19 +272,38 @@ impl<S: Store> Fixture<S> {
         *request
     }
 
-    async fn offer_for(&mut self, target: EphemeralExpiryTarget) {
-        let View::EphemeralAdmission(Some(plan)) =
-            read(self, Actor::Node(NODE), QueryKind::PlanEphemeralAdmission)
-                .await
-                .unwrap()
-        else {
+    /// Let the node offer the image to the target's project, and check that
+    /// the target is next.
+    async fn offer_for(&mut self, target: EphemeralExpiryTarget) -> EphemeralAdmission {
+        let spec = self.committed_request(target).await.spec;
+        if self.offers.is_empty() {
+            self.offers.push(EphemeralOffer {
+                node: NODE,
+                kind: spec.kind,
+                workload_kind: spec.workload_kind,
+                largest: SLOT,
+                images: Default::default(),
+            });
+        }
+        self.offers[0].images.insert(EphemeralImage {
+            project: target.project,
+            name: spec.image,
+            architecture: spec.architecture,
+        });
+        let View::EphemeralAdmission(Some(plan)) = read(
+            self,
+            Actor::Node(NODE),
+            QueryKind::PlanOfferedEphemeral(self.offers.clone()),
+        )
+        .await
+        .unwrap() else {
             panic!("missing admission plan");
         };
         assert_eq!(
             (plan.project, plan.request_id, plan.generation, plan.node),
             (target.project, target.request_id, target.generation, NODE)
         );
-        self.offer = Some(plan);
+        plan
     }
 }
 
@@ -294,7 +334,7 @@ async fn one_admission_per_step_follows_the_committed_fair_order() {
 
     assert_eq!(
         scheduler.step(&fixture).await.unwrap().admission,
-        Admission::NoVerifiedOffer
+        Admission::NoOffer
     );
     assert!(fixture.proposals.lock().unwrap().is_empty());
     fixture.offer_for(first).await;
@@ -420,13 +460,13 @@ async fn expiry_pages_resume_and_rescan_committed_leases_after_restart() {
     let later = START + 60;
     for id in 1..=9 {
         let target = fixture.enqueue(project, 50 + id).await;
-        fixture.offer_for(target).await;
+        let expected = fixture.offer_for(target).await;
         fixture
             .write(
                 Actor::Node(NODE),
                 None,
-                Mutation::AdmitEphemeral {
-                    expected: fixture.offer.unwrap(),
+                Mutation::AdmitOfferedEphemeral {
+                    expected,
                     lease_id: Uuid::from_u128(id),
                 },
             )
@@ -475,7 +515,9 @@ async fn expiry_pages_resume_and_rescan_committed_leases_after_restart() {
     let store = SqliteStore::open(&path, OpenOptions::default())
         .await
         .unwrap();
-    let fixture = Fixture::with_store(store);
+    let mut reopened = Fixture::with_store(store);
+    reopened.offers = fixture.offers;
+    let fixture = reopened;
     let mut scheduler = Scheduler::default();
     assert_eq!(scheduler.step(&fixture).await.unwrap(), first);
     fixture.lose_commit_reply.store(true, Ordering::Relaxed);
@@ -512,9 +554,10 @@ async fn expires_a_waiting_generation_beyond_clock_maintenance_batch() {
     advance_memory_fixture_clock(&fixture.store, deadline);
     assert_eq!(fixture.request(waiting).await.0, EphemeralState::Waiting);
 
+    // Expiry does not depend on a node that offers to run something.
     let result = scheduler.step(&fixture).await.unwrap();
     assert_eq!(result.expired, 1);
-    assert_eq!(result.admission, Admission::NoCandidate);
+    assert_eq!(result.admission, Admission::NoOffer);
     assert_eq!(
         fixture.request(waiting).await.0,
         EphemeralState::DeadlinePassed
@@ -610,7 +653,7 @@ async fn expired_ios_lease_holds_capacity_until_native_removal_is_confirmed() {
         .await;
     assert_eq!(
         scheduler.step(&fixture).await.unwrap().admission,
-        Admission::NoVerifiedOffer
+        Admission::NoOffer
     );
     fixture.offer_for(first).await;
     assert_eq!(
@@ -718,4 +761,91 @@ async fn expired_ios_lease_holds_capacity_until_native_removal_is_confirmed() {
         scheduler.step(&fixture).await.unwrap().admission,
         Admission::Admitted
     );
+}
+
+#[tokio::test]
+async fn a_request_that_no_node_offers_to_run_does_not_hold_up_the_next() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let missing = fixture
+        .enqueue_image(
+            project,
+            50,
+            EphemeralKind::LinuxSandbox,
+            WorkloadKind::General,
+            "elsewhere:1",
+        )
+        .await;
+    let next = fixture.enqueue(project, 51).await;
+    fixture.offer_for(next).await;
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+    assert_eq!(fixture.request(next).await.0, EphemeralState::Admitted);
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::NoCandidate
+    );
+    assert_eq!(fixture.request(missing).await.0, EphemeralState::Waiting);
+}
+
+#[tokio::test]
+async fn only_an_offer_of_the_current_node_that_is_large_enough_counts() {
+    let mut scheduler = Scheduler::default();
+    let mut fixture = Fixture::new(2).await;
+    let project = fixture.project(100).await;
+    let target = fixture.enqueue(project, 50).await;
+    fixture.offer_for(target).await;
+    let good = fixture.offers[0].clone();
+
+    let mut small = good.clone();
+    small.largest.memory_bytes -= 1;
+    let mut replaced = good.clone();
+    replaced.node.incarnation += 1;
+    let mut other_project = good.clone();
+    other_project.images = good
+        .images
+        .iter()
+        .map(|image| EphemeralImage {
+            project: ProjectScope {
+                project_id: Uuid::from_u128(999),
+                ..image.project
+            },
+            ..image.clone()
+        })
+        .collect();
+    for offer in [small, replaced, other_project] {
+        fixture.offers = vec![offer];
+        assert_eq!(
+            scheduler.step(&fixture).await.unwrap().admission,
+            Admission::NoCandidate
+        );
+    }
+    assert!(fixture.proposals.lock().unwrap().is_empty());
+
+    fixture.offers = vec![good];
+    assert_eq!(
+        scheduler.step(&fixture).await.unwrap().admission,
+        Admission::Admitted
+    );
+}
+
+#[test]
+fn an_offer_counts_until_it_is_withdrawn_or_old() {
+    let offer = EphemeralOffer {
+        node: NODE,
+        kind: EphemeralKind::LinuxSandbox,
+        workload_kind: WorkloadKind::General,
+        largest: SLOT,
+        images: Default::default(),
+    };
+    let offers = Offers::default();
+    offers.record(offer.clone());
+    assert_eq!(offers.current(), std::slice::from_ref(&offer));
+    offers.withdraw(NODE_ID);
+    assert_eq!(offers.current(), []);
+    offers.record(offer);
+    assert_eq!(offers.at(Instant::now() + OFFER_LIFETIME), []);
 }

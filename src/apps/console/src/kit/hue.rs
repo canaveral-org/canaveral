@@ -1,4 +1,4 @@
-//! The colours that tell apps apart, and the one of what is well. A colour is
+//! The colours that tell apps apart, and the one of what is nearly full. A colour is
 //! never the only thing that says something: there is a name, a mark with a
 //! shape of its own or a number beside it.
 
@@ -24,7 +24,6 @@ const DARK: [Rgb; COLOURS] = [
     Rgb(0x5fc4d6),
     Rgb(0xc9bd5a),
 ];
-const GOOD: [Rgb; 2] = [Rgb(0x2e8b57), Rgb(0x6fcf8e)];
 const FULL: [Rgb; 2] = [Rgb(0xb07608), Rgb(0xe2a64c)];
 
 /// One of the colours for apps, counted round.
@@ -42,12 +41,6 @@ pub fn processor(cx: &App) -> Hsla {
 /// The colour of memory, wherever it is measured.
 pub fn memory(cx: &App) -> Hsla {
     hue(1, cx)
-}
-
-/// The colour of what is well.
-pub fn good(cx: &App) -> Hsla {
-    let Rgb(value) = GOOD[usize::from(cx.theme().is_dark())];
-    rgb(value).into()
 }
 
 /// The colour of what is nearly full. A warning in words is darker, to be
@@ -76,9 +69,9 @@ mod tests {
 
     #[test]
     fn every_hue_stands_out_from_the_surfaces_it_is_on() {
-        for (appearance, hues, others) in [
-            (Appearance::Light, LIGHT, [GOOD[0], FULL[0]]),
-            (Appearance::Dark, DARK, [GOOD[1], FULL[1]]),
+        for (appearance, hues, full) in [
+            (Appearance::Light, LIGHT, FULL[0]),
+            (Appearance::Dark, DARK, FULL[1]),
         ] {
             let palette = Palette::of(appearance);
             for surface in [
@@ -87,7 +80,7 @@ mod tests {
                 palette.raised,
                 palette.hover,
             ] {
-                for hue in hues.into_iter().chain(others) {
+                for hue in hues.into_iter().chain([full]) {
                     let (a, b) = (luminance(hue), luminance(surface));
                     let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
                     assert!(ratio >= 3., "{appearance:?}: {hue:06x?} is {ratio:.2}");

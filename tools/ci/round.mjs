@@ -22,29 +22,40 @@ const crateGroups = {
 };
 // The suites of local-suites.yaml that need root, network namespaces, KVM or a
 // container runtime, with the packages each needs beside those of the image.
-// Every suite has a machine of its own, which is thrown away afterwards.
+// Every suite has a machine of its own, which is thrown away afterwards. Those
+// with `arm` run on an ARM64 machine as well. These have no KVM.
 const nativeSuites = {
   // The daemon's own jobs run most of this suite. These are its steps for Linux
   // alone and those of the tests that the plan skips.
   'core/foundation': { packages: ['openssh-server', 'qemu-system-x86'], only: (step, skipped) => step.platform === 'Linux' || skipped.some(name => step.run.includes(name)) },
-  'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'] },
-  'core/host-executor-native': { packages: ['conntrack', 'nftables'] },
-  'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'] },
-  'core/container-native': { packages: [] },
-  'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'] },
-  'core/microvm-native': { packages: ['e2fsprogs'] },
-  'core/storage-native': { packages: ['btrfs-progs', 'jq', 'xfsprogs'] },
+  'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'], arm: true },
+  'core/vm-firecracker': { packages: [], fixture: 'tools/ci/build-firecracker-fixture.sh' },
+  'core/host-executor-native': { packages: ['conntrack', 'nftables'], arm: true },
+  'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'], arm: true },
+  'core/container-native': { packages: [], arm: true },
+  'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'], arm: true },
+  // Its other half needs an ARM64 machine with KVM.
+  'core/microvm-native': { packages: ['e2fsprogs'], partial: true },
+  'core/storage-native': { packages: ['btrfs-progs', 'jq', 'xfsprogs'], arm: true },
 };
 
 // Suites that the change selects and that no job runs from start to end.
-export const partialSuites = selected => selected.filter(id => !nativeSuites[id] || nativeSuites[id].only);
+export const partialSuites = selected => selected.filter(id => !nativeSuites[id] || nativeSuites[id].only || nativeSuites[id].partial);
+
+// A fixture hands its settings to the steps after it, as a workflow step does.
+const settings = '"$RUNNER_TEMP/fixture.env"';
+const bash = (run, step = {}) => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', run], directory: step['working-directory'] ?? '.', env: step.env ?? {} });
 
 export function nativeGroups(selected, suites, skipped) {
-  return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, only = () => true }]) => ({
+  const groups = Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, fixture, only = () => true }]) => ({
     id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-binary', tools: true, packages, prepare: [],
-    checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
-      .map(step => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', step.run], directory: step['working-directory'] ?? '.', env: step.env ?? {} })),
+    checks: [...fixture ? [bash(`GITHUB_ENV=${settings} bash ${fixture}`)] : [],
+      ...suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
+        .map(step => bash(fixture ? `set -a\n. ${settings}\nset +a\n${step.run}` : step.run, step))],
   }));
+  const arm = groups.filter(({ id }) => nativeSuites[id.replace('native-', 'core/')].arm)
+    .map(group => ({ ...group, id: group.id + '-arm', name: group.name.replace('Native', 'Native on ARM64'), cache: '', arm: true }));
+  return [...groups, ...arm];
 }
 
 // These tests start programs that the plan builds first.
@@ -109,7 +120,7 @@ const portable = check => ({
 
 const label = ({ command, args, directory, shard }) => {
   const files = args.filter(arg => arg.endsWith('.test.mjs')).length;
-  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({#:]|\[\[|set )/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
+  if (command === 'bash') return args.at(-1).split('\n').find(line => !/^\s*(?:[({#:]|\. |\[\[|set )/.test(line)).trim() + (args.at(-1).includes('\n') ? ' …' : '');
   const shown = args[0] === '--test' && files > 3 ? ['--test', `(${files} files)`]
     : args.includes('--bins') || args.filter(arg => arg.startsWith('--test=')).length > 3 ? args.map(arg => arg.replace('--test=', '')) : args;
   return (directory === '.' ? '' : `[${directory}] `) + [command, ...shown.filter(arg => arg !== '--locked')].join(' ')
@@ -286,7 +297,7 @@ export function summarize(plan, files, seconds) {
     .map(row => `| ${row.group} | \`${cell(row.step)}\` | ${minutes(row.seconds)} | ${words[row.status]} | ${row.tests ?? ''} | ${failures(row)} |`);
   const text = [
     `## Test round: ${status}`, '',
-    `Commit \`${plan.head}\`, planned from \`${plan.base}\`. ${rows.length} steps, ${tests} tests, ${minutes(seconds)} from start to end, on GitHub's ubuntu-24.04 (x86-64).`, '',
+    `Commit \`${plan.head}\`, planned from \`${plan.base}\`. ${rows.length} steps, ${tests} tests, ${minutes(seconds)} from start to end, on GitHub's ubuntu-24.04 (x86-64)${plan.groups.some(group => group.arm) ? ' and ubuntu-24.04-arm' : ''}.`, '',
     ...(status === 'passed with repeats' ? ['Tests in the rows "passed on repeat" failed the first time and then passed every repeat. They depend on the load of the machine and need a fix.', ''] : []),
     ...(plan.partial?.length ? [`The change also selects these suites of \`tools/ci/local-suites.yaml\`, which this round did not run in full: ${plan.partial.map(id => `\`${id}\``).join(', ')}.`, ''] : []),
     '| Job | Step | Time | Result | Tests | Failed tests |', '| --- | --- | ---: | --- | ---: | --- |', ...table, '',
@@ -308,10 +319,10 @@ async function main([mode, ...args]) {
   if (mode === 'plan') {
     const round = await plan();
     for (const group of round.groups) console.log([group.name, ...group.checks.map(check => '  ' + label(check))].join('\n'));
-    const matrix = round.groups.map(group => ({
+    const matrix = arm => round.groups.filter(group => (group.arm === true) === arm).map(group => ({
       id: group.id, name: group.name, cache: group.cache, tools: group.tools === true, console: group.console === true, packages: (group.packages ?? []).join(' '), group: JSON.stringify(group),
     }));
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `round=${JSON.stringify(round)}\nmatrix=${JSON.stringify(matrix)}\n`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `round=${JSON.stringify(round)}\nmatrix=${JSON.stringify(matrix(false))}\narm=${JSON.stringify(matrix(true))}\n`);
     return 0;
   }
   if (mode === 'run') return runGroup(JSON.parse(process.env.ROUND_GROUP), args[0]);
