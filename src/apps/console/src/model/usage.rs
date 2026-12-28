@@ -146,23 +146,34 @@ pub struct Last {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Usage {
     copies: Vec<CopyUsage>,
+    /// A copy got its first numbers in an answer about a part of the hour. It
+    /// may have older ones.
+    partly: bool,
 }
 
 impl Usage {
     /// From when to read again, as some copies may be behind the others.
     pub fn since(&self) -> Option<u64> {
+        if self.partly {
+            return None;
+        }
         let copies = self.copies.iter();
         copies.filter_map(|copy| copy.history.since()).min()
     }
 
+    /// Takes in the answer to a read from [`Usage::since`].
     pub fn add(&mut self, answer: ServiceMetrics) {
+        let whole = self.since().is_none();
+        let mut partly = false;
         let mut known: BTreeMap<u64, _> = std::mem::take(&mut self.copies)
             .into_iter()
             .map(|copy| (copy.replica, copy.history))
             .collect();
         let copies = answer.copies.into_iter().map(|copy| {
             let mut history = known.remove(&copy.replica).unwrap_or_default();
+            let first = history.since().is_none();
             history.add(answer.now, copy.state, copy.latest, copy.points);
+            partly |= !whole && first && history.since().is_some();
             CopyUsage {
                 replica: copy.replica,
                 reason: copy.reason,
@@ -171,6 +182,7 @@ impl Usage {
             }
         });
         self.copies = copies.collect();
+        self.partly = partly;
     }
 
     /// Whether anything was measured of any copy.
@@ -207,7 +219,8 @@ impl Usage {
     }
 
     /// Why there are no numbers of now, in the words of the installation, with
-    /// the copies that it is about. What the copies say themselves is left out.
+    /// the copies that it is about. What the copies say themselves is left out,
+    /// unless old numbers are shown that need it.
     pub fn messages(&self) -> Vec<(String, Vec<u64>)> {
         let mut messages: Vec<(String, Vec<u64>)> = Vec::new();
         for copy in &self.copies {
@@ -217,7 +230,8 @@ impl Usage {
                     MetricsReason::Starting | MetricsReason::NotRunning | MetricsReason::NotPlaced
                 )
             );
-            let Some(message) = copy.message.as_ref().filter(|_| !said) else {
+            let old = copy.history.latest.is_some();
+            let Some(message) = copy.message.as_ref().filter(|_| old || !said) else {
                 continue;
             };
             match messages.iter_mut().find(|(known, _)| known == message) {
@@ -285,6 +299,26 @@ mod tests {
             json!([copy(0, "current", 6, 10_830, json!([6]))]),
         ));
         assert_eq!(usage.lines(Processor)[0].1, [vec![(3590. / 3600., 6)]]);
+    }
+
+    #[test]
+    fn a_copy_that_is_first_measured_later_gets_its_whole_hour() {
+        let mut usage = Usage::default();
+        let none = json!({ "replica": 1, "state": "none", "reason": "unreachable" });
+        let first = copy(0, "current", 1, 7200, json!([1]));
+        usage.add(answer(7205, json!([first, none])));
+        assert_eq!(usage.since(), Some(7200));
+        // Its machine is back, with numbers from before this answer too.
+        let (first, second) = (
+            copy(0, "current", 1, 7200, json!([1, 1])),
+            copy(1, "current", 2, 7200, json!([2, 2])),
+        );
+        usage.add(answer(7215, json!([first, second])));
+        assert_eq!(usage.since(), None);
+        let second = copy(1, "current", 2, 7180, json!([2, 2, 2, 2]));
+        usage.add(answer(7215, json!([first, second])));
+        assert_eq!(usage.lines(Processor)[1].1[0].len(), 4);
+        assert_eq!(usage.since(), Some(7210));
     }
 
     #[test]

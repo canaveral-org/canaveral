@@ -8287,8 +8287,10 @@ coverage:
           - service_panel::the_panel_charts_what_the_copies_use
           - service_panel::use_that_is_not_measured_is_never_a_number
           - service_panel::a_copy_that_runs_no_more_has_no_use_of_now
+          - service_panel::use_is_shown_only_for_its_own_settings_and_session
           - canaveral_console::model::usage::tests::newer_points_replace_and_follow_the_ones_kept
           - canaveral_console::model::usage::tests::what_was_not_measured_is_a_gap_and_not_a_zero
+          - canaveral_console::model::usage::tests::a_copy_that_is_first_measured_later_gets_its_whole_hour
           - canaveral_console::model::usage::tests::the_busiest_copy_is_one_with_numbers_of_now
           - canaveral_console::model::text::services::tests::a_condition_of_a_copy_has_the_number_that_the_copy_has_on_screen
           - canaveral_console::service_panel::model::facts::tests::a_service_does_as_its_worst_copy_unless_another_is_healthy

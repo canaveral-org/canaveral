@@ -1401,6 +1401,21 @@ pub fn full_use() -> Value {
     json!({ "now": 1_798_412_345, "copies": [copy_use(0, NODE_ONE, &copy)] })
 }
 
+/// The copy of [`full_use`], which ended a few minutes ago.
+pub fn ended_use() -> Value {
+    let mut used = full_use();
+    used["now"] = json!(1_798_412_645);
+    let copy = &mut used["copies"][0];
+    copy["state"] = json!("outdated");
+    copy["reason"] = json!("not_running");
+    copy["message"] = json!(ENDED);
+    used
+}
+
+/// What the installation says of a copy that ended.
+pub const ENDED: &str =
+    "This copy has not been measured lately, so it probably does not run. These are its last numbers.";
+
 /// A copy that started a minute ago, and one on a machine that does not
 /// measure.
 pub fn first_use() -> Value {
