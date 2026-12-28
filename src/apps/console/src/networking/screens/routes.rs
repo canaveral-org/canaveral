@@ -387,7 +387,7 @@ impl RoutesScreen {
 /// may reach it.
 fn card(
     route: &RouteResource,
-    leads: Result<String, &'static str>,
+    leads: Result<(String, String), &'static str>,
     state: Option<(Tone, String)>,
     open: OnSelect,
     cx: &App,
@@ -396,7 +396,7 @@ fn card(
     let (address, detail) = words::address(route);
     let mut name = vec![words::open(route), words::listener(route)];
     name.push(match &leads {
-        Ok(to) => format!("to {to}"),
+        Ok((to, port)) => format!("to {to}, {port}"),
         Err(nothing) => (*nothing).to_owned(),
     });
     name.extend(state.iter().map(|(_, state)| state.clone()));

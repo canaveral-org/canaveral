@@ -184,30 +184,36 @@ pub fn address(route: &RouteResource) -> (String, String) {
     }
 }
 
-/// Where a route leads, for its card, or that it is gone. `services` are those
-/// of the project, once they are read.
-pub fn leads_to(route: &RouteResource, services: Option<&Names>) -> Result<String, &'static str> {
+/// Where a route leads and at which port, for its card, or that it is gone.
+/// `services` are those of the project, once they are read.
+pub fn leads_to(
+    route: &RouteResource,
+    services: Option<&Names>,
+) -> Result<(String, String), &'static str> {
     match (&route.spec.workload.config.backend, services) {
         (PermanentRouteConfigBackend::Service(service), Some(services))
             if !services.knows(service.service_id) =>
         {
             Err(NO_SERVICE)
         }
-        (PermanentRouteConfigBackend::Service(service), Some(services)) => Ok(format!(
-            "{}, port {}",
+        (PermanentRouteConfigBackend::Service(service), Some(services)) => Ok((
             services.of(service.service_id),
-            service.port
+            format!("port {}", service.port),
         )),
         (PermanentRouteConfigBackend::Service(service), None) => {
-            Ok(format!("A service, port {}", service.port))
+            Ok(("A service".into(), format!("port {}", service.port)))
         }
-        (PermanentRouteConfigBackend::Environment(environment), _) => Ok(on_loan(environment.port)),
+        (PermanentRouteConfigBackend::Environment(environment), _) => {
+            Ok((ON_LOAN.into(), format!("port {}", environment.port)))
+        }
     }
 }
 
 /// Something that was borrowed for a while, which has no name.
+const ON_LOAN: &str = "Something on loan";
+
 pub fn on_loan(port: u64) -> String {
-    format!("Something on loan, port {port}")
+    format!("{ON_LOAN}, port {port}")
 }
 
 pub fn open(route: &RouteResource) -> String {

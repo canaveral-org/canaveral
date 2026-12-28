@@ -223,15 +223,37 @@ pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl
         .child(words.into())
 }
 
+/// What a line leads to: its name, which is cut off when there is no room, and
+/// what must stay whole beside it, such as a port.
+pub struct End {
+    name: String,
+    detail: Option<String>,
+}
+
+impl From<String> for End {
+    fn from(name: String) -> Self {
+        Self { name, detail: None }
+    }
+}
+
+impl From<(String, String)> for End {
+    fn from((name, detail): (String, String)) -> Self {
+        Self {
+            name,
+            detail: Some(detail),
+        }
+    }
+}
+
 /// A line from the thing on a card to what it is joined to. When that is
 /// nothing the line and its end are dashed, and `nothing` says so.
 pub fn joined(
     kind: Kind,
-    name: Option<String>,
+    to: Option<impl Into<End>>,
     nothing: &'static str,
     cx: &App,
 ) -> impl IntoElement {
-    let is_joined = name.is_some();
+    let is_joined = to.is_some();
     let color = hsla(palette(cx).control_edge);
     let line = gpui_kit::canvas(
         |_, _, _| (),
@@ -270,8 +292,8 @@ pub fn joined(
         .items_center()
         .min_w_0()
         .child(line)
-        .child(match name {
-            Some(name) => end
+        .child(match to.map(Into::into) {
+            Some(End { name, detail }) => end
                 .bg(hsla(palette(cx).tile))
                 .child(
                     Symbol::Kind(kind)
@@ -280,7 +302,11 @@ pub fn joined(
                         .size_4()
                         .text_color(kind_color(kind, cx)),
                 )
-                .child(div().min_w_0().truncate().child(name)),
+                .child(div().min_w_0().truncate().child(name))
+                .children(detail.map(|detail| {
+                    let quiet = hsla(palette(cx).quiet);
+                    div().flex_none().text_color(quiet).child(detail)
+                })),
             None => end
                 .border_1()
                 .border_dashed()
