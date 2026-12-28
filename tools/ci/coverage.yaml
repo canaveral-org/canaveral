@@ -15252,6 +15252,20 @@ coverage:
         tests:
           - canaveral_supervisor::record::tests::a_store_that_cannot_write_continues_in_its_fallback_directory
   - capabilities:
+      - feature:project-network-renewals-write-nothing-durable
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::renewals_leave_both_databases_alone_and_survive_a_restart
+          - canaveral_network::tests::renewals_stay_durable_without_a_directory_in_memory
+          - canaveral_network::tests::a_version_without_renewals_in_memory_recovers_by_fencing
+  - capabilities:
+      - feature:project-network-tool-output-stays-in-memory
+    checks:
+      - job: core/project-network
+        tests:
+          - canaveral_network::linux::tool_output_stays_in_memory
+  - capabilities:
       - feature:host-executor-natural-exit-is-not-lease-expiry
     checks:
       - job: core/foundation
