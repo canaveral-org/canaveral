@@ -98,7 +98,12 @@ impl ServiceWriters {
     /// Call this before anything that waits for the service to end.
     pub fn let_go(&self, work: PermanentWork) {
         let mut pauses = self.pauses.lock().unwrap_or_else(PoisonError::into_inner);
-        pauses.end(work);
+        let pause = pauses.ending(work);
+        // Another service can end while the disk of this one takes its time.
+        drop(pauses);
+        if let Some(pause) = pause {
+            pause.end();
+        }
     }
 
     /// Control only learns that the volume is held. Say why here, once for

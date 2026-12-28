@@ -712,7 +712,7 @@ mod native {
         });
         let wait = |millis| is_written.recv_timeout(Duration::from_millis(millis));
         assert!(wait(300).is_err(), "the volume was not paused");
-        pauses.end(work);
+        pauses.ending(work).unwrap().end();
         wait(10_000).unwrap();
         // The snapshot learns that the writes went on without it, and it
         // does not pause this service again.

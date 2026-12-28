@@ -622,11 +622,9 @@ pub(super) fn out_of_reach(
     copy: VolumeCopy,
 ) -> Decision<bool> {
     let value = super::row(reader, object)?;
-    if copy.provisioned || value.restored_from.is_none() {
-        return Ok(false);
-    }
-    let asked = copy.dispatch.is_some_and(|work| work.restore.is_some());
-    if !asked && value.state != VolumeState::Desired {
+    // One that is being deleted is not filled, which every software can do.
+    let filled = copy.provisioned || value.restored_from.is_none();
+    if filled || value.state != VolumeState::Desired {
         return Ok(false);
     }
     let node = live_copy_node(reader, copy)?;
