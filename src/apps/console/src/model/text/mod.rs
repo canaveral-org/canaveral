@@ -179,6 +179,9 @@ pub fn connection(session: &Session, title: &str, profile: Option<&str>) -> Vec<
     }
 }
 
+/// In place of the address of a saved cluster that cannot be read.
+pub const ADDRESS_LOST: &str = "Its address could not be read";
+
 pub const REPLACE_SAVED: &str = "Replace it and sign in here";
 
 /// What signing in does to the saved cluster whose profile a setting points at
