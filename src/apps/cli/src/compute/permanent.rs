@@ -156,6 +156,12 @@ pub(super) enum Command {
         #[command(flatten)]
         wait: Wait,
     },
+    /// Replace every copy of a service. It does not answer for a moment.
+    Restart {
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID", add = completion::resources())]
+        id: Reference,
+    },
     /// Read the next matching watch event or checkpoint.
     Watch {
         #[arg(long, allow_hyphen_values = true)]
@@ -456,7 +462,9 @@ impl Command {
             | Self::Delete { id, .. }
             | Self::Adopt { id, .. }
             | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
-            Self::Stop { id, .. } | Self::Start { id, .. } if matches!(kind, Kind::Service) => {
+            Self::Stop { id, .. } | Self::Start { id, .. } | Self::Restart { id }
+                if matches!(kind, Kind::Service) =>
+            {
                 id.pin(api, org, project, kind).await?
             }
             _ => None,
@@ -626,6 +634,14 @@ impl Command {
                 client
                     .edit_service(org, project, id, version, Body::raw(body))
                     .untyped()
+            }
+            Self::Restart { id } => {
+                if !matches!(kind, Kind::Service) {
+                    return Err(crate::local("only services can be restarted"));
+                }
+                let id = find(id).await?;
+                changed = Some(id);
+                client.restart_service(org, project, id).untyped()
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
@@ -1447,6 +1463,34 @@ mod stop_tests {
             );
             assert_eq!(edit.expected_version, Some(sent));
         }
+    }
+
+    #[tokio::test]
+    async fn a_restart_is_one_request_for_a_service_only() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = super::super::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(1);
+        for kind in [Kind::Vm, Kind::Route] {
+            let service = Reference::Id(id);
+            let failure = Command::Restart { id: service }
+                .run(&api, id, id, kind)
+                .await;
+            assert!(matches!(failure.unwrap_err(), Failure::Local(_)));
+        }
+        assert!(fake.requests().is_empty());
+        fake.reply(
+            "restartService",
+            FakeResponse::new(200, json!({"version": 9})),
+        );
+        let shown = Command::Restart {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Service)
+        .await
+        .unwrap();
+        assert_eq!(shown, json!({"version": 9}));
+        assert_eq!(fake.requests().len(), 1);
     }
 
     #[tokio::test]

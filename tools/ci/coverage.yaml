@@ -8874,6 +8874,7 @@ coverage:
       - job: core/console
         tests:
           - members::an_audit_record_shows_its_details
+          - members::an_invitation_of_a_former_member_says_whose_it_was
           - members::nobody_is_called_a_former_member_before_the_members_are_read
           - canaveral_console::model::text::members::tests::an_audit_record_names_people_it_knows
   - capabilities:
@@ -12361,6 +12362,7 @@ coverage:
       - api:editService
       - api:deleteService
       - api:manageService
+      - api:restartService
       - api:listRoutes
       - api:getRoute
       - api:createRoute
@@ -15434,6 +15436,25 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_scale_reserves_tenant_quota_and_checks_each_slot_against_node_capacity
           - canaveral_domain::testing::tests::memory_store_conforms
           - canaveral_store::tests::domain_conformance
+  # A restart is a stop and a start in one request.
+  - capabilities:
+      - cli:permanent restart
+      - feature:service-restart
+      - query:ReplayWithRoom
+    checks:
+      - job: core/foundation
+        tests:
+          - http::restart::a_restart_replaces_every_copy_and_keeps_the_settings
+          - http::restart::a_restart_ends_with_a_running_service_whatever_happens_in_between
+          - http::restart::an_edit_that_is_made_late_is_not_taken_for_one_of_someone_else
+          - http::restart::a_service_is_not_stopped_without_room_to_start_it_again
+          - http::restart::the_same_request_finishes_a_restart_that_was_cut_off
+          - http::restart::a_service_that_does_not_run_is_not_restarted
+          - http::restart::a_restart_is_no_change_to_what_a_stack_manages
+          - canaveral-bin::cli::permanent::stop_tests::a_restart_is_one_request_for_a_service_only
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::room_for_receipts_is_what_the_budget_then_admits
   - capabilities:
       - cli:permanent stop
       - cli:permanent start

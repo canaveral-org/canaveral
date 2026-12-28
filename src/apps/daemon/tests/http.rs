@@ -86,6 +86,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/restart.rs"]
+mod restart;
 #[path = "http/secrets.rs"]
 mod secret_cases;
 #[path = "http/settings.rs"]
