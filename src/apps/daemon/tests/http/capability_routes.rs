@@ -1472,7 +1472,7 @@ async fn hostile_peer_and_stalled_queue_are_isolated() {
     timeout(WAIT, server.stop()).await.unwrap();
 }
 
-async fn advance_clock(store: &impl Store) {
+pub(super) async fn advance_clock(store: &impl Store) {
     let View::Clock(at) = store
         .read(Query {
             actor: Actor::Internal,

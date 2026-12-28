@@ -15,7 +15,9 @@
 
 static const char response[] =
     "HTTP/1.1 200 OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\nhello-canaveral";
-static const uint16_t port = 8080;
+// The process has no capability, so this also proves that it may listen on a
+// low port in the network namespace that it shares with its project's network.
+static const uint16_t port = 80;
 
 static int write_all(int fd, const char *bytes, size_t count) {
     while (count != 0) {
@@ -72,6 +74,10 @@ static int serve(void) {
                 if (strstr(request, "\r\n\r\n") != NULL) {
                     if (received >= 6 && !memcmp(request, "GET / ", 6))
                         served = write_all(client, response, sizeof response - 1);
+                    // A client connection's check. It leaves the listener up.
+                    else if (received >= 7 && !memcmp(request, "HEAD / ", 7))
+                        (void)write_all(client, response,
+                                        (size_t)(strstr(response, "\r\n\r\n") - response) + 4);
                     break;
                 }
             }

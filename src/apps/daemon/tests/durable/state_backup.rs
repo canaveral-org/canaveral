@@ -121,9 +121,17 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
             name.starts_with("canaveral-recovery-key-")
         })
         .unwrap();
-    daemon
+    let id = |value: &Value| value["id"].as_str().unwrap().to_owned();
+    let organisation = id(&daemon
         .cli(&control, &["org", "create", "Before", "--self-owner"])
-        .await;
+        .await["organisation"]);
+    let create = ["project", "--organisation", &organisation, "create", "Web"];
+    let project = id(&daemon.cli(&control, &create).await);
+    let scope = ["--organisation", &organisation, "--project", &project].map(str::to_owned);
+    let secret = id(&secrets::Cli::new(&control, &daemon, scope.clone())
+        .secret(&["create", "token"], "synthetic")
+        .await
+        .unwrap());
 
     let member = WorkingDirectory::new();
     let node = join_replication_fixture(&daemon, &control, &member).await;
@@ -151,7 +159,7 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     let mut daemon = Daemon::from_child(start(&control)).await;
     let file = until("a backup", async || {
         let found = backups(&folder);
-        (found.len() > known.len()).then(|| found.last().unwrap().clone())
+        (found.last() != known.last()).then(|| found.last().unwrap().clone())
     })
     .await;
     until("the backup in the status", async || {
@@ -166,9 +174,13 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     // The worker fetches it, and the control node knows.
     let copies = member.path().join("state/backups");
     let file = until("the worker's copy", async || {
-        let copy = copies.join(file.file_name().unwrap());
+        let copy = copies.is_dir().then(|| backups(&copies).pop())??;
+        (copy.file_name() >= file.file_name()).then_some(copy)
+    })
+    .await;
+    until("the copy in the status", async || {
         let backup = control.local_status().await["backup"].clone();
-        (copy.exists() && backup["lastCopyAt"] == backup["lastBackupAt"]).then_some(copy)
+        (backup["lastCopyAt"] == backup["lastBackupAt"]).then_some(())
     })
     .await;
     // It says nothing about the cluster to whoever finds it.
@@ -255,13 +267,31 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         .map(|item| item["name"].as_str().unwrap())
         .collect();
     assert_eq!(names, ["Before"]);
+    // Only with the key that sealed the first value is a second one accepted.
+    let sealed = json!([state.join("service-secrets-wrapping-key")]);
+    assert_eq!(report["wrappingKeyFiles"], sealed);
+    let replaced = secrets::Cli::new(&fresh, &daemon, scope)
+        .secret(&["replace", &secret, "--version", "1"], "another")
+        .await
+        .unwrap();
+    assert_eq!(replaced["version"], 2);
 
     // Nothing may run before the leases of the lost node have ended, so the
     // worker gets no answer yet. This test does not wait that long.
     assert!(confirmed(&daemon, &fresh).await.is_none());
     daemon.stop("-TERM").await;
     std::fs::remove_file(state.join("restored.json")).unwrap();
+    // A backup without the key of the secrets, and without its second folder,
+    // says both.
+    std::fs::remove_file(state.join("service-secrets-wrapping-key")).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
     let daemon = Daemon::from_child(start(&fresh)).await;
+    until("a report about the key and the folder", async || {
+        let backup = fresh.local_status().await["backup"].clone();
+        let problem = backup["problem"].as_str()?;
+        (problem.contains("project secrets") && problem.contains("could not copy")).then_some(())
+    })
+    .await;
 
     // The worker was never stopped or joined again. It follows the restored
     // node to a position the lost one never reached.

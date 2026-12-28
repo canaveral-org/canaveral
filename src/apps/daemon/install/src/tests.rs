@@ -4,7 +4,12 @@ use crate::host::scratch_path;
 use crate::layout::{ENABLED, LABEL, LAUNCH_TARGET, UNIT};
 #[cfg(all(unix, test))]
 use std::process::Command;
-use std::{cell::RefCell, collections::BTreeMap, fs, path::Path};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
 
 const MARKER: &str = "1e1394fc-1558-478a-939c-457a9c5e0cb9";
 const SUPERVISOR_MARKER: &str = "2e1394fc-1558-478a-939c-457a9c5e0cb9";
@@ -45,6 +50,13 @@ struct FakeState {
     supervisor_group: bool,
     supervisor_loaded: bool,
     supervisor_running: bool,
+    mesh_loaded: BTreeSet<&'static str>,
+    mesh_running: BTreeSet<&'static str>,
+    /// The release whose mesh worker ends soon after systemd started it.
+    fail_mesh: Vec<u8>,
+    /// What an incomplete start or stop of the network left.
+    network_left: bool,
+    keep_network: bool,
     incomplete_import: bool,
     /// useradd committed passwd but not shadow.
     shadow_missing: bool,
@@ -505,6 +517,7 @@ impl Host for Fake {
         let group_record = format!("/Groups/{group}");
         let group_import = format!("{}/group.import", self.layout.assets);
         let supervisor = self.layout.supervisor();
+        let [network, worker] = self.layout.mesh_units().map(|(unit, _)| unit);
         let supervisor_account = Account {
             uid: 601,
             gid: 601,
@@ -778,6 +791,84 @@ impl Host for Fake {
             ("/usr/bin/systemctl", ["daemon-reload"]) => {
                 state.loaded = state.entries.contains_key(self.layout.definition);
                 state.supervisor_loaded = state.entries.contains_key(supervisor.definition);
+                state.mesh_loaded = [network, worker]
+                    .into_iter()
+                    .filter(|unit| state.entries.contains_key(unit.definition))
+                    .map(|unit| unit.service)
+                    .collect();
+            }
+            (
+                "/usr/bin/systemctl",
+                ["show", "--all", "--property=LoadState,FragmentPath,DropInPaths,ActiveState,MainPID", name],
+            ) if [network.service, worker.service].contains(name) => {
+                let unit = if *name == network.service {
+                    network
+                } else {
+                    worker
+                };
+                if !state.mesh_loaded.contains(name) {
+                    return Ok(output(1, "LoadState=not-found\nFragmentPath=\nDropInPaths=\nActiveState=inactive\nMainPID=0\n"));
+                }
+                let active = if state.mesh_running.contains(name) {
+                    "active"
+                } else {
+                    "inactive"
+                };
+                let pid = u32::from(active == "active" && unit.service == worker.service) * 102;
+                return Ok(output(0, format!("LoadState=loaded\nFragmentPath={}\nDropInPaths=\nActiveState={active}\nMainPID={pid}\n", unit.definition)));
+            }
+            ("/usr/bin/systemctl", ["enable", name])
+                if [network.service, worker.service].contains(name) =>
+            {
+                assert!(state.mesh_loaded.contains(name));
+                let unit = if *name == network.service {
+                    network
+                } else {
+                    worker
+                };
+                state
+                    .links
+                    .insert(unit.enablement().into(), unit.definition.into());
+                state.entries.insert(
+                    unit.enablement().into(),
+                    Entry {
+                        kind: Kind::Symlink,
+                        uid: 0,
+                        gid: 0,
+                        mode: 0o777,
+                    },
+                );
+            }
+            ("/usr/bin/systemctl", ["start", name]) if *name == network.service => {
+                // The network carries the mark of a node that has joined.
+                assert!(state.running && state.mesh_loaded.contains(name));
+                state.mesh_running.insert(network.service);
+            }
+            ("/usr/bin/systemctl", ["reload", name]) if *name == network.service => {
+                assert!(state.mesh_running.contains(name));
+            }
+            ("/usr/bin/systemctl", ["start", name]) if *name == worker.service => {
+                assert!(state.mesh_running.contains(network.service));
+                state.mesh_running.insert(worker.service);
+            }
+            ("/usr/bin/systemctl", ["stop", name]) if *name == worker.service => {
+                state.mesh_running.remove(worker.service);
+            }
+            ("/usr/bin/systemctl", ["stop", name]) if *name == network.service => {
+                assert!(!state.mesh_running.contains(worker.service));
+                assert!(state.entries.contains_key(self.layout.state));
+                assert!(state.entries.contains_key(self.layout.binary));
+                state.mesh_running.remove(network.service);
+            }
+            (_, ["host-network", "remove", "--state-dir", from, "--daemon-account", name])
+                if program == self.layout.binary =>
+            {
+                assert_eq!((*from, *name), (self.layout.state, account));
+                assert!(state.mesh_running.is_empty() && state.entries.contains_key(program));
+                if state.keep_network {
+                    return Ok(output(1, ""));
+                }
+                state.network_left = false;
             }
             (
                 "/usr/bin/systemctl",
@@ -1024,6 +1115,12 @@ impl Host for Fake {
     }
 
     fn pause(&self) {
+        let binary = fs::read(self.path(self.layout.binary)).unwrap_or_default();
+        let mut state = self.state.borrow_mut();
+        if !binary.is_empty() && binary == state.fail_mesh {
+            state.mesh_running.remove(layout::MESH_UNIT);
+        }
+        drop(state);
         #[cfg(feature = "testing")]
         if self.daemon.is_some() {
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -1332,6 +1429,7 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
                             .then(|| "127.0.0.1:8081".parse().unwrap()),
                         ..Network::default()
                     },
+                    managed_mesh: platform == Platform::Linux && mode == InstallMode::HostJoin,
                 }),
                 stage: true,
                 ..InstallOptions::default()
@@ -1361,6 +1459,7 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
                 platform == Platform::Linux && mode == InstallMode::HostJoin,
             );
             let steps = expected.state.borrow().mutations;
+            let mesh = expected.state.borrow().mesh_running.clone();
             let release = boot_release(&expected).unwrap();
             let snapshot = expected.snapshot();
 
@@ -1387,6 +1486,7 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
                 host.state.borrow_mut().join_verified = true;
                 host.installer().install("1.0.0").unwrap();
                 assert!(host.state.borrow().running);
+                assert_eq!(host.state.borrow().mesh_running, mesh, "cut {step}");
                 assert!(
                     host.snapshot() == snapshot,
                     "{platform:?} {mode:?} cut {step}"
@@ -1429,6 +1529,7 @@ fn control_join_readiness_tracks_the_replicating_learner_and_voter() {
             replication_bind: Some("127.0.0.1:8081".parse().unwrap()),
             ..Network::default()
         },
+        ..Deployment::default()
     };
     installer
         .install_with_options(
@@ -1494,6 +1595,7 @@ fn failed_first_join_activation_keeps_identity_for_retry() {
                                     .then(|| "127.0.0.1:8081".parse().unwrap()),
                                 ..Network::default()
                             },
+                            ..Deployment::default()
                         }),
                         ..InstallOptions::default()
                     },
@@ -1546,6 +1648,7 @@ fn join_probe_preserves_bounded_stderr() {
                         replication_bind: Some("127.0.0.1:8081".parse().unwrap()),
                         ..Network::default()
                     },
+                    ..Deployment::default()
                 }),
                 ..InstallOptions::default()
             },
@@ -1659,6 +1762,7 @@ fn tls_service_health_skips_plain_http_probe() {
                         tls_key: Some(host.disk.path().join("key.pem")),
                         ..Network::default()
                     },
+                    ..Deployment::default()
                 }),
                 ..InstallOptions::default()
             },
@@ -1682,6 +1786,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
             loss_timing_lab: Some(true),
             ..Network::default()
         },
+        ..Deployment::default()
     };
     assert!(deployment.validate().is_err());
     deployment.network.ordinary_renewal = Some(true);
@@ -1724,6 +1829,7 @@ fn lab_settings_validate_only_on_replicated_control() {
             Deployment {
                 mode,
                 network: network.clone(),
+                ..Deployment::default()
             }
             .validate()
             .unwrap();
@@ -1757,7 +1863,11 @@ fn lab_settings_validate_only_on_replicated_control() {
                 "lab settings accept only true",
             ),
         ] {
-            let deployment = Deployment { mode, network };
+            let deployment = Deployment {
+                mode,
+                network,
+                ..Deployment::default()
+            };
             assert!(
                 matches!(deployment.validate(), Err(Error::Invalid(found)) if found == reason),
                 "{deployment:?}"
@@ -1771,6 +1881,7 @@ fn lab_settings_validate_only_on_replicated_control() {
             lab_loss_timing_profile: Some(true),
             ..seed()
         },
+        ..Deployment::default()
     };
     let config: serde_json::Value = serde_json::from_slice(&deployment.config().unwrap()).unwrap();
     assert_eq!(config["lab_loss_timing_profile"], true);
@@ -1788,6 +1899,7 @@ fn only_a_linux_lab_build_installs_lab_settings_into_the_exact_unit() {
             lab_loss_timing_profile: Some(true),
             ..Network::default()
         },
+        ..Deployment::default()
     };
     let options = |lab_hooks| InstallOptions {
         deployment: Some(lab.clone()),
@@ -1871,6 +1983,7 @@ fn distributed_bootstrap_writes_config_and_waits_for_network() {
                         replication_bind: Some("192.0.2.10:8081".parse().unwrap()),
                         ..Network::default()
                     },
+                    ..Deployment::default()
                 }),
                 ..InstallOptions::default()
             },
@@ -2124,7 +2237,13 @@ fn service_definitions_lint_when_available() {
     if version.is_some_and(|v| v >= 250) {
         validator.arg("--recursive-errors=no");
     }
-    let output = validator.arg("verify").arg(&unit).output().unwrap();
+    validator.arg("verify").arg(&unit);
+    for (unit, text) in layout.mesh_units() {
+        let path = unit_dir.join(unit.service);
+        fs::write(&path, text).unwrap();
+        validator.arg(path);
+    }
+    let output = validator.output().unwrap();
     assert!(
         output.status.success(),
         "{}",
@@ -3330,6 +3449,139 @@ fn native_entry_points_report_unsupported() {
 }
 
 #[test]
+fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
+    let host = Fake::new(Platform::Linux);
+    let installer = host.installer();
+    let units = host.layout.mesh_units().map(|(unit, _)| unit);
+    let [network, worker] = units;
+    let both = BTreeSet::from([network.service, worker.service]);
+    host.state.borrow_mut().join_verified = true;
+    let install = InstallOptions {
+        deployment: Some(Deployment {
+            mode: InstallMode::HostJoin,
+            managed_mesh: true,
+            ..Deployment::default()
+        }),
+        ..InstallOptions::default()
+    };
+    // Someone else's unit of that name stays, and nothing is installed.
+    host.file(worker.definition, b"foreign", 0o644, 0, 0);
+    assert!(matches!(
+        installer.install_with_options("1.0.0", install.clone()),
+        Err(Error::Foreign(_))
+    ));
+    assert!(host.entry(host.layout.manifest).unwrap().is_none());
+    host.remove_file(worker.definition).unwrap();
+
+    installer.install_with_options("1.0.0", install).unwrap();
+    assert_eq!(host.state.borrow().mesh_running, both);
+    let config: serde_json::Value =
+        serde_json::from_slice(&host.read(host.layout.config, DOCUMENT_LIMIT).unwrap()).unwrap();
+    assert_eq!(config["mesh_advertise"], "auto");
+    assert_eq!(config["mesh_socket"], "/run/canaveral-mesh/mesh.sock");
+    assert!(config.get("managed_mesh").is_none());
+    let text = fs::read_to_string(host.path(worker.definition)).unwrap();
+    assert!(text.contains("User=canaveral-core\n"));
+    assert!(text.contains("\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF\n"));
+    // A worker that was killed cannot take its link down, so systemd does.
+    let close = format!("\nExecStopPost=+{} host-network close ", host.layout.binary);
+    assert!(text.contains(&close));
+    assert!(text.contains("\nInaccessiblePaths=/sys/fs/cgroup\n"));
+    // A network that only comes up at its second attempt brings the worker.
+    let text = fs::read_to_string(host.path(network.definition)).unwrap();
+    assert!(text.contains("\nWants=network-online.target canaveral-mesh.service\n"));
+    assert_eq!(
+        installer.install("1.0.0").unwrap().change,
+        InstallChange::Verified
+    );
+
+    // Containers use the network while the daemon and the worker change.
+    host.state.borrow_mut().commands.clear();
+    host.state.borrow_mut().image = NEW.into();
+    host.state.borrow_mut().fail_mesh = NEW.into();
+    assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+    assert_eq!(host.state.borrow().mesh_running, both);
+    host.state.borrow_mut().fail_mesh.clear();
+    assert_eq!(
+        installer.install("1.1.0").unwrap().change,
+        InstallChange::Upgraded
+    );
+    assert_eq!(host.state.borrow().mesh_running, both);
+    let ran = |action: &str, unit: &str| {
+        let command = ["/usr/bin/systemctl", action, unit];
+        host.state
+            .borrow()
+            .commands
+            .iter()
+            .any(|args| *args == command)
+    };
+    assert!(ran("reload", network.service) && ran("stop", worker.service));
+    assert!(!ran("stop", network.service));
+
+    // A worker that stopped is started again by a repeated install.
+    host.state.borrow_mut().mesh_running.remove(worker.service);
+    assert_eq!(
+        installer.install("1.1.0").unwrap().change,
+        InstallChange::Repaired
+    );
+    assert_eq!(host.state.borrow().mesh_running, both);
+
+    // systemd does not run the stop of a network whose start failed.
+    {
+        let mut state = host.state.borrow_mut();
+        state.mesh_running.clear();
+        (state.network_left, state.keep_network) = (true, true);
+    }
+    assert!(installer.uninstall(Removal::KeepState).is_err());
+    assert!(host.entry(host.layout.binary).unwrap().is_some());
+    host.state.borrow_mut().keep_network = false;
+    installer.uninstall(Removal::KeepState).unwrap();
+    assert!(!host.state.borrow().network_left);
+    assert!(ran("stop", network.service));
+    assert!(host.state.borrow().mesh_running.is_empty());
+    for unit in units {
+        assert!(host.entry(unit.definition).unwrap().is_none());
+        assert!(host.entry(unit.enablement()).unwrap().is_none());
+    }
+}
+
+#[test]
+fn a_managed_mesh_needs_linux_and_other_nodes() {
+    let managed = |mode, network| Deployment {
+        mode,
+        network,
+        managed_mesh: true,
+    };
+    let alone = managed(InstallMode::Bootstrap, Network::default());
+    assert!(matches!(alone.validate(), Err(Error::Invalid(reason))
+        if reason.starts_with("a managed mesh needs other nodes")));
+    let network = serde_json::json!({
+        "replication_bind": "192.0.2.1:7101",
+        "enrolment_bind": "192.0.2.1:7443",
+        "mesh_advertise": "auto",
+    });
+    managed(
+        InstallMode::Bootstrap,
+        serde_json::from_value(network).unwrap(),
+    )
+    .validate()
+    .unwrap();
+    let host = Fake::new(Platform::MacOs);
+    let refused = host.installer().install_with_options(
+        "1.0.0",
+        InstallOptions {
+            deployment: Some(managed(InstallMode::HostJoin, Network::default())),
+            ..InstallOptions::default()
+        },
+    );
+    assert!(matches!(
+        refused,
+        Err(Error::Invalid("a managed mesh requires Linux"))
+    ));
+    assert!(host.entry(host.layout.manifest).unwrap().is_none());
+}
+
+#[test]
 fn isolated_supervisor_follows_linux_host_service_lifecycle() {
     for platform in PLATFORMS {
         let host = Fake::new(platform);
@@ -3339,6 +3591,7 @@ fn isolated_supervisor_follows_linux_host_service_lifecycle() {
         let deployment = Deployment {
             mode: InstallMode::HostJoin,
             network: Network::default(),
+            ..Deployment::default()
         };
         installer
             .install_with_options(
@@ -3420,6 +3673,7 @@ fn daemon_upgrade_and_rollback_preserve_the_live_supervisor() {
                 deployment: Some(Deployment {
                     mode: InstallMode::HostJoin,
                     network: Network::default(),
+                    ..Deployment::default()
                 }),
                 ..InstallOptions::default()
             },
@@ -3464,6 +3718,7 @@ fn supervisor_protocol_replacement_waits_for_the_slice_to_empty() {
                 deployment: Some(Deployment {
                     mode: InstallMode::HostJoin,
                     network: Network::default(),
+                    ..Deployment::default()
                 }),
                 ..InstallOptions::default()
             },

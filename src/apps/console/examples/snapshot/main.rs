@@ -30,10 +30,14 @@ Usage: cargo run --example snapshot -- <file.png> [options]
   --scale <number>       Pixels for each point [1]
   --blocks <number>      The blocks on the canvas of a project [12]
   --machines <number>    So many made-up machines on the Cluster screen
+  --projects <number>    So many made-up projects on the Projects screen
 
 Before the screen is drawn, in the order given:
   --keys <key,key>       Press keys, such as tab,down
   --click <name>         Click the control with this name
+  --right-click <x>,<y>  Open the menu of what is there, in points
+  --create               Create the service that the form beside the canvas
+                         holds, which the fake API then has
   --type <text>          Type into the field with the focus, or @file for
                          what that file holds";
 
@@ -59,12 +63,17 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         size: (1280, 800),
         scale: 1.,
         machines: None,
+        projects: None,
         steps: Vec::new(),
         blocks: 12,
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
             file = Some(argument);
+            continue;
+        }
+        if argument == "--create" {
+            snapshot.steps.push(Step::Create);
             continue;
         }
         let value = arguments
@@ -121,11 +130,19 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
+            "--projects" => snapshot.projects = Some(value.parse().map_err(|_| unknown())?),
             "--blocks" => snapshot.blocks = value.parse().map_err(|_| unknown())?,
             "--machines" => snapshot.machines = Some(value.parse().map_err(|_| unknown())?),
             "--keys" => snapshot
                 .steps
                 .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--right-click" => {
+                let (x, y) = value.split_once(',').ok_or_else(unknown)?;
+                snapshot.steps.push(Step::RightClick(
+                    x.parse().map_err(|_| unknown())?,
+                    y.parse().map_err(|_| unknown())?,
+                ));
+            }
             "--click" => snapshot.steps.push(Step::Click(value)),
             "--type" => snapshot.steps.push(Step::Type(value)),
             _ => return Err(format!("{argument} is not an option.").into()),

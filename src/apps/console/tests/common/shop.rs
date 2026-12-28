@@ -1,7 +1,9 @@
 //! A made-up shop in Example Website, small or large, for the canvas of a
 //! project.
 
-use canaveral_sdk::testing::FakeResponse;
+use std::{thread, time::Duration};
+
+use canaveral_sdk::testing::{FakeReply, FakeResponse};
 use serde_json::{json, Value};
 
 use super::fixture::{no_use, Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
@@ -99,6 +101,8 @@ pub struct Shop {
     pub services: Vec<Value>,
     pub volumes: Vec<Value>,
     pub routes: Vec<Value>,
+    /// Where the project keeps its blocks.
+    pub places: Vec<Value>,
 }
 
 impl Shop {
@@ -224,6 +228,46 @@ impl Shop {
                 .reply("getService", FakeResponse::new(200, service.clone()));
         }
         fixture.api.reply("listVolumes", page(&self.volumes));
+        let places = json!({ "places": self.places });
+        fixture
+            .api
+            .reply("getProjectCanvas", FakeResponse::new(200, places));
+    }
+
+    /// Takes in the service that the Console asked for, healthy at once.
+    /// Everything that is read after `answer` has the service.
+    pub fn create(&mut self, fixture: &Fixture, answer: FakeReply) {
+        let request = || {
+            let mut requests = fixture.api.requests();
+            requests.retain(|request| request.operation == "createService");
+            assert!(requests.len() < 2, "only one service is created");
+            requests.pop()
+        };
+        // The request goes out on a thread of the SDK.
+        let request = (0..5_000).find_map(|_| {
+            thread::sleep(Duration::from_millis(1));
+            request()
+        });
+        let request = request.expect("a service is created");
+        let id = request.path.rsplit('/').next().unwrap().to_owned();
+        let asked = &request.body["spec"];
+        let mut service = Self::new(1).services.remove(0);
+        service["id"] = json!(id);
+        service["spec"]["name"] = asked["name"].clone();
+        for field in ["containers/0/image", "containers/0/resources", "replicas"] {
+            let field = format!("/workload/config/{field}");
+            let asked = asked.pointer(&field).unwrap().clone();
+            *service["spec"].pointer_mut(&field).unwrap() = asked;
+        }
+        let copies = service["spec"]["workload"]["config"]["replicas"].as_u64();
+        for field in ["observed", "replicaSteps"] {
+            let all = service[field].as_array_mut().unwrap();
+            all.truncate(copies.unwrap() as usize);
+        }
+        self.services.push(service.clone());
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
     }
 
     /// Answers the reads of the panel of one service, which are its own.

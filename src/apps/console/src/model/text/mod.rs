@@ -57,6 +57,8 @@ pub const FORWARD: &str = "Forward";
 pub const GO_MENU: &str = "Go";
 pub const QUIT: &str = "Quit Canaveral Console";
 pub const TRY_AGAIN: &str = "Try again";
+/// On a screen that needs someone signed in.
+pub const GO_TO_SIGN_IN: &str = "Go to sign in";
 pub const CONNECTING: &str = "Connecting…";
 pub const LOADING: &str = "Loading…";
 

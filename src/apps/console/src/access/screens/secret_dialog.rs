@@ -80,7 +80,6 @@ impl Render for SecretDialog {
             .flex()
             .flex_col()
             .gap_4()
-            .px_4()
             .child(kit::note(
                 "warning",
                 vec![text::dialogs::SHOWN_ONCE.into()],
