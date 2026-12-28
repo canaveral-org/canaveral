@@ -4417,8 +4417,7 @@ mod tests {
                     operator,
                     controller,
                     second.subject.actor(),
-                    object,
-                    closed,
+                    (object, closed),
                     rpc,
                     ready,
                 )

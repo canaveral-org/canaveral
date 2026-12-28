@@ -327,8 +327,7 @@ pub(super) async fn writer(
     operator: Actor,
     controller: NodeActor,
     worker: NodeActor,
-    object: Object,
-    closed: bool,
+    (object, closed): (Object, bool),
     rpc: impl AsyncFn(usize, Uuid, Request) -> Result<Reply, ErrorCode>,
     ready: impl AsyncFn() -> Option<canaveral_domain::PermanentWork>,
 ) {
