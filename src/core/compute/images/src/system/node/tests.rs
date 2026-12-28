@@ -105,7 +105,9 @@ fn plain(byte: u8) -> Vec<u8> {
 #[tokio::test]
 async fn a_listed_image_is_fetched_once_and_shared_as_a_plain_disk() {
     let disk = plain(7);
-    let packed = build(2 * DISK, &[Cluster::Packed(&disk), Cluster::Absent]);
+    // Some filesystems only leave out long empty parts.
+    let size = 1024 * DISK;
+    let packed = build(size, &[Cluster::Packed(&disk)]);
     let fixture = Fixture::new(vec![packed]).await;
     let image = fixture.add(0, None, Packing::Qcow2);
     let images = fixture.open(Limits::default());
@@ -122,8 +124,8 @@ async fn a_listed_image_is_fetched_once_and_shared_as_a_plain_disk() {
 
     let file = hold(&images, image, VM).unwrap();
     let bytes = fs::read(&file.path).unwrap();
-    assert!(bytes == [disk, plain(0)].concat());
-    assert_eq!(file.size, 2 * DISK);
+    assert!(bytes[..DISK as usize] == disk && bytes[DISK as usize..].iter().all(|byte| *byte == 0));
+    assert_eq!((file.size, bytes.len() as u64), (size, size));
     let other = images
         .open(OTHER, image, MediaKind::RawDisk, Uuid::from_u128(12))
         .unwrap();
@@ -135,8 +137,8 @@ async fn a_listed_image_is_fetched_once_and_shared_as_a_plain_disk() {
     let [row] = &images.stored().unwrap()[..] else {
         panic!("one image is stored");
     };
-    assert_eq!((row.size, row.users.len()), (2 * DISK, 2));
-    assert!(row.used >= DISK && row.used < 2 * DISK, "{}", row.used);
+    assert_eq!((row.size, row.users.len()), (size, 2));
+    assert!(row.used >= DISK && row.used < size / 2, "{}", row.used);
     assert_eq!(fs::read_dir(&images.0.partial).unwrap().count(), 0);
 }
 
