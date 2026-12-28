@@ -48,6 +48,8 @@ pub const DISCONNECT_FOLDER_INTRO: &str =
 pub const START: &str = "Start";
 pub const START_TITLE: &str = "Start the database";
 pub const START_INTRO: &str = "The database starts on its machine with the data it had.";
+/// For one that was saved before Canaveral ran servers.
+pub const START_FIRST: &str = "This database has never run, so it holds no data yet. It gets a server with 10 GB of disk space on one machine and starts right away.";
 
 pub const STOP: &str = "Stop";
 pub const STOP_TITLE: &str = "Stop the database";
@@ -59,6 +61,14 @@ pub const DELETE_INTRO: &str =
     "This deletes the database and all its data. It cannot be undone, and Canaveral keeps no copy.";
 pub const DELETE_NAME: &str = "Type the name of the database to delete it";
 pub const DELETE_SUBMIT: &str = "Delete database and data";
+
+/// What starting this database does.
+pub fn start_intro(database: &DatabaseResource) -> &'static str {
+    match database.runtime {
+        Some(_) => START_INTRO,
+        None => START_FIRST,
+    }
+}
 
 /// Which database a dialog is about.
 pub fn of_database(database: &DatabaseResource) -> String {
@@ -130,8 +140,8 @@ pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
         (None, Some(folder)) => format!("{phase} in {folder}"),
         (None, None) => phase.into(),
     };
-    let words = match &status.reason {
-        Some(reason) => format!("{phase} ({})", self::reason(reason)),
+    let words = match status.reason.as_deref().and_then(reason) {
+        Some(reason) => format!("{phase} ({reason})"),
         None => phase,
     };
     Some((tone, words))
@@ -155,24 +165,30 @@ pub fn service(
     }
 }
 
-/// Why a database does not run, in words where the Console has them.
-fn reason(reason: &str) -> String {
-    let known = match reason {
+/// Why a database does not run, in words where the Console has them. Nothing
+/// for a reason that only repeats that it starts, stops or is deleted.
+fn reason(reason: &str) -> Option<String> {
+    let words = match reason {
+        "observation_pending" | "replicas_stopping" | "removal_unconfirmed" => return None,
+        "registry_resolution_unconfirmed" => "its image is not found yet",
+        "volume_not_ready" => "its volume is not ready",
+        "volume_writer_busy" => "its volume is still in use",
+        "replica_unready" => "it does not answer",
+        "execution_unconfirmed" => "its machine has not said what it does",
+        "node_unreachable" => "its machine is out of reach",
         "host_unreachable" => "its machine is gone",
-        "volume_not_ready" => "its machine cannot be reached",
         "stale_copy" => "its machine no longer has the current data",
         "data_discarded" => "its only copy was given up",
         "engine_refused" => "its machine could not use the disk",
         "detach_unconfirmed" => "a service may still be using it",
-        _ => "",
+        _ => {
+            return Some(match PlacementBlockReason::from(reason) {
+                PlacementBlockReason::Unknown(other) => other.replace('_', " "),
+                known => block_reason(&known),
+            })
+        }
     };
-    if !known.is_empty() {
-        return known.into();
-    }
-    match PlacementBlockReason::from(reason) {
-        PlacementBlockReason::Unknown(other) => other.replace('_', " "),
-        known => block_reason(&known),
-    }
+    Some(words.into())
 }
 
 /// The engine of a database, with the version of its server or the size of
@@ -322,11 +338,26 @@ mod tests {
             shown(Phase::Starting, "insufficient_budget"),
             "PostgreSQL 18.7, Starting (no node has enough of its budget free), Not connected"
         );
-        // A reason without words of its own is still shown.
         assert_eq!(
             shown(Phase::NotReady, "node_unreachable"),
-            "PostgreSQL 18.7, Not ready (node unreachable), Not connected"
+            "PostgreSQL 18.7, Not ready (its machine is out of reach), Not connected"
         );
+        // A reason without words of its own is still shown.
+        assert_eq!(
+            shown(Phase::NotReady, "something_new"),
+            "PostgreSQL 18.7, Not ready (something new), Not connected"
+        );
+        // An ordinary start, stop or deletion needs no reason.
+        for (phase, reason, words) in [
+            (Phase::Starting, "observation_pending", "Starting"),
+            (Phase::Stopping, "replicas_stopping", "Stopping"),
+            (Phase::Deleting, "removal_unconfirmed", "Being deleted"),
+        ] {
+            assert_eq!(
+                shown(phase, reason),
+                format!("PostgreSQL 18.7, {words}, Not connected")
+            );
+        }
     }
 
     #[test]
