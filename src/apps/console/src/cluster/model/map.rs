@@ -306,9 +306,11 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
 fn copy_tone(state: &CopyState) -> Tone {
     match state {
         CopyState::Healthy => Tone::Good,
-        CopyState::Starting | CopyState::Waiting | CopyState::Replacing | CopyState::Removing => {
-            Tone::Busy
-        }
+        CopyState::Starting
+        | CopyState::Waiting
+        | CopyState::Replacing
+        | CopyState::Removing
+        | CopyState::Stopping => Tone::Busy,
         CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
         CopyState::Broken | CopyState::Stopped => Tone::Danger,
         CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
