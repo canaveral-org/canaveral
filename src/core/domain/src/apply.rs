@@ -1488,9 +1488,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
-        QueryKind::ServiceMove { object, time } => {
-            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
-        }
+        QueryKind::ServiceMove { object, time } => container::placement::next_move(
+            reader,
+            &environment::Quota,
+            &environment::Holds,
+            identity,
+            object,
+            time,
+        )?,
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,

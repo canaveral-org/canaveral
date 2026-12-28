@@ -102,7 +102,25 @@ pub struct ServiceRollout {
     /// copy has to go even when its settings are the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart_from: Option<Version>,
+    /// New copies without a health check, and since when each keeps running.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settling: BTreeMap<u16, SettlingCopy>,
 }
+
+/// A new copy that has to keep running for [`SETTLE_SECONDS`] before the next
+/// one is replaced, because nothing else says that it works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SettlingCopy {
+    /// The permit it runs with, and how often it had ended by then.
+    pub permit: Version,
+    pub exits: u32,
+    /// The service clock when it was first seen running.
+    pub since: Timestamp,
+}
+
+/// How long a new copy without a health check has to keep running.
+pub const SETTLE_SECONDS: Timestamp = 10;
 
 /// Settings a service had before the current ones.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -141,6 +159,9 @@ pub enum ServiceMove {
     /// Stop the copy in `replica`, which runs earlier settings, and start one
     /// with the new settings in its slot.
     Replace { replica: u16 },
+    /// The new copy in `slot` runs, but has no health check. Note the time, so
+    /// it can show that it keeps running.
+    Settle { slot: u16 },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

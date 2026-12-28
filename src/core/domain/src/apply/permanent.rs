@@ -57,6 +57,27 @@ fn combine(left: EphemeralCapacity, right: EphemeralCapacity) -> EphemeralCapaci
     }
 }
 
+/// Whether the project has room for one more copy of this service. An extra
+/// copy during a change is not charged, because it is gone afterwards, but it
+/// does not start above the limit either.
+pub(in crate::apply) fn quota_allows_one_more(
+    reader: &impl Reader,
+    quota: &impl TenantQuota,
+    value: &PermanentResource,
+) -> Decision<bool> {
+    let copy = EphemeralCapacity {
+        count: 1,
+        resources: value.spec.replica_resources(),
+    };
+    for scope in EphemeralScope::for_project(value.project) {
+        let held = combine(usage(reader, scope)?, quota.ephemeral_held(reader, scope)?);
+        if !combine(held, copy).fits(quota.limits(reader, scope)?.held) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn update_quota(
     plan: &mut Plan,
     reader: &impl Reader,

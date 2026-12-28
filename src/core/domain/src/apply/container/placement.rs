@@ -69,18 +69,18 @@ fn choose(
     if !moves::wanted(reader, object, value, replica)? {
         return Ok(PlacementDecision::blocked(ErrorCode::PermanentBusy));
     }
-    place(reader, holds, controller, object, replica, value, time)
+    let gate = Gate::Controller { controller, time };
+    place(reader, holds, object, replica, value, gate)
 }
 
 /// Places the slot `replica`, whether or not the service wants it yet.
 fn place(
     reader: &impl Reader,
     holds: &impl PlacementHolds,
-    controller: NodeActor,
     object: Object,
     replica: u16,
     value: &PermanentResource,
-    time: PlacementTime,
+    gate: Gate,
 ) -> Decision<PlacementDecision> {
     let blocked = PlacementDecision::blocked;
     let service = value;
@@ -103,7 +103,6 @@ fn place(
     let held = replicas_by_node(reader, object, service, replica)?;
     let mut candidates = Vec::new();
     for node in nodes(reader)? {
-        let gate = Gate::Controller { controller, time };
         if let HostVerdict::Candidate(explanation) = host_verdict(
             reader, holds, &node, value, assignment, required, clock, gate,
         )? {
@@ -667,6 +666,7 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 /// comes back when the host does.
 fn due_move(
     reader: &impl Reader,
+    quota: &impl TenantQuota,
     holds: &impl PlacementHolds,
     controller: NodeActor,
     object: Object,
@@ -685,12 +685,14 @@ fn due_move(
         Some(copy) => copy.generation,
         None => rollout.kept.get(&slot).copied().unwrap_or(value.generation),
     };
-    let fits = |slot| -> Decision<bool> {
+    let gate = Gate::Controller { controller, time };
+    let fits_under = |slot, gate| -> Decision<bool> {
         Ok(matches!(
-            place(reader, holds, controller, object, slot, value, time)?,
+            place(reader, holds, object, slot, value, gate)?,
             PlacementDecision::Place { .. }
         ))
     };
+    let fits = |slot| fits_under(slot, gate);
     // The copy in `slot` serves from a host that is not draining.
     let settled = |slot| -> Decision<bool> {
         Ok(
@@ -739,29 +741,53 @@ fn due_move(
         .values()
         .any(|copy| copy.reason == MoveReason::Drain);
     if !draining {
-        let healthy = |slot| -> Decision<bool> {
-            Ok(readiness::ready(reader, object, slot, clock)?
-                .is_some_and(|copy| copy.host_eligible))
+        let mut unseen = None;
+        let mut healthy = |slot, new: bool| -> Decision<bool> {
+            let Some(copy) =
+                readiness::ready(reader, object, slot, clock)?.filter(|copy| copy.host_eligible)
+            else {
+                return Ok(false);
+            };
+            if !new {
+                return Ok(true);
+            }
+            Ok(
+                match rollout::proof(reader, value, &rollout, copy.work, clock)? {
+                    rollout::Proof::Given => true,
+                    rollout::Proof::Running => false,
+                    rollout::Proof::Unseen(_) => {
+                        unseen = Some(slot);
+                        false
+                    }
+                },
+            )
         };
         let extra = match moves.standins.iter().next() {
-            Some((&slot, copy)) => Some(change::Extra {
-                slot,
-                healthy: healthy(slot)?,
-                usable: !moves::over(value, &rollout, copy),
-            }),
+            Some((&slot, copy)) => {
+                let usable = !moves::over(value, &rollout, copy);
+                Some(change::Extra {
+                    slot,
+                    healthy: healthy(slot, usable)? || (usable && finished(slot)?),
+                    usable,
+                })
+            }
             None => None,
         };
         let mut copies = Vec::new();
         for slot in 0..value.spec.replica_count() {
+            let old = rollout::outdated(reader, object, value, &rollout, slot)?;
             copies.push(change::Copy {
                 slot,
-                old: rollout::outdated(reader, object, value, &rollout, slot)?,
-                healthy: healthy(slot)?,
-                ended: ended(slot)?,
+                old,
+                healthy: healthy(slot, !old && !rollout.kept.contains_key(&slot))?,
+                ended: if old { ended(slot)? } else { finished(slot)? },
             });
         }
         let changing = copies.iter().any(|copy| copy.old);
         if changing || extra.is_some() {
+            if let Some(slot) = unseen {
+                return Ok(Some(ServiceMove::Settle { slot }));
+            }
             match change::due(&copies, extra) {
                 change::Due::Finish => {
                     if let Some(extra) = extra.filter(|extra| extra.usable) {
@@ -769,10 +795,24 @@ fn due_move(
                     }
                 }
                 change::Due::Cover { home } => {
-                    if let Some(slot) = moves::free_slot(reader, object, value)? {
+                    let spare = permanent::quota_allows_one_more(reader, quota, value)?;
+                    if let Some(slot) = moves::free_slot(reader, object, value)?.filter(|_| spare) {
                         if fits(slot)? {
                             return Ok(Some(ServiceMove::StartNew { home }));
                         }
+                        // After a restart control first has to admit every
+                        // host again. Do not take that for a full cluster.
+                        if fits_under(slot, Gate::Committed)? {
+                            return Ok(None);
+                        }
+                    }
+                    // Without room for an extra copy, the new copy takes the
+                    // place of an old one.
+                    if change::in_place(&copies, home)
+                        && ready(reader, quota, object, value)?
+                        && takes_over(reader, holds, object, value, home, clock, gate)?
+                    {
+                        return Ok(Some(ServiceMove::Replace { replica: home }));
                     }
                 }
                 change::Due::Replace { slot } => {
@@ -869,6 +909,30 @@ fn due_move(
     Ok(None)
 }
 
+/// Whether the host of the copy in `slot` can also run it with the current
+/// settings, in the room that the copy gives back. An edit cannot change how
+/// much a running copy uses.
+fn takes_over(
+    reader: &impl Reader,
+    holds: &impl PlacementHolds,
+    object: Object,
+    value: &PermanentResource,
+    slot: u16,
+    clock: u64,
+    gate: Gate,
+) -> Decision<bool> {
+    let assignment = permanent_assignment(object, slot);
+    let Some(held) = value_reservation(reader, assignment)? else {
+        return Ok(true);
+    };
+    let node = match mutation::cluster_view::node_at(reader, held.node) {
+        Ok(node) => node,
+        Err(Failure::Rejected(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(host_request(reader, holds, &node, value, assignment, None, clock, gate)?.is_ok())
+}
+
 /// Whether the node still holds a copy of a service that can run elsewhere.
 fn holds_movable_service(reader: &impl Reader, node: NodeActor) -> Decision<bool> {
     let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
@@ -895,6 +959,7 @@ fn holds_movable_service(reader: &impl Reader, node: NodeActor) -> Decision<bool
 
 pub(in crate::apply) fn next_move(
     reader: &impl Reader,
+    quota: &impl TenantQuota,
     holds: &impl PlacementHolds,
     identity: Identity,
     object: Object,
@@ -906,7 +971,7 @@ pub(in crate::apply) fn next_move(
     };
     let (value, _) = service(reader, object)?;
     Ok(View::ServiceMove(due_move(
-        reader, holds, controller, object, &value, time,
+        reader, quota, holds, controller, object, &value, time,
     )?))
 }
 
@@ -1655,7 +1720,7 @@ pub(in crate::apply) fn prepare(
         }
         Move { object, next } => {
             let (value, _) = service(reader, object)?;
-            if due_move(reader, holds, controller, object, &value, time)? != Some(next) {
+            if due_move(reader, quota, holds, controller, object, &value, time)? != Some(next) {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
             match next {
@@ -1687,6 +1752,9 @@ pub(in crate::apply) fn prepare(
                     permanent::publish(&mut plan, object, value)?;
                     plan.outcome = Applied::Empty;
                 }
+                ServiceMove::Settle { slot } => {
+                    rollout::settle(&mut plan, reader, object, &value, slot, clock)?;
+                }
                 ServiceMove::Vacate { replica } => {
                     moves::vacate(&mut plan, reader, object, replica)?;
                     // The copy no longer serves endpoints.
@@ -1695,6 +1763,7 @@ pub(in crate::apply) fn prepare(
                 }
                 ServiceMove::Retire { slot } => {
                     moves::retire(&mut plan, reader, object, slot)?;
+                    rollout::finish(&mut plan, reader, object)?;
                     permanent::publish(&mut plan, object, value)?;
                     plan.outcome = Applied::Empty;
                 }

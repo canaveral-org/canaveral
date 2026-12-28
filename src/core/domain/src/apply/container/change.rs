@@ -15,7 +15,8 @@ pub(in crate::apply) struct Copy {
     /// It runs earlier settings and has to be replaced.
     pub old: bool,
     pub healthy: bool,
-    /// It ended, and the restart policy starts nothing more in this slot.
+    /// It ended, and the restart policy starts nothing more in this slot. A
+    /// new copy counts only when it ended without an error.
     pub ended: bool,
 }
 
@@ -51,7 +52,10 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
     }
     // An old copy that serves nobody goes first, so it costs no capacity.
     let next = old().find(|copy| !copy.healthy).or_else(|| old().next());
-    if let Some(copy) = copies.iter().find(|copy| !copy.old && !copy.healthy) {
+    if let Some(copy) = copies
+        .iter()
+        .find(|copy| !copy.old && !copy.healthy && !copy.ended)
+    {
         return Due::AwaitHealthy { slot: copy.slot };
     }
     let Some(next) = next else {
@@ -63,6 +67,19 @@ pub(in crate::apply) fn due(copies: &[Copy], extra: Option<Extra>) -> Due {
         Some(extra) if !extra.healthy => Due::AwaitHealthy { slot: extra.slot },
         Some(_) => Due::Replace { slot: next.slot },
     }
+}
+
+/// Whether the old copy in `slot` can stop without an extra copy, when there
+/// is no room for one. Then the service has one copy less for a while, so all
+/// others have to be healthy.
+pub(in crate::apply) fn in_place(copies: &[Copy], slot: u16) -> bool {
+    copies
+        .iter()
+        .find(|copy| copy.slot == slot)
+        .is_some_and(|copy| !copy.healthy)
+        || copies
+            .iter()
+            .all(|copy| copy.slot == slot || copy.healthy || copy.ended)
 }
 
 #[cfg(test)]
@@ -138,6 +155,13 @@ mod tests {
     }
 
     #[test]
+    fn a_new_copy_that_did_its_work_holds_nothing_up() {
+        let mut now = copies(&[false, true]);
+        (now[0].healthy, now[0].ended) = (false, true);
+        assert_eq!(due(&now, extra(true)), Due::Replace { slot: 1 });
+    }
+
+    #[test]
     fn an_old_copy_that_serves_nobody_is_replaced_first() {
         let mut now = copies(&[true, true, true]);
         now[2].healthy = false;
@@ -164,6 +188,17 @@ mod tests {
             due(&copies(&[true, true]), overtaken),
             Due::AwaitGone { slot: EXTRA }
         );
+    }
+
+    #[test]
+    fn without_room_only_one_healthy_copy_is_missing_at_a_time() {
+        let mut now = copies(&[true, true, true]);
+        assert!(in_place(&now, 0));
+        now[2].healthy = false;
+        assert!(!in_place(&now, 0), "copy 2 is down already");
+        assert!(in_place(&now, 2), "stopping it costs nothing");
+        now[2].ended = true;
+        assert!(in_place(&now, 0), "copy 2 is not expected back");
     }
 
     #[test]

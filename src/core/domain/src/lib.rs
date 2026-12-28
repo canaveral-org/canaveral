@@ -137,7 +137,8 @@ pub use recovery_key::{
 pub use remote_service::{
     MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
     RemoteResult, RemoteVolumeWork, ServiceHistory, ServiceMove, ServiceMoves, ServiceRollout,
-    ServiceVersion, ServiceVolumeCopy, StandIn, WithdrawnSlot, MAX_SERVICE_VERSIONS,
+    ServiceVersion, ServiceVolumeCopy, SettlingCopy, StandIn, WithdrawnSlot, MAX_SERVICE_VERSIONS,
+    SETTLE_SECONDS,
 };
 pub use store::LocalVolumeCursor;
 pub use store::{

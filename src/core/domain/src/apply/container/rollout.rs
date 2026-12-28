@@ -7,8 +7,7 @@
 
 use super::{moves, ServiceView};
 use crate::apply::*;
-use crate::MAX_SERVICE_VERSIONS;
-use canaveral_domain_container::MAX_SERVICE_REPLICAS;
+use crate::{MAX_SERVICE_VERSIONS, SETTLE_SECONDS};
 use std::collections::BTreeSet;
 
 pub(in crate::apply) fn rollout(
@@ -114,8 +113,7 @@ pub(in crate::apply) fn outdated(
 }
 
 /// Whether a change from `earlier` to `value` can replace the copies one by
-/// one. With one copy, a volume, other ports or no slot number left for an
-/// extra copy, they stop first.
+/// one. With one copy, a volume or other ports, they stop first.
 fn one_by_one(
     reader: &impl Reader,
     object: Object,
@@ -132,7 +130,6 @@ fn one_by_one(
     };
     Ok(earlier.spec.replica_count() > 1
         && value.spec.replica_count() > 1
-        && earlier.spec.replica_count().max(value.spec.replica_count()) < MAX_SERVICE_REPLICAS
         && earlier.spec.volume_ids().is_empty()
         && value.spec.volume_ids().is_empty()
         && ports(&earlier.spec) == ports(&value.spec)
@@ -194,6 +191,92 @@ pub(in crate::apply) fn begin(
     Ok(next)
 }
 
+/// Whether a new copy that is ready has shown that it works.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::apply) enum Proof {
+    Given,
+    /// It has no health check and has not run long enough.
+    Running,
+    /// The same, and its time is not noted yet, or it ended since.
+    Unseen(SettlingCopy),
+}
+
+/// Judges the ready copy `work`, which runs the current settings `value`. A
+/// health check is proof by itself. Without one, a program that ends right
+/// after its start would look ready in between, so it has to keep running.
+pub(in crate::apply) fn proof(
+    reader: &impl Reader,
+    value: &PermanentResource,
+    rollout: &ServiceRollout,
+    work: PermanentWork,
+    clock: Timestamp,
+) -> StorageResult<Proof> {
+    let PermanentConfig::Service(service) = &value.spec.workload else {
+        return Err(StoreError::Corrupt);
+    };
+    if service
+        .containers
+        .iter()
+        .all(|container| container.health_check.is_some())
+    {
+        return Ok(Proof::Given);
+    }
+    let exits = permanent::runs(reader, work.object)?
+        .get(&work.permit.id)
+        .and_then(|run| run.sample)
+        .map_or(0, |sample| sample.exits);
+    Ok(match rollout.settling.get(&work.replica) {
+        Some(seen) if seen.permit == work.permit.id && seen.exits == exits => {
+            if clock.saturating_sub(seen.since) >= SETTLE_SECONDS {
+                Proof::Given
+            } else {
+                Proof::Running
+            }
+        }
+        _ => Proof::Unseen(SettlingCopy {
+            permit: work.permit.id,
+            exits,
+            since: clock,
+        }),
+    })
+}
+
+/// Notes since when the new copy in `slot` runs.
+pub(in crate::apply) fn settle(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    value: &PermanentResource,
+    slot: u16,
+    clock: Timestamp,
+) -> Decision<()> {
+    let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
+    let mut rollout = rollout(reader, object)?;
+    let copy = super::readiness::ready(reader, object, slot, clock)?
+        .ok_or(ErrorCode::PermanentReportStale)?;
+    let Proof::Unseen(seen) = proof(reader, value, &rollout, copy.work, clock)? else {
+        return Err(ErrorCode::PermanentReportStale.into());
+    };
+    rollout.settling.insert(slot, seen);
+    plan.stage(service.stage_rollout(rollout));
+    Ok(())
+}
+
+/// Forgets how long the new copies ran, once no step asks for it any more.
+pub(in crate::apply) fn finish(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+) -> Decision<()> {
+    let service = ServiceView::of(object).ok_or(ErrorCode::InvalidRequest)?;
+    let mut rollout = rollout(reader, object)?;
+    if rollout.kept.is_empty() && !rollout.settling.is_empty() {
+        rollout.settling.clear();
+        plan.stage(service.stage_rollout(rollout));
+    }
+    Ok(())
+}
+
 /// Gives the slot `replica` the current settings. Its copy loses its permit
 /// with that, stops, and is placed again.
 pub(in crate::apply) fn replace(
@@ -222,8 +305,14 @@ pub(in crate::apply) fn release(
     if rollout.kept.remove(&replica).is_none() {
         return Ok(());
     }
+    // What stood in this slot before says nothing about the next copy.
+    rollout.settling.remove(&replica);
     if rollout.kept.is_empty() {
         rollout.restart_from = None;
+        // With an extra copy, one more step follows.
+        if moves::moves(reader, object)?.standins.is_empty() {
+            rollout.settling.clear();
+        }
     }
     plan.stage(service.stage_rollout(rollout));
     Ok(())

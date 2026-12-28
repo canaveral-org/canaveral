@@ -608,6 +608,7 @@ impl PlacementReconciler {
             ServiceMove::Retire { slot } => ("retire", slot),
             ServiceMove::StartNew { home } => ("start_new", home),
             ServiceMove::Replace { replica } => ("replace", replica),
+            ServiceMove::Settle { slot } => ("settle", slot),
         };
         tracing::info!(
             condition = SERVICE_MOVED,

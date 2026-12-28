@@ -6,6 +6,7 @@
 
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement, MAX_SERVICE_REPLICAS};
+use crate::SETTLE_SECONDS;
 
 pub(super) struct Cluster {
     pub(super) tx: MemoryTransaction,
@@ -215,7 +216,7 @@ impl Cluster {
     /// reporting running work and stops work it gets no images for or that
     /// lost its lease with its service. It then confirms the addresses and
     /// networks it cleaned up.
-    fn hosts(&mut self) {
+    pub(super) fn hosts(&mut self) {
         for host in self.hosts.clone() {
             attest(&mut self.tx, host);
             let mut after = None;
@@ -336,16 +337,49 @@ impl Cluster {
         let mut quiet = 0;
         for _ in 0..160 {
             let before = self.tx.rows().clone();
+            let settling = self.settling();
+            if settling {
+                self.tick(2);
+            }
             self.control();
             self.check(least, "after control");
             self.hosts();
             self.check(least, "after the hosts");
-            quiet = if self.quiet(&before) { quiet + 1 } else { 0 };
+            quiet = if self.quiet(&before) && !settling {
+                quiet + 1
+            } else {
+                0
+            };
             if quiet == 2 {
                 return;
             }
         }
         panic!("the cluster does not settle: {:?}", self.moves());
+    }
+
+    /// A new copy still has to show that it keeps running.
+    fn settling(&self) -> bool {
+        let now = maintenance::clock(&self.tx).unwrap().at;
+        container::rollout::rollout(&self.tx, self.service())
+            .unwrap()
+            .settling
+            .values()
+            .any(|copy| now < copy.since + SETTLE_SECONDS)
+    }
+
+    pub(super) fn tick(&mut self, elapsed_seconds: u8) {
+        let expected_at = maintenance::clock(&self.tx).unwrap().at;
+        let tick = CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::AdvanceClock {
+                expected_at,
+                elapsed_seconds,
+            },
+        };
+        assert_eq!(run(&mut self.tx, tick), Applied::Empty);
     }
 
     fn check(&self, least: u16, when: &str) {
@@ -380,7 +414,7 @@ impl Cluster {
         container::moves::moves(&self.tx, self.service()).unwrap()
     }
 
-    fn reserved(&self, node: NodeActor) -> usize {
+    pub(super) fn reserved(&self, node: NodeActor) -> usize {
         mutation::cluster_view::ledger(&OwnerView::reader(&self.tx), node.node_id)
             .unwrap()
             .reservations

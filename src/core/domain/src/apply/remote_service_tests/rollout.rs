@@ -238,3 +238,93 @@ fn only_the_latest_versions_are_kept() {
     made.pop();
     assert_eq!(versions(&cluster), made[made.len() - 10..]);
 }
+
+/// The hosts are full, so the new copies take the places of the old ones.
+#[test]
+fn without_room_for_an_extra_copy_one_copy_at_a_time_is_missing() {
+    let mut cluster = Cluster::new(&HOSTS, 3);
+    let service = cluster.service();
+    for host in HOSTS {
+        cluster.resize(host, 32 * cluster.reserved(host) as u64);
+    }
+    let new = rename(&mut cluster, "renamed");
+    assert_eq!(
+        cluster.next_move(service),
+        Some(ServiceMove::Replace { replica: 0 })
+    );
+    cluster.settle(2);
+    assert_eq!(generations(&cluster, 3), [new; 3]);
+    assert_eq!(cluster.serving(service).len(), 3);
+
+    cluster.broken_from = new + 1;
+    let broken = rename(&mut cluster, "broken");
+    cluster.settle(2);
+    assert_eq!(
+        generations(&cluster, 3),
+        [broken, new, new],
+        "the first new copy never works, so the others stay"
+    );
+}
+
+/// Control has admitted no host again after its restart. That is no reason
+/// to give up a copy that serves.
+#[test]
+fn a_host_that_control_has_not_admitted_again_is_not_a_full_one() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let service = cluster.service();
+    rename(&mut cluster, "renamed");
+    let next = |time| {
+        let View::ServiceMove(next) = read_as(
+            &cluster.tx,
+            Actor::Node(CONTROL),
+            QueryKind::ServiceMove {
+                object: service,
+                time,
+            },
+        )
+        .unwrap() else {
+            panic!("no move view")
+        };
+        next
+    };
+    assert_eq!(next(SAMPLE), Some(ServiceMove::StartNew { home: 0 }));
+    let restarted = PlacementTime {
+        boot: id(124),
+        ..SAMPLE
+    };
+    assert_eq!(next(restarted), None);
+}
+
+/// Without a health check a copy looks ready as soon as it runs.
+#[test]
+fn a_new_copy_that_ends_soon_after_its_start_replaces_nothing() {
+    let mut cluster = Cluster::new(&HOSTS, 2);
+    let before = copies(&cluster, 2);
+    rename(&mut cluster, "renamed");
+    let mut ended = 0;
+    for _ in 0..40 {
+        cluster.tick(1);
+        cluster.control();
+        cluster.hosts();
+        cluster.control();
+        ended += usize::from(cluster.end(31, 1));
+        assert_eq!(copies(&cluster, 2), before, "both old copies stay");
+    }
+    assert!(ended > 0, "the extra copy ran at least once");
+}
+
+#[test]
+fn a_service_with_every_slot_in_use_changes_one_copy_at_a_time() {
+    let replicas = crate::container::MAX_SERVICE_REPLICAS;
+    let mut cluster = Cluster::new(&HOSTS, replicas);
+    for host in HOSTS {
+        cluster.resize(host, 250 * u64::from(replicas));
+    }
+    cluster.settle(0);
+    let old = copies(&cluster, 1)[0].0;
+    cluster.broken_from = old + 1;
+    let new = rename(&mut cluster, "renamed");
+    cluster.settle(replicas - 1);
+    let now = generations(&cluster, replicas);
+    assert_eq!(now.iter().filter(|copy| **copy == new).count(), 1);
+}
