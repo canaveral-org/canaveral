@@ -1,7 +1,7 @@
 //! System images as the VM and sandbox drivers see them: name an image, get a
 //! verified local file that many machines may read at the same time.
 
-use crate::{download::Progress, MediaKind};
+use crate::{download::Progress, Digest, MediaKind};
 use std::fs::File;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -42,6 +42,8 @@ pub struct ImageFile {
     pub path: PathBuf,
     pub file: File,
     pub media: MediaKind,
+    /// The SHA-256 of exactly this file, not of what the publisher ships.
+    pub digest: Digest,
     /// The length of the file. For a disk this is the smallest disk a machine
     /// can have.
     pub size: u64,
