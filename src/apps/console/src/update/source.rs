@@ -2,11 +2,17 @@
 //! Nothing can send one. The Console asks, and says nothing about the person,
 //! the Mac or the installation.
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Child, Command},
+    thread,
+    time::Duration,
+};
 
 use serde_json::Value;
 
-use super::{Offer, Problem, Track};
+use super::{Offer, Problem, Quitting, Track};
 
 pub const MANIFEST: &str = "update.json";
 pub const SIGNATURE: &str = "update.json.sig";
@@ -25,11 +31,11 @@ pub trait Source: Send + Sync {
 
 /// GitHub, over https. This uses the `curl` of macOS: the only HTTP library of
 /// the Console is the SDK's, which speaks to an installation and nothing else.
-pub struct GitHub;
+pub struct GitHub(pub Quitting);
 
 impl GitHub {
-    fn curl(address: &str, limit: u64, path: &Path) -> Result<(), Problem> {
-        let status = Command::new("/usr/bin/curl")
+    fn curl(&self, address: &str, limit: u64, path: &Path) -> Result<(), Problem> {
+        let child = Command::new("/usr/bin/curl")
             // First, so that a .curlrc of the person changes nothing.
             .arg("--disable")
             .args(["--fail", "--silent", "--location", "--max-redirs", "5"])
@@ -42,9 +48,26 @@ impl GitHub {
             .arg("--output")
             .arg(path)
             .args(["--url", address])
-            .status()
+            .spawn()
             .map_err(|_| Problem::Unreachable)?;
-        status.success().then_some(()).ok_or(Problem::Unreachable)
+        finish(child, &self.0)
+            .then_some(())
+            .ok_or(Problem::Unreachable)
+    }
+}
+
+/// Whether a download ends well. Quitting stops it: nobody would use it.
+pub(super) fn finish(mut child: Child, quitting: &Quitting) -> bool {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if !quitting.asked() => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return false;
+            }
+        }
     }
 }
 
@@ -52,12 +75,12 @@ impl Source for GitHub {
     fn list(&self) -> Result<Vec<u8>, Problem> {
         let directory = tempfile::tempdir().map_err(|_| Problem::Unreachable)?;
         let path = directory.path().join("releases.json");
-        Self::curl(LIST, LARGEST_LIST, &path)?;
+        self.curl(LIST, LARGEST_LIST, &path)?;
         fs::read(path).map_err(|_| Problem::Unreachable)
     }
 
     fn fetch(&self, tag: &str, name: &str, limit: u64, path: &Path) -> Result<(), Problem> {
-        Self::curl(&format!("{DOWNLOADS}/{tag}/{name}"), limit, path)
+        self.curl(&format!("{DOWNLOADS}/{tag}/{name}"), limit, path)
     }
 }
 

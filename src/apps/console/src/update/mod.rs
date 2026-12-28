@@ -141,6 +141,7 @@ pub struct Setup {
     pub number: u64,
     pub keys: Keys,
     pub source: Arc<dyn Source>,
+    pub quitting: Quitting,
 }
 
 impl Setup {
@@ -148,16 +149,19 @@ impl Setup {
     fn built_in() -> Result<Self, Problem> {
         let keys = Keys::built_in().ok_or(Problem::NotAnApp)?;
         let number = Build::current().number.ok_or(Problem::NotAnApp)?;
+        let quitting = Quitting::default();
         let executable = std::env::current_exe().map_err(|_| Problem::NotAnApp)?;
         Ok(Self {
             installed: Installed::of(&executable)?,
             number,
             keys,
-            source: Arc::new(source::GitHub),
+            source: Arc::new(source::GitHub(quitting.clone())),
+            quitting,
         })
     }
 
     fn check(&self, track: Track) -> Result<Option<Offer>, Problem> {
+        let _downloading = self.quitting.hold();
         let Some(found) = source::look(&*self.source, track, self.number)? else {
             return Ok(None);
         };
@@ -179,7 +183,6 @@ pub struct Updater {
     state: State,
     /// The check or the installation that is under way.
     working: Option<Task<()>>,
-    quitting: Quitting,
     _daily: Option<Task<()>>,
     _quit: Subscription,
 }
@@ -223,11 +226,12 @@ impl Updater {
             track: track.unwrap_or_default(),
             state,
             working: None,
-            quitting: Quitting::default(),
             _daily: daily,
             // However the Console is quit, this runs before the process ends.
             _quit: cx.on_app_quit(|this, _| {
-                this.quitting.stop();
+                if let Some(setup) = &this.setup {
+                    setup.quitting.stop();
+                }
                 std::future::ready(())
             }),
         }
@@ -291,13 +295,11 @@ impl Updater {
         };
         self.state = State::Installing(offer.clone());
         cx.notify();
-        let quitting = self.quitting.clone();
         let installed = bridge::run_blocking(cx, move || {
-            setup.installed.prepare(&offer, &*setup.source)?.install(
-                setup.number,
-                PATIENCE,
-                &quitting,
-            )
+            setup
+                .installed
+                .prepare(&offer, &*setup.source, &setup.quitting)?
+                .install(setup.number, PATIENCE, &setup.quitting)
         });
         self.working = Some(cx.spawn(async move |this, cx| {
             let installed = installed.await;

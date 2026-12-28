@@ -8212,6 +8212,7 @@ coverage:
           - canaveral_console::update::tests::the_track_is_kept_on_the_app
           - canaveral_console::update::tests::a_build_that_does_not_start_is_taken_back
           - canaveral_console::update::tests::panel::quitting_before_the_new_build_has_started_puts_this_one_back
+          - canaveral_console::update::tests::quitting_stops_a_download_and_leaves_nothing_of_it
           - canaveral_console::update::tests::an_app_where_it_cannot_be_replaced_says_so
       - job: core/console
         tests:

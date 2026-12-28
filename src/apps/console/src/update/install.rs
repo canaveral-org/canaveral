@@ -97,13 +97,21 @@ impl Installed {
 
     /// Downloads the build and checks everything about it. The running app is
     /// not touched.
-    pub fn prepare(&self, offer: &Offer, source: &dyn Source) -> Result<Prepared, Problem> {
+    pub fn prepare(
+        &self,
+        offer: &Offer,
+        source: &dyn Source,
+        quitting: &Quitting,
+    ) -> Result<Prepared, Problem> {
         if !system_version().is_some_and(|system| offer.runs_on(&system)) {
             return Err(Problem::NeedsSystem(offer.minimum_system.clone()));
         }
+        // Until the download is there, quitting waits for its folder to go.
+        let downloading = quitting.hold();
         let work = self.work()?;
         let archive = work.path().join("download.zip");
         source.fetch(&source::tag(offer), &offer.archive, offer.size, &archive)?;
+        drop(downloading);
         let bytes = fs::read(&archive).map_err(|_| Problem::Unreachable)?;
         if !offer.matches(&bytes) {
             return Err(Refusal::Changed.into());
@@ -185,25 +193,26 @@ pub struct Prepared {
     work: TempDir,
 }
 
-/// Lets the Console quit while it is being replaced. Only this process can put
-/// the older app back, so quitting does that first.
+/// Lets the Console quit while it downloads a build or is being replaced. Only
+/// this process can put the older app back, so quitting does that first.
 #[derive(Clone, Default)]
 pub struct Quitting(Arc<(AtomicBool, Mutex<()>)>);
 
 impl Quitting {
-    /// Stops an installation. When this returns, the new app has started or
-    /// the older one is in its place, and no exchange follows.
+    /// Stops a download or an installation. When this returns, the new app has
+    /// started or the older one is in its place, and no exchange follows.
     pub fn stop(&self) {
         self.0 .0.store(true, Ordering::SeqCst);
         drop(self.hold());
     }
 
-    fn asked(&self) -> bool {
+    pub(super) fn asked(&self) -> bool {
         self.0 .0.load(Ordering::SeqCst)
     }
 
-    /// Held from before the apps are exchanged until that is final.
-    fn hold(&self) -> MutexGuard<'_, ()> {
+    /// Held during what quitting has to wait for: a download, which it stops,
+    /// and an exchange of the apps until that is final.
+    pub(super) fn hold(&self) -> MutexGuard<'_, ()> {
         self.0 .1.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
