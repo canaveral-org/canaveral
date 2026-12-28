@@ -138,11 +138,6 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     project.volume(json!([]));
     project.service("web", &[1]);
     project.route("shop.example", 1, "http");
-    project.services[0].ingress_routes = serde_json::from_value(json!([
-        { "routeId": id(1, 1), "state": "serving", "reason": "serving", "port": 443,
-          "claimGeneration": 1 },
-    ]))
-    .unwrap();
     let map = project.map();
     let (route, web, volume) = (
         Thing::Route(id(1, 1)),
@@ -167,8 +162,6 @@ fn a_project_becomes_blocks_with_the_lines_that_exist() {
     // The nodes are read only for an operator, and an ID would say nothing.
     assert_eq!(map.blocks[&web].detail.as_deref(), Some("Service"));
     assert_eq!(map.blocks[&route].label, "shop.example");
-    // Only the service says that its address is published.
-    assert_eq!(state(&map, route), (Tone::Active, "Published"));
     assert_eq!(value(&map, route, "Port"), Some("http"));
     assert_eq!(state(&map, volume), (Tone::Active, "In use"));
     let detail = map.blocks[&volume].detail.as_deref();
@@ -207,6 +200,58 @@ fn what_is_gone_is_said_and_gets_no_line() {
     );
     // Nothing said whether it is published, so the block does not either.
     assert_eq!(map.blocks[&loan].state, None);
+}
+
+#[test]
+fn an_address_says_whether_it_takes_traffic() {
+    let mut project = Project::default();
+    project.service("web", &[]);
+    let listener = json!({ "kind": "tcp", "port": 5432 });
+    let route = project.route("", 1, "http");
+    route.spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    let thing = Thing::Route(id(1, 1));
+    // Only the service says how its address does.
+    let told = |project: &mut Project, state: &str, reason: &str| {
+        project.services[0].ingress_routes = serde_json::from_value(json!([
+            { "routeId": id(1, 1), "state": state, "reason": reason, "port": 5432,
+              "claimGeneration": 1 },
+        ]))
+        .unwrap();
+        let state = project.map().blocks[&thing].state.clone();
+        state.map(|state| (state.tone, state.text))
+    };
+    for (state, reason, tone, text) in [
+        ("serving", "serving", Tone::Active, "Published"),
+        // At its limit it still serves, and refuses who comes next.
+        (
+            "serving",
+            "node_connection_limit_exhausted",
+            Tone::Danger,
+            "Too many connections",
+        ),
+        (
+            "serving",
+            "project_connection_share_exhausted",
+            Tone::Danger,
+            "Too many connections",
+        ),
+        ("inert", "publication_required", Tone::Idle, "Not published"),
+        (
+            "pending",
+            "no_ready_replica",
+            Tone::Warning,
+            "No healthy copy to send to",
+        ),
+    ] {
+        let said = told(&mut project, state, reason);
+        assert_eq!(said, Some((tone, text.into())), "{state} {reason}");
+    }
+
+    // A hostname is claimed and not published, and the API says of every one
+    // that it is not published. That is not how the address does.
+    let listener = json!({ "kind": "https", "hostname": "shop.example" });
+    project.routes[0].spec.workload.config.listener = serde_json::from_value(listener).unwrap();
+    assert_eq!(told(&mut project, "inert", "publication_required"), None);
 }
 
 #[test]
@@ -254,6 +299,8 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     project.volume(json!(["growth_pending", "unavailable", "stale_copy"]));
     let unused = project.volume(json!([]));
     unused.observed.as_mut().unwrap().attached = false;
+    // A newer cluster can say more than this Console knows.
+    project.volume(json!(["being_mirrored"]));
     let map = project.map();
     assert_eq!(
         state(&map, Thing::Volume(id(3, 1))),
@@ -262,6 +309,10 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     assert_eq!(
         state(&map, Thing::Volume(id(3, 2))),
         (Tone::Idle, "Not used by a service")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 3))),
+        (Tone::Idle, "Other state (being_mirrored)")
     );
 }
 
@@ -371,6 +422,13 @@ fn the_canvas_follows_the_project() {
     assert_eq!(blocks.all().count(), 4);
     assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
     let known: BTreeMap<_, _> = blocks.all().collect();
+    let places = |blocks: &ProjectBlocks, canvas: &Canvas| -> BTreeMap<_, _> {
+        blocks
+            .all()
+            .map(|(thing, block)| (thing, canvas.block_position(block).unwrap()))
+            .collect()
+    };
+    let first = places(&blocks, &canvas);
 
     // The same answer again leaves everything as it was.
     let before: Vec<_> = canvas.visible_connections().map(|(id, _)| id).collect();
@@ -389,10 +447,44 @@ fn the_canvas_follows_the_project() {
     assert_eq!(canvas.block_position(known[&volume]), None);
     assert_eq!(lines(&blocks, &canvas), map.lines.iter().copied().collect());
     assert_eq!(map.lines.len(), 1);
-    // What stayed is still the same block.
+    // What stayed is still the same block, in the same place.
+    let second = places(&blocks, &canvas);
     for (thing, block) in blocks.all() {
         assert_eq!(known[&thing], block);
+        assert_eq!(first[&thing], second[&thing]);
     }
+
+    // What comes later moves nothing, whether or not it is joined.
+    let mut before = second;
+    for add in [
+        |project: &mut Project| {
+            project.route("new.example", 1, "http");
+        },
+        |project: &mut Project| {
+            project.service("alone", &[]);
+        },
+        |project: &mut Project| {
+            project.service("also-alone", &[]);
+        },
+    ] {
+        add(&mut project);
+        let map = project.map();
+        blocks.show(map.clone(), &unmoved, &mut canvas).unwrap();
+        let after = places(&blocks, &canvas);
+        assert_eq!(after.len(), before.len() + 1);
+        for (thing, place) in &before {
+            assert_eq!(after[thing], *place);
+        }
+        assert_eq!(overlaps(&map, &after), []);
+        before = after;
+    }
+
+    // A place that is saved later wins, for that block alone.
+    let web = Thing::Service(id(2, 1));
+    let saved = BTreeMap::from([(web, BlockPosition { x: -2000., y: 60. })]);
+    blocks.show(project.map(), &saved, &mut canvas).unwrap();
+    before.extend(saved);
+    assert_eq!(places(&blocks, &canvas), before);
 }
 
 #[test]
@@ -426,6 +518,7 @@ fn only_what_works_may_be_done_with_a_block() {
         Action::Remove,
     ] {
         assert_eq!(answer(&canvas, service, action), refused(text::NOT_HERE));
+        assert_eq!(answer(&canvas, volume, action), refused(text::NOT_YET));
     }
 
     // While Canaveral does not answer, a block can still be looked at.

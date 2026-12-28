@@ -163,6 +163,9 @@ impl Map {
         let mut rows = Vec::new();
         let mut facts = vec![(text::AUDIENCE, text::audience(&config.audience))];
         let mut gone = None;
+        // Only a TCP port is published. For a hostname the API always answers
+        // that it is not, while its claim says how it really does.
+        let tcp = matches!(config.listener, PermanentRouteConfigListener::Tcp(_));
         let mut status = reported(route.id, route.ingress_routes.as_deref());
         match &config.backend {
             PermanentRouteConfigBackend::Service(backend) => {
@@ -196,7 +199,7 @@ impl Map {
                 tone: Tone::Danger,
                 text,
             }),
-            _ => status.map(text::route_state),
+            _ => status.filter(|_| tcp).map(text::route_state),
         };
         self.blocks.insert(
             thing,

@@ -98,7 +98,10 @@ impl Provider for Things {
             _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
             Action::Move => Ok(()),
             Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
-                Err(Refusal::new(text::NOT_HERE))
+                Err(Refusal::new(match thing {
+                    Thing::Volume(_) => text::NOT_YET,
+                    Thing::Route(_) | Thing::Service(_) => text::NOT_HERE,
+                }))
             }
         })
     }
@@ -165,8 +168,8 @@ impl ProjectBlocks {
     }
 
     /// Makes the canvas show `map`: what is gone disappears with its lines,
-    /// and every block goes to its saved place. A block without one gets the
-    /// place that [`arrange`] gives it.
+    /// and every block goes to its saved place. One without stays where it is
+    /// on this canvas, and a new one gets the place that [`arrange`] gives it.
     pub fn show(
         &mut self,
         map: Map,
@@ -194,7 +197,12 @@ impl ProjectBlocks {
             self.known.things.borrow_mut().remove(&id);
             canvas.forget_block(id)?;
         }
-        let places = arrange(&map, saved);
+        let mut kept: BTreeMap<_, _> = self
+            .all()
+            .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
+            .collect();
+        kept.extend(saved);
+        let places = arrange(&map, &kept);
         let lines = map.lines.clone();
         self.known.map.replace(map);
         for (thing, place) in places {

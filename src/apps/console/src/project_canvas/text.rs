@@ -31,6 +31,8 @@ pub const SERVICE_GONE: &str = "Its service no longer exists";
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
 /// Why a change is off that the canvas cannot make yet.
 pub const NOT_HERE: &str = "This cannot be changed on the canvas yet. Open it to change it.";
+/// The same for what does not open.
+pub const NOT_YET: &str = "This cannot be changed on the canvas yet.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -151,7 +153,7 @@ fn copy_state(copy: &CopyState) -> (u8, BlockState) {
 
 /// How a volume does. `used` says whether a service names it.
 pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
-    let worst = volume.conditions.iter().filter_map(condition);
+    let worst = volume.conditions.iter().map(condition);
     if let Some((_, worst)) = worst.max_by_key(|(rank, _)| *rank) {
         return worst;
     }
@@ -163,9 +165,9 @@ pub fn volume_state(volume: &VolumeResource, used: bool) -> BlockState {
     }
 }
 
-fn condition(condition: &VolumeCondition) -> Option<(u8, BlockState)> {
+fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
     use VolumeCondition::*;
-    Some(match condition {
+    match condition {
         AllocationPending => (1, state(Tone::Busy, "Choosing a node")),
         ProvisionPending => (1, state(Tone::Busy, "Being made")),
         AttachmentPending => (1, state(Tone::Busy, "Being attached")),
@@ -175,17 +177,21 @@ fn condition(condition: &VolumeCondition) -> Option<(u8, BlockState)> {
         StaleCopy => (4, state(Tone::Warning, "An old copy is left on a node")),
         Unavailable => (5, state(Tone::Danger, "Not available")),
         EngineRefused => (5, state(Tone::Danger, "The node refused it")),
-        Unknown(_) => return None,
-    })
+        Unknown(other) => (0, state(Tone::Idle, format!("Other state ({other})"))),
+    }
 }
 
-/// Whether an address takes traffic, or what it waits for.
+/// Whether a TCP address takes traffic, or what it waits for.
 pub fn route_state(status: &IngressStatus) -> BlockState {
     use IngressStatusReason::*;
     match &status.state {
-        IngressStatusState::Serving => return state(Tone::Active, "Published"),
         IngressStatusState::Withdrawing => return state(Tone::Busy, "Being closed"),
-        IngressStatusState::Inert
+        // It also serves while it is full, and then turns people away.
+        IngressStatusState::Serving if matches!(status.reason, Serving) => {
+            return state(Tone::Active, "Published")
+        }
+        IngressStatusState::Serving
+        | IngressStatusState::Inert
         | IngressStatusState::Pending
         | IngressStatusState::Unknown(_) => {}
     }
