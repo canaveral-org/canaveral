@@ -23,7 +23,7 @@ use crate::{
         live::LiveState,
         route::Route,
         services::{self, Copy, CopyState, Rest},
-        text::{permanent as shared, services as list_words, TRY_AGAIN},
+        text::{new_service as form, permanent as shared, services as list_words, TRY_AGAIN},
         usage::{self, Measure, Usage},
     },
     screens,
@@ -672,12 +672,13 @@ impl ServicePanel {
             this.service
                 .update(cx, |service, cx| service.stop_or_start(window, cx))
         };
-        let (id, label) = match services::rest(service) {
-            None => ("stop", list_words::STOP),
-            Some(_) => ("start", list_words::START),
+        // One button, so that the focus stays on it when its word changes.
+        let label = match services::rest(service) {
+            None => list_words::STOP,
+            Some(_) => list_words::START,
         };
         let actions = vec![
-            self.act(id, label, enabled, stop_or_start, cx),
+            self.act("stop-or-start", label, enabled, stop_or_start, cx),
             self.act("change", words::CHANGE, enabled, toggle, cx),
             self.act("remove", list_words::REMOVE, enabled, remove, cx),
         ];
@@ -722,17 +723,18 @@ impl ServicePanel {
                 );
             (name, surface)
         };
+        let needs = services::needs(&service.spec);
         let (name, surface) = change(
-            words::COPIES_CHANGE.into(),
-            words::copies_now(config.replicas),
+            form::SIZE.into(),
+            words::size_now(config.replicas, (needs.cpu_millicores, needs.memory_bytes)),
         );
         let press = cx.listener(|this: &mut Self, _: &ClickEvent, window, cx| {
             this.chosen(window, cx);
             this.service
-                .update(cx, |service, cx| service.change_copies(window, cx));
+                .update(cx, |service, cx| service.change_size(window, cx));
             cx.notify();
         });
-        let copies = kit::pressable("change-copies", name, surface, press);
+        let size = kit::pressable("change-size", name, surface, press);
         let containers = config.containers.iter().enumerate().map(|(index, one)| {
             let (name, surface) = change(
                 words::container_change(&one.name, several),
@@ -751,7 +753,7 @@ impl ServicePanel {
         let choices = look::surface("change-choices", self.ground(cx))
             .p(kit::points(4.))
             .gap(px(0.))
-            .child(copies)
+            .child(size)
             .children(containers.collect::<Vec<_>>());
         Some(look::part("changes", words::CHANGES, None, choices, cx))
     }
