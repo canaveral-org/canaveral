@@ -278,16 +278,20 @@ impl RouteScreen {
             return;
         };
         let (place, reload) = (self.place(), self.reload());
-        let change = Change::new(
-            words::VERIFY_TITLE,
-            words::VERIFY_INTRO,
-            Vec::new(),
-            words::VERIFY,
-            Box::new(move |_, cx| {
-                let reload = reload.clone();
-                api::verify_hostname(place, status.generation, move |cx| reload(cx), cx)
-            }),
-        );
+        let change = Change {
+            // The API also accepts a check that finds no proof.
+            outcome: Some(words::checked),
+            ..Change::new(
+                words::VERIFY_TITLE,
+                words::VERIFY_INTRO,
+                Vec::new(),
+                words::VERIFY,
+                Box::new(move |_, cx| {
+                    let reload = reload.clone();
+                    api::verify_hostname(place, status.generation, move |cx| reload(cx), cx)
+                }),
+            )
+        };
         self.open(change, Form::default(), None, window, cx);
     }
 
