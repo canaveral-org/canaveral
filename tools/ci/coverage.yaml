@@ -9487,6 +9487,49 @@ coverage:
           - canaveral_mobile::control::tests::only_an_installed_app_is_opened_and_closed
           - canaveral_mobile::control::tests::a_companion_that_cannot_or_is_gone_gives_a_clear_answer
   - capabilities:
+      - feature:ios-simulator-setup
+      - capability-operation:display.record
+      - capability-operation:apps.remove
+      - capability-operation:apps.open
+      - capability-operation:apps.notify
+      - capability-operation:apps.log
+      - capability-operation:apps.crashes
+      - capability-operation:apps.crash
+      - capability-operation:device.controls
+      - capability-operation:device.press
+      - capability-operation:device.set
+      - mcp-tool:display_record_start
+      - mcp-tool:display_record_stop
+      - mcp-tool:apps_remove
+      - mcp-tool:apps_open
+      - mcp-tool:apps_notify
+      - mcp-tool:apps_log
+      - mcp-tool:apps_crashes
+      - mcp-tool:apps_crash
+      - mcp-tool:device_controls
+      - mcp-tool:device_press
+      - mcp-tool:device_rotation
+      - mcp-tool:device_appearance
+      - mcp-tool:device_language
+      - mcp-tool:device_location
+      - mcp-tool:device_permission
+    checks:
+      - job: core/capability-agent
+        tests:
+          - contracts::operation_and_error_goldens
+      - job: core/foundation
+        tests:
+          - http::capability_routes::simulator::an_agent_sets_up_its_simulator_and_reads_what_an_app_left_behind
+          - canaveral-bin::cli::mcp::video::tests::a_video_is_whole_or_absent_and_replaces_nothing
+      - job: core/mobile-native
+        tests:
+          - canaveral_mobile::control::tests::a_device_has_only_the_buttons_that_it_names
+          - canaveral_mobile::control::tests::a_test_sets_the_device_up
+          - canaveral_mobile::control::tests::links_messages_and_removals_reach_only_what_is_there
+          - canaveral_mobile::control::tests::a_log_goes_on_where_it_was_read_last
+          - canaveral_mobile::control::tests::a_crash_report_is_the_borrowers_own_and_tells_nothing_about_the_mac
+          - canaveral_mobile::control::tests::a_recording_is_read_after_it_was_stopped
+  - capabilities:
       - feature:ios-simulator-line-from-its-mac
       - trait:TargetConnector.reaches
       - trait:CapabilityHop.check_reach
