@@ -1,4 +1,5 @@
 use super::{
+    reference::Reference,
     render::{self, Cell, Listing, Tone},
     resources::Page,
     Api, Failure,
@@ -9,7 +10,8 @@ use canaveral_sdk::{
         RemotePlacementStep, RouteResource, RouteSpec, ServiceResource, ServiceSpec, VmResource,
         VmSpec, VolumeResource,
     },
-    Body, Call, GetServiceOptions, GetServiceOutput, WatchKind, WatchScope,
+    Body, Call, CanaveralClient, GetServiceOptions, GetServiceOutput, ListOptions, WatchKind,
+    WatchScope,
 };
 use clap::{Subcommand, ValueEnum};
 use futures_util::{stream, StreamExt};
@@ -38,6 +40,14 @@ impl Kind {
             Self::Route => "route",
         }
     }
+
+    /// What the CLI calls one in a message.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Vm => "VM",
+            Self::Service | Self::Route => self.name(),
+        }
+    }
 }
 
 /// Each kind of resource has operations of its own.
@@ -62,46 +72,62 @@ pub(super) enum Command {
     },
     List(Page),
     Show {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
     /// Read the current container tails for a service.
     Logs {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
     },
     Edit {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         spec: PathBuf,
     },
     Delete {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
     Adopt {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
         #[arg(long)]
         stack: Uuid,
     },
     Release {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         #[arg(long)]
         version: u64,
     },
     /// Stop every copy of a service. Its settings and volumes stay.
     Stop {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
     },
     /// Start a stopped service again with the settings it has.
     Start {
-        id: Uuid,
+        /// Name in this project, or ID.
+        #[arg(value_name = "NAME_OR_ID")]
+        id: Reference,
         /// Refuse if the service changed since this version.
         #[arg(long)]
         version: Option<u64>,
@@ -111,6 +137,23 @@ pub(super) enum Command {
         #[arg(long, allow_hyphen_values = true)]
         cursor: Option<String>,
     },
+}
+
+pub(super) fn list_call(
+    kind: Kind,
+    client: &CanaveralClient,
+    org: Uuid,
+    project: Uuid,
+    options: ListOptions,
+) -> Call {
+    of_kind!(
+        kind,
+        client,
+        list_vms,
+        list_services,
+        list_routes,
+        (org, project, options)
+    )
 }
 
 static SERVICES: Listing = Listing {
@@ -347,12 +390,22 @@ impl Command {
     }
 
     pub(super) async fn run(
-        self,
+        mut self,
         api: &Api,
         org: Uuid,
         project: Uuid,
         kind: Kind,
     ) -> Result<Value, Failure> {
+        let named = match &mut self {
+            Self::Edit { id, .. }
+            | Self::Delete { id, .. }
+            | Self::Adopt { id, .. }
+            | Self::Release { id, .. } => id.pin(api, org, project, kind).await?,
+            Self::Stop { id, .. } | Self::Start { id, .. } if matches!(kind, Kind::Service) => {
+                id.pin(api, org, project, kind).await?
+            }
+            _ => None,
+        };
         let client = &api.client;
         let service = |id, output| {
             let output = Some(output);
@@ -369,6 +422,7 @@ impl Command {
                 (org, project, id, version, Body::raw(body))
             )
         };
+        let find = |id: Reference| id.find(api, org, project, kind);
         let list = matches!(&self, Self::List(_));
         let stopping = matches!(&self, Self::Stop { .. });
         let call = match self {
@@ -391,23 +445,20 @@ impl Command {
                     (org, project, id, Body::raw(body))
                 )
             }
-            Self::List(page) => of_kind!(
-                kind,
-                client,
-                list_vms,
-                list_services,
-                list_routes,
-                (org, project, page.into())
-            ),
-            Self::Show { id } => match kind {
-                Kind::Vm => client.get_vm(org, project, id).untyped(),
-                Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
-                Kind::Route => client.get_route(org, project, id).untyped(),
-            },
+            Self::List(page) => list_call(kind, client, org, project, page.into()),
+            Self::Show { id } => {
+                let id = find(id).await?;
+                match kind {
+                    Kind::Vm => client.get_vm(org, project, id).untyped(),
+                    Kind::Service => service(id, GetServiceOutput::LastExit).untyped(),
+                    Kind::Route => client.get_route(org, project, id).untyped(),
+                }
+            }
             Self::Logs { id } => {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("logs are available for services"));
                 }
+                let id = find(id).await?;
                 let response = api.send(service(id, GetServiceOutput::Running)).await?;
                 validate_output(&response)?;
                 validate_resource(&response, "service")?;
@@ -419,6 +470,7 @@ impl Command {
             }
             Self::Edit { id, version, spec } => {
                 let body = json!({"spec": read_spec(&spec)?});
+                let id = find(id).await?;
                 of_kind!(
                     kind,
                     client,
@@ -429,6 +481,7 @@ impl Command {
                 )
             }
             Self::Delete { id, version } => {
+                let id = find(id).await?;
                 of_kind!(
                     kind,
                     client,
@@ -439,7 +492,7 @@ impl Command {
                 )
             }
             Self::Adopt { id, version, stack } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Stack(PermanentManagerStack {
                     id: stack,
@@ -447,7 +500,7 @@ impl Command {
                 }),
             ),
             Self::Release { id, version } => manage(
-                id,
+                find(id).await?,
                 version,
                 PermanentManager::Direct(PermanentManagerDirect {
                     kind: "direct".into(),
@@ -457,6 +510,7 @@ impl Command {
                 if !matches!(kind, Kind::Service) {
                     return Err(crate::local("only services can be stopped and started"));
                 }
+                let id = find(id).await?;
                 let version = match version {
                     Some(version) => version,
                     None => {
@@ -476,7 +530,7 @@ impl Command {
             }
             Self::Watch { cursor } => return watch(api, kind.name(), org, project, cursor).await,
         };
-        let mut response = api.send(call).await?;
+        let mut response = api.send(call).await.map_err(|failure| failure.of(named))?;
         validate_response(&response, kind, list)?;
         if list && api.person {
             explain(api, &mut response, org, project, kind).await?;
@@ -1160,14 +1214,16 @@ mod tests {
         let token =
             canaveral_sdk::generate_credential(canaveral_sdk::CredentialKind::Session).unwrap();
         api.store.save(api.client.origin(), token.expose()).unwrap();
-        let before = Command::Show { id }
-            .run(&api, id, id, Kind::Vm)
-            .await
-            .unwrap();
+        let before = Command::Show {
+            id: Reference::Id(id),
+        }
+        .run(&api, id, id, Kind::Vm)
+        .await
+        .unwrap();
         let spec = directory.path().join("edit.json");
         std::fs::write(&spec, r#"{"name":"edited"}"#).unwrap();
         let edit = |version| Command::Edit {
-            id,
+            id: Reference::Id(id),
             version,
             spec: spec.clone(),
         };
@@ -1222,9 +1278,15 @@ mod stop_tests {
                 FakeResponse::new(200, service(sent + 1, stopped)),
             );
             let command = if stopped {
-                Command::Stop { id, version }
+                Command::Stop {
+                    id: Reference::Id(id),
+                    version,
+                }
             } else {
-                Command::Start { id, version }
+                Command::Start {
+                    id: Reference::Id(id),
+                    version,
+                }
             };
             let before = fake.requests().len();
             let shown = command.run(&api, id, id, Kind::Service).await.unwrap();
@@ -1248,10 +1310,13 @@ mod stop_tests {
         let api = super::super::fake_api(&fake, directory.path());
         let id = Uuid::from_u128(1);
         for kind in [Kind::Vm, Kind::Route] {
-            let failure = Command::Stop { id, version: None }
-                .run(&api, id, id, kind)
-                .await
-                .unwrap_err();
+            let failure = Command::Stop {
+                id: Reference::Id(id),
+                version: None,
+            }
+            .run(&api, id, id, kind)
+            .await
+            .unwrap_err();
             assert!(matches!(failure, Failure::Local(_)));
         }
         assert!(fake.requests().is_empty());
@@ -1260,7 +1325,7 @@ mod stop_tests {
             FakeResponse::problem(412, "version_conflict"),
         );
         let failure = Command::Stop {
-            id,
+            id: Reference::Id(id),
             version: Some(1),
         }
         .run(&api, id, id, Kind::Service)

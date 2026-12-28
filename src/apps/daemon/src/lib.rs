@@ -69,6 +69,7 @@ pub mod storage_host;
 mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
+mod secret_custody;
 mod transport;
 mod watch;
 #[cfg(feature = "testing")]
@@ -98,6 +99,7 @@ pub use host::{
     inventory, Bootstrap, LossBootstrap, NodeIdentity, EXECUTOR_FEATURES_FILE,
 };
 pub use limits::Limits;
+pub use secret_custody::{Sealing, SecretCustody, SecretIntent};
 pub use transport::{serve_ports, BoundListener, ListenConfig};
 pub use watch::ChangeSignal;
 

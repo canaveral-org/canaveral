@@ -52,6 +52,8 @@ pub struct Diagnostics<S> {
     pub membership: Option<Membership<S>>,
     pub output: Option<Arc<crate::container_output::Relay>>,
     pub clients: Option<Arc<crate::client_stream::Relay>>,
+    /// Seals the values of project secrets. Without it they are refused.
+    pub secrets: Option<Arc<dyn crate::SecretCustody>>,
     pub metrics: Arc<crate::metrics::Hub>,
     pub systems: Arc<crate::node_system::Hub>,
     /// Without it, an image lookup is unavailable.
@@ -81,6 +83,7 @@ impl Diagnostics<SqliteStore> {
             membership: None,
             output: None,
             clients: None,
+            secrets: None,
             metrics: Arc::default(),
             systems: Arc::default(),
             images: None,
