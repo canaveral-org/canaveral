@@ -159,6 +159,7 @@ pub async fn hostname_conformance(
                 identity_revision: 0,
                 observations: Default::default(),
                 challenge_ack: None,
+                serves_https: false,
             }
         )
         .await,
@@ -215,6 +216,7 @@ pub async fn hostname_conformance(
                 identity_revision: 0,
                 observations: Default::default(),
                 challenge_ack: None,
+                serves_https: false,
             },
         )
     };
@@ -434,6 +436,7 @@ pub async fn hostname_conformance(
             },
             hostname: "app.example.com".into(),
             addresses: vec![addr],
+            redirect: true,
         }]
     );
     assert!(http.hostname_challenges.is_empty());
@@ -819,6 +822,7 @@ pub async fn hostname_project_fixture(
             PermanentConfig::Route(RouteSpec {
                 listener: RouteListener::Https {
                     hostname: "App.Example.COM.".into(),
+                    redirect_http: None,
                 },
                 backend: backend.clone(),
                 audience: RouteAudience::Public,
@@ -829,6 +833,7 @@ pub async fn hostname_project_fixture(
             PermanentConfig::Route(RouteSpec {
                 listener: RouteListener::Https {
                     hostname: "extra.example.com".into(),
+                    redirect_http: None,
                 },
                 backend: backend.clone(),
                 audience: RouteAudience::Public,
@@ -991,6 +996,7 @@ pub async fn hostname_replay_transcript(
                 identity_revision: 0,
                 observations: Default::default(),
                 challenge_ack: None,
+                serves_https: false,
             },
         )
         .await
@@ -1014,6 +1020,7 @@ pub async fn hostname_replay_transcript(
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: hostname.into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id(701),
@@ -1024,7 +1031,11 @@ pub async fn hostname_replay_transcript(
     };
     let listener = |resource: &PermanentResource| match &resource.spec.workload {
         PermanentConfig::Route(RouteSpec {
-            listener: RouteListener::Https { hostname },
+            listener:
+                RouteListener::Https {
+                    hostname,
+                    redirect_http: None,
+                },
             ..
         }) => hostname.clone(),
         other => panic!("expected an HTTPS route, got {other:?}"),

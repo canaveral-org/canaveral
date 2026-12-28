@@ -725,11 +725,23 @@ fn a_running_database_says_that_its_node_is_out_of_reach() {
     let host = f.host();
     attest(&mut f.tx, host);
     assert_eq!(status(&f), (DatabasePhase::Running, None));
+    let lost = (DatabasePhase::NotReady, Some("volume_not_ready".into()));
     f.remove_host();
-    assert_eq!(
-        status(&f),
-        (DatabasePhase::NotReady, Some("host_unreachable".into()))
-    );
+    assert_eq!(status(&f), lost);
+    f.discard();
+    // The machine was installed again under its old ID: it is in contact, but
+    // it has no data.
+    let mut empty = fixture_node(&f.tx, host);
+    empty.cluster.state = NodeState::Active;
+    empty.cluster.incarnation += 1;
+    put_node(&mut f.tx, empty);
+    let next = NodeActor {
+        incarnation: host.incarnation + 1,
+        ..host
+    };
+    attest(&mut f.tx, next);
+    assert_eq!(status(&f), lost);
+    assert_eq!(f.read().status.unwrap().address, None);
 }
 
 #[test]

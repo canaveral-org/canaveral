@@ -3,7 +3,7 @@
 //! run. A volume has one writer, so the service keeps one copy.
 
 use super::*;
-use crate::{DatabaseData, ServiceSpec, ServiceVolumeRef, DATABASE_FOLDER};
+use crate::{DatabaseData, NodeState, ServiceSpec, ServiceVolumeRef, DATABASE_FOLDER};
 use container::placement::{fits_when_empty, placed_on, project_status};
 
 fn service_of(spec: &mut PermanentSpec) -> Decision<&mut ServiceSpec> {
@@ -255,9 +255,11 @@ pub(super) fn status(
     let volume = volume_object(project, object.id);
     let conditions = storage::data_conditions(reader, volume)?.unwrap_or_default();
     let has = |wait| conditions.contains(&wait);
+    let gone =
+        node(reader, data.node_id)?.is_none_or(|node| node.cluster.state == NodeState::Removed);
     let (phase, reason) = if data.deleting {
         (Phase::Deleting, None)
-    } else if removed(reader, data.node_id)? {
+    } else if gone {
         (Phase::NotReady, Some("host_unreachable"))
     } else if conditions.is_empty() && contact {
         (Phase::Ready, None)

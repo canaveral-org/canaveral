@@ -141,11 +141,13 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
 async fn an_operator_rotates_a_node_identity(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
+    fixture.answer_nodes();
     fixture.answer_node();
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     let node = Route::Node(NODE_ONE.parse().unwrap());
     visit(cx, window, &shell, node);
+    click(cx, window, "toggle");
     click(cx, window, "rotate");
     let screen = cx.update(|cx| {
         shell
