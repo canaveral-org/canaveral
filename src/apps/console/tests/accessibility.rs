@@ -131,8 +131,16 @@ fn is_there(cx: &mut TestAppContext, window: AnyWindowHandle, button: &Node) -> 
 
 /// Brings back a button of the screen that another choice took away, such as
 /// a list that is shown now in place of a canvas. A choice changes the names
-/// of its buttons, so this presses those until the button is there.
+/// of its buttons, so this presses those until the button is there. A page in
+/// place of the screen's own has a button that goes back.
 fn back_to(cx: &mut TestAppContext, window: AnyWindowHandle, at_first: &[Node], button: &Node) {
+    let now = walk::buttons(&Tree::read(cx, window));
+    if !now.iter().any(|it| it.element == button.element) {
+        if let Some(back) = now.iter().find(|it| it.name == text::start::BACK) {
+            walk::go_to(cx, window, back);
+            press(cx, window, &["enter"]);
+        }
+    }
     for choice in at_first {
         let now = walk::buttons(&Tree::read(cx, window));
         if now.iter().any(|it| it.element == button.element) {
