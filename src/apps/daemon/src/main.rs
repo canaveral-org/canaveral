@@ -6,6 +6,8 @@
 #[cfg(unix)]
 mod config;
 #[cfg(unix)]
+mod host_keeper;
+#[cfg(unix)]
 mod host_network;
 mod host_runtime;
 #[cfg(any(feature = "installer", all(unix, test)))]
@@ -14,6 +16,8 @@ mod install_cli;
 mod local_cli;
 #[cfg(unix)]
 mod local_status;
+#[cfg(unix)]
+mod microvm_scheduler;
 #[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
@@ -24,7 +28,6 @@ mod registry_fixture;
 #[cfg(unix)]
 mod remote_placement;
 #[cfg(unix)]
-#[allow(dead_code, reason = "Custody is not wired into the daemon yet")]
 mod service_secrets;
 #[cfg(all(feature = "installer", target_os = "linux"))]
 mod takeover;

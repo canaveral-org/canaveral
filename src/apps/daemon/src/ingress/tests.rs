@@ -64,12 +64,14 @@ fn fixture(
         node,
         revision: 1,
         clock: 10,
+        certificate_clock: None,
         grant_deadline: 45,
         limits: Default::default(),
         withdrawals: Vec::new(),
         hostname_challenges: Vec::new(),
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
+        hostname_upstreams: Vec::new(),
         preparations: Vec::new(),
         publications: vec![IngressPublication {
             route,
@@ -358,9 +360,9 @@ async fn ingress_tcp_freshness_stops_new_connections_and_preserves_a_granted_str
 
 #[test]
 fn ingress_descriptor_budget_counts_both_stream_ends_and_listeners() {
-    assert!(!descriptor_budget_allows(Some(1127), 2, 10));
-    assert!(descriptor_budget_allows(Some(1128), 2, 10));
-    assert!(!descriptor_budget_allows(Some(1128), 3, 10));
+    assert!(!descriptor_budget_allows(Some(1383), 2, 10));
+    assert!(descriptor_budget_allows(Some(1384), 2, 10));
+    assert!(!descriptor_budget_allows(Some(1384), 3, 10));
     assert!(descriptor_budget_allows(None, 512, u16::MAX));
 }
 
@@ -634,10 +636,12 @@ mod readiness {
         let policy = Policy::validated(node, clock.as_ref(), horizon, &projection).unwrap();
         // The first backend is ready until control-clock 14: four seconds
         // after the projection's clock, measured from the request's send
-        // time on the boot clock.
-        clock.time.store(BEGIN + 4 * SECOND - 1, Ordering::Relaxed);
+        // time on the boot clock, less what the two clocks may differ.
+        let four = BEGIN + nanos(committed_seconds(4));
+        assert_eq!(four, BEGIN + 4 * SECOND - 8_000_000);
+        clock.time.store(four - 1, Ordering::Relaxed);
         assert_eq!(admitted(&policy, &clock, route, &backends), [1, 2]);
-        clock.time.store(BEGIN + 4 * SECOND, Ordering::Relaxed);
+        clock.time.store(four, Ordering::Relaxed);
         assert_eq!(admitted(&policy, &clock, route, &backends), [2]);
         clock.time.store(BEGIN + 8 * SECOND, Ordering::Relaxed);
         assert!(admitted(&policy, &clock, route, &backends).is_empty());

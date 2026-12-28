@@ -138,6 +138,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
             ports: vec![ServicePort {
                 name: "web".into(),
                 port: 8080,
+                clients: None,
             }],
             health_check: None,
             restart_policy: RestartPolicy::Never,
@@ -344,6 +345,7 @@ pub async fn ingress_conformance_at_checkpoint<F, Fut>(
                 identity_revision: 0,
                 observations: IngressObservations::default(),
                 challenge_ack: None,
+                serves_https: false,
             }
         )
         .await,

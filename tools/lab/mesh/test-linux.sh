@@ -316,6 +316,12 @@ for ns in "$a" "$b"; do
   ip -n "$ns" link set uplink alias "canaveral/$installation/00000000-0000-0000-0000-00000000000$node"
   ip -n "$ns" link set uplink up
 done
+# The stages that delay g-in would delay ARP too. A neighbour that expires there
+# makes the kernel drop the queued packet, and a capture of nothing proves nothing.
+mac_a=$(ip netns exec "$a" cat /sys/class/net/mesh-lan/address)
+mac_b=$(ip netns exec "$b" cat /sys/class/net/mesh-lan/address)
+ip -n "$a" neigh replace 198.18.123.2 lladdr "$mac_b" nud permanent dev mesh-lan
+ip -n "$b" neigh replace 198.18.123.1 lladdr "$mac_a" nud permanent dev mesh-lan
 
 invoke() {
   local ns=$1 node=$2 key=$3
@@ -828,6 +834,9 @@ wait_netem_release
 assert_capture relay-deadline "$scratch/queued.log" "$capture" 0
 capture=
 ip netns exec "$a" tc qdisc del dev g-in root
+# Nothing is delayed from here on, so both sides resolve addresses again.
+ip -n "$a" neigh del 198.18.123.2 dev mesh-lan
+ip -n "$b" neigh del 198.18.123.1 dev mesh-lan
 
 stage "SIGKILL drops egress after the process is reaped"
 gate_applied 1 60000
