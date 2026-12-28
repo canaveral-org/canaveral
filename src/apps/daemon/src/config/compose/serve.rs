@@ -799,6 +799,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         ));
         enrolment.set_secrets(Arc::clone(&custody));
         let microvms = Arc::clone(&enrolment.microvms);
+        let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -877,10 +878,12 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // No production TargetConnector exists yet, so capability
-                    // calls are refused. The gap is named here, in the
-                    // composition root, until one is bound.
-                    capabilities: CapabilityPorts::Refusing,
+                    // MicroVMs on workers are the only targets that control
+                    // reaches. Calls for any other target are refused.
+                    capabilities: CapabilityPorts::Local {
+                        node: bootstrap.node.actor(),
+                        connector: agents,
+                    },
                 };
                 serve_ports(listener, ports, signals.wait())
                     .await
@@ -991,7 +994,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
                 () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
-                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms.offers, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());

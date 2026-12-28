@@ -30,7 +30,6 @@ pub mod services;
 pub mod session;
 pub mod specs;
 pub mod text;
-pub mod tone;
 pub mod usage;
 #[path = "../storage/model/volumes.rs"]
 pub mod volumes;

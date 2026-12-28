@@ -107,6 +107,12 @@ pub const NOT_SIGNED_IN: Wording = w(
     "Sign in on the Connection screen.",
 );
 
+/// No port of this computer could be opened for a service.
+pub const NO_LOCAL_PORT: Wording = w(
+    "This computer has no port free for the service.",
+    "Close a program that you do not need, then try again.",
+);
+
 /// An edit was started before the thing it changes was read.
 pub const NOT_LOADED: Wording = w(
     "The Console has not read this yet.",
@@ -1454,7 +1460,7 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         ),
         ClientConnectionLimit => w(
             "Too many connections to services are open.",
-            "Close some, then try again.",
+            "Close some that you no longer need, or try again in a moment.",
         ),
         _ => return None,
     })
