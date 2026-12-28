@@ -2,15 +2,17 @@
 //! The screen first offers the organisations and their projects, then lists
 //! the services of the project chosen with how their copies do.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, ServiceResource};
 use gpui_kit::{
-    div, AnyElement, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{live, Kind, Live, Session},
-    kit::{self, ListRow},
+    kit::{self, ListRow, MainAction},
     model::{
         errors,
         route::Route,
@@ -74,6 +76,21 @@ impl ServicesScreen {
         self.dialog.as_ref()?.upgrade()
     }
 
+    /// "New service", once a project is chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        let (organisation, project) = screen.chosen.as_ref()?.key;
+        let navigate = screen.navigate.clone();
+        Some(MainAction {
+            id: "new-service",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                navigate(Route::NewService(organisation, project), window, cx);
+            }),
+        })
+    }
+
     /// Opens the dialog that creates a service from JSON.
     pub fn create_from_json(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(key) = self.chosen.as_ref().map(|chosen| chosen.key) else {
@@ -107,29 +124,16 @@ impl ServicesScreen {
         let (organisation, project) = *key;
         let reload = services.clone();
         let navigate = self.navigate.clone();
-        let form = self.navigate.clone();
-        let new = kit::action(
-            "new-service",
-            words::NEW,
-            None,
-            true,
-            move |_, window, cx| {
-                form(Route::NewService(organisation, project), window, cx);
-            },
-        );
         let actions = kit::row(
             "service-actions",
-            vec![
-                new.into_any_element(),
-                kit::action(
-                    "new-service-json",
-                    shared::NEW_JSON,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
-                )
-                .into_any_element(),
-            ],
+            vec![kit::action(
+                "new-service-json",
+                shared::NEW_JSON,
+                None,
+                true,
+                cx.listener(|this, _, window, cx| this.create_from_json(window, cx)),
+            )
+            .into_any_element()],
         );
         let list = kit::live(
             "services-data",
