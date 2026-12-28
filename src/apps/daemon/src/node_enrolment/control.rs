@@ -3370,6 +3370,17 @@ fn admitted_learner(current: &Cluster, subject: SubjectId) -> bool {
     })
 }
 
+/// Whether this control node reports its machine from its own store. Its host
+/// role reports to control, and [`report`] records that only from a voter. A
+/// node that can't tell reports once too often, and control ignores the older
+/// of two reports.
+pub(crate) async fn reports_from_its_store(store: &SqliteStore, node: NodeActor) -> bool {
+    !matches!(
+        store.applied_control_snapshot().await,
+        Ok(Some(applied)) if applied.voters.iter().any(|voters| voters.contains(&node.node_id))
+    )
+}
+
 fn renewed(
     ca: &Authority,
     subject: SubjectId,

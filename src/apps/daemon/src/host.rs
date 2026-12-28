@@ -216,17 +216,23 @@ async fn propose_at(
 }
 
 impl NodeIdentity {
-    /// Supervised local host role. The identity can report only its own inventory.
+    /// Supervised local host role. The identity can report only its own
+    /// inventory, and does so in every interval in which `due` says that no
+    /// other part of the daemon reports this machine.
     pub async fn report(
         self,
         store: &impl Store,
         state_directory: &Path,
         changes: Option<ChangeSignal>,
+        due: impl AsyncFn() -> bool,
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             timer.tick().await;
+            if !due().await {
+                continue;
+            }
             let result = async {
                 let inventory = inventory(state_directory, true).await?;
                 propose_at(
