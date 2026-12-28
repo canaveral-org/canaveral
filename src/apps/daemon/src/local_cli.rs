@@ -68,6 +68,10 @@ enum Operation {
         about = "Create or remove the WireGuard link a host gives its mesh network namespace"
     )]
     MeshLink(crate::node_enrolment::mesh::Link),
+    #[command(
+        about = "Check, set up, close or remove the network a Linux host gives its mesh and project containers"
+    )]
+    HostNetwork(crate::host_network::HostNetwork),
     #[command(about = "Run the independent supervisor for dedicated Linux container executions")]
     HostExecutor(crate::node_enrolment::executor::Worker),
     #[command(
@@ -198,6 +202,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             Ok(None)
         }
         Operation::MeshLink(link) => link.run().map(Some),
+        Operation::HostNetwork(network) => network.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
         Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
@@ -273,6 +278,7 @@ mod tests {
             "setup-credential",
             "mesh-worker",
             "mesh-link",
+            "host-network",
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",
