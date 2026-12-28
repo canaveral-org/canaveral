@@ -518,6 +518,9 @@ pub(super) enum Key {
         ephemeral_use: bool,
         #[arg(long)]
         permanent_write: bool,
+        /// Let an agent borrow environments, for example through `canaveral mcp`.
+        #[arg(long)]
+        ephemeral_use: bool,
         #[arg(long, help = "Reach service ports that are open to clients")]
         client_connect: bool,
         /// Let the key create and change services that name secrets. Whoever
@@ -553,6 +556,7 @@ impl Key {
                 project_read,
                 ephemeral_use,
                 permanent_write,
+                ephemeral_use,
                 client_connect,
                 secret_use,
                 secret_write,
@@ -563,6 +567,7 @@ impl Key {
                     project_read.then_some(KeyAction::ProjectRead),
                     ephemeral_use.then_some(KeyAction::EphemeralUse),
                     permanent_write.then_some(KeyAction::PermanentWrite),
+                    ephemeral_use.then_some(KeyAction::EphemeralUse),
                     client_connect.then_some(KeyAction::ClientConnect),
                     secret_use.then_some(KeyAction::SecretUse),
                     secret_write.then_some(KeyAction::SecretWrite),
