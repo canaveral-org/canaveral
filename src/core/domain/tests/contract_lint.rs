@@ -329,10 +329,13 @@ fn contract_lint() {
                 method != "get" && id != "invokeCapability",
                 "{id}"
             );
+            // A move changes its volume's version at every step, so a version
+            // would refuse most requests to end it. The move's ID is exact.
+            let ends_a_move = matches!(id, "cancelVolumeMove" | "removeVolumeMoveCopy");
             assert_eq!(
                 params.contains(&"#/components/parameters/IfMatch"),
                 method == "patch"
-                    || (method == "delete" && id != "signOut")
+                    || (method == "delete" && id != "signOut" && !ends_a_move)
                     || matches!(
                         id,
                         "manageVm"
