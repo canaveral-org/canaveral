@@ -3,8 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_hostname_backends as before_gate, before_service_inputs, before_volume_destinations,
-    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_hostname_backends as before_gate, before_service_inputs, before_service_stop,
+    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
+    VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -92,7 +93,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     service_edits_replay(
         "owners_build",
         before_volume_destinations::SCHEMA_VERSION,
-        |container| container.volumes[0].destination = Some("/data".into()),
+        |service| service.containers[0].volumes[0].destination = Some("/data".into()),
     )
     .await;
 }
@@ -105,8 +106,8 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     service_edits_replay(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
-        |container| {
-            container.image = ServiceImage::Registry(RegistryImageRef {
+        |service| {
+            service.containers[0].image = ServiceImage::Registry(RegistryImageRef {
                 registry: "docker.io".into(),
                 repository: "library/nginx".into(),
                 digest: format!("sha256:{}", "a".repeat(64)),
@@ -118,12 +119,23 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     service_edits_replay(
         "admins_build",
         before_service_inputs::SCHEMA_VERSION,
-        |container| {
-            container.environment = Some(vec![EnvironmentVariable {
+        |service| {
+            service.containers[0].environment = Some(vec![EnvironmentVariable {
                 name: "LOG_LEVEL".into(),
                 value: "info".into(),
             }]);
         },
+    )
+    .await;
+}
+
+/// The same for the stop that schema 62 added.
+#[tokio::test]
+async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
+    service_edits_replay(
+        "service_inputs",
+        before_service_stop::SCHEMA_VERSION,
+        |service| service.stopped = true,
     )
     .await;
 }
@@ -133,7 +145,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 async fn service_edits_replay(
     envelope: &str,
     schema: u32,
-    change: impl FnOnce(&mut canaveral_domain::ServiceContainer),
+    change: impl FnOnce(&mut canaveral_domain::ServiceSpec),
 ) {
     use canaveral_domain::{PermanentConfig, ServiceVolumeRef};
 
@@ -148,17 +160,17 @@ async fn service_edits_replay(
         id: Uuid::from_u128(841),
         destination: None,
     });
-    let mut containers = service.containers.clone();
-    change(&mut containers[0]);
-    let patch = serde_json::json!({"workload":{"config":{"containers":containers}}});
+    let mut wanted = service.clone();
+    change(&mut wanted);
+    let patch = serde_json::json!({"workload":{"config":wanted}});
     let updated = raw_edit_replays(envelope, vec![create], patch, schema).await;
     let PermanentConfig::Service(service) = updated else {
         unreachable!()
     };
-    assert_eq!(service.containers, containers);
+    assert_eq!(service, wanted);
 }
 
-/// The same for the redirect choice that schema 62 added.
+/// The same for the redirect choice that schema 64 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{
@@ -207,7 +219,7 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     };
     let patch = serde_json::json!({"workload":{"config":{"listener":{"redirectHttp":false}}}});
     let schema = before_gate::SCHEMA_VERSION;
-    let updated = raw_edit_replays("service_inputs", vec![service, route], patch, schema).await;
+    let updated = raw_edit_replays("service_stop", vec![service, route], patch, schema).await;
     let PermanentConfig::Route(route) = updated else {
         unreachable!()
     };
@@ -287,7 +299,7 @@ async fn raw_edit_replays(
     let Outcome::V1(Applied::Resource(Resource::Permanent(updated))) = changed else {
         panic!("new edit was refused: {changed:?}")
     };
-    assert_eq!(updated.generation, original.generation + 1);
+    assert_eq!(updated.version, original.version + 1);
     let accepted = committed_rows(&store).await;
     store.shutdown().await.unwrap();
 

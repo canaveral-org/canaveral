@@ -1,6 +1,6 @@
 use super::*;
 use super::{
-    control::{command, LeaderControl, OrderControl},
+    control::{command, keep_certificate_clock, LeaderControl, OrderControl},
     plan::{self, PrepareAction, Reconcile},
 };
 use crate::{
@@ -22,6 +22,10 @@ const WORKERS: usize = 4;
 const INTERVAL: Duration = Duration::from_secs(1);
 const MIN_RETRY_SECONDS: u64 = 5;
 const MAX_RETRY_SECONDS: u64 = 300;
+/// A finished certificate that does not fit the date for this long is given up.
+const CLOCK_WAIT_SECONDS: u64 = 86_400;
+/// An authority's clock may run this far ahead without a word to the user.
+const CLOCK_DIFFERENCE_SECONDS: u64 = 60;
 
 #[derive(Default)]
 struct RouteRetries(BTreeMap<Object, RouteRetry>);
@@ -146,6 +150,10 @@ pub async fn run_hostname_orders(
         };
         let mut after = None;
         let mut account_error = None;
+        if let Err(error) = keep_certificate_clock(&scheduler.control, crate::now()).await {
+            tracing::debug!(%error, "could not record the time of day for certificates");
+            continue;
+        }
         let Ok(at) = scheduler.control.clock().await else {
             continue;
         };
@@ -233,6 +241,26 @@ impl<C: OrderControl> Scheduler<'_, C> {
             })
             .await
             .map(drop)
+    }
+
+    /// Hold a finished certificate until the date fits, and say so. `early` is
+    /// how long until it starts.
+    async fn wait_for_clock(
+        &self,
+        claim: &HostnameClaim,
+        order: &HostnameOrder,
+        early: Option<u64>,
+    ) -> Result<(), AuthorityError> {
+        let waited = self.control.clock().await?.saturating_sub(order.started_at);
+        let reason = Failure::ControlClockWrong;
+        if waited > CLOCK_WAIT_SECONDS {
+            return self.update(claim, order, Update::Fail { reason }).await;
+        }
+        let small = early.is_some_and(|seconds| seconds <= CLOCK_DIFFERENCE_SECONDS);
+        if !small && order.failure != Some(reason) {
+            self.update(claim, order, Update::WaitForClock).await?;
+        }
+        Err(AuthorityError::Unavailable)
     }
 
     async fn refresh_proof(&self, claim: &HostnameClaim) -> Result<bool, AuthorityError> {
@@ -621,17 +649,21 @@ impl<C: OrderControl> Scheduler<'_, C> {
         };
         let update = match update {
             Ok(update @ Update::StoreCertificate { lifetime, .. }) => {
-                let at = self.control.clock().await?;
-                if lifetime.expires_at <= at || lifetime.renew_at().is_none() {
-                    Update::Fail {
+                let today = self.control.today().await?;
+                match lifetime.renew_at() {
+                    None => Update::Fail {
                         reason: Failure::CertificateRejected,
+                    },
+                    Some(renew_at) if (lifetime.not_before..renew_at).contains(&today) => update,
+                    // A new certificate that has not started, or is already
+                    // due again, means that the date here is wrong. Retry the
+                    // same finished order with the usual backoff: another
+                    // order would meet the same date and use up the limits.
+                    Some(_) => {
+                        return self
+                            .wait_for_clock(claim, order, lifetime.not_before.checked_sub(today))
+                            .await
                     }
-                } else if at < lifetime.not_before {
-                    // Retry the same finalised order with the usual backoff. A
-                    // replacement order would see the same clock offset.
-                    return Err(AuthorityError::Unavailable);
-                } else {
-                    update
                 }
             }
             Ok(update) => update,

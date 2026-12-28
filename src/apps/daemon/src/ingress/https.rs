@@ -124,13 +124,14 @@ impl Table {
             .collect();
         let mut routes = BTreeSet::new();
         let mut hostnames = BTreeSet::new();
+        let today = projection.certificate_clock.unwrap_or(projection.clock);
         for row in &projection.hostname_https {
             let project = project(row.listener.route).ok_or_else(invalid)?;
             let expiry = row
                 .certificate
                 .lifetime
                 .expires_at
-                .checked_sub(projection.clock)
+                .checked_sub(today)
                 .filter(|seconds| *seconds != 0)
                 .ok_or_else(invalid)?;
             let certificate_until = horizon.sent_nanos.saturating_add(nanos(Duration::from_secs(
@@ -147,7 +148,8 @@ impl Table {
                 || !routes.insert(row.listener.route)
                 || projection.withdrawals.contains(&row.listener)
                 || row.certificate.attempt_id.is_nil()
-                || row.certificate.lifetime.not_before > projection.clock
+                || (projection.certificate_clock.is_none()
+                    && row.certificate.lifetime.not_before > projection.clock)
                 || row.addresses.is_empty()
                 || row.addresses.len() > MAX_INGRESS_BINDS
                 || row.addresses.iter().any(|ip| addresses.contains(ip))

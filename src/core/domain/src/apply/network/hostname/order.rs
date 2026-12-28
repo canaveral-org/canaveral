@@ -46,7 +46,8 @@ pub(super) fn status(
     use HostnameCertificateState::*;
     let order = order(reader, claim)?;
     let expires_at = certificate(reader, claim)?.map(|certificate| certificate.lifetime.expires_at);
-    let valid = expires_at.is_some_and(|expiry| at < expiry);
+    let today = dates::at(reader, at)?;
+    let valid = expires_at.is_some_and(|expiry| today < expiry);
     let mut failure_reason = order.as_ref().and_then(|order| order.failure);
     if order.as_ref().is_some_and(|order| {
         order.state == HostnameOrderState::Creating
@@ -101,6 +102,11 @@ pub(super) fn explain(
     at: Timestamp,
     status: &mut HostnameCertificateStatus,
 ) -> Decision<()> {
+    // The order counts on the service clock. A person reads a time of day.
+    status.last_attempt_at = status
+        .last_attempt_at
+        .map(|started| dates::at(reader, started))
+        .transpose()?;
     if claim.state == HostnameState::Pending {
         // The verification says what is missing. No certificate failed.
         status.state = HostnameCertificateState::NotRequested;
@@ -114,7 +120,7 @@ pub(super) fn explain(
     }
     let retry_at = order(reader, claim)?.and_then(|order| order.retry_at);
     if let Some(retry) = retry_at.filter(|retry| at < *retry) {
-        status.next_attempt_at = Some(retry);
+        status.next_attempt_at = Some(dates::at(reader, retry)?);
         return Ok(());
     }
     if !is_due(reader, claim, at)? || status.failure_reason.is_some() {
@@ -135,7 +141,7 @@ pub(super) fn explain(
     }
     if let Some(next) = next {
         status.failure_reason = Some(HostnameOrderFailure::OrderLimitReached);
-        status.next_attempt_at = Some(next);
+        status.next_attempt_at = Some(dates::at(reader, next)?);
     }
     Ok(())
 }
@@ -154,7 +160,7 @@ pub(super) fn is_due(
     let Some(certificate) = certificate(reader, claim)? else {
         return Ok(true);
     };
-    Ok(at >= certificate.lifetime.renew_at().ok_or(StoreError::Corrupt)?)
+    Ok(dates::at(reader, at)? >= certificate.lifetime.renew_at().ok_or(StoreError::Corrupt)?)
 }
 
 pub(super) fn creation_retry_due(order: &HostnameOrder, at: Timestamp) -> bool {
@@ -336,9 +342,10 @@ pub(super) fn update(
                 chain_pem,
             },
         ) if claim.state != HostnameState::Withdrawing => {
+            let today = dates::at(reader, at)?;
             if lifetime.renew_at().is_none()
-                || lifetime.not_before > at
-                || lifetime.expires_at <= at
+                || lifetime.not_before > today
+                || lifetime.expires_at <= today
                 || chain_pem.is_empty()
                 || chain_pem.len() > MAX_HOSTNAME_CHAIN_BYTES
             {
@@ -364,8 +371,12 @@ pub(super) fn update(
                     key,
                 })),
             );
+            order.failure = None;
             order.state = CertificateStored;
             claim.order_attempt = None;
+        }
+        (Finalised, WaitForClock) => {
+            order.failure = Some(HostnameOrderFailure::ControlClockWrong);
         }
         (_, Fail { reason }) if can_fail(claim, &order, at, *reason) => {
             resolve_failure(claim, &mut order, at, *reason);
@@ -403,7 +414,7 @@ fn can_fail(
             ValidationRejected | AddressNotFound | PortUnreachable | WrongAnswer,
         )
         | (Finalising, FinalisationRejected | AuthorityLimited)
-        | (Finalised, CertificateRejected) => true,
+        | (Finalised, CertificateRejected | ControlClockWrong) => true,
         (ChallengePublished, ChallengeTimedOut) => challenge_expired(order, at),
         (ProofFresh | ChallengeAnswered | Finalising, ProofRecheckFailed) => claim
             .verification

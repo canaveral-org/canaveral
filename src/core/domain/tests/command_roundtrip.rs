@@ -226,6 +226,7 @@ fn samples() -> Golden {
         ),
         (
             Actor::Internal,
+            Mutation::SetCertificateClock { time_of_day: 12 },
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },
@@ -670,8 +671,27 @@ fn samples() -> Golden {
             Actor::Session(verifier),
             Mutation::IssueFirstOwnerSetup {
                 organisation_id: id,
-                setup,
+                setup: setup.clone(),
                 note: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::InviteOperator {
+                operator_id: id,
+                setup,
+                note: Some("For a new operator".into()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOperator { operator_id: id },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangePassword {
+                checked_version: 1,
+                password: password.clone(),
             },
         ),
         (
@@ -1174,6 +1194,7 @@ fn samples() -> Golden {
                     environment: None,
                 },
             ],
+            stopped: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1731,6 +1752,20 @@ fn samples() -> Golden {
             note: None,
             version,
         }),
+        Resource::Operator(Operator {
+            id,
+            state: OperatorState::Removed,
+            account_id: Some(id),
+            display_name: None,
+            created_by: id,
+            created_at: at,
+            expires_at: Some(expires_at),
+            joined_at: Some(at + 1),
+            removed_by: Some(id),
+            removed_at: Some(at + 2),
+            note: Some("For a new operator".into()),
+            version,
+        }),
         Resource::Account(Account {
             id,
             display_name: name,
@@ -1768,7 +1803,7 @@ fn samples() -> Golden {
             Applied::PermanentPermit(ReportPermit { id: 1, reservation_revision: Some(2), node, generation: 1, protection: PermanentProtection::Local }),
             Applied::PermanentReceipt { version: 1 },
             Applied::IngressProjection(Box::new(IngressProjection {
-                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, grant_deadline: at + 35,
+                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, certificate_clock: None, grant_deadline: at + 35,
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),

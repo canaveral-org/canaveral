@@ -91,8 +91,49 @@ mod tests {
                     args: args.map(owned),
                     environment: None,
                 }],
+                stopped: false,
             }),
         }
+    }
+
+    #[test]
+    fn stopped_is_optional_and_leaves_every_other_setting_and_the_launch_alone() {
+        let running = service(None, None);
+        let mut stopped = running.clone();
+        let PermanentConfig::Service(config) = &mut stopped.workload else {
+            unreachable!()
+        };
+        config.stopped = true;
+        assert!(stopped.stopped() && stopped.validate().is_ok());
+        assert_eq!((running.replica_count(), stopped.replica_count()), (1, 0));
+
+        let encoded = serde_json::to_value(&stopped).unwrap();
+        assert_eq!(encoded["workload"]["config"]["stopped"], true);
+        assert_eq!(encoded["workload"]["config"]["replicas"], 1);
+        assert_eq!(PermanentSpec::decode_write(encoded).unwrap(), stopped);
+
+        // A running service is stored as before; `false` says the same.
+        let mut encoded = serde_json::to_value(&running).unwrap();
+        assert!(encoded["workload"]["config"].get("stopped").is_none());
+        encoded["workload"]["config"]["stopped"] = json!(false);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded.clone()).unwrap(),
+            running
+        );
+        for value in [json!(null), json!("true"), json!(1)] {
+            encoded["workload"]["config"]["stopped"] = value;
+            assert_eq!(
+                PermanentSpec::decode_write(encoded.clone()),
+                Err(ErrorCode::InvalidRequest)
+            );
+        }
+        // Zero copies stays refused: stopping is a state of its own.
+        encoded["workload"]["config"]["stopped"] = json!(true);
+        encoded["workload"]["config"]["replicas"] = json!(0);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded).unwrap().validate(),
+            Err(ErrorCode::InvalidRequest)
+        );
     }
 
     #[test]

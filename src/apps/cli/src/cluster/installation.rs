@@ -1,13 +1,14 @@
 //! The installation's settings, the signed-in account and placement
 //! explanations for a hypothetical workload.
 
-use super::{Api, Failure};
+use super::{operators, Api, Failure};
 use canaveral_sdk::{
     types::HostRoleV1, Body, ExplainPlacementBucket, ExplainPlacementOptions,
     ExplainPlacementWorkloadKind,
 };
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use uuid::Uuid;
 
 #[derive(Subcommand)]
@@ -28,6 +29,15 @@ pub(super) enum Account {
         display_name: String,
         #[arg(long)]
         version: u64,
+    },
+    /// Change the signed-in account's password.
+    ///
+    /// Every other session of the account ends. This one stays.
+    ChangePassword {
+        #[arg(long)]
+        current_password_file: Option<PathBuf>,
+        #[arg(long)]
+        new_password_file: Option<PathBuf>,
     },
 }
 
@@ -117,12 +127,26 @@ impl Installation {
 
 impl Account {
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
-        let Self::Rename {
-            display_name,
-            version,
-        } = self;
-        let body = Body::raw(json!({ "displayName": display_name }));
-        api.send(api.client.edit_me(version, body)).await
+        match self {
+            Self::Rename {
+                display_name,
+                version,
+            } => {
+                let body = Body::raw(json!({ "displayName": display_name }));
+                api.send(api.client.edit_me(version, body)).await
+            }
+            Self::ChangePassword {
+                current_password_file,
+                new_password_file,
+            } => {
+                operators::change_password(
+                    api,
+                    current_password_file.as_deref(),
+                    new_password_file.as_deref(),
+                )
+                .await
+            }
+        }
     }
 }
 

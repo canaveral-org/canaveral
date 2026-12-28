@@ -656,6 +656,10 @@ impl OrderControl for Recording<'_> {
         self.inner.clock()
     }
 
+    fn today(&self) -> impl Future<Output = Result<Timestamp, AuthorityError>> + Send {
+        self.inner.today()
+    }
+
     fn check_leader(&self) -> impl Future<Output = Result<(), AuthorityError>> + Send {
         self.inner.check_leader()
     }
@@ -1180,6 +1184,141 @@ async fn leader_resumes_known_orders_and_reconciles_a_lost_finalise_reply() {
     fixture.store.shutdown().await.unwrap();
 }
 
+async fn finalise_order(
+    fixture: &Fixture,
+    authority: &Authority,
+    lifetime: HostnameCertificateLifetime,
+) {
+    {
+        let mut state = authority.0.lock().unwrap();
+        state.phase = Phase::Ready;
+        state.lifetime = lifetime;
+    }
+    for _ in 0..4 {
+        fixture.tick(authority).await.unwrap();
+    }
+    // The fake authority loses the finalisation reply after signing.
+    assert_eq!(
+        fixture.tick(authority).await,
+        Err(AuthorityError::Uncertain)
+    );
+    fixture.tick(authority).await.unwrap();
+    assert_eq!(fixture.order().await.1.unwrap().state, State::Finalised);
+}
+
+const HOUR: u64 = 3600;
+const DAY: u64 = 24 * HOUR;
+
+/// Ninety days, dated back an hour, as a public authority signs it.
+fn signed_at(time_of_day: Timestamp) -> HostnameCertificateLifetime {
+    HostnameCertificateLifetime {
+        not_before: time_of_day - HOUR,
+        expires_at: time_of_day - HOUR + 90 * DAY,
+    }
+}
+
+#[tokio::test]
+async fn a_control_that_was_off_for_days_still_stores_and_renews_in_time() {
+    let fixture = Fixture::start().await;
+    let authority = Authority::default();
+    let set_date = async |time_of_day| {
+        keep_certificate_clock(&fixture.scheduler().await.control, time_of_day)
+            .await
+            .unwrap()
+    };
+    // The service clock stood still for three days. The authority's did not.
+    let today = AT + 3 * DAY;
+    let first = signed_at(today);
+    finalise_order(&fixture, &authority, first).await;
+    // Compared with the service clock, the certificate has not started.
+    assert_eq!(
+        fixture.tick(&authority).await,
+        Err(AuthorityError::Unavailable)
+    );
+    set_date(today).await;
+    fixture.tick(&authority).await.unwrap();
+    let status = fixture.status().await;
+    assert_eq!(status.state, HostnameCertificateState::Ready);
+    assert_eq!(status.expires_at, Some(first.expires_at));
+    assert_eq!(status.failure_reason, None);
+    assert_eq!(status.last_attempt_at, Some(today));
+
+    // Off again until the day before renewal, and then for one more day. The
+    // service clock has not moved since the first order.
+    set_date(first.renew_at().unwrap() - DAY).await;
+    fixture.tick(&authority).await.unwrap();
+    assert_eq!(
+        fixture.status().await.state,
+        HostnameCertificateState::Ready
+    );
+    let today = first.renew_at().unwrap();
+    set_date(today).await;
+    let second = signed_at(today);
+    finalise_order(&fixture, &authority, second).await;
+    fixture.tick(&authority).await.unwrap();
+    assert_eq!(fixture.status().await.expires_at, Some(second.expires_at));
+
+    // Nobody sees an expired certificate as valid.
+    set_date(second.expires_at).await;
+    assert_eq!(
+        fixture.status().await.state,
+        HostnameCertificateState::Expired
+    );
+    fixture.store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_wrong_date_holds_the_certificate_and_says_so() {
+    let fixture = Fixture::start().await;
+    let authority = Authority::default();
+    let today = AT + 400 * DAY;
+    let lifetime = signed_at(today);
+    let commits = Mutex::new(Vec::new());
+    let attempt = async |time_of_day| {
+        let scheduler = fixture.recording_scheduler(&commits).await;
+        keep_certificate_clock(&scheduler.control, time_of_day)
+            .await
+            .unwrap();
+        commits.lock().unwrap().clear();
+        tick_scheduler(&scheduler, &authority, &mut RouteRetries::default()).await
+    };
+    finalise_order(&fixture, &authority, lifetime).await;
+    let order = fixture.order().await.1.unwrap();
+
+    // A machine without a clock battery starts in the past. One set too far
+    // ahead finds a new certificate already due. Neither may store it, and
+    // neither may spend another order.
+    for (index, wrong) in [AT, lifetime.renew_at().unwrap(), lifetime.expires_at]
+        .into_iter()
+        .enumerate()
+    {
+        for retry in 0..2 {
+            assert_eq!(attempt(wrong).await, Err(AuthorityError::Unavailable));
+            let said = commits.lock().unwrap().len();
+            assert_eq!(said, usize::from(index == 0 && retry == 0));
+        }
+        let status = fixture.status().await;
+        assert_eq!(status.state, HostnameCertificateState::Issuing);
+        assert_eq!(status.failure_reason, Some(Failure::ControlClockWrong));
+    }
+
+    attempt(today).await.unwrap();
+    let status = fixture.status().await;
+    assert_eq!(status.state, HostnameCertificateState::Ready);
+    assert_eq!(status.failure_reason, None);
+    let stored = fixture.order().await.1.unwrap();
+    assert_eq!(stored.attempt_id, order.attempt_id);
+
+    // The next start in the past keeps the stored certificate in use.
+    attempt(AT).await.unwrap();
+    assert_eq!(
+        fixture.status().await.state,
+        HostnameCertificateState::Ready
+    );
+    assert_eq!(authority.0.lock().unwrap().creates, 1);
+    fixture.store.shutdown().await.unwrap();
+}
+
 #[tokio::test]
 async fn worker_waits_for_the_same_renewal_certificate_to_become_valid() {
     let fixture = Fixture::start().await;
@@ -1188,28 +1327,6 @@ async fn worker_waits_for_the_same_renewal_certificate_to_become_valid() {
         not_before: AT - 1,
         expires_at: AT + 960,
     };
-
-    async fn finalise_order(
-        fixture: &Fixture,
-        authority: &Authority,
-        lifetime: HostnameCertificateLifetime,
-    ) {
-        {
-            let mut state = authority.0.lock().unwrap();
-            state.phase = Phase::Ready;
-            state.lifetime = lifetime;
-        }
-        for _ in 0..4 {
-            fixture.tick(authority).await.unwrap();
-        }
-        // The fake authority loses the finalisation reply after signing.
-        assert_eq!(
-            fixture.tick(authority).await,
-            Err(AuthorityError::Uncertain)
-        );
-        fixture.tick(authority).await.unwrap();
-        assert_eq!(fixture.order().await.1.unwrap().state, State::Finalised);
-    }
 
     finalise_order(&fixture, &authority, original).await;
     fixture.tick(&authority).await.unwrap();

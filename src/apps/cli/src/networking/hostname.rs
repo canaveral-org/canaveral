@@ -117,6 +117,9 @@ fn refusal(reason: &Failure) -> &'static str {
         Failure::OrderLimitReached => {
             "The daily limit for certificate requests is reached. An operator can raise it with set-hostname-limits."
         }
+        Failure::ControlClockWrong => {
+            "The date and time on the control node are wrong, so it can't use the new certificate yet. Set the clock right, or let the machine reach its time server. Canaveral then goes on by itself."
+        }
         Failure::Unknown(_) => "The last request failed for a reason this version does not know.",
     }
 }

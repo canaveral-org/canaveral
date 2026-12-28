@@ -1,8 +1,15 @@
 //! Coupled persistent and replication formats.
 //!
-//! Schema 62 gates hostname backend access and a route's HTTP redirect
-//! choice. An earlier reader would drop a hostname's reserved address and
-//! reject the choice on a raw edit.
+//! Schema 64 gates hostname backend access, certificate dates against the
+//! leader's time of day, and a route's HTTP redirect choice. An earlier reader
+//! would drop a hostname's reserved address, refuse a certificate that the
+//! leader accepted and reject the choice on a raw edit.
+//!
+//! Schema 63 gates operator invitations, the removal of an operator and the
+//! password change. An earlier reader knows neither the commands nor their rows.
+//!
+//! Schema 62 gates stopped services. An earlier reader would drop the field on
+//! a typed create, reject it on a raw edit and place the service again.
 //!
 //! Schema 61 gates service images named by digest, service environment
 //! variables and the features a node reports. An earlier reader would refuse
@@ -19,16 +26,33 @@
 //! entry alone decides, so voters that applied different prefixes before the
 //! upgrade still agree. Older entries are read as they are, so the log keeps
 //! its format number.
-pub(crate) const SCHEMA_VERSION: u32 = 62;
+pub(crate) const SCHEMA_VERSION: u32 = 64;
 pub(crate) const RAFT_FORMAT: u32 = 47;
-pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP50";
+pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP52";
 pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
-pub(crate) const ALPN: &[u8] = b"canaveral-store/38";
+pub(crate) const ALPN: &[u8] = b"canaveral-store/40";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
-pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/38-vm-dispatch";
+pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/40-vm-dispatch";
 
 #[cfg(test)]
 pub(crate) mod before_hostname_backends {
+    pub(crate) const SCHEMA_VERSION: u32 = 63;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP51";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/39";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/39-vm-dispatch";
+}
+
+#[cfg(test)]
+pub(crate) mod before_operator_accounts {
+    pub(crate) const SCHEMA_VERSION: u32 = 62;
+    pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP50";
+    pub(crate) const ALPN: &[u8] = b"canaveral-store/38";
+    pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/38-vm-dispatch";
+}
+
+/// Older formats, to prove that they are still refused or migrated.
+#[cfg(test)]
+pub(crate) mod before_service_stop {
     pub(crate) const SCHEMA_VERSION: u32 = 61;
     pub(crate) const SNAPSHOT_FORMAT: &str = "CNVSNP49";
     pub(crate) const ALPN: &[u8] = b"canaveral-store/37";
