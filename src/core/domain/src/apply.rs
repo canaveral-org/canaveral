@@ -908,12 +908,33 @@ pub enum CommandRules {
     HostDrain,
     /// Borrowed environments wait by priority level instead of by number.
     LevelOrder,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
     /// Also knows stored settings and the record of their changes.
     Settings,
 }
 
 impl CommandRules {
     pub const CURRENT: Self = Self::Settings;
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder => false,
+            Self::ServiceFolders | Self::Settings => true,
+        }
+    }
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -928,6 +949,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
@@ -943,12 +965,28 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
 
     fn settings(self) -> bool {
-        self == Self::Settings
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders => false,
+            Self::Settings => true,
+        }
     }
 
     fn service_stop(self) -> bool {
@@ -965,6 +1003,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
@@ -983,13 +1022,26 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
 
     /// Whether a drain accepts a host that runs more than VMs.
     fn drains_services(self) -> bool {
-        matches!(self, Self::HostDrain | Self::LevelOrder | Self::Settings)
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::HostDrain | Self::LevelOrder | Self::ServiceFolders | Self::Settings => true,
+        }
     }
 
     fn route_redirects(self) -> bool {
@@ -1006,6 +1058,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
@@ -1024,6 +1077,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => true,
         }
     }
@@ -1039,7 +1093,11 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings | Self::HostDrain | Self::LevelOrder | Self::Settings => true,
+            Self::VmSettings
+            | Self::HostDrain
+            | Self::LevelOrder
+            | Self::ServiceFolders
+            | Self::Settings => true,
         }
     }
 
@@ -1056,7 +1114,7 @@ impl CommandRules {
             | Self::ServiceSecrets
             | Self::VmSettings
             | Self::HostDrain => false,
-            Self::LevelOrder | Self::Settings => true,
+            Self::LevelOrder | Self::ServiceFolders | Self::Settings => true,
         }
     }
 
@@ -1073,6 +1131,7 @@ impl CommandRules {
             | Self::VmSettings
             | Self::HostDrain
             | Self::LevelOrder
+            | Self::ServiceFolders
             | Self::Settings => ProjectRules::AdminsBuild,
         }
     }

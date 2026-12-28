@@ -79,6 +79,10 @@ pub(super) async fn get<S: Store>(
     let mut body = Resource::Permanent(service)
         .api_body()
         .map_err(|_| ErrorCode::Internal)?;
+    let unwritable = super::unwritable::folders(&tails);
+    if !unwritable.is_empty() {
+        body["unwritableFolders"] = unwritable.into();
+    }
     body["replicaOutput"] = serde_json::to_value(tails).map_err(|_| ErrorCode::Internal)?;
     let mut response = Json(body).into_response();
     set_etag(&mut response, version);

@@ -1502,9 +1502,11 @@ fn migrate(
             // Format 72 gates volume names, managers and usage.
             // Format 73 gates volume snapshots and restored volumes.
             // Format 74 gates priority levels.
-            // Format 75 gates stored settings and the record of their changes.
+            // Format 75 gates nested volume paths, temporary folders and
+            // commands given by name.
+            // Format 76 gates stored settings and the record of their changes.
             // None of them changes the SQLite tables.
-            56..=75 => {
+            56..=76 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

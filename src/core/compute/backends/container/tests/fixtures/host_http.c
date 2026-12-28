@@ -275,7 +275,7 @@ static int persist(int hold) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
     const char value[] = "fixture-volume-marker\n";
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
@@ -332,7 +332,7 @@ static int filled(int directory, unsigned last) {
 static int grow(void) {
     const char value[] = "fixture-volume-marker\n";
     const struct timespec retry = { .tv_nsec = 100000000 };
-    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    int directory = open("/var/lib/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
     if (directory < 0) return 80;
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd < 0) {
