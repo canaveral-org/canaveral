@@ -5,7 +5,7 @@ use super::stop::{drive, execution, held, only, report, runnable, start, stop, t
 use super::*;
 
 /// A VM whose disk is a volume on SECOND, and hosts that can both run VMs.
-fn vm_with_disk() -> ServiceWithVolume {
+pub(super) fn vm_with_disk() -> ServiceWithVolume {
     let (mut tx, other_service, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     let project = other_service.collection.project().unwrap();
     let vm = object(project, PermanentKind::Vm, 1_402);
@@ -40,7 +40,7 @@ fn vm_with_disk() -> ServiceWithVolume {
 }
 
 /// The VM runs on SECOND, under the lease of that host's executor.
-fn running_vm() -> (ServiceWithVolume, PermanentWork) {
+pub(super) fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     let mut f = vm_with_disk();
     for host in [HOST, SECOND] {
         report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
@@ -71,7 +71,7 @@ fn running_vm() -> (ServiceWithVolume, PermanentWork) {
     (f, work)
 }
 
-fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn retired_lease(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     crate::cluster_records::retired_container_execution(tx, work)
         .unwrap()
         .is_some()

@@ -4775,6 +4775,7 @@ coverage:
           - canaveral_domain::backup_key::tests::only_the_recovery_key_agrees_on_the_key_of_a_backup
           - canaveral_domain::backup_key::tests::unusable_keys_and_malformed_words_are_refused
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_service_runs_again_as_a_writer_nobody_has_seen
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_restored_linux_vm_runs_again_beside_its_disk
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_service_that_finished_does_not_run_again_after_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_deleted_service_does_not_stop_a_restore
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::restored_control::a_second_restore_moves_on_from_the_first
@@ -14042,6 +14043,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_volume_on_a_removed_node_holds_its_service_until_the_copy_is_given_up
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lost_node::a_linux_vm_on_a_removed_node_is_settled_once_its_disk_is_given_up
   - capabilities:
       - container-operation:record_attested_exclusion
       - container-outcome:ExclusionRecorded

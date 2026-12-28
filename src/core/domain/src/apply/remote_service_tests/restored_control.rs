@@ -400,3 +400,55 @@ fn a_deleted_service_does_not_stop_a_restore() {
         assert!(permanent::row(tx, deleted).is_err());
     }
 }
+
+#[test]
+fn a_restored_linux_vm_runs_again_beside_its_disk() {
+    for started in [false, true] {
+        let (mut f, old) = if started {
+            super::vm::running_vm()
+        } else {
+            // Offered to its host, which may have started it since.
+            let mut f = super::vm::vm_with_disk();
+            for host in [HOST, SECOND] {
+                report_features(&mut f.tx, host, &[LINUX_VM_FEATURE]);
+            }
+            super::stop::drive(&mut f.tx, f.service);
+            let work = super::stop::work(&f.tx, f.service, 0);
+            f.attach_to(work);
+            (f, work)
+        };
+        let copy = f.copy();
+        let superseded = restore(&mut f.tx);
+        assert_eq!((superseded.executions, superseded.volumes), (1, 1));
+        assert_eq!(super::vm::retired_lease(&f.tx, old), started);
+        assert_eq!(f.copy().attachment, None);
+
+        // Its host may have run a later edit, and refuses an earlier one.
+        let vm = permanent::row(&f.tx, f.service).ok().unwrap();
+        assert_eq!(vm.generation, 1 + MARGIN);
+        for host in [HOST, SECOND] {
+            attest(&mut f.tx, host);
+        }
+        assert!(dispatch(&f.tx, SECOND, None).0.is_none());
+        let permit = offer_again(&mut f.tx, f.service).expect("the VM is not offered again");
+        assert_eq!((permit.node, permit.generation), (SECOND, vm.generation));
+        assert!(permit.id > MARGIN);
+        let work = PermanentWork {
+            object: f.service,
+            replica: 0,
+            permit,
+        };
+        assert_eq!(f.volume_work(), Some(RemoteVolumeWork::Grant { work }));
+        assert_eq!(f.copy().id, copy.id);
+        let late = RemotePlacement::Report {
+            progress: RemoteProgress {
+                work: old,
+                sequence: 9,
+                result: RemoteResult::Started,
+            },
+            enrolment_key: HOST_KEY.into(),
+        };
+        let late = remote(&mut f.tx, CONTROL, late);
+        assert!(matches!(late, Applied::Rejected(_)), "{late:?}");
+    }
+}
