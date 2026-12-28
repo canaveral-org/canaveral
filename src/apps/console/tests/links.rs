@@ -82,8 +82,11 @@ async fn a_new_computer_connects_with_a_link(cx: &mut TestAppContext) {
         assert!(tree.contains(choice), "{tree}");
     }
     assert!(!tree.contains(text::PASSWORD), "no form before the choice");
+    // The Console can be updated before there is a cluster.
+    assert!(tree.contains(text::update::SECTION), "{tree}");
 
     click(cx, window, "connect-cluster");
+    assert!(!spoken(cx, window).contains(text::update::SECTION));
     paste(cx, window, &shell, "https://192.0.2.1:8443");
     let wording = errors::link(LinkError::NotALink);
     assert_eq!(attempt(cx), model::Attempt::Failed(wording.clone()));

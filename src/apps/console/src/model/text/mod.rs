@@ -34,6 +34,8 @@ pub mod routes;
 pub mod services;
 #[path = "../../access/model/text/start.rs"]
 pub mod start;
+#[path = "../../update/model/text.rs"]
+pub mod update;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
 #[path = "../../storage/model/text/volumes.rs"]
