@@ -118,13 +118,7 @@ fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
             text = format!("{text}, {count} {word}");
         }
     }
-    // The list leaves placement out, and still says this.
-    let unresolved = service.replica_steps.is_none()
-        && service
-            .conditions
-            .iter()
-            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved);
-    if unresolved {
+    if waits_for_images(service) {
         text = format!(
             "{text}, {}",
             permanent::block_reason(&PlacementBlockReason::ImagesUnresolved)
@@ -137,10 +131,27 @@ pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
 }
 
+/// Whether its images are not resolved yet. The list of services leaves the
+/// placement of each copy out, and still says this.
+fn waits_for_images(service: &ServiceResource) -> bool {
+    service.replica_steps.is_none()
+        && service
+            .conditions
+            .iter()
+            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved)
+}
+
 /// How a service does in a few words, such as "2 of 3 healthy. Starting", and
 /// how each of its copies does. The worst copy decides.
 pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
-    let copies = services::copies(service);
+    let mut copies = services::copies(service);
+    if waits_for_images(service) {
+        for copy in &mut copies {
+            if copy.state == CopyState::Unreported {
+                copy.state = CopyState::Blocked(PlacementBlockReason::ImagesUnresolved);
+            }
+        }
+    }
     let wanted = copies
         .iter()
         .filter(|copy| copy.state != CopyState::Removing);
@@ -624,5 +635,18 @@ mod tests {
             says("deleting", &["ready"]),
             (Tone::Busy, "Being removed".into())
         );
+    }
+
+    #[test]
+    fn a_card_says_that_images_are_not_resolved_yet() {
+        let mut service = service("desired", &["ready"]);
+        // As the list answers: without the placement.
+        service.replica_steps = None;
+        service.observed.clear();
+        assert_eq!(standing(&service).1, "Not reported yet");
+        service.conditions =
+            serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
+        assert_eq!(standing(&service).0, Tone::Warning);
+        assert_eq!(standing(&service).1, "Its images are not resolved yet");
     }
 }
