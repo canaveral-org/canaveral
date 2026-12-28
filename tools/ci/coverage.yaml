@@ -8163,6 +8163,7 @@ coverage:
         tests:
           - databases::the_databases_of_a_project_are_listed_with_their_service_by_name
           - databases::the_volumes_of_a_project_show_who_uses_them_and_how_they_do
+          - databases::the_bar_above_stays_on_one_line_in_a_small_window
           - databases::volumes_show_without_a_database_and_when_the_services_are_refused
           - databases::same_named_services_on_different_pages_include_their_ids
           - databases::loading_empty_and_failed_reads_say_so_and_refresh_reads_again

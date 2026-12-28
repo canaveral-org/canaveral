@@ -11,7 +11,6 @@ pub const LOADING: &str = "Loading databases…";
 /// Said while the project has no volume either.
 pub const EMPTY: &str = "Nothing is stored here yet";
 pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
-pub const REFRESH: &str = "Refresh";
 pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";

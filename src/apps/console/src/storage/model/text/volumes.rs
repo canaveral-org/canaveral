@@ -37,7 +37,11 @@ pub fn row_name(row: &VolumeRow) -> String {
         format!("volume of {}", row.size),
         row.state.clone(),
     ];
-    words.extend(users(row).map(|users| format!("used by {users}")));
+    words.push(match (users(row), &row.services) {
+        (Some(users), _) => format!("used by {users}"),
+        (None, Some(_)) => UNUSED.to_lowercase(),
+        (None, None) => SERVICES_UNKNOWN.to_lowercase(),
+    });
     words.extend(row.node.as_deref().map(on));
     words.join(", ")
 }
@@ -54,10 +58,12 @@ pub fn state(volume: &VolumeResource, used: Option<bool>) -> (Tone, &'static str
     }
     match (&volume.observed, used) {
         (None, _) => (Tone::Idle, "Not reported yet"),
+        // Its card says that no service uses it, so this must not say the
+        // opposite.
+        (Some(seen), Some(false)) if seen.attached => (Tone::Idle, "Still attached"),
         (Some(seen), _) if seen.attached => (Tone::Active, "In use"),
         (Some(_), Some(true)) => (Tone::Idle, "Waiting for its service"),
-        (Some(_), Some(false)) => (Tone::Idle, UNUSED),
-        (Some(_), None) => (Tone::Idle, "Not attached"),
+        (Some(_), _) => (Tone::Idle, "Not attached"),
     }
 }
 

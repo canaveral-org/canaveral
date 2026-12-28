@@ -156,11 +156,16 @@ pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
     };
     let words = match (count, healthy) {
         (1, _) => words,
-        (_, healthy) if healthy == count => format!("{healthy} of {count} healthy"),
+        // The number already says that some are not healthy.
+        (_, healthy) if healthy == count || words == NOT_YET => {
+            format!("{healthy} of {count} healthy")
+        }
         _ => format!("{healthy} of {count} healthy. {words}"),
     };
     (tone, words, tones)
 }
+
+const NOT_YET: &str = "Not healthy yet";
 
 /// How bad a state of a copy is next to the others, and what it is.
 fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
@@ -172,7 +177,7 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Starting => (2, Tone::Busy, "Starting"),
         CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
         CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
-        CopyState::Unhealthy => (3, Tone::Warning, "Not healthy yet"),
+        CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
         CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);

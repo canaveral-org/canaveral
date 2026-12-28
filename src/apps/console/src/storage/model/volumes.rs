@@ -136,7 +136,9 @@ mod tests {
             (Tone::Danger, "Not available".into())
         );
         let idle = json!({ "observed": { "attached": false, "copyId": NODE, "sizeBytes": null } });
-        assert_eq!(state(idle), (Tone::Idle, "Not used by a service".into()));
+        assert_eq!(state(idle), (Tone::Idle, "Not attached".into()));
+        // No service uses it, though its node still has it attached.
+        assert_eq!(state(json!({})), (Tone::Idle, "Still attached".into()));
         assert_eq!(
             state(json!({ "observed": null })),
             (Tone::Idle, "Not reported yet".into())

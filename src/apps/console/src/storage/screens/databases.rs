@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{DatabaseResource, Id, Node, VolumeResource};
 use gpui_kit::{
-    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, App, Context, ElementId, Entity, FocusHandle, IntoElement, ParentElement as _,
+    Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -48,6 +48,7 @@ pub struct DatabasesScreen {
     choice: Entity<ProjectChoice>,
     chosen: Option<Chosen>,
     dialog: Option<WeakEntity<ChangeDialog>>,
+    refresh_focus: FocusHandle,
     _observing: [Subscription; 2],
 }
 
@@ -71,6 +72,7 @@ impl DatabasesScreen {
             choice,
             chosen: None,
             dialog: None,
+            refresh_focus: cx.focus_handle(),
         };
         this.follow(cx);
         this
@@ -158,13 +160,16 @@ impl DatabasesScreen {
 
     /// Refresh, for the bar above.
     pub fn tools(this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
-        this.read(cx).chosen.as_ref()?;
+        let screen = this.read(cx);
+        screen.chosen.as_ref()?;
+        let focus = screen.refresh_focus.clone().tab_stop(true);
         let this = this.clone();
-        let refresh = kit::action(
+        let refresh = kit::icon_button(
             "refresh-databases",
-            words::REFRESH,
-            Some(words::REFRESH_NAME.into()),
+            kit::Icon::RefreshCw,
+            words::REFRESH_NAME,
             true,
+            &focus,
             move |_, _, cx| this.update(cx, |this, cx| this.refresh(cx)),
         );
         Some(refresh.into_any_element())

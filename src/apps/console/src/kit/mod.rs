@@ -267,7 +267,9 @@ pub fn pick(
     let on_change = Rc::new(on_change);
     let menu = Button::new(id)
         .ghost()
+        .min_w_0()
         .max_w_64()
+        .flex_shrink(1.)
         .accessibility_label(format!("{name}, {shown}"))
         .label(shown)
         .dropdown_caret(true)
@@ -313,7 +315,8 @@ pub fn pick(
         .id(SharedString::from(format!("{id}-group")))
         .role(Role::Group)
         .aria_label(name)
-        .flex_none()
+        .flex()
+        .min_w_0()
         .child(menu)
 }
 

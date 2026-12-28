@@ -242,6 +242,13 @@ pub fn top_bar(
     tools: Option<AnyElement>,
     action: Option<MainAction>,
 ) -> impl IntoElement {
+    // Beside menus stands the short name of a place. A long name of one thing
+    // stands alone, and is cut off where there is no room.
+    let title = div()
+        .min_w_0()
+        .truncate()
+        .when(!place.is_empty(), |title| title.flex_none())
+        .child(super::title(title));
     div()
         .flex()
         .flex_none()
@@ -265,7 +272,7 @@ pub fn top_bar(
                 .items_center()
                 .gap_2()
                 .min_w_0()
-                .child(div().min_w_0().child(super::title(title)))
+                .child(title)
                 .children(place),
         )
         .children(notice)

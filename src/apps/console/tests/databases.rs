@@ -23,7 +23,8 @@ use common::{
     LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -146,7 +147,7 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
     let unnamed = format!("volume-{}", &INDEX[INDEX.len() - 12..]);
     for expected in [
         "/var/lib/uploads, volume of 10 GiB, In use, used by Example API".to_owned(),
-        format!("{unnamed}, volume of 2 GiB, Being made"),
+        format!("{unnamed}, volume of 2 GiB, Being made, not used by a service"),
     ] {
         assert!(tree.contains(&expected), "lacks {expected}: {tree}");
     }
@@ -168,6 +169,22 @@ async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut Te
         assert!(window.find(format!("volume-{UPLOADS}")).visible());
     })
     .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_bar_above_stays_on_one_line_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let title = window.find("screen-title").bounds();
+        assert!(title.size.height < px(40.), "{title:?}");
+        // The main action is still inside the window.
+        let action = window.find("new-database").bounds();
+        assert!(action.right() <= px(720.), "{action:?}");
+    });
 }
 
 #[gpui_kit::test]
