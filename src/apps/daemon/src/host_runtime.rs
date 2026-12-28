@@ -588,8 +588,6 @@ mod linux {
             .filter(move |point| point.starts_with(root))
     }
 
-    /// The executor keeps a volume mounted when its last writes could not be
-    /// saved, until an operator has copied them.
     /// An executor that was killed during a snapshot left a volume paused. No
     /// process that waits to write to it can be killed, so this comes first.
     fn resume_left(mountinfo: &str, volumes: &Path, resume: impl FnOnce(&Path) -> io::Result<()>) {
@@ -600,6 +598,8 @@ mod linux {
         }
     }
 
+    /// The executor keeps a volume mounted when its last writes could not be
+    /// saved, until an operator has copied them.
     fn nothing_held(mountinfo: &str, volumes: &Path) -> io::Result<()> {
         mount_points(mountinfo, volumes)
             .filter(|point| point != volumes)
