@@ -11,9 +11,9 @@ use gpui_kit::{
 
 use super::{
     geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
-    scene::{row_height, Node, Scene, Tip, FOOT, HEAD, PAD, WIDTH},
+    scene::{row_height, Item, Node, Scene, Tip, FOOT, HEAD, LABEL, PAD, WIDTH},
     view::{CanvasView, Gesture},
-    BlockId, BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
+    BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
 use crate::model::palette::{Appearance, Palette, Rgb};
 
@@ -51,30 +51,6 @@ struct Colors {
     healthy: Hsla,
 }
 
-/// The surfaces and the healthy colour that the palette does not have yet.
-struct Look {
-    card: Rgb,
-    tile: Rgb,
-    healthy: Rgb,
-}
-
-impl Look {
-    const fn of(appearance: Appearance) -> Self {
-        match appearance {
-            Appearance::Light => Self {
-                card: Rgb(0xf0eeea),
-                tile: Rgb(0xe3dfda),
-                healthy: Rgb(0x1c6d3c),
-            },
-            Appearance::Dark => Self {
-                card: Rgb(0x252321),
-                tile: Rgb(0x34322f),
-                healthy: Rgb(0x6fcf97),
-            },
-        }
-    }
-}
-
 fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
     let part = |a: f32, b: f32| a + (b - a) * share;
     Rgba {
@@ -90,7 +66,6 @@ impl Colors {
     /// not take part.
     fn new(appearance: Appearance, fade: f32) -> Self {
         let palette = Palette::of(appearance);
-        let look = Look::of(appearance);
         let base = |Rgb(value)| rgb(value);
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
@@ -98,8 +73,8 @@ impl Colors {
             appearance,
             fade,
             canvas,
-            card: faded(look.card),
-            tile: faded(look.tile),
+            card: faded(palette.card),
+            tile: faded(palette.tile),
             // The palette's own edge would be lost against the card.
             edge: mix(
                 mix(base(palette.edge), base(palette.control_edge), 0.22),
@@ -120,7 +95,7 @@ impl Colors {
             accent: faded(palette.accent),
             warning: faded(palette.warning),
             danger: faded(palette.danger),
-            healthy: faded(look.healthy),
+            healthy: faded(palette.good),
         }
     }
 
@@ -248,6 +223,14 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     };
 
     pen.background(viewport);
+    pen.layer(|pen| {
+        for frame in &scene.frames {
+            let area = scene.frame_area(frame, moved);
+            if area.meets(&shown) {
+                pen.frame(&frame.label, area);
+            }
+        }
+    });
 
     // Lines of the selected blocks come last, over the others.
     let mut routes = Vec::new();
@@ -679,6 +662,29 @@ impl Pen<'_> {
             .paint_svg(bounds, path.into(), None, transformation, color, cx);
     }
 
+    /// The ground of a group, with its label.
+    fn frame(&mut self, label: &str, area: Rect) {
+        let zoom = self.camera.zoom;
+        let area = self.project(area);
+        let (ink, edge) = (self.colors.ink, self.colors.edge);
+        let bounds = self.area(area);
+        self.window.paint_quad(quad(
+            bounds,
+            px((RADIUS + 8.) * zoom),
+            ink.opacity(0.03),
+            px(1.),
+            edge,
+            BorderStyle::Solid,
+        ));
+        if zoom < NAMELESS {
+            return;
+        }
+        let room = area.width / zoom - 32.;
+        let line = shape(label, 12., FontWeight::MEDIUM, room, self.window);
+        let middle = area.y + (LABEL / 2. + 7.) * zoom;
+        self.text(&line, area.x + 16. * zoom, middle, self.colors.quiet);
+    }
+
     fn node(&mut self, view: &CanvasView, node: &Node, area: Rect) {
         let zoom = self.camera.zoom;
         let colors = self.colors;
@@ -716,6 +722,24 @@ impl Pen<'_> {
         } else {
             (1., colors.edge)
         };
+        if matches!(node.id, Item::Group(_)) {
+            // The edge of another card below it, as there are more.
+            let below = self.area(Rect {
+                x: area.x + 8. * zoom,
+                y: area.y + 5. * zoom,
+                width: area.width - 16. * zoom,
+                ..area
+            });
+            let card = quad(
+                below,
+                px(radius),
+                colors.card,
+                px(1.),
+                colors.edge,
+                BorderStyle::Solid,
+            );
+            self.window.paint_quad(card);
+        }
         let bounds = self.area(area);
         self.window.paint_quad(quad(
             bounds,
@@ -1076,7 +1100,7 @@ impl Pen<'_> {
 
 impl CanvasView {
     /// How far a block is from its place while it is being moved.
-    pub(super) fn moved(&self, id: BlockId) -> Place {
+    pub(super) fn moved(&self, id: Item) -> Place {
         match &self.gesture {
             Gesture::Drag(drag) if self.selection.contains(&id) => drag.by,
             _ => Place::default(),

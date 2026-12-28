@@ -165,7 +165,7 @@ struct ResolvedPort<'a> {
     port: &'a Port,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct GroupId(pub u64);
 
 struct Group {
@@ -791,6 +791,40 @@ impl Canvas {
             self.memberships.remove(&block);
         }
         Ok(())
+    }
+
+    /// Record that the app no longer has this group. Its blocks stay.
+    pub fn forget_group(&mut self, id: GroupId) -> Result<(), Refusal> {
+        if self.groups.remove(&id).is_none() {
+            return Err(Refusal::new("This group does not exist."));
+        }
+        self.memberships.retain(|_, group| *group != id);
+        Ok(())
+    }
+
+    /// Every group with its label, and whether it is collapsed.
+    pub fn groups(&self) -> impl Iterator<Item = (GroupId, &str, bool)> + '_ {
+        self.groups
+            .iter()
+            .map(|(&id, group)| (id, group.label.as_str(), group.collapsed))
+    }
+
+    pub fn group_of(&self, block: BlockId) -> Option<GroupId> {
+        self.memberships.get(&block).copied()
+    }
+
+    /// The blocks of a group that may be seen.
+    pub fn group_members(&self, id: GroupId) -> impl Iterator<Item = BlockId> + '_ {
+        self.memberships
+            .iter()
+            .filter(move |(_, &group)| group == id)
+            .map(|(&block, _)| block)
+            .filter(|&block| self.action(block, Action::Look).is_ok())
+    }
+
+    pub(super) fn connection_ends(&self, id: ConnectionId) -> Option<[&Endpoint; 2]> {
+        let line = self.connections.get(&id)?;
+        Some([&line.start, &line.end])
     }
 
     pub fn set_group_collapsed(&mut self, id: GroupId, collapsed: bool) -> Result<(), Refusal> {

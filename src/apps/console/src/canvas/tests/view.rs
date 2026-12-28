@@ -165,6 +165,26 @@ pub(super) fn click(at: Point<Pixels>, modifiers: Modifiers, window: &mut Window
     release(at, window, cx);
 }
 
+/// Presses here, moves there and lets go.
+pub(super) fn drag(from: Point<Pixels>, to: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    press(from, Modifiers::none(), window, cx);
+    glide(from, to, window, cx);
+    release(to, window, cx);
+}
+
+pub(super) fn double_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    click(at, Modifiers::none(), window, cx);
+    let event = MouseDownEvent {
+        button: MouseButton::Left,
+        position: at,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    };
+    window.dispatch_event(PlatformInput::MouseDown(event), cx);
+    release(at, window, cx);
+}
+
 pub(super) fn right_click(at: Point<Pixels>, window: &mut Window, cx: &mut App) {
     let event = MouseDownEvent {
         button: MouseButton::Right,
