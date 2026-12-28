@@ -77,23 +77,12 @@ impl Reference {
             Self::Id(id) => return Ok(id),
             Self::Name(name) => name,
         };
-        let client = api.client.with_credentials(api.session()?);
-        let page = move |cursor| {
-            let limit = Some(200);
-            list_call(kind, &client, org, project, ListOptions { cursor, limit })
+        let found = search(&name, api, org, project, kind).await?;
+        let found = if found.kept.is_empty() {
+            found.deleting
+        } else {
+            found.kept
         };
-        let (mut kept, mut deleting) = (Vec::new(), Vec::new());
-        for item in collect_pages(page).await?.items {
-            let listed: Listed = serde_json::from_value(item).map_err(|_| Failure::Network)?;
-            if listed.spec.name == name {
-                if listed.state == "deleting" {
-                    deleting.push(listed.id);
-                } else {
-                    kept.push(listed.id);
-                }
-            }
-        }
-        let found = if kept.is_empty() { deleting } else { kept };
         match found.as_slice() {
             [id] => Ok(*id),
             [] => Err(Failure::UnknownName {
@@ -109,10 +98,62 @@ impl Reference {
     }
 }
 
+/// What has a name in the project.
+struct Found {
+    kept: Vec<Uuid>,
+    deleting: Vec<Uuid>,
+}
+
+async fn search(
+    name: &str,
+    api: &Api,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<Found, Failure> {
+    let client = api.client.with_credentials(api.session()?);
+    let page = move |cursor| {
+        let limit = Some(200);
+        list_call(kind, &client, org, project, ListOptions { cursor, limit })
+    };
+    let (mut kept, mut deleting) = (Vec::new(), Vec::new());
+    for item in collect_pages(page).await?.items {
+        let listed: Listed = serde_json::from_value(item).map_err(|_| Failure::Network)?;
+        if listed.spec.name == name {
+            if listed.state == "deleting" {
+                deleting.push(listed.id);
+            } else {
+                kept.push(listed.id);
+            }
+        }
+    }
+    Ok(Found { kept, deleting })
+}
+
+/// Refuses a name that something in the project already has. One that is being
+/// deleted gives its name up.
+pub(super) async fn refuse_taken(
+    name: &str,
+    api: &Api,
+    org: Uuid,
+    project: Uuid,
+    kind: Kind,
+) -> Result<(), Failure> {
+    let found = search(name, api, org, project, kind).await?;
+    let Some(id) = found.kept.first() else {
+        return Ok(());
+    };
+    let kind = kind.label();
+    Err(Failure::Guide(format!(
+        "this project already has a {kind} named {name:?} ({id}), so nothing was created. Change \
+         that one, choose another name, or give an ID of your own to have two with one name"
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cli::permanent::Command;
+    use crate::cli::{permanent::Command, wait::Wait};
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use serde_json::{json, Value};
 
@@ -138,13 +179,21 @@ mod tests {
             let (version, stack) = (3, scope);
             let spec = spec.clone();
             [
-                ("deleteService", Command::Delete { id: id(), version }),
+                (
+                    "deleteService",
+                    Command::Delete {
+                        id: id(),
+                        version: Some(version),
+                        wait: Wait::default(),
+                    },
+                ),
                 (
                     "editService",
                     Command::Edit {
                         id: id(),
-                        version,
+                        version: Some(version),
                         spec,
+                        wait: Wait::default(),
                     },
                 ),
                 (
@@ -161,6 +210,7 @@ mod tests {
                     Command::Stop {
                         id: id(),
                         version: Some(version),
+                        wait: Wait::default(),
                     },
                 ),
                 (
@@ -168,6 +218,7 @@ mod tests {
                     Command::Start {
                         id: id(),
                         version: Some(version),
+                        wait: Wait::default(),
                     },
                 ),
             ]
@@ -182,7 +233,7 @@ mod tests {
             assert_eq!(failure.exit_code(), 8, "{operation}");
             assert_eq!(failure.json()["resourceId"], json!(web), "{operation}");
             let message = failure.to_string();
-            assert!(message.contains(&format!("the ID {web} in place of the name")));
+            assert!(message.contains(&format!("the ID {web} ")));
             let sent = fake.requests().last().unwrap().operation_id.unwrap();
             assert!(message.contains(&format!("--operation-id {sent}")));
         }
@@ -212,6 +263,79 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_service_without_an_id_gets_one_and_never_a_twin() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = crate::cli::fake_api(&fake, directory.path());
+        let scope = Uuid::from_u128(1);
+        let spec = directory.path().join("spec.json");
+        let config = json!({"architecture": "aarch64", "replicas": 1, "containers": []});
+        let body = json!({"schemaVersion": 1, "name": "web",
+            "workload": {"kind": "service", "config": config}});
+        std::fs::write(&spec, body.to_string()).unwrap();
+        let create = async |api: &Api| {
+            let words = ["canaveral", "service", "create", "--spec"];
+            let words = words.into_iter().chain([spec.to_str().unwrap()]);
+            let args = <crate::cli::Args as clap::Parser>::try_parse_from(words).unwrap();
+            let crate::cli::Operation::Service { command, .. } = args.command else {
+                panic!("a service command");
+            };
+            let failure = command.run(api, scope, scope, Kind::Service).await;
+            failure.unwrap_err()
+        };
+
+        // The name is taken: a second try must not start a second service.
+        fake.reply("listServices", page(&[service(4, "web", "desired")], None));
+        let failure = create(&api).await;
+        assert_eq!(failure.exit_code(), 2);
+        assert!(failure.to_string().contains("already has a service named"));
+        assert_eq!(fake.requests().len(), 1);
+
+        // One that is being deleted gives the name up. When the answer is
+        // lost, the message names the new ID, so a repeat finds the same one.
+        fake.reply("listServices", page(&[service(4, "web", "deleting")], None));
+        fake.reply("createService", FakeResponse::problem(503, "unavailable"));
+        let failure = create(&api).await;
+        let sent = fake.requests().pop().unwrap();
+        assert_eq!(sent.operation, "createService");
+        let id = failure.json()["resourceId"].as_str().unwrap().to_owned();
+        assert!(sent.path.ends_with(&id) && failure.to_string().contains(&id));
+
+        // A repeat without that ID would make another service.
+        api.operation_id = Some(Uuid::from_u128(7));
+        let before = fake.requests().len();
+        assert_eq!(create(&api).await.exit_code(), 2);
+        assert_eq!(fake.requests().len(), before);
+    }
+
+    #[tokio::test]
+    async fn a_looked_up_version_is_named_for_the_repeat() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = crate::cli::fake_api(&fake, directory.path());
+        let id = Uuid::from_u128(4);
+        let delete = || Command::Delete {
+            id: Reference::Id(id),
+            version: None,
+            wait: Wait::default(),
+        };
+        let read = json!({"id": id, "version": 6});
+        fake.reply("getService", FakeResponse::new(200, read));
+        fake.reply("deleteService", FakeResponse::problem(503, "unavailable"));
+        let failure = delete().run(&api, id, id, Kind::Service).await.unwrap_err();
+        assert_eq!(failure.json()["version"], 6);
+        assert!(failure.to_string().contains("--version 6, --operation-id"));
+        assert_eq!(fake.requests().pop().unwrap().expected_version, Some(6));
+
+        // The API knows the repeat by that version, not by a newer one.
+        api.operation_id = Some(Uuid::from_u128(7));
+        let before = fake.requests().len();
+        let failure = delete().run(&api, id, id, Kind::Service).await.unwrap_err();
+        assert!(failure.to_string().contains("needs the --version"));
+        assert_eq!(fake.requests().len(), before);
+    }
+
+    #[tokio::test]
     async fn a_name_leads_to_the_one_resource_that_has_it_or_to_none() {
         let fake = FakeApi::new();
         let directory = tempfile::tempdir().unwrap();
@@ -220,7 +344,8 @@ mod tests {
         let delete = async |reference: &str| {
             let command = Command::Delete {
                 id: reference.parse().unwrap(),
-                version: 3,
+                version: Some(3),
+                wait: Wait::default(),
             };
             command.run(&api, id, id, Kind::Service).await
         };

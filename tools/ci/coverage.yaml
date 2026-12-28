@@ -45,6 +45,25 @@ coverage:
           - canaveral-bin::cli::context::tests::a_name_that_fits_two_things_is_never_guessed
           - canaveral-bin::cli::outcome_tests::shared_options_never_replace_the_help_of_a_command
   - capabilities:
+      - feature:cli-wait
+      - cli:service create
+      - cli:service list
+      - cli:service logs
+      - cli:service edit
+      - cli:service delete
+      - cli:service adopt
+      - cli:service release
+      - cli:service stop
+      - cli:service start
+      - cli:service watch
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::reference::tests::a_service_without_an_id_gets_one_and_never_a_twin
+          - canaveral-bin::cli::reference::tests::a_looked_up_version_is_named_for_the_repeat
+          - canaveral-bin::cli::wait::tests::waiting_ends_when_the_asked_version_is_ready_or_says_what_is_missing
+          - canaveral-bin::cli::wait::tests::a_deletion_is_over_when_the_service_is_gone
+  - capabilities:
       - feature:cli-status-overview
     checks:
       - job: core/foundation

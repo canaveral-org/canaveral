@@ -57,6 +57,8 @@ mod upgrade_preview;
 mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
+#[path = "compute/wait.rs"]
+mod wait;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
@@ -270,11 +272,12 @@ enum Operation {
         #[command(subcommand)]
         command: ingress_client::Command,
     },
+    /// Create, list, change and delete services.
     Service {
         #[command(flatten)]
         scope: Place,
         #[command(subcommand)]
-        command: ingress_client::Service,
+        command: permanent::Command,
     },
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
@@ -318,6 +321,7 @@ impl Args {
             Operation::Database { command, .. } => command.listing(),
             Operation::Volume { command, .. } => command.listing(),
             Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Service { command, .. } => command.listing(permanent::Kind::Service),
             Operation::Key { command, .. } => command.listing(),
             _ => None,
         };
@@ -443,6 +447,8 @@ pub enum Failure {
         name: String,
         ids: Vec<Uuid>,
     },
+    /// `--wait` ended before the change was finished. Says where it stands.
+    Unsettled(String),
     /// The image can't run as asked. Says what to do about it.
     Image(String),
     Network,
@@ -456,14 +462,17 @@ pub enum Failure {
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
         named: Option<Uuid>,
+        /// The version that it was for, when the command looked it up.
+        version: Option<u64>,
     },
 }
 
 impl Failure {
     /// The same failure of a change to the resource that a name led to.
-    fn of(mut self, resource: Option<Uuid>) -> Self {
-        if let Self::Uncertain { named, .. } = &mut self {
+    fn of(mut self, resource: Option<Uuid>, looked_up: Option<u64>) -> Self {
+        if let Self::Uncertain { named, version, .. } = &mut self {
             *named = resource;
+            *version = looked_up;
         }
         self
     }
@@ -475,6 +484,7 @@ impl Failure {
             Self::UnknownName { .. } => 4,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
+            Self::Unsettled(_) => 10,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal)
@@ -507,6 +517,7 @@ impl Failure {
             Self::SharedName { ids, .. } => {
                 json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
             }
+            Self::Unsettled(_) => json!({"code": "wait_ended", "title": self.to_string()}),
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
@@ -516,6 +527,7 @@ impl Failure {
                 status,
                 refusal,
                 named,
+                version,
             } => {
                 let mut problem = json!({
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
@@ -523,6 +535,9 @@ impl Failure {
                 });
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
+                }
+                if let Some(version) = version {
+                    problem["version"] = json!(version);
                 }
                 problem
             }
@@ -556,7 +571,7 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
-            Self::Guide(message) => out.write_str(message),
+            Self::Guide(message) | Self::Unsettled(message) => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
                 "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
@@ -591,6 +606,7 @@ impl fmt::Display for Failure {
                 status,
                 refusal,
                 named,
+                version,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -598,17 +614,20 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named) {
-                    (Some(operation), Some(id)) => write!(
-                        out,
-                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
-                    ),
-                    (Some(id), None) => write!(
-                        out,
-                        "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
-                    ),
-                    (None, _) => out.write_str("Read the current state before you repeat it."),
+                let Some(operation) = operation_id else {
+                    return out.write_str("Read the current state before you repeat it.");
+                };
+                out.write_str("Repeat the same command with ")?;
+                if let Some(id) = named {
+                    write!(out, "the ID {id} instead of a name, ")?;
                 }
+                if let Some(version) = version {
+                    write!(out, "--version {version}, ")?;
+                }
+                write!(
+                    out,
+                    "--operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                )
             }
         }
     }
@@ -697,6 +716,7 @@ impl From<Error> for Failure {
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
+                    version: None,
                 };
             }
         }
@@ -1103,7 +1123,15 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => {
-            command.run(&api, scope.resolve(&api).await?).await?
+            let scope = scope.resolve(&api).await?;
+            command
+                .run(
+                    &api,
+                    scope.organisation,
+                    scope.project,
+                    permanent::Kind::Service,
+                )
+                .await?
         }
         Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {

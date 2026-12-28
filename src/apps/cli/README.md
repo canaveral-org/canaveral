@@ -64,7 +64,8 @@ an SSH port forward.
 
 ```sh
 canaveral use acme shop
-canaveral permanent service list
+canaveral service create --image nginx:1.29 --port 80 --wait
+canaveral service list
 ```
 
 `use` remembers an organisation and a project for your profile, so later
@@ -133,9 +134,10 @@ viewers may already have lost the rights it lists.
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
+| 10 | `--wait` ended before the change was finished. The change itself stays |
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. If you gave a name, give the ID
 from the message in its place: a repeat by name is refused, because another
-resource can have the name by then. Setup, login and logout cannot be repeated
+resource can have the name by then. Add `--version` when the message names one. Setup, login and logout cannot be repeated
 this way. Read the current state instead, for example with `whoami`.
