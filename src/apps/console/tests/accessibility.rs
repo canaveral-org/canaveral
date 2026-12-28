@@ -129,7 +129,7 @@ const NOT_PRESSED_ID: &str = "confirm-remove";
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
     let mut problems = Vec::new();
-    let (mut dialogs, mut menus) = (0, 0);
+    let (mut dialogs, mut menus, mut on_themselves) = (0, 0, 0);
     for route in every_screen() {
         visit(cx, window, &shell, route);
         let mut waiting = VecDeque::from(walk::buttons(&Tree::read(cx, window)));
@@ -184,6 +184,16 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
                 continue;
             }
             dialogs += 1;
+            // Without a field the dialog itself has the focus, where Enter
+            // does nothing.
+            if tree.focus == tree.dialog().map(|dialog| dialog.id.clone()) {
+                on_themselves += 1;
+                common::press(cx, window, &["enter"]);
+                if !common::dialog_open(cx, window) {
+                    problems.push(format!("{place}: Enter closes it without an answer"));
+                    continue;
+                }
+            }
             let found = walk::problems(cx, window);
             problems.extend(found.iter().map(|it| format!("{place}: {it}")));
             common::press(cx, window, &["escape"]);
@@ -214,5 +224,6 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     }
     report(problems);
     assert!(dialogs > 20, "only {dialogs} dialogs were opened");
+    assert!(on_themselves > 0, "no dialog had the focus itself");
     assert!(menus > 5, "only {menus} menus were opened");
 }

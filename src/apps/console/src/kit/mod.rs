@@ -658,6 +658,9 @@ pub fn open_dialog_while(
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
+            // Enter is for what has the focus. On the dialog itself it would
+            // close it without an answer.
+            .on_ok(|_, _, _| false)
             .child(content.clone())
     });
 }

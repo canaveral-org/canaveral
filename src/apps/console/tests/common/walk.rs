@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::{
     px,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, AppContext as _, TestAppContext,
+    AnyWindowHandle, AppContext as _, Bounds, Point, Role, TestAppContext,
 };
 use serde_json::Value;
 
@@ -190,22 +190,30 @@ fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
 fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let size = window.viewport_size();
-        let focused = window
-            .elements()
-            .into_iter()
+        let elements = window.elements();
+        let focused = elements
+            .iter()
             .filter(|element| element.focused() == Some(true))
             .max_by_key(|element| element.path().len());
         let Some(focused) = focused else {
             return Some("nothing on the screen has the focus".to_owned());
         };
         let bounds = focused.bounds();
-        // A group of rows can be taller than the window. Its row is marked.
-        let fits = bounds.size.height <= size.height;
-        let outside = bounds.top() < px(-1.)
-            || bounds.left() < px(-1.)
-            || bounds.right() > size.width + px(1.)
-            || bounds.bottom() > size.height + px(1.);
+        // What scrolls is cut off at the edge of its area, not of the window.
+        let area = elements
+            .iter()
+            .filter(|it| it.role() == Some(Role::ScrollView))
+            .find(|it| focused.path().starts_with(it.path()))
+            .map_or_else(
+                || Bounds::new(Point::default(), window.viewport_size()),
+                |it| it.bounds(),
+            );
+        // A card can be taller than the area.
+        let fits = bounds.size.height <= area.size.height;
+        let outside = bounds.top() < area.top() - px(1.)
+            || bounds.left() < area.left() - px(1.)
+            || bounds.right() > area.right() + px(1.)
+            || bounds.bottom() > area.bottom() + px(1.);
         (!focused.visible() || (fits && outside)).then(|| {
             format!(
                 "the focus is out of sight at {bounds:?} on {:?}",
