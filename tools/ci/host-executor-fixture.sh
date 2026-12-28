@@ -57,6 +57,7 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_host_runs_a_postgresql_database_and_keeps_its_data
 do
@@ -68,8 +69,10 @@ do
       namespace=org-00000000000000000000000000000003 ;;
     *::enrolled_container_ends_by_itself_when_its_service_is_stopped)
       namespace=org-00000000000000000000000000000004 ;;
-    *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
+    *::enrolled_container_ends_at_its_deadline_without_an_executor)
       namespace=org-00000000000000000000000000000005 ;;
+    *::enrolled_host_runs_a_postgresql_database_and_keeps_its_data)
+      namespace=org-00000000000000000000000000000006 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -103,6 +106,10 @@ done
 # Their mounts end with their namespace.
 sudo -n unshare --mount --propagation private -- "$lib_test_bin" --ignored --test-threads 1 \
   storage_host::local::service::linux::native::
+
+# The keeper as root, with groups and processes of its own.
+sudo -n "$test_bin" host_keeper::native::the_keeper_ --ignored
+sudo -n "$test_bin" host_keeper::native::a_lost_keeper_ --ignored
 
 # The executor as root, with callers under other accounts.
 sudo -n "$test_bin" --exact node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through --ignored
