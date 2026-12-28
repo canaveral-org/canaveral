@@ -842,8 +842,9 @@ impl SqliteStore {
             .await
     }
 
-    /// One scoped local read for the stable, enrolled single-voter executor.
-    /// Regular Store::read follows ReadIndex on every membership.
+    /// One scoped read for an enrolled host's executor, answered by the leader
+    /// alone. A quorum confirms it first: a deposed leader still holds
+    /// endpoints that its successor may have moved.
     pub async fn read_project_endpoints(
         &self,
         expected: Revision,
@@ -886,30 +887,22 @@ impl SqliteStore {
             + Send
             + 'static,
     ) -> canaveral_domain::ReadResult<T> {
-        use canaveral_domain::ErrorCode;
-        let unavailable = ErrorCode::ServiceClockUnavailable;
+        // To a host this is no answer, as if the network were cut. It keeps the
+        // names of its own running containers until a leader answers.
+        let unavailable = canaveral_domain::ErrorCode::Unavailable;
         let Some(lane) = &self.replication else {
             return Ok(Err(unavailable));
         };
-        let _authority = lane.authority.lock().await;
-        if !lane
-            .local_leader()
-            .await
-            .map_err(|_| StoreError::Unavailable)?
-            || lane.allow_local(&[]).await.is_err()
-        {
+        let confirmed = self.leader_barrier().await;
+        if !confirmed.is_ok_and(|barrier| barrier.leader == lane.local) {
             return Ok(Err(unavailable));
         }
-        let (committed, effective) = lane
+        let _authority = lane.authority.lock().await;
+        let (_, effective) = lane
             .memberships(true)
             .await
             .map_err(|_| StoreError::Unavailable)?;
-        let local = lane.local.node_id;
-        if committed != effective
-            || effective.log_id().map(Revision::from_log_id) != Some(expected)
-            || !matches!(effective.get_joint_config().as_slice(), [sole] if sole.len() == 1 && sole.contains(&local))
-            || effective.nodes().count() != 1
-        {
+        if effective.log_id().map(Revision::from_log_id) != Some(expected) {
             return Ok(Err(unavailable));
         }
         self.database
@@ -917,7 +910,7 @@ impl SqliteStore {
                 let Some((_, applied)) = rows.applied_membership()? else {
                     return Ok(Err(unavailable));
                 };
-                if applied != effective || rows.control_state()?.pending.is_some() {
+                if applied != effective {
                     return Ok(Err(unavailable));
                 }
                 match read_view(

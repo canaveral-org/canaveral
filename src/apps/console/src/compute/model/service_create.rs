@@ -72,12 +72,22 @@ impl Size {
         let [cpu, memory] = self.amounts()?;
         Some((millicores(cpu)?, memory_bytes(memory)?))
     }
+
+    /// The step that gives exactly this much, or one's own.
+    pub fn of(each: (u64, u64)) -> Self {
+        let step = Self::ALL.into_iter().find(|one| one.exact() == Some(each));
+        step.unwrap_or(Self::Own)
+    }
 }
 
 /// What a copy takes of a machine besides its own size, in thousandths of a
 /// CPU and in bytes, where it runs in a small virtual machine: on a Mac, and on
 /// a machine that several organisations share. The server counts the same.
 const AROUND: (u64, u64) = (100, 128 << 20);
+
+/// What a service that is there gets: how many copies, and the CPUs and memory
+/// of each container that changes.
+pub type SizeEntry = (u64, Vec<Option<(u64, u64)>>);
 
 /// The machines of one kind that can take a service of an organisation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,6 +146,13 @@ impl Machines {
         let mut rooms = self.rooms.iter();
         self.rooms.is_empty() || rooms.any(|[_, copy]| cpu <= copy.0 && memory <= copy.1)
     }
+}
+
+/// What several containers take together.
+pub fn sum(each: impl IntoIterator<Item = (u64, u64)>) -> (u64, u64) {
+    each.into_iter().fold((0, 0), |sum: (u64, u64), one| {
+        (sum.0.saturating_add(one.0), sum.1.saturating_add(one.1))
+    })
 }
 
 /// One copy more or less, within what the contract takes.
@@ -399,10 +416,37 @@ fn variables(rows: &[(String, String)]) -> Result<Vec<EnvironmentVariable>, Word
     Ok(variables)
 }
 
+/// Thousandths of a CPU and bytes as a person would type them, exactly.
+/// [`size`] reads them back.
+pub fn typed((cpu, memory): (u64, u64)) -> [String; 2] {
+    let part = format!("{:03}", cpu % 1000);
+    let cpu = match part.trim_end_matches('0') {
+        "" => (cpu / 1000).to_string(),
+        part => format!("{}.{part}", cpu / 1000),
+    };
+    [cpu, format::exact_bytes(memory)]
+}
+
 /// The CPUs and the memory that a person typed for each copy.
 pub fn size(cpu: &str, memory: &str) -> Result<(u64, u64), Wording> {
     let cpu = millicores(cpu).ok_or(errors::CPUS_INVALID)?;
     Ok((cpu, memory_bytes(memory).ok_or(errors::MEMORY_INVALID)?))
+}
+
+/// The same for a container that has `kept`: an amount that reads as it did
+/// stays, also when it is nothing that a person could type, such as no CPU.
+pub fn resized(kept: (u64, u64), [cpu, memory]: &[String; 2]) -> Result<(u64, u64), Wording> {
+    let had = typed(kept);
+    let cpu = match *cpu == had[0] {
+        true => Some(kept.0),
+        false => millicores(cpu),
+    };
+    let memory = match *memory == had[1] {
+        true => Some(kept.1),
+        false => memory_bytes(memory),
+    };
+    let cpu = cpu.ok_or(errors::CPUS_INVALID)?;
+    Ok((cpu, memory.ok_or(errors::MEMORY_INVALID)?))
 }
 
 /// Checks the form for `platform` of the image that was found. Everything that
@@ -595,6 +639,34 @@ mod tests {
         let mac = dedicated(OURS, "macos");
         assert_eq!(mac.largest(), Some((2_000, 4 << 30)));
         assert!(mac.fit((1_900, 3 << 30)) && !mac.fit((2_000, 3 << 30)));
+    }
+
+    #[test]
+    fn a_size_that_is_there_is_shown_as_it_would_be_typed() {
+        for (each, shown) in [
+            ((500, 512 << 20), ["0.5", "512 MB"]),
+            ((1, 1536 << 20), ["0.001", "1536 MB"]),
+            ((12_050, 3 << 40), ["12.05", "3 TB"]),
+            ((1_000, 1000), ["1", "1000 bytes"]),
+        ] {
+            let typed = typed(each);
+            assert_eq!(typed, shown);
+            assert_eq!(size(&typed[0], &typed[1]), Ok(each));
+            assert_eq!(Size::of(each), Size::Own);
+        }
+        assert_eq!(Size::of((1_000, 1 << 30)), Size::Medium);
+    }
+
+    #[test]
+    fn an_amount_that_nobody_changes_stays_what_it_is() {
+        let kept = (0, 1000);
+        let shown = typed(kept);
+        assert_eq!(resized(kept, &shown), Ok(kept));
+        let more = |cpu: &str, memory: &str| resized(kept, &[cpu.into(), memory.into()]);
+        assert_eq!(more(&shown[0], "1 GB"), Ok((0, 1 << 30)));
+        assert_eq!(more("0.5", &shown[1]), Ok((500, 1000)));
+        assert_eq!(more("0.0", &shown[1]), Err(errors::CPUS_INVALID));
+        assert_eq!(more(&shown[0], "0 GB"), Err(errors::MEMORY_INVALID));
     }
 
     #[test]

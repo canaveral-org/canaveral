@@ -342,3 +342,21 @@ fn a_system_image_is_read_with_and_without_a_publisher() {
     );
     assert_eq!(list.images[1].source, None);
 }
+
+/// A program may log what it is about to send. A field that the API only takes,
+/// such as a password or a secret's value, is left out there and sent all the same.
+#[test]
+fn a_write_only_field_is_sent_but_not_printed() {
+    let body = types::SecretPut {
+        name: "token".into(),
+        value_base64: "c3ludGhldGlj".into(),
+    };
+    assert_eq!(
+        format!("{body:?}"),
+        r#"SecretPut { name: "token", value_base64: "[redacted]" }"#
+    );
+    assert_eq!(
+        json!(body),
+        json!({"name": "token", "valueBase64": "c3ludGhldGlj"})
+    );
+}

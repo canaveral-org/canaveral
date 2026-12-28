@@ -23,7 +23,26 @@ use crate::model::text;
 
 /// Cards beside each other, as many as fit, read out as one list.
 pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
-    grid(id, name, cards)
+    grid(id, name, cards, 260., 400.)
+}
+
+/// The same in a narrow place, for cards that need no more than `narrowest`.
+pub fn small_cards(
+    id: &'static str,
+    name: &'static str,
+    narrowest: f32,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, narrowest, 400.)
+}
+
+/// The same for cards with a picture, which gets the room that there is.
+pub fn large_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards, 280., 520.)
 }
 
 /// The same for cards of very different heights, such as one with a form: each
@@ -33,17 +52,23 @@ pub fn uneven_cards(
     name: &'static str,
     cards: Vec<AnyElement>,
 ) -> impl IntoElement {
-    grid(id, name, cards).items_start()
+    grid(id, name, cards, 260., 400.).items_start()
 }
 
-fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
+fn grid(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+    least: f32,
+    most: f32,
+) -> Stateful<Div> {
     let place = move || {
         div()
             .flex()
             .flex_grow(1.)
-            .flex_basis(px(260.))
+            .flex_basis(px(least))
             .min_w_0()
-            .max_w(px(400.))
+            .max_w(px(most))
     };
     let cards = cards
         .into_iter()
@@ -71,33 +96,45 @@ pub fn card(
     name: impl Into<SharedString>,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
-) -> impl IntoElement {
+) -> Card {
     Card {
         id: id.into(),
         name: name.into(),
         on_open,
         children,
+        ground: None,
     }
 }
 
 #[derive(IntoElement)]
-struct Card {
+pub struct Card {
     id: ElementId,
     name: SharedString,
     on_open: Option<OnSelect>,
     children: Vec<AnyElement>,
+    ground: Option<Hsla>,
+}
+
+impl Card {
+    /// On a panel, which is itself above the work, a card has the ground of the
+    /// work behind it to stand out.
+    pub fn on_panel(self, cx: &App) -> Self {
+        let ground = (!cx.theme().is_dark()).then(|| hsla(palette(cx).canvas));
+        Self { ground, ..self }
+    }
 }
 
 impl RenderOnce for Card {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         // The same surface as a machine on the map of the cluster.
-        let surface = super::card::card(cx)
+        let surface = super::card::surface(cx)
             .flex()
             .flex_col()
             .gap_4()
             .w_full()
             .min_w_0()
             .p_4()
+            .when_some(self.ground, |card, ground| card.bg(ground))
             .children(self.children);
         let Some(on_open) = self.on_open else {
             return surface
@@ -376,7 +413,7 @@ pub fn empty(
 
 /// Three blocks that are not there yet, joined as they would be on a canvas,
 /// with the symbol in the middle one.
-fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
+pub(super) fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
     let color = hsla(palette(cx).control_edge);
     div()
         .relative()
