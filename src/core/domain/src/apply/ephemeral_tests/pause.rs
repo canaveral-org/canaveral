@@ -110,6 +110,23 @@ impl World {
         run(&mut self.tx, claim)
     }
 
+    /// Lets a key be claimed for the only environment.
+    fn with_keys(&mut self) -> LeaseScope {
+        let mut node = fixture_node(&self.tx, CONTROL);
+        node.cluster.identity.enrolment_public_key = Some("fixture".into());
+        put_node(&mut self.tx, node);
+        LeaseScope {
+            project: PROJECT,
+            request_id: id(1),
+            lease_id: self.lease(1).id,
+        }
+    }
+
+    fn opens(&self, scope: LeaseScope, verifier: Verifier) -> bool {
+        let kind = QueryKind::LeaseTarget { scope, verifier };
+        read_as(&self.tx, Actor::Internal, kind).is_ok()
+    }
+
     /// The node reports that only the disk is left.
     fn stopped(&mut self, request: u128) -> Applied {
         self.halted(request, false)
@@ -286,6 +303,24 @@ fn a_paused_environment_holds_only_its_disk_until_its_node_has_room_again() {
 }
 
 #[test]
+fn a_key_claimed_during_a_start_ends_when_the_start_fails() {
+    let mut world = World::new();
+    world.ready(1, size(100, 100));
+    let scope = world.with_keys();
+    world.paused(1);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    assert_eq!(world.claim(scope, verifier(60)), Applied::Empty);
+    state(world.stopped(1), EphemeralState::Paused);
+    state(world.resume(world.owner, 1), EphemeralState::Resuming);
+    state(world.admit(1), EphemeralState::Admitted);
+    world.answer(1);
+    assert!(!world.opens(scope, verifier(60)));
+    assert_eq!(world.claim(scope, verifier(61)), Applied::Empty);
+    assert!(world.opens(scope, verifier(61)));
+}
+
+#[test]
 fn a_resumed_environment_that_cannot_start_keeps_its_files() {
     let mut world = World::new();
     world.ready(1, size(700, 100));
@@ -374,20 +409,8 @@ fn only_a_linux_sandbox_can_be_paused() {
 fn only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause() {
     let mut world = World::new();
     world.ready(1, size(100, 100));
-    let lease_id = world.lease(1).id;
-    let scope = LeaseScope {
-        project: PROJECT,
-        request_id: id(1),
-        lease_id,
-    };
-    let opens = |world: &World| {
-        let verifier = verifier(60);
-        let kind = QueryKind::LeaseTarget { scope, verifier };
-        read_as(&world.tx, Actor::Internal, kind).is_ok()
-    };
-    let mut node = fixture_node(&world.tx, CONTROL);
-    node.cluster.identity.enrolment_public_key = Some("fixture".into());
-    put_node(&mut world.tx, node);
+    let scope = world.with_keys();
+    let opens = |world: &World| world.opens(scope, verifier(60));
     assert_eq!(world.claim(scope, verifier(60)), Applied::Empty);
     assert!(opens(&world));
     state(world.pause(world.member, 1), EphemeralState::Pausing);

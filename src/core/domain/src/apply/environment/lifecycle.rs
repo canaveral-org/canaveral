@@ -44,7 +44,8 @@ pub(super) fn put_request(plan: &mut Plan, request: EphemeralRequest) -> Decisio
     let object = request_object(request.project, request.id);
     match request.state {
         EphemeralState::Waiting => {}
-        EphemeralState::Pausing => {
+        // Its node can pause it without the step in between.
+        EphemeralState::Pausing | EphemeralState::Paused => {
             plan.lease_generation(LeaseGeneration::Suspended { object });
         }
         state if state.running() || state.paused() => {}
