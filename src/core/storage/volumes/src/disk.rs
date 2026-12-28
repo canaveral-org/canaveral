@@ -25,6 +25,9 @@ pub(super) const ROOT_MARKER: &str = "user.canaveral.root-v2";
 pub(super) const STAGE_MARKER: &str = "user.canaveral.stage-v2";
 pub(super) const STAGE_PREFIX: &str = ".pending-";
 const ATTRIBUTE_BYTES: usize = 4096;
+/// What a new or larger volume leaves free, for the filesystem's own records
+/// of the file and for the markers that the engine writes after it.
+const SPARE_BYTES: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub(super) struct FileId {
@@ -632,7 +635,34 @@ impl Root {
     pub(super) fn set_len(&self, file: &File, size: u64, use_reserve: bool) -> Result<(), Error> {
         self.retry_with_reserve(use_reserve, || Ok(file.set_len(size)?))?;
         self.record(FsEvent::Size);
+        self.reserve(file, size);
         self.sync_data(file)
+    }
+
+    /// Refuse new space before anything is recorded: an operation that is
+    /// recorded and cannot finish would hold every volume of this root.
+    pub(super) fn room_for(&self, bytes: u64) -> Result<(), Error> {
+        let disk = fs::fstatvfs(&self.directory)?;
+        if disk.f_bavail.saturating_mul(disk.f_frsize) < bytes.saturating_add(SPARE_BYTES) {
+            return Err(Errno::NOSPC.into());
+        }
+        Ok(())
+    }
+
+    /// Take all the space of a volume now, so that a full disk cannot fail a
+    /// write inside it later. Without room, or on a filesystem that cannot do
+    /// this, the file keeps its holes and works as before. The next attachment
+    /// tries again.
+    #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+    pub(super) fn reserve(&self, file: &File, size: u64) {
+        // An allocation that fails keeps what it got, which would fill the disk
+        // for everyone else. So look before trying.
+        #[cfg(target_os = "linux")]
+        if usage(file).is_ok_and(|usage| {
+            usage.allocated < size && self.room_for(size - usage.allocated).is_ok()
+        }) {
+            let _ = fs::fallocate(file, fs::FallocateFlags::empty(), 0, size);
+        }
     }
 
     /// Unlink a verified data file by name. Returns false when the name no

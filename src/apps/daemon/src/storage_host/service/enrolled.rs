@@ -5,18 +5,19 @@ use super::{
 };
 use crate::storage_host::{
     local::{unpin, LocalVolumeDriver, ServiceMount, ServiceVolume},
-    member::WriterReceipt,
+    member::{UsageReport, WriterReceipt},
     VolumeFault, VolumeHold,
 };
 use canaveral_container::{Runtime, VerifiedTool};
 use canaveral_domain::{
-    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec,
-    VolumeOperation,
+    volume_engine_id, volume_object, ErrorCode, NodeActor, PermanentWork, ServiceSpec, Version,
+    VolumeOperation, VolumeUsage,
 };
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 use uuid::Uuid;
 
@@ -27,6 +28,25 @@ pub struct ServiceWriters {
     mount: ServiceMount,
     slots: Mutex<BTreeMap<Uuid, ServiceVolumeSlot<ServiceVolume>>>,
     held: Mutex<BTreeMap<Uuid, VolumeHold>>,
+    usage: Mutex<Measured>,
+}
+
+/// How often this worker looks at the space in its mounted volumes.
+const MEASURE_EVERY: Duration = Duration::from_secs(30);
+
+#[derive(Default)]
+struct Measured {
+    due: Option<Instant>,
+    /// What control has per volume, and for which attachment.
+    told: BTreeMap<Uuid, (Version, VolumeUsage)>,
+}
+
+/// Every report is a committed change. Send one only when it tells people
+/// something new: another size, a hundredth of the space, or nearly full.
+fn is_news(told: &VolumeUsage, now: &VolumeUsage) -> bool {
+    told.total_bytes != now.total_bytes
+        || told.nearly_full() != now.nearly_full()
+        || told.used_bytes.abs_diff(now.used_bytes) >= now.total_bytes.div_ceil(100)
 }
 
 impl ServiceWriters {
@@ -50,7 +70,52 @@ impl ServiceWriters {
             mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
+            usage: Mutex::default(),
         })
+    }
+
+    /// One mounted volume whose usage control does not know yet.
+    pub(crate) fn measure(&self, now: Instant) -> Option<UsageReport> {
+        let mut measured = self.usage.lock().ok()?;
+        if measured.due.is_some_and(|due| now < due) {
+            return None;
+        }
+        let slots = self.slots.lock().ok()?;
+        measured.told.retain(|volume, _| slots.contains_key(volume));
+        let news = slots.iter().find_map(|(&volume, slot)| {
+            let writer = slot.writer.as_ref()?;
+            let (copy, _, epoch) = writer.copy;
+            let usage = (writer.state == WriterState::Mounted)
+                .then(|| writer.holder.usage().ok())
+                .flatten()?;
+            let known = measured
+                .told
+                .get(&volume)
+                .is_some_and(|(told, last)| *told == epoch && !is_news(last, &usage));
+            (!known).then_some(UsageReport {
+                volume,
+                copy,
+                epoch,
+                usage,
+            })
+        });
+        if news.is_none() {
+            measured.due = Some(now + MEASURE_EVERY);
+        }
+        news
+    }
+
+    /// A control on an earlier version refuses the report. Ask again later.
+    pub(crate) fn measured(&self, report: UsageReport, accepted: bool, now: Instant) {
+        let Ok(mut measured) = self.usage.lock() else {
+            return;
+        };
+        if accepted {
+            let told = (report.epoch, report.usage);
+            measured.told.insert(report.volume, told);
+        } else {
+            measured.due = Some(now + MEASURE_EVERY);
+        }
     }
 
     /// Control only learns that the volume is held. Say why here, once for
@@ -189,5 +254,33 @@ impl ServiceWriters {
             holder.bind(&mut runtime, &member, path).map_err(|_| HELD)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_news, VolumeUsage};
+
+    fn used(used_bytes: u64) -> VolumeUsage {
+        VolumeUsage {
+            total_bytes: 10_000,
+            used_bytes,
+            available_bytes: 10_000 - used_bytes,
+        }
+    }
+
+    #[test]
+    fn usage_is_news_only_when_it_tells_people_something() {
+        assert!(!is_news(&used(500), &used(599)));
+        assert!(is_news(&used(500), &used(600)));
+        assert!(is_news(&used(600), &used(500)));
+        // The last bytes before nearly full, and back.
+        assert!(is_news(&used(9_000), &used(9_001)));
+        assert!(is_news(&used(9_001), &used(9_000)));
+        let larger = VolumeUsage {
+            total_bytes: 20_000,
+            ..used(500)
+        };
+        assert!(is_news(&used(500), &larger));
     }
 }

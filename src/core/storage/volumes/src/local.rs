@@ -1185,6 +1185,7 @@ impl LocalVolumes {
             if names.len() >= self.limits.directory_entries() {
                 return refused(Refusal::Capacity);
             }
+            self.root.room_for(size)?;
             return Ok(None);
         }
         let Some(entry) = old else {
@@ -1249,8 +1250,12 @@ impl LocalVolumes {
         if marker != entry.marker() {
             return refused(Refusal::JournalBehind);
         }
-        if usage(&file)?.logical != entry.logical {
+        let used = usage(&file)?;
+        if used.logical != entry.logical {
             return refused(Refusal::Ownership);
+        }
+        if let Action::Grow(size) = intent.action {
+            self.root.room_for(size.saturating_sub(used.allocated))?;
         }
         Ok(None)
     }
@@ -1336,6 +1341,8 @@ impl LocalVolumes {
         if !try_exclusive(&file)? {
             return denied(Refusal::Busy);
         }
+        // A volume from before space was reserved still has holes.
+        self.root.reserve(&file, entry.logical);
         entry.attached = Some(exposure);
         entry.last_holder = Some(identity);
         // Fence on the data file before the descriptor leaves the engine.

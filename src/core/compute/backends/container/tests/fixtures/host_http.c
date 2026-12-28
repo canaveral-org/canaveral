@@ -339,7 +339,32 @@ static int grow(void) {
     for (;;) (void)pause();
 }
 
+/* Fill the volume, and go on once somebody made room in it. */
+static int full(void) {
+    static char block[1 << 20];
+    const char value[] = "fixture-volume-marker\n";
+    const struct timespec retry = { .tv_nsec = 100000000 };
+    int directory = open("/data", O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    if (directory < 0) return 80;
+    int marker = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    int fd = openat(directory, "bulk", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
+    if (marker < 0 || fd < 0) return 81;
+    unsigned written = 0;
+    for (; write(fd, block, sizeof block) == (ssize_t)sizeof block; ++written)
+        if (written == 64) return 82;
+    if (write(fd, block, sizeof block) >= 0 || errno != ENOSPC || written < 8) return 83;
+    if (fsync(fd) || close(fd)) return 84;
+    if (openat(directory, "full", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600) < 0) return 85;
+    for (unsigned attempt = 0; !faccessat(directory, "bulk", F_OK, 0); ++attempt) {
+        if (attempt == 900) return 86;
+        (void)nanosleep(&retry, NULL);
+    }
+    if (!write_stdio(marker, value, sizeof value - 1) || fsync(marker)) return 87;
+    return write_stdio(STDOUT_FILENO, value, sizeof value - 1) ? 0 : 88;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "persist-full")) return full();
     if (argc == 2 && !strcmp(argv[1], "persist-grow")) return grow();
     if (argc == 2 && !strcmp(argv[1], "persist")) return persist(0);
     if (argc == 2 && !strcmp(argv[1], "persist-hold")) return persist(1);

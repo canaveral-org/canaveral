@@ -472,6 +472,12 @@ async fn enrolled_container_sees_its_managed_volume_grow() {
     run(Case::VolumeGrowth).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_fills_its_managed_volume_and_goes_on() {
+    run(Case::VolumeFull).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
@@ -480,13 +486,14 @@ enum Case {
     /// Grows once under the running service, and once while its executor is
     /// dead.
     VolumeGrowth,
+    VolumeFull,
 }
 
 impl Case {
     /// The file in the volume after which the running executor is killed.
     fn kill_after(self) -> Option<&'static str> {
         match self {
-            Self::Renewal | Self::VolumeAfterExit => None,
+            Self::Renewal | Self::VolumeAfterExit | Self::VolumeFull => None,
             Self::VolumeAfterRestart => Some("marker"),
             Self::VolumeGrowth => Some("grown"),
         }
@@ -779,6 +786,7 @@ async fn run(case: Case) {
                                 vec![match case {
                                     Case::VolumeAfterRestart => "persist-hold",
                                     Case::VolumeGrowth => "persist-grow",
+                                    Case::VolumeFull => "persist-full",
                                     _ => "persist",
                                 }
                                 .into()]
@@ -909,7 +917,11 @@ async fn run(case: Case) {
             (Some(start()), None)
         };
         // The restart kills the first run, so no exit of its own is reported.
-        let exits: &[u32] = if kill_after.is_some() { &[0] } else { &[42, 0] };
+        let exits: &[u32] = match case {
+            Case::VolumeAfterExit => &[42, 0],
+            _ => &[0],
+        };
+        let mut told_full = false;
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1033,9 +1045,14 @@ async fn run(case: Case) {
                     .unwrap()
                     .value;
                 if let View::VolumeCopy {
-                    copy: Some(copy), ..
+                    copy: Some(copy),
+                    volume,
                 } = view
                 {
+                    if holds("full") && volume.conditions.contains(&VolumeCondition::NearlyFull) {
+                        let bulk = mounted_volume(&root).unwrap().join("bulk");
+                        told_full |= std::fs::remove_file(bulk).is_ok();
+                    }
                     assert_eq!(*copy_id.get_or_insert(copy.id), copy.id);
                     assert_eq!(copy.node, subject.actor());
                     confirmed_bytes = copy.observed_bytes;
@@ -1090,7 +1107,9 @@ async fn run(case: Case) {
         })
         .await
         .expect("service did not restart, reread the marker and release its writer");
-        assert_eq!(writers.len(), 2, "each run needs a writer of its own");
+        assert_eq!(told_full, case == Case::VolumeFull);
+        let runs = if case == Case::VolumeFull { 1 } else { 2 };
+        assert_eq!(writers.len(), runs, "each run needs a writer of its own");
         let reader = exited.last().unwrap();
         let slot = Slot {
             object,
@@ -1161,7 +1180,7 @@ async fn run(case: Case) {
         drop(stop);
         server.await.unwrap();
         clock_worker.abort();
-        println!("enrolled host recovered the marker on one managed copy with two permits");
+        println!("enrolled host kept the marker on one managed copy with {runs} permits");
         return;
     }
 

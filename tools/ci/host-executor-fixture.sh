@@ -34,7 +34,8 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -44,6 +45,8 @@ do
       namespace=org-00000000000000000000000000000003 ;;
     *::enrolled_container_sees_its_managed_volume_grow)
       namespace=org-00000000000000000000000000000004 ;;
+    *::enrolled_container_fills_its_managed_volume_and_goes_on)
+      namespace=org-00000000000000000000000000000005 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up
@@ -74,8 +77,8 @@ done
 "$test_bin" node_enrolment::executor::worker::ingress::tests:: --ignored
 
 # A full disk under a mounted volume. Its mounts end with their namespace.
-sudo -n unshare --mount --propagation private -- "$lib_test_bin" --exact \
-  storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor --ignored
+sudo -n unshare --mount --propagation private -- "$lib_test_bin" \
+  storage_host::local::service::linux::native:: --ignored
 
 # This one needs the guest's own systemd, on the system bus.
 sudo -n "$test_bin" --exact node_enrolment::supervisor::linux::tests::systemd_moves_the_exact_process_into_its_vm_scope --ignored

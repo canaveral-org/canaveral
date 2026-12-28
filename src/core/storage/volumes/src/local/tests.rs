@@ -1693,7 +1693,12 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     else {
         panic!("not provisioned")
     };
-    assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    // Linux takes the space at once. Elsewhere the file starts empty.
+    if cfg!(target_os = "linux") {
+        assert!(empty.allocated >= empty.logical, "{empty:?}");
+    } else {
+        assert!(empty.allocated <= BLOCK * 4, "{empty:?}");
+    }
     let mut holder = attach(&engine);
     let descriptor = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
     let data: Vec<u8> = (0..BLOCK as usize * 64)
@@ -1703,12 +1708,20 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
     drop(descriptor);
     assert_eq!(detach(&engine, req(3, 2), &mut holder), detached(2));
     let used = known(&engine).unwrap().usage.unwrap();
-    assert!(used.allocated > empty.allocated, "{used:?}");
+    if cfg!(target_os = "linux") {
+        assert_eq!(used.allocated, empty.allocated);
+    } else {
+        assert!(used.allocated > empty.allocated, "{used:?}");
+    }
     let Outcome::Grown(grown, _) = engine.grow(req(4, 2), empty.logical * 2, NO).unwrap() else {
         panic!("not grown")
     };
     assert_eq!(grown.logical, empty.logical * 2);
-    assert_eq!(grown.allocated, used.allocated);
+    if cfg!(target_os = "linux") {
+        assert!(grown.allocated >= grown.logical, "{grown:?}");
+    } else {
+        assert_eq!(grown.allocated, used.allocated);
+    }
     let mut read = vec![0; data.len()];
     File::open(path(&engine))
         .unwrap()
@@ -1719,6 +1732,42 @@ fn sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes() {
         engine.grow(req(5, 2), empty.logical, NO).unwrap(),
         Outcome::Refused(Refusal::Shrink)
     );
+}
+
+#[test]
+fn a_volume_without_room_is_refused_before_it_is_recorded() {
+    const TOO_MUCH: u64 = 1 << 43;
+    let (_dir, engine) = fixture_with(Limits {
+        max_logical_bytes: TOO_MUCH,
+        ..LIMITS
+    });
+    let no_room = |result: Result<Outcome, Error>| {
+        let full = result.as_ref().is_err_and(no_space);
+        assert!(full, "{result:?}");
+    };
+    no_room(engine.provision(req(1, 1), TOO_MUCH, NO));
+    assert!(known(&engine).is_none());
+    // Nothing is left half done, so the same request works once it fits.
+    provision(&engine);
+    no_room(engine.grow(req(2, 1), TOO_MUCH, NO));
+    assert_eq!(known(&engine).unwrap().usage.unwrap().logical, 8 * BLOCK);
+    let grown = engine.grow(req(3, 1), 16 * BLOCK, NO).unwrap();
+    assert!(matches!(grown, Outcome::Grown(..)), "{grown:?}");
+}
+
+/// Volumes from before space was reserved have holes.
+#[test]
+#[cfg(target_os = "linux")]
+fn an_attachment_takes_the_space_a_volume_still_misses() {
+    use rustix::fs::{fallocate, FallocateFlags};
+    let (_dir, engine) = fixture();
+    provision(&engine);
+    let file = File::options().write(true).open(path(&engine)).unwrap();
+    let holes = FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE;
+    fallocate(&file, holes, 0, 8 * BLOCK).unwrap();
+    assert!(usage(&file).unwrap().allocated < 8 * BLOCK);
+    let _holder = attach(&engine);
+    assert!(usage(&file).unwrap().allocated >= 8 * BLOCK);
 }
 
 #[test]

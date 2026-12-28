@@ -2,7 +2,7 @@
 //! floor snapshot cannot authorize a disk call.
 use super::super::{
     local::{LocalVolumeDriver, LIMITS},
-    VolumeDriver, FLOOR_PAGE,
+    VolumeDriver, VolumeFault, FLOOR_PAGE,
 };
 use super::{Reply, Request, Work};
 use canaveral_domain::{ErrorCode, Version, VolumeEngineFloor};
@@ -13,6 +13,8 @@ pub struct MemberDisk {
     driver: LocalVolumeDriver,
     recovery: Option<Recovery>,
     after: Option<Uuid>,
+    /// The last fault, so that the log names it once and not on every sweep.
+    fault: Option<(Uuid, VolumeFault)>,
     #[cfg(target_os = "linux")]
     writer_after: Option<Uuid>,
     #[cfg(target_os = "linux")]
@@ -31,6 +33,7 @@ impl MemberDisk {
             driver: LocalVolumeDriver::new(root, LIMITS),
             recovery: Some(Recovery::default()),
             after: None,
+            fault: None,
             #[cfg(target_os = "linux")]
             writer_after: None,
             #[cfg(target_os = "linux")]
@@ -51,6 +54,12 @@ impl MemberDisk {
         let Some(writers) = writers.filter(|_| self.recovery.is_none()) else {
             return self.step(exchange).await;
         };
+        let now = std::time::Instant::now();
+        if let Some(report) = writers.measure(now) {
+            let reply = exchange(Request::Usage { report }).await;
+            writers.measured(report, matches!(reply, Ok(Reply::Reported)), now);
+            return Ok(());
+        }
         self.writer_turn = !self.writer_turn;
         if !self.writer_turn {
             return self.step(exchange).await;
@@ -142,7 +151,11 @@ impl MemberDisk {
         }
         let event = match self.driver.call(call, floor) {
             Ok(event) => event,
-            Err(_) => {
+            Err(fault) => {
+                if self.fault.as_ref() != Some(&(call.volume, fault.clone())) {
+                    tracing::warn!(volume = %call.volume, ?fault, "work on a volume cannot finish");
+                    self.fault = Some((call.volume, fault));
+                }
                 self.recovery = Some(Recovery::default());
                 self.after = next_after;
                 return Err(held);

@@ -15,8 +15,10 @@ mod disk;
 pub use super::service::enrolled::ServiceWriters;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use disk::MemberDisk;
+mod usage;
 mod writer;
 pub use super::service::WriterJob;
+pub use usage::UsageReport;
 pub use writer::WriterReceipt;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -36,6 +38,9 @@ pub enum Request {
         after: Option<Uuid>,
         call: VolumeCall,
         event: VolumeEvent,
+    },
+    Usage {
+        report: UsageReport,
     },
 }
 
@@ -118,6 +123,7 @@ impl Member<'_> {
                     .writer(store, after, receipt.as_deref(), now, notify)
                     .await;
             }
+            Request::Usage { report } => return self.usage(store, report, notify).await,
             Request::Floors { after } => {
                 let query = QueryKind::VolumeEngineFloors {
                     after,

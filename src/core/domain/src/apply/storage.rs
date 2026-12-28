@@ -379,11 +379,7 @@ fn publish(
     if value.drift.is_some() {
         conditions.push(VolumeCondition::ManagementDrift);
     }
-    // Less than a tenth free.
-    if value
-        .usage
-        .is_some_and(|usage| usage.available_bytes < usage.total_bytes / 10)
-    {
+    if value.usage.is_some_and(|usage| usage.nearly_full()) {
         conditions.push(VolumeCondition::NearlyFull);
     }
     if let Some(copy) = copy {

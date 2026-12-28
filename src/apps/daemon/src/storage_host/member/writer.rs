@@ -67,7 +67,7 @@ impl WriterJob {
 }
 
 impl Member<'_> {
-    async fn local_copy(
+    pub(super) async fn local_copy(
         &self,
         store: &impl Store,
         object: Object,

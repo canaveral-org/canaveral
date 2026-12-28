@@ -12354,6 +12354,26 @@ coverage:
       - job: core/storage-local
         tests: [canaveral_volume::local::tests::sparse_usage_tracks_physical_blocks_and_grow_preserves_bytes]
   - capabilities:
+      - feature:volume-space-is-reserved
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::tests::a_volume_without_room_is_refused_before_it_is_recorded
+          - canaveral_volume::local::tests::an_attachment_takes_the_space_a_volume_still_misses
+      - job: core/host-executor-native
+        tests:
+          - canaverald::storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full
+  - capabilities:
+      - feature:volume-usage-and-nearly-full
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald::storage_host::service::enrolled::tests::usage_is_news_only_when_it_tells_people_something
+          - canaverald-bin::node_enrolment::control::tests::enrolled_writer_blocks_launch_until_attachment_and_release_until_stop
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on
+  - capabilities:
       - volume-operation:grow_attached
       - feature:local-volume-grow-in-use
     checks:

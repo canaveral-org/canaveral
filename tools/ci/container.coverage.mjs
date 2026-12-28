@@ -49,6 +49,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_sees_its_managed_volume_grow',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_fills_its_managed_volume_and_goes_on',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
       'node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure',
@@ -63,6 +64,7 @@ export const rustRuns = [
     targets: ['canaverald'],
     platformJob: true,
     explicitIgnored: [
+      'storage_host::local::service::linux::native::a_volume_keeps_its_space_when_the_disk_of_its_node_is_full',
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
     ],
   },

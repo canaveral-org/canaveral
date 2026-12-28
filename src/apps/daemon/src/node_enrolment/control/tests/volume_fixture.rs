@@ -267,6 +267,20 @@ pub(super) async fn writer(
     assert_eq!(execution().await.granted_volumes.len(), 1);
     let attach = next().await.expect("attach");
     assert_eq!(next().await, Some(attach)); // reply lost before the effect
+    let used = canaveral_domain::VolumeUsage {
+        total_bytes: 1000,
+        used_bytes: 950,
+        available_bytes: 50,
+    };
+    let usage = |epoch: Option<u64>| -> Request {
+        let names = serde_json::to_value(attach).unwrap();
+        let epoch = epoch.map_or(names["epoch"].clone(), |epoch| serde_json::json!(epoch));
+        serde_json::from_value(serde_json::json!({ "kind": "usage", "report": {
+            "volume": names["volume"], "copy": names["copy"], "epoch": epoch, "usage": used,
+        }}))
+        .unwrap()
+    };
+    assert!(rpc(1, tenant, usage(None)).await.is_err());
     assert!(rpc(0, tenant, step(Some(attach))).await.is_err());
     let mut changed = serde_json::to_value(attach).unwrap();
     changed["epoch"] = serde_json::json!(0);
@@ -280,6 +294,28 @@ pub(super) async fn writer(
     assert!(rpc(1, tenant, step(Some(attach))).await.is_err());
     assert_eq!(ready().await.unwrap().permit, permit);
     assert!(next().await.is_none());
+    // Only the node that has the volume mounted can say how full it is.
+    assert!(rpc(0, tenant, usage(None)).await.is_err());
+    assert!(rpc(1, Uuid::new_v4(), usage(None)).await.is_err());
+    assert!(rpc(1, tenant, usage(Some(1))).await.is_err());
+    for _ in 0..2 {
+        assert!(matches!(
+            rpc(1, tenant, usage(None)).await,
+            Ok(Reply::Reported)
+        ));
+    }
+    let service = execution().await.resource;
+    let id = service.spec.volume_ids().into_iter().next().unwrap();
+    let pin = canaveral_domain::volume_object(service.project, id);
+    let kind = QueryKind::VolumeCopy { object: pin };
+    let actor = Actor::Node(worker);
+    let query = Query { actor, at: 0, kind };
+    let View::VolumeCopy { volume, .. } = store.read(query).await.unwrap().unwrap().value else {
+        panic!("missing volume")
+    };
+    assert_eq!(volume.usage, Some(used));
+    let nearly_full = canaveral_domain::VolumeCondition::NearlyFull;
+    assert!(volume.conditions.contains(&nearly_full));
     let version = execution().await.resource.version;
     let result = store
         .propose(Command::V2(CommandV2 {

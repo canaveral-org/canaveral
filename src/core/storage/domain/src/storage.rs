@@ -116,6 +116,13 @@ pub struct VolumeUsage {
     pub available_bytes: u64,
 }
 
+impl VolumeUsage {
+    /// Less than a tenth free.
+    pub fn nearly_full(&self) -> bool {
+        self.available_bytes < self.total_bytes / 10
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Volume {
