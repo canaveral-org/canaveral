@@ -155,6 +155,84 @@ fn what_is_fixed_stays_and_is_not_covered() {
     assert_eq!(put(&after), after);
 }
 
+/// Canvases that nobody would make by hand: circles, doubled lines, groups,
+/// blocks that stay, and places off the grid.
+#[test]
+fn any_canvas_is_arranged_once_and_covers_nothing() {
+    for seed in 0..400_u32 {
+        let mut state = seed.wrapping_mul(2_654_435_761).wrapping_add(1);
+        let mut next = |below: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as usize % below
+        };
+        let count = 2 + next(38);
+        let areas: Vec<_> = (0..count)
+            .map(|_| Rect {
+                x: next(2000) as f32 - 1000.5,
+                y: next(1500) as f32 - 700.25,
+                width: 240.,
+                height: 56. + next(20) as f32 * 10.,
+            })
+            .collect();
+        let joins: Vec<_> = (0..next(count * 2))
+            .map(|_| (next(count), next(count)))
+            .collect();
+        // One group for every fourth block, and most are in none.
+        let mut groups = vec![Vec::new(); count / 4];
+        for block in 0..count {
+            if let Some(group) = groups.get_mut(next(count)) {
+                group.push(block);
+            }
+        }
+        groups.retain(|group| !group.is_empty());
+        let mut fixed: Vec<_> = (0..count).map(|_| next(9) == 0).collect();
+        for group in &groups {
+            let stays = group.iter().any(|&block| fixed[block]);
+            group.iter().for_each(|&block| fixed[block] = stays);
+        }
+        let groups: Vec<_> = groups.iter().map(|group| &group[..]).collect();
+        let put = |areas: &[Rect]| -> Vec<Rect> {
+            let places = arrange(areas, &fixed, &joins, &groups);
+            let moved = areas.iter().zip(places);
+            moved
+                .map(|(area, Place { x, y })| Rect { x, y, ..*area })
+                .collect()
+        };
+        let after = put(&areas);
+        assert_eq!(put(&after), after, "it moves again, seed {seed}");
+        for index in 0..count {
+            if fixed[index] {
+                assert_eq!(after[index], areas[index], "seed {seed}");
+            }
+            for other in index + 1..count {
+                // What stays may have been over each other before.
+                let covers = after[index].meets(&after[other]);
+                let stay = fixed[index] && fixed[other];
+                assert!(stay || !covers, "{index} and {other}, seed {seed}");
+            }
+        }
+        for group in &groups {
+            let own = group.iter().map(|&block| after[block]);
+            let area = own
+                .reduce(|all, area| all.joined(&area))
+                .unwrap()
+                .grown(16.);
+            let frame = Rect {
+                y: area.y - 20.,
+                height: area.height + 20.,
+                ..area
+            };
+            for block in (0..count).filter(|block| !group.contains(block)) {
+                let stay = fixed[block] && fixed[group[0]];
+                let within = after[block].meets(&frame);
+                assert!(stay || !within, "{block} in {group:?}, seed {seed}");
+            }
+        }
+    }
+}
+
 #[gpui_kit::test]
 fn all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step(cx: &mut TestAppContext) {
     let events = stage(cx, |stage, window, cx| {

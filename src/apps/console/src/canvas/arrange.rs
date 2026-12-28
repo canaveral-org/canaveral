@@ -122,7 +122,8 @@ fn places(scene: &Scene, fixed: &[bool]) -> Vec<Place> {
     arrange(&areas, fixed, &joins, &groups)
 }
 
-/// The `fixed` areas keep their place, and nothing comes over them.
+/// The `fixed` areas keep their place, and nothing comes over them or into the
+/// frame of their group.
 pub(super) fn arrange(
     areas: &[Rect],
     fixed: &[bool],
@@ -134,30 +135,32 @@ pub(super) fn arrange(
     let own: Vec<_> = free.iter().map(|&index| areas[index]).collect();
     let joins = joins.iter();
     let joins = joins.filter_map(|(from, to)| Some((*at.get(from)?, *at.get(to)?)));
-    let groups: Vec<Vec<_>> = groups
+    let (mut kept, mut moving) = (Vec::new(), Vec::new());
+    for group in groups {
+        let stays = group.iter().copied().filter(|&index| fixed[index]);
+        kept.push(stays.collect::<Vec<_>>());
+        let moves = group.iter().filter_map(|index| at.get(index).copied());
+        moving.push(moves.collect::<Vec<_>>());
+    }
+    kept.retain(|group| !group.is_empty());
+    moving.retain(|group| !group.is_empty());
+    let mut placed = arrange_free(&own, &joins.collect::<Vec<_>>(), &moving);
+
+    let stays = (0..areas.len()).filter(|&index| fixed[index]);
+    let mut stays: Vec<_> = stays.map(|index| areas[index]).collect();
+    stays.extend(kept.iter().map(|group| framed(group, areas)));
+    let mut comes: Vec<_> = own
         .iter()
-        .map(|group| {
-            group
-                .iter()
-                .filter_map(|index| at.get(index).copied())
-                .collect()
-        })
-        .filter(|group: &Vec<_>| !group.is_empty())
+        .zip(&placed)
+        .map(|(area, at)| put(area, *at))
         .collect();
-    let mut placed = arrange_free(&own, &joins.collect::<Vec<_>>(), &groups);
-    let kept = || {
-        (0..areas.len())
-            .filter(|&index| fixed[index])
-            .map(|index| areas[index])
-    };
-    let covers = own.iter().zip(&placed).any(|(area, at)| {
-        let area = put(area, *at).grown(BELOW);
-        kept().any(|kept| area.meets(&kept))
-    });
-    if covers {
-        // All of it goes below what stays. A group has its label on top.
-        let top = placed.iter().map(|at| at.y).fold(f32::MAX, f32::min);
-        let below = after(around(kept()).bottom() + APART + TOP) - top;
+    let frames: Vec<_> = moving.iter().map(|group| framed(group, &comes)).collect();
+    comes.extend(frames);
+    let near = |area: &Rect| stays.iter().any(|other| area.grown(BELOW).meets(other));
+    if comes.iter().any(near) {
+        // All of it goes below what stays.
+        let top = around(comes.iter().copied()).y;
+        let below = after(around(stays.iter().copied()).bottom() + APART - top);
         placed.iter_mut().for_each(|at| at.y += below);
     }
     let mut places: Vec<_> = areas.iter().map(|area| point(area.x, area.y)).collect();
@@ -190,13 +193,12 @@ fn arrange_free(areas: &[Rect], joins: &[Join], groups: &[Vec<usize>]) -> Vec<Pl
         for (&index, at) in members.iter().zip(&inner) {
             places[index] = (boxes.len(), point(at.x + MARGIN, at.y + TOP));
         }
-        let now = around(own.iter().copied());
+        let now = framed(members, areas);
         let new = around(own.iter().zip(&inner).map(|(area, at)| put(area, *at)));
         boxes.push(Rect {
-            x: now.x - MARGIN,
-            y: now.y - TOP,
             width: new.width + MARGIN * 2.,
             height: new.height + TOP + MARGIN,
+            ..now
         });
     }
     for (index, area) in areas.iter().enumerate() {
@@ -226,6 +228,17 @@ fn on_grid(length: f32) -> f32 {
 /// The next place on the grid.
 fn after(length: f32) -> f32 {
     (length / GRID).ceil() * GRID
+}
+
+/// The area that a group needs, with its label.
+fn framed(group: &[usize], areas: &[Rect]) -> Rect {
+    let area = around(group.iter().map(|&index| areas[index]));
+    Rect {
+        x: area.x - MARGIN,
+        y: area.y - TOP,
+        width: area.width + MARGIN * 2.,
+        height: area.height + TOP + MARGIN,
+    }
 }
 
 fn put(area: &Rect, at: Place) -> Rect {
@@ -317,7 +330,7 @@ fn columns(part: &[usize], areas: &[Rect], joins: &BTreeSet<Join>, places: &mut 
         before.entry(to).or_default().push(from);
         behind.entry(from).or_default().push(to);
     }
-    let column = ranks(part, areas, &before, &behind);
+    let column = ranks(part, &before, &behind);
     let last = column.values().copied().max().unwrap_or_default();
     let mut order = vec![Vec::new(); last + 1];
     for &block in part {
@@ -376,21 +389,13 @@ type Neighbours = BTreeMap<usize, Vec<usize>>;
 
 /// The column of each block: behind everything that leads to it. In a circle,
 /// the line back to where it was entered does not count.
-fn ranks(
-    part: &[usize],
-    areas: &[Rect],
-    before: &Neighbours,
-    behind: &Neighbours,
-) -> BTreeMap<usize, usize> {
+fn ranks(part: &[usize], before: &Neighbours, behind: &Neighbours) -> BTreeMap<usize, usize> {
     let none = Vec::new();
     let to = |block| behind.get(&block).unwrap_or(&none);
+    // Where a circle is entered must not depend on the places, which are other
+    // ones the next time.
     let mut starts = part.to_vec();
-    starts.sort_by(|a, b| {
-        let (first, second) = (&areas[*a], &areas[*b]);
-        let sides = first.x.total_cmp(&second.x);
-        let leads = before.contains_key(a).cmp(&before.contains_key(b));
-        leads.then(sides).then(first.y.total_cmp(&second.y))
-    });
+    starts.sort_by_key(|block| (before.contains_key(block), *block));
     // Depth first, with a list of its own: a long chain must not fill the
     // stack of the thread. What is finished first comes last.
     let (mut open, mut done) = (BTreeSet::new(), BTreeSet::new());
@@ -438,7 +443,8 @@ fn ranks(
 }
 
 /// The order in each column with the fewest crossings that was found. The
-/// order from the start stays unless another one is better.
+/// order from the start stays unless another one is better. It goes on until
+/// nothing better is found from there, so the next time finds nothing either.
 fn untangled(
     mut order: Vec<Vec<usize>>,
     column: &BTreeMap<usize, usize>,
@@ -446,11 +452,29 @@ fn untangled(
     before: &Neighbours,
     behind: &Neighbours,
 ) -> Vec<Vec<usize>> {
-    let mut best = (crossings(&order, column, joins), order.clone());
-    for sweep in 0..SWEEPS {
-        if best.0 == 0 {
-            break;
+    let mut least = crossings(&order, column, joins);
+    while least > 0 {
+        let found = sweeps(order.clone(), before, behind)
+            .into_iter()
+            .map(|order| (crossings(&order, column, joins), order))
+            .min_by_key(|(crossings, _)| *crossings);
+        match found {
+            Some((crossings, better)) if crossings < least => (least, order) = (crossings, better),
+            _ => break,
         }
+    }
+    order
+}
+
+/// Other orders: each block goes to the middle of what leads to it, or the
+/// other way round, column by column.
+fn sweeps(
+    mut order: Vec<Vec<usize>>,
+    before: &Neighbours,
+    behind: &Neighbours,
+) -> Vec<Vec<Vec<usize>>> {
+    let mut orders = Vec::new();
+    for sweep in 0..SWEEPS {
         let forward = sweep % 2 == 0;
         let beside = if forward { before } else { behind };
         for step in 0..order.len() {
@@ -475,12 +499,9 @@ fn untangled(
             blocks.sort_by(|a, b| a.0.total_cmp(&b.0));
             order[index] = blocks.into_iter().map(|(_, block)| block).collect();
         }
-        let now = crossings(&order, column, joins);
-        if now < best.0 {
-            best = (now, order.clone());
-        }
+        orders.push(order.clone());
     }
-    best.1
+    orders
 }
 
 /// How far down its column each block stands, from 0 to 1.

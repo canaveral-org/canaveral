@@ -18245,6 +18245,7 @@ coverage:
           - canaveral_console::canvas::tests::arrange::all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step
           - canaveral_console::canvas::tests::arrange::a_block_that_may_not_move_stays_while_the_others_are_arranged
           - canaveral_console::canvas::tests::arrange::what_is_fixed_stays_and_is_not_covered
+          - canaveral_console::canvas::tests::arrange::any_canvas_is_arranged_once_and_covers_nothing
           - canaveral_console::canvas::tests::arrange::a_collapsed_group_is_arranged_as_one_block
           - canaveral_console::canvas::tests::arrange::a_group_stays_together_with_nothing_else_in_it
           - canaveral_console::canvas::tests::arrange::what_lines_join_stands_from_left_to_right
