@@ -378,6 +378,11 @@ pub(crate) fn container_fence_floor(
         None => 0,
         _ => return Err(StoreError::Corrupt),
     };
+    let drain_floor = match reader.get(&RecordKey::PermanentDrain(node))? {
+        Some(Record::ExecutionRevision(revision)) => revision,
+        None => 0,
+        _ => return Err(StoreError::Corrupt),
+    };
     let view = OwnerView::reader(reader);
     let mut fenced = Vec::new();
     for &id in executions {
@@ -396,6 +401,10 @@ pub(crate) fn container_fence_floor(
                 slot.state == PermanentState::Deleting
                     || slot.generation != work.generation()
                     || !crate::apply::keeps_copy(reader, work.object, &value, work.replica)?
+                    // A drain ends everything at once but a service, whose
+                    // copies leave one by one.
+                    || (value.spec.kind() != PermanentKind::Service
+                        && drain_floor >= work.permit.id)
             }
             Some(Record::Pruned) | None => true,
             _ => return Err(StoreError::Corrupt),
