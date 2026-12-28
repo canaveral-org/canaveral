@@ -3389,6 +3389,29 @@ pub fn register_remove_operator<R: Registrar + ?Sized>(registrar: &mut R, handle
     registrar.add(operation(OperationId::RemoveOperator), call);
 }
 
+/// `removeVolumeSnapshotSchedule`: DELETE /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule.
+pub trait RemoveVolumeSnapshotSchedule: Send + Sync {
+    fn remove_volume_snapshot_schedule(&self, cx: &Context, params: RemoveVolumeSnapshotScheduleParams) -> impl Future<Output = Result<RemoveVolumeSnapshotScheduleResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `removeVolumeSnapshotSchedule`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_remove_volume_snapshot_schedule<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RemoveVolumeSnapshotSchedule + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.remove_volume_snapshot_schedule(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RemoveVolumeSnapshotSchedule), call);
+}
+
 /// `renewEphemeral`: PUT /organisations/{organisationId}/projects/{projectId}/ephemeral-requests/{requestId}/renew.
 pub trait RenewEphemeral: Send + Sync {
     fn renew_ephemeral(&self, cx: &Context, params: RenewEphemeralParams, body: RenewEphemeralRequest) -> impl Future<Output = Result<RenewEphemeralResponse, Problem>> + Send;
@@ -3925,6 +3948,33 @@ pub fn register_set_shared_web_listeners<R: Registrar + ?Sized>(registrar: &mut 
     registrar.add(operation(OperationId::SetSharedWebListeners), call);
 }
 
+/// `setVolumeSnapshotSchedule`: PUT /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-schedule.
+pub trait SetVolumeSnapshotSchedule: Send + Sync {
+    fn set_volume_snapshot_schedule(&self, cx: &Context, params: SetVolumeSnapshotScheduleParams, body: SetVolumeSnapshotScheduleRequest) -> impl Future<Output = Result<SetVolumeSnapshotScheduleResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setVolumeSnapshotSchedule`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_volume_snapshot_schedule<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetVolumeSnapshotSchedule + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_volume_snapshot_schedule(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetVolumeSnapshotSchedule), call);
+}
+
 /// `shutDownNode`: POST /nodes/{nodeId}/system/shut-down.
 pub trait ShutDownNode: Send + Sync {
     fn shut_down_node(&self, cx: &Context, params: ShutDownNodeParams, body: ShutDownNodeRequest) -> impl Future<Output = Result<ShutDownNodeResponse, Problem>> + Send;
@@ -4369,9 +4419,9 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetModelNodes {}
+pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetModelNodes + SetVolumeSnapshotSchedule {}
 
-impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + ReplaceSecret + SetModelNodes> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateSecret + CreateVolume + CreateVolumeSnapshot + DeleteSecret + DeleteVolume + DeleteVolumeSnapshot + DiscardVolumeCopy + EditVolume + GetDatabase + GetModel + GetSecret + GetVolume + GetVolumeRecovery + GetVolumeSnapshot + ListDatabases + ListModels + ListSecrets + ListVolumeSnapshots + ListVolumes + LookUpModel + ManageVolume + PreviewVolumeSnapshot + RemoveModel + RemoveVolumeSnapshotSchedule + ReplaceSecret + SetModelNodes + SetVolumeSnapshotSchedule> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
@@ -4402,6 +4452,8 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_manage_volume(registrar, Arc::clone(&handler));
     register_preview_volume_snapshot(registrar, Arc::clone(&handler));
     register_remove_model(registrar, Arc::clone(&handler));
+    register_remove_volume_snapshot_schedule(registrar, Arc::clone(&handler));
     register_replace_secret(registrar, Arc::clone(&handler));
     register_set_model_nodes(registrar, Arc::clone(&handler));
+    register_set_volume_snapshot_schedule(registrar, Arc::clone(&handler));
 }
