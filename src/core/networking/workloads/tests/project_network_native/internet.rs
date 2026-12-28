@@ -744,7 +744,9 @@ pub(super) fn run() {
     default_route("192.168.8.9", OTHER_CARD);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "another gateway");
     // A VPN takes over again and again, as the default route and as the two
-    // halves, while the workload never stops sending.
+    // halves, while the workload never stops sending. Docker's drop policy
+    // would hide a leak.
+    iptables(&["-P", "FORWARD", "ACCEPT"]);
     let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
     let sent = || counted(None, "left", "sent", OTHER_CARD);
     let takeovers = [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]];
@@ -778,6 +780,7 @@ pub(super) fn run() {
         }
     }
     drop(flood);
+    iptables(&["-P", "FORWARD", "DROP"]);
     default_route("192.168.7.1", CARD);
     assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
