@@ -314,7 +314,7 @@ impl Shelf {
                 .fetch(&request, &self.partial(), &progress, cancellation)
                 .await?;
             // Moved before the lock on it ends, so no other download takes it.
-            done.file.set_permissions(Permissions::from_mode(0o444))?;
+            // `link` makes it read-only: a partial file has to stay writable.
             done.file.sync_all()?;
             fs::rename(&done.path, target)?;
             sync(&self.files())?;
@@ -336,12 +336,16 @@ impl Shelf {
                 parent = folder.parent();
             }
         }
-        // A folder sorts before the folders in it.
+        // A folder sorts before the folders in it. Whoever uses the model can
+        // have another account, and the umask must not lock it out.
         for folder in &folders {
-            DirBuilder::new().mode(0o755).create(folder)?;
+            DirBuilder::new().create(folder)?;
+            fs::set_permissions(folder, Permissions::from_mode(0o755))?;
         }
         for file in &model.files {
-            fs::hard_link(self.file(file.sha256.0), coming.join(&file.path))?;
+            let stored = self.file(file.sha256.0);
+            fs::set_permissions(&stored, Permissions::from_mode(0o444))?;
+            fs::hard_link(stored, coming.join(&file.path))?;
         }
         for folder in &folders {
             sync(folder)?;
