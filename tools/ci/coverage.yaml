@@ -17584,6 +17584,9 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_works_until_its_service_stops_and_says_since_when
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_on_a_silent_host_stopped_when_the_host_was_last_heard
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_is_an_update_for_a_while_and_then_broken
+          - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::a_new_version_that_does_not_help_keeps_saying_since_when
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::an_app_at_a_hostname_works_while_one_of_its_nodes_serves_it
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::an_app_at_a_port_opens_where_a_node_listens
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_that_an_admin_stopped_is_broken_until_it_starts_again
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::an_app_that_never_worked_starts_for_a_while_and_is_then_broken
           - canaveral_domain::apply::cluster_tests::permanent_tests::apps_tests::hiding_an_app_or_deleting_its_service_leaves_nothing

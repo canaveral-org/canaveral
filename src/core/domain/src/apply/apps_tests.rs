@@ -198,6 +198,22 @@ fn a_new_version_is_an_update_for_a_while_and_then_broken() {
     assert_eq!(f.state(), (AppState::Broken, Some(changed)));
 }
 
+/// The people who use it have been without it since before the new version.
+#[test]
+fn a_new_version_that_does_not_help_keeps_saying_since_when() {
+    let mut f = Shown::new();
+    f.show();
+    f.wait(5);
+    f.observe(2, true);
+    let heard = f.now();
+    f.observe(3, false);
+    f.wait(5_000);
+    f.change();
+    assert_eq!(f.state(), (AppState::Updating, None));
+    f.wait(APP_START_SECONDS);
+    assert_eq!(f.state(), (AppState::Broken, Some(heard)));
+}
+
 /// Nobody should wait for an app that an admin turned off.
 #[test]
 fn an_app_that_an_admin_stopped_is_broken_until_it_starts_again() {

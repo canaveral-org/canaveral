@@ -163,8 +163,9 @@ pub(in crate::apply::network) fn public_address(
     };
     Ok(Some(PublicAddress {
         url: format!("https://{}", claim.hostname),
-        serving: claim.state == HostnameState::Active
-            && !status(reader, &claim)?.ready_nodes.is_empty(),
+        // The claim is active only while every node serves it. One is enough
+        // for an address that answers.
+        serving: !status(reader, &claim)?.ready_nodes.is_empty(),
     }))
 }
 

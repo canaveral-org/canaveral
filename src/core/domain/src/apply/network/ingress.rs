@@ -408,18 +408,33 @@ pub(in crate::apply::network) fn public_address(
     else {
         return Ok(None);
     };
-    let Some(address) = claim
-        .attachments
-        .iter()
-        .filter(|binding| !binding.withdrawn && !binding.withdrawal_requested)
-        .flat_map(|binding| &binding.addresses)
-        .next()
-    else {
+    let now = maintenance::clock(reader)?.at;
+    let mut chosen = None;
+    let mut listening = false;
+    for binding in &claim.attachments {
+        let Some(address) = binding.addresses.first() else {
+            continue;
+        };
+        if binding.withdrawn || binding.withdrawal_requested {
+            continue;
+        }
+        // One node that listens is enough, and its address is the one to open.
+        listening = projection::reported_state(reader, route, claim.generation, binding.node, now)?
+            == Some(IngressRuntimeState::Listening);
+        if listening || chosen.is_none() {
+            chosen = Some(*address);
+        }
+        if listening {
+            break;
+        }
+    }
+    let Some(address) = chosen else {
         return Ok(None);
     };
     Ok(Some(PublicAddress {
-        url: format!("http://{}", SocketAddr::new(*address, claim.port)),
-        serving: status(reader, route, value, None, grants)?.state == IngressState::Serving,
+        url: format!("http://{}", SocketAddr::new(address, claim.port)),
+        serving: listening
+            || status(reader, route, value, None, grants)?.state == IngressState::Serving,
     }))
 }
 
