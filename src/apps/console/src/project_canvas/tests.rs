@@ -400,7 +400,8 @@ fn a_service_that_someone_stopped_is_not_shown_as_broken() {
     web.conditions = serde_json::from_value(stopped).unwrap();
     let map = project.map();
     assert_eq!(state(&map, thing), (Tone::Idle, "Stopped"));
-    assert!(map.blocks[&thing].copies.is_empty());
+    // It keeps its number of copies for when it starts again, none of them on.
+    assert_eq!(map.blocks[&thing].copies, [Tone::Idle]);
 }
 
 #[test]
