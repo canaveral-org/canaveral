@@ -323,6 +323,33 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
     std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
+/// A daemon that cannot open the queue still learns what its executor does,
+/// and reports nothing on doubt.
+#[tokio::test]
+async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
+    let (subject, _) = fixture();
+    let host = Host::new(subject);
+    let features = |account| canaverald::executor_features_beside(&host.socket, account);
+    let all = SERVICE_FEATURES.map(String::from).into();
+    assert!(features(own()).is_empty());
+    drop(host.bind().unwrap());
+    assert_eq!(features(own()), all);
+    assert!(features(own() + 1).is_empty());
+    // An older executor opens the socket again and leaves the newer file.
+    std::fs::remove_file(&host.socket).unwrap();
+    assert!(features(own()).is_empty());
+    let older = UnixListener::bind(&host.socket).unwrap();
+    assert!(features(own()).is_empty());
+    drop(older);
+    drop(host.bind().unwrap());
+    assert_eq!(features(own()), all);
+    let file = host
+        .socket
+        .with_file_name(canaverald::EXECUTOR_FEATURES_FILE);
+    std::fs::remove_file(file).unwrap();
+    assert!(features(own()).is_empty());
+}
+
 /// The kernel's own account checks, with the executor as root and callers
 /// under other accounts. The fixture script runs it with root rights.
 #[cfg(target_os = "linux")]
@@ -384,9 +411,20 @@ async fn only_the_daemons_account_gets_through() {
         })
     );
     assert!(host.queue.intent(&dispatch).unwrap().is_some());
-    // The daemon can ask for a launch but neither read nor replace one.
+    let socket = host.socket.clone();
+    let features = move || canaverald::executor_features_beside(&socket, 0);
+    assert!(as_account(OTHER, OTHER, features.clone()).is_empty());
+    assert_eq!(
+        as_account(DAEMON, DAEMON, features),
+        SERVICE_FEATURES.map(String::from).into()
+    );
+    // The daemon can ask for a launch but neither read nor replace one, nor
+    // change what its executor says it can do.
     let (queue, socket) = (host.queue.root.clone(), host.socket.clone());
     as_account(DAEMON, DAEMON, move || {
+        let features = socket.with_file_name(canaverald::EXECUTOR_FEATURES_FILE);
+        assert!(std::fs::write(&features, b"[]").is_err());
+        assert!(std::fs::remove_file(&features).is_err());
         assert!(std::fs::read_dir(&queue).is_err());
         assert!(std::fs::write(queue.join("9-intent.json"), b"{}").is_err());
         assert!(std::fs::rename(&queue, queue.with_file_name("moved")).is_err());

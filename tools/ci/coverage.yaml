@@ -14403,6 +14403,7 @@ coverage:
     checks:
       - job: core/foundation
         tests:
+          - canaverald-bin::node_enrolment::executor::socket::tests::the_daemon_learns_the_features_of_the_executor_on_its_socket
           - canaverald-bin::node_enrolment::executor::tests::an_intent_names_the_features_an_earlier_executor_lacks
           - canaverald-bin::remote_placement::tests::a_registry_image_resolves_without_an_import_file
           - canaverald-bin::remote_placement::tests::a_resolution_failure_names_the_image_and_fits_its_condition
