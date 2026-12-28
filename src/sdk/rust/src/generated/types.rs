@@ -1979,6 +1979,10 @@ pub struct ControlSetReportProgressItem {
     pub node_id: Id,
     #[serde(rename = "promotionBlocker")]
     pub promotion_blocker: Option<ControlSetReportProgressItemPromotionBlocker>,
+    #[serde(rename = "writeMillis", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub write_millis: Option<Option<u64>>,
+    #[serde(rename = "writeSpeed", default, skip_serializing_if = "Option::is_none", deserialize_with = "crate::generated_support::present")]
+    pub write_speed: Option<Option<ControlSetReportProgressItemWriteSpeed>>,
 }
 
 impl Fits for ControlSetReportProgressItem {
@@ -1989,6 +1993,8 @@ impl Fits for ControlSetReportProgressItem {
             && self.matched.fits()
             && self.node_id.fits()
             && self.promotion_blocker.fits()
+            && self.write_millis.fits()
+            && self.write_speed.fits()
     }
 }
 
@@ -1998,6 +2004,15 @@ string_enum! {
         UnknownProgress => "unknown_progress",
         EnrolmentNotApplied => "enrolment_not_applied",
         BehindLeader => "behind_leader",
+        SlowWrites => "slow_writes",
+    }
+}
+
+string_enum! {
+    ControlSetReportProgressItemWriteSpeed {
+        Good => "good",
+        Slow => "slow",
+        TooSlow => "too_slow",
     }
 }
 
@@ -4020,6 +4035,7 @@ string_enum! {
         ProjectRead => "project:read",
         EphemeralUse => "ephemeral:use",
         PermanentWrite => "permanent:write",
+        ClientConnect => "client:connect",
     }
 }
 
@@ -5932,6 +5948,8 @@ string_enum! {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PermanentServicePort {
+    #[serde(rename = "clients", default, skip_serializing_if = "Option::is_none")]
+    pub clients: Option<bool>,
     #[serde(rename = "name")]
     pub name: String,
     #[serde(rename = "port")]
@@ -5941,6 +5959,7 @@ pub struct PermanentServicePort {
 impl Fits for PermanentServicePort {
     fn fits(&self) -> bool {
         true
+            && self.clients.fits()
             && self.name.fits()
             && self.port.fits()
     }
@@ -8679,6 +8698,7 @@ pub fn round_trip(
         "ControlSetReportPendingKind" => again::<ControlSetReportPendingKind>(value),
         "ControlSetReportProgressItem" => again::<ControlSetReportProgressItem>(value),
         "ControlSetReportProgressItemPromotionBlocker" => again::<ControlSetReportProgressItemPromotionBlocker>(value),
+        "ControlSetReportProgressItemWriteSpeed" => again::<ControlSetReportProgressItemWriteSpeed>(value),
         "CreateDatabaseResponse" => again::<CreateDatabaseResponse>(value),
         "CreateRouteResponse" => again::<CreateRouteResponse>(value),
         "CreateServiceResponse" => again::<CreateServiceResponse>(value),

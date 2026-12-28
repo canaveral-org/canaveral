@@ -1494,9 +1494,10 @@ fn migrate(
             // Format 64 gates the records of AI models.
             // Format 65 gates the places of blocks on a project canvas.
             // Format 66 gates hostname backend access and route redirects.
-            // Format 67 gates the internet access of a service.
+            // Format 67 gates service ports open to clients.
+            // Format 68 gates the internet access of a service.
             // None of them changes the SQLite tables.
-            56..=67 => {
+            56..=68 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

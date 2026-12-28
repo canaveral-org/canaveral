@@ -850,6 +850,8 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also recognizes ports open to clients in an edit.
+    ServiceClients,
     /// Also recognizes the internet access of a service in an edit.
     ServiceInternet,
 }
@@ -865,6 +867,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceInternet => true,
         }
     }
@@ -875,6 +878,7 @@ impl CommandRules {
             Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceInternet => true,
         }
     }
@@ -886,19 +890,23 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects | Self::ServiceInternet => true,
+            Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceInternet => true,
         }
     }
 
-    fn route_redirects(self) -> bool {
+    fn service_client_ports(self) -> bool {
         match self {
             Self::MembersBuild
             | Self::OwnersBuild
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs
-            | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceInternet => true,
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceClients | Self::ServiceInternet => true,
         }
     }
 
@@ -910,8 +918,21 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => false,
+            | Self::RouteRedirects
+            | Self::ServiceClients => false,
             Self::ServiceInternet => true,
+        }
+    }
+
+    fn route_redirects(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop => false,
+            Self::RouteRedirects | Self::ServiceClients | Self::ServiceInternet => true,
         }
     }
 
@@ -923,6 +944,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
             | Self::ServiceInternet => ProjectRules::AdminsBuild,
         }
     }
@@ -1694,6 +1716,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
@@ -2089,6 +2114,10 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {
