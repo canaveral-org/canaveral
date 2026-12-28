@@ -64,6 +64,7 @@ pub fn reads(route: Route) -> Option<&'static str> {
         Route::Installation => Some("getInstallation"),
         Route::Organisations => Some("listOrganisations"),
         Route::Nodes => Some("listNodes"),
+        Route::Placement => Some("explainPlacement"),
         Route::Projects => Some("listProjects"),
         Route::Services => Some("listServices"),
         Route::VirtualMachines => Some("listVms"),
@@ -115,9 +116,9 @@ mod tests {
 
     #[test]
     fn every_screen_but_the_consoles_own_names_what_it_reads() {
-        let none: Vec<_> = Route::all()
-            .filter(|route| reads(*route).is_none())
-            .collect();
-        assert_eq!(none, [Route::Connection, Route::Account]);
+        for route in Route::all() {
+            let own = matches!(route, Route::Connection | Route::Account);
+            assert_eq!(reads(route).is_none(), own, "{route:?}");
+        }
     }
 }
