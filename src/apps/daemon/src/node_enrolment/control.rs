@@ -25,7 +25,7 @@ use tokio::{
     time::Instant,
 };
 
-const CA_FILE: &str = "control-ca.json";
+pub(super) const CA_FILE: &str = "control-ca.json";
 
 mod endpoints_control;
 mod heartbeat_receipt;
@@ -515,6 +515,7 @@ pub(crate) struct Listener {
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
     backups: Option<Arc<copies::Copies>>,
+    fence: Option<Arc<superseded::Fence>>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     #[cfg(test)]
     fail_once: bool,
@@ -545,6 +546,7 @@ impl Listener {
             renewal_lane: None,
             local_placement_probe: None,
             backups: None,
+            fence: None,
             output: Arc::default(),
             #[cfg(test)]
             fail_once: false,
@@ -636,6 +638,11 @@ impl Listener {
     /// Let the other machines fetch copies of this node's backups.
     pub(crate) fn offer_backups(&mut self, copies: Arc<copies::Copies>) {
         self.backups = Some(copies);
+    }
+
+    /// Let the other machines tell this node that it has been replaced.
+    pub(crate) fn fence_with(&mut self, fence: Arc<superseded::Fence>) {
+        self.fence = Some(fence);
     }
 
     pub(crate) fn set_local_placement_probe(&mut self, probe: mesh::Probe) {
@@ -867,6 +874,7 @@ pub(crate) async fn listen(
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
                 let backups = listener.backups.clone();
+                let fence = listener.fence.clone();
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -877,7 +885,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, backups: backups.as_ref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, backups: backups.as_ref(), fence: fence.as_deref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1342,6 +1350,7 @@ struct Services<'a> {
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
     backups: Option<&'a Arc<copies::Copies>>,
+    fence: Option<&'a superseded::Fence>,
     wrapping_key_file: &'a Path,
 }
 
@@ -1565,6 +1574,21 @@ async fn connection(
             .await
             .map_err(|_| Failure::Network)?;
         return stream.flush().await.map_err(|_| Failure::Network);
+    }
+    if let Request::ControlV1 { proof } = request {
+        // The proof carries its own authority. A machine that joined after
+        // the backup is a stranger here, and may still show it.
+        let answer = match services.fence {
+            Some(fence) => fence.answer(store, ca, &proof).await,
+            None => Err(crypto_error()),
+        };
+        let reply = match answer {
+            Ok(proof) => Reply::Checkpoint { proof: Some(proof) },
+            Err(_) => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::IngressV1 { request } = request {
         let reply = match peer {

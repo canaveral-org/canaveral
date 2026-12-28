@@ -182,7 +182,8 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
 
     // The machine is lost with everything on it. The worker has the copy.
     daemon.kill().await;
-    std::fs::remove_dir_all(control.path().join("state")).unwrap();
+    let [lost, away] = ["state", "lost"].map(|name| control.path().join(name));
+    std::fs::rename(&lost, &away).unwrap();
     std::fs::remove_dir_all(&folder).unwrap();
     std::fs::create_dir(&folder).unwrap();
 
@@ -280,6 +281,27 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         !refused.status.success() && said.contains("already belongs"),
         "{said}"
     );
+
+    // The lost machine comes back at the old address. The worker shows it
+    // that it was replaced. It stops and does not start again.
+    std::fs::rename(&away, &lost).unwrap();
+    for _ in 0..2 {
+        let output = timeout(TIMEOUT, start(&control).wait_with_output())
+            .await
+            .expect("the replaced control node keeps running")
+            .unwrap();
+        assert!(!output.status.success());
+        let said = String::from_utf8_lossy(&output.stderr);
+        assert!(said.contains("which took its place"), "{said}");
+        assert!(lost.join("superseded.json").exists());
+    }
+    // The restored one is still welcome.
+    let daemon = Daemon::from_child(start(&fresh)).await;
+    until("the worker after the lost node's return", async || {
+        confirmed(&daemon, &fresh).await
+    })
+    .await;
+    daemon.stop("-TERM").await;
     worker.start_kill().unwrap();
     worker.wait().await.unwrap();
 }

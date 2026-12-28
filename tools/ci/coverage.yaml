@@ -4582,6 +4582,8 @@ coverage:
           - canaverald-bin::state_backup::copies::tests::an_unfinished_or_wrong_copy_is_not_kept
           - canaverald-bin::node_enrolment::control::tests::only_a_machine_of_the_cluster_gets_a_backup
           - canaverald-bin::state_backup::tests::a_start_removes_what_a_crash_left_of_a_backup
+          - canaverald-bin::node_enrolment::control::renewal_tests::superseded_tests::a_control_node_stops_for_good_only_when_a_restored_one_took_its_place
+          - canaverald-bin::node_enrolment::control::renewal_tests::superseded_tests::a_control_node_asks_at_its_address_before_anything_runs
           - canaverald-bin::state_backup::sealed::tests::opens_with_its_key_at_every_length_around_a_chunk
           - canaverald-bin::state_backup::sealed::tests::a_changed_cut_or_reordered_file_does_not_open
           - canaverald-bin::state_backup::restore::tests::a_failed_restore_changes_nothing_and_an_unfinished_one_can_be_repeated

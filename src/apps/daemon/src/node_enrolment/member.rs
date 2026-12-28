@@ -364,6 +364,7 @@ impl MemberState {
 pub(crate) fn lock_state(directory: &Path) -> Result<std::fs::File, Failure> {
     let lock = lock_directory(directory)?;
     crate::state_backup::refuse_unfinished(directory)?;
+    superseded::refuse(directory)?;
     Ok(lock)
 }
 
@@ -614,6 +615,19 @@ impl MemberState {
         Ok(changed)
     }
 
+    /// The control node that answered is behind the one this machine follows.
+    /// Show it why, so that it stops if a restored one took its place.
+    async fn show_newer(&self) {
+        let newest = self
+            .renewal_handoff
+            .as_ref()
+            .and_then(|path| path.steps.last())
+            .filter(|step| self.checkpoint.as_ref() == Some(&step.checkpoint));
+        if let Some(proof) = newest.cloned() {
+            let _ = superseded::show(&self.endpoints, &self.authorities, proof).await;
+        }
+    }
+
     fn remember_renewal_path(
         &mut self,
         anchor: &Checkpoint,
@@ -835,6 +849,9 @@ async fn contact(
         let latest = trust
             .checkpoint
             .ok_or_else(|| local("control checkpoint is missing"))?;
+        if latest.position.term < anchor.position.term {
+            state.show_newer().await;
+        }
         let steps = tokio::time::timeout(
             DEADLINE,
             verify_update(

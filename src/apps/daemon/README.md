@@ -162,7 +162,9 @@ accounts and certificates, not the data in volumes.
 You need the recovery key and a backup, for example the newest file in
 `backups/` on another machine of the cluster. The new machine takes over the lost
 one's identity and addresses, so give it the same IP addresses and settings,
-and **never start the old machine again**.
+and **do not start the old machine again**. If it does come back, it stops and
+stays stopped as soon as it reaches the new one or another machine shows it that
+it was replaced. Until then it runs its own services again, next to the new ones.
 
 1. [Install](install/README.md) the same release or a later one, with the
    lost node's configuration, and stop the service. Do not set it up.

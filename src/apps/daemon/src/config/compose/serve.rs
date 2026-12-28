@@ -812,8 +812,17 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         if backup.is_some() {
             enrolment.offer_backups(Arc::clone(&copies));
         }
+        let fence = Arc::new(node_enrolment::Fence::new(&state));
+        enrolment.fence_with(Arc::clone(&fence));
         // After a restore, anything that lets work run waits. The API answers.
-        let held = state_backup::hold(&state).shared();
+        // It also waits until this node knows that it was not replaced itself.
+        let held = async {
+            if replication.is_some() {
+                fence.clear(&store).await;
+            }
+            state_backup::hold(&state).await;
+        }
+        .shared();
         let stop = stop_receiver.clone();
         let output_relay = Arc::clone(&enrolment.output);
         let transport = node_enrolment::listen(
@@ -991,6 +1000,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 _ = after(held.clone(), crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref())), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = backups => Err(local("state backups stopped")),
+                error = fence.stopped() => Err(error),
+                () = fence.watch(&store), if control && replication.is_some() => Err(local("replacement check stopped")),
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
                     if control && replication.is_some() && acme_enabled => Err(local("hostname order worker stopped")),

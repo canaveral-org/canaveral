@@ -37,6 +37,7 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+mod superseded;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
 pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
@@ -44,6 +45,7 @@ pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_directory, lock_state, run_member, Join, MemberState};
+pub(crate) use superseded::Fence;
 
 /// Private state refuses group-writable parents, including a scratch
 /// directory created with the default permissions under umask 0002.
@@ -276,6 +278,11 @@ enum Request {
     BackupV1 {
         request: copies::Request,
     },
+    /// A checkpoint that a control node with this one's key signed. See
+    /// [`superseded`].
+    ControlV1 {
+        proof: Proof,
+    },
 }
 
 impl Request {
@@ -291,7 +298,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
-            | Self::BackupV1 { .. } => Err(crypto_error()),
+            | Self::BackupV1 { .. }
+            | Self::ControlV1 { .. } => Err(crypto_error()),
         }
     }
 
