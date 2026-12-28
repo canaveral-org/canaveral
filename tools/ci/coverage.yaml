@@ -4755,6 +4755,7 @@ coverage:
           - canaverald-bin::state_backup::tests::a_backup_is_named_after_its_time
           - canaverald-bin::state_backup::copies::tests::a_machine_keeps_a_whole_copy_and_says_so
           - canaverald-bin::state_backup::copies::tests::an_unfinished_or_wrong_copy_is_not_kept
+          - canaverald-bin::state_backup::copies::tests::a_backup_from_a_wrong_clock_does_not_stop_the_copies
           - canaverald-bin::node_enrolment::control::tests::only_a_machine_of_the_cluster_gets_a_backup
           - canaverald-bin::state_backup::tests::a_start_removes_what_a_crash_left_of_a_backup
           - canaverald-bin::node_enrolment::control::renewal_tests::superseded_tests::a_control_node_stops_for_good_only_when_a_restored_one_took_its_place
