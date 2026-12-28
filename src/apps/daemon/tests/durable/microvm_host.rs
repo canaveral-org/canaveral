@@ -3,6 +3,7 @@
 //! inputs and runs these tests as root in a disposable machine.
 
 use super::*;
+use base64::{engine::general_purpose::STANDARD, Engine};
 
 const IMAGE: &str = "small";
 
@@ -228,6 +229,28 @@ impl Cluster {
         id
     }
 
+    /// `environment run` as a person starts it, with small limits.
+    fn run_command(&self, options: &[&str], command: &[&str]) -> Command {
+        let (organisation, project) = &self.project;
+        let mut run = Command::new(common::client_binary());
+        run.args(["--api", &self.daemon.origin(), "--session-file"])
+            .arg(&self.control.session)
+            .args(["environment", "--organisation", organisation])
+            .args(["--project", project, "run", "--image", IMAGE])
+            .args(["--memory-mib", "256", "--disk-mib", "128"])
+            .args(options)
+            .arg("--")
+            .args(command)
+            .kill_on_drop(true);
+        run
+    }
+
+    async fn run(&self, options: &[&str], command: &[&str]) -> std::process::Output {
+        let limit = Duration::from_secs(120);
+        let mut run = self.run_command(options, command);
+        timeout(limit, run.output()).await.unwrap().unwrap()
+    }
+
     async fn until(&self, id: &str, state: &str) -> Value {
         let mut last = Value::Null;
         let reached = timeout(Duration::from_secs(90), async {
@@ -362,6 +385,218 @@ async fn a_worker_runs_queued_microvms_and_leaves_nothing_behind() {
     cluster.until(&first, "destroyed").await;
     // Nobody gives the second one back. It ends when its time is up.
     cluster.until(&second, "destroyed").await;
+    cluster.assert_nothing_left().await;
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn a_person_runs_one_command_in_a_microvm() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let ran = cluster
+        .run(
+            &[],
+            &["sh", "-c", "echo to-output; echo to-errors >&2; exit 7"],
+        )
+        .await;
+    let errors = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(7), "{errors}");
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), "to-output\n");
+    assert!(errors.ends_with("to-errors\n"), "{errors}");
+    // The command returned only after the microVM was gone.
+    cluster.assert_nothing_left().await;
+
+    // More than one page of output arrives whole.
+    let ran = cluster.run(&[], &["sh", "-c", "seq 1 20000"]).await;
+    let expected: String = (1..=20_000).map(|line| format!("{line}\n")).collect();
+    assert_eq!(ran.status.code(), Some(0));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), expected);
+
+    let started = Instant::now();
+    let ran = cluster.run(&["--seconds", "2"], &["sleep", "60"]).await;
+    assert_eq!(ran.status.code(), Some(124));
+    assert!(started.elapsed() < Duration::from_secs(50));
+    cluster.assert_nothing_left().await;
+
+    // Ctrl-C while the program runs.
+    let mut run = cluster.run_command(&[], &["sh", "-c", "echo started; sleep 60"]);
+    let mut run = run.stdout(Stdio::piped()).spawn().unwrap();
+    let mut output = BufReader::new(run.stdout.take().unwrap()).lines();
+    let line = timeout(Duration::from_secs(60), output.next_line()).await;
+    assert_eq!(line.unwrap().unwrap().as_deref(), Some("started"));
+    let process = rustix::process::Pid::from_raw(run.id().unwrap() as i32).unwrap();
+    rustix::process::kill_process(process, rustix::process::Signal::INT).unwrap();
+    let ended = timeout(Duration::from_secs(40), run.wait()).await;
+    assert_eq!(ended.unwrap().unwrap().code(), Some(130));
+    cluster.assert_nothing_left().await;
+}
+
+/// A coding agent: the real MCP server with a project key of its own.
+struct Agent {
+    _server: Child,
+    input: tokio::process::ChildStdin,
+    output: Lines<BufReader<ChildStdout>>,
+}
+
+impl Agent {
+    async fn new(cluster: &Cluster, name: &str) -> Self {
+        let (organisation, project) = &cluster.project;
+        let scope = ["--organisation", organisation, "--project", project];
+        let create = [&["key"], &scope[..], &["create", name, "--ephemeral-use"]].concat();
+        let key = cluster.daemon.cli(&cluster.control, &create).await;
+        let mut server = Command::new(common::client_binary())
+            .args(["--api", &cluster.daemon.origin(), "mcp"])
+            .args(scope)
+            .env("CANAVERAL_MCP_PROJECT_KEY", key["token"].as_str().unwrap())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        Self {
+            input: server.stdin.take().unwrap(),
+            output: BufReader::new(server.stdout.take().unwrap()).lines(),
+            _server: server,
+        }
+    }
+
+    /// The value of a tool, or the code of its problem.
+    async fn call(&mut self, tool: &str, arguments: Value) -> Result<Value, String> {
+        let request = json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments, "_meta": {
+                "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                "io.modelcontextprotocol/clientCapabilities": {},
+            }},
+        });
+        let line = format!("{request}\n");
+        tokio::io::AsyncWriteExt::write_all(&mut self.input, line.as_bytes())
+            .await
+            .unwrap();
+        let reply = timeout(Duration::from_secs(60), self.output.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let mut reply: Value = serde_json::from_str(&reply).unwrap();
+        let mut answer = reply["result"]["structuredContent"].take();
+        assert!(answer.is_object(), "{tool}: {reply}");
+        match answer["code"].as_str() {
+            Some(code) => Err(code.to_owned()),
+            None => Ok(answer["value"].take()),
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires root, KVM and tools/ci/microvm-fixture.sh"]
+async fn an_agent_edits_files_and_runs_commands_in_its_microvm() {
+    let cluster = Cluster::new().await;
+    let _host = cluster.host();
+    let mut agent = Agent::new(&cluster, "Coder").await;
+    let id = Uuid::new_v4();
+    agent
+        .call(
+            "environment_request",
+            json!({
+                "requestId": id, "operationId": Uuid::new_v4(),
+                "kind": "linux_sandbox", "workloadKind": "general",
+                "image": IMAGE, "imageSource": "installation",
+                "architecture": std::env::consts::ARCH,
+                "resources": {"cpuMillicores": 1000, "memoryBytes": 256 << 20,
+                    "diskBytes": 128 << 20, "gpuMemoryBytes": 0},
+                "durationSeconds": 300, "access": [], "priority": 1, "preemptible": false,
+            }),
+        )
+        .await
+        .unwrap();
+    let ready = cluster.until(&id.to_string(), "ready").await;
+    let lease = &ready["lease"]["id"];
+    let target = json!({"requestId": id, "leaseId": lease});
+    let found = agent.call("capabilities_list", target.clone()).await;
+    let channel = found.unwrap()["channel"].take();
+    // The arguments of a call on the microVM. Changes carry a number.
+    let on_target = |change: Option<u64>, arguments: Value| {
+        let mut all = target.clone();
+        all["channel"] = channel.clone();
+        if let Some(change) = change {
+            all["operationId"] = json!(Uuid::new_v4());
+            all["mutation"] = json!(change);
+        }
+        let Value::Object(arguments) = arguments else {
+            unreachable!()
+        };
+        all.as_object_mut().unwrap().extend(arguments);
+        all
+    };
+    let write = |change, text: &str| {
+        let data = STANDARD.encode(text);
+        on_target(
+            Some(change),
+            json!({"path": "notes.txt", "data": data, "replace": change > 1, "mode": 0o644}),
+        )
+    };
+    let shell = |change, script: &str| {
+        on_target(
+            Some(change),
+            json!({"program": "/bin/sh", "args": ["-c", script], "env": {}, "cwd": "",
+                "stdin": "", "timeout_ms": 60_000}),
+        )
+    };
+
+    agent
+        .call("files_write", write(1, "first draft\n"))
+        .await
+        .unwrap();
+    agent
+        .call("files_write", write(2, "second draft\n"))
+        .await
+        .unwrap();
+    let mut run = shell(
+        3,
+        "sed s/draft/version/ notes.txt > done.txt; cat notes.txt; exit 3",
+    );
+    run["waitMs"] = json!(20_000);
+    let ran = agent.call("commands_run", run).await.unwrap();
+    assert_eq!(ran["result"]["code"], 3, "{ran}");
+    assert_eq!(ran["result"]["stdout"]["data"], "second draft\n");
+    let read = on_target(
+        None,
+        json!({"path": "done.txt", "offset": 0, "limit": 8192}),
+    );
+    let read = agent.call("files_read", read).await.unwrap();
+    assert_eq!(read["data"], "second version\n");
+
+    let started = agent.call("commands_run", shell(4, "sleep 600")).await;
+    let command = started.unwrap()["command"].take();
+    let cancel = on_target(Some(5), json!({"command": command}));
+    agent.call("commands_cancel", cancel).await.unwrap();
+    let inspect = on_target(None, json!({"command": command, "stdout": 0, "stderr": 0}));
+    let ended = timeout(Duration::from_secs(20), async {
+        loop {
+            let command = agent
+                .call("commands_inspect", inspect.clone())
+                .await
+                .unwrap();
+            if command["state"] != "running" {
+                break command;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(ended["state"], "cancelled");
+
+    // Another agent of the same project cannot reach into it.
+    let mut other = Agent::new(&cluster, "Other").await;
+    let refused = other.call("capabilities_list", target.clone()).await;
+    assert_eq!(refused.unwrap_err(), "not_found");
+
+    let release = json!({"requestId": id, "operationId": Uuid::new_v4(),
+        "generation": ready["generation"]});
+    agent.call("environment_release", release).await.unwrap();
+    cluster.until(&id.to_string(), "destroyed").await;
     cluster.assert_nothing_left().await;
 }
 

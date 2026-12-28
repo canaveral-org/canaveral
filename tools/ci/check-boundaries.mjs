@@ -49,7 +49,7 @@ const staticAssetCrates = new Set([
 ]);
 const localCommands = new Set([
   'Serve', 'Join', 'ControlRequest', 'Install', 'Uninstall', 'SetupCredential',
-  'MeshWorker', 'MeshLink', 'HostNetwork', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'MicrovmHost', 'Simulators', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
+  'MeshWorker', 'MeshLink', 'HostNetwork', 'HostRuntime', 'HostKeeper', 'HostExecutor', 'HostExecutorClearNamespace', 'HostExecutorTrustControl', 'MicrovmHost', 'Simulators', 'Installer', 'MeshRotateLocal', 'VmPlacement', 'Status',
 ]);
 
 export function coreDependencyViolations(metadata, sources = []) {
@@ -105,6 +105,19 @@ export function coreDependencyViolations(metadata, sources = []) {
             if (!/^src\/apps\/daemon\/src\/acme\/(?:transport|tests)\.rs$/.test(path)
               && /\b(?:hyper_rustls|HttpsConnectorBuilder|client\s*::\s*legacy)\b/.test(source)) {
               violations.add(path + ' uses the ACME HTTP client outside its adapter');
+            }
+          }
+          continue;
+        }
+        // Ingress forwards a visitor's request to a replica. Confine that
+        // client to the HTTPS worker for the same reason.
+        if (dependency.name === 'hyper' && dependency.features.includes('client')
+          && dependency.features.every(feature => ['client', 'server', 'http1'].includes(feature))
+          && sources.some(([path]) => path === 'src/apps/daemon/src/ingress/https/worker.rs')) {
+          for (const [path, source] of sources) {
+            if (!/^src\/apps\/daemon\/src\/ingress\/https\/worker(?:\/tests)?\.rs$/.test(path)
+              && /\bhyper\s*::\s*(?:client\b|\{[^;]*\bclient\b)|\bclient\s*::\s*conn\b/.test(source)) {
+              violations.add(path + ' uses the ingress HTTP client outside the HTTPS worker');
             }
           }
           continue;

@@ -1,7 +1,6 @@
 //! Setting a simulator up for a test: its buttons, its settings, links and push messages.
 
 use super::*;
-use crate::host::{Command, CommandRunner};
 use canaveral_capability::{
     AppLink, AppMessage, DeviceButton, DeviceControls, DeviceLanguage, DevicePermission,
     DevicePermit, DevicePress, DeviceSetting, DeviceSettingKind, DeviceTheme,
@@ -12,28 +11,13 @@ use canaveral_capability::{DeviceLocation, DeviceOrientation};
 const MESSAGE_BYTES: usize = 4096;
 const LINK_BYTES: usize = 4096;
 
-/// What a simulator's control needs beside the companion.
-pub(crate) struct Tools {
-    pub(crate) commands: Arc<dyn CommandRunner>,
-    /// `simctl` with the lease's device set. The device and what to do come after it.
-    pub(crate) simctl: Command,
-    /// Where macOS keeps the reports about crashes.
-    pub(crate) home: Option<PathBuf>,
-    pub(crate) home_button: bool,
-}
-
-impl Tools {
+impl SimulatorControl {
     pub(super) async fn simctl(&self, arguments: Vec<String>) -> Result<String> {
-        let (commands, mut command) = (Arc::clone(&self.commands), self.simctl.clone());
-        command.argv.extend(arguments);
-        let output = tokio::task::spawn_blocking(move || {
-            crate::android::text_output(commands.run(&command))
-        });
+        let tools = self.tools.clone();
+        let output = tokio::task::spawn_blocking(move || tools.simctl(arguments));
         output.await.map_err(|_| Error::Io)?.map_err(|_| Error::Io)
     }
-}
 
-impl SimulatorControl {
     pub(super) fn controls(&self) -> DeviceControls {
         use DevicePermission::*;
         let home = self.tools.home_button.then_some(DeviceButton::Home);
@@ -98,7 +82,7 @@ impl SimulatorControl {
                     DeviceTheme::Unknown => return Err(Error::CapabilityUnsupported),
                 };
                 let set = ["ui", &self.udid, "appearance", theme].map(str::to_owned);
-                self.tools.simctl(set.into()).await?;
+                self.simctl(set.into()).await?;
                 Ok(Empty {})
             }
             DeviceSetting::Language(language) => self.speak(language).await,

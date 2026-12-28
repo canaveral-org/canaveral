@@ -273,6 +273,17 @@ fn turning_simulators_off_ends_the_borrowed_ones() {
 #[test]
 fn a_grant_that_arrives_after_turning_them_off_starts_nothing() {
     let mut mac = Mac::new();
+    // The same while the folder moves: only a daemon with the new one may start it.
+    let moved = Settings {
+        storage: mac.world.root.join("moved"),
+        ..mac.settings.clone()
+    };
+    moved.write(mac.state.path()).unwrap();
+    let early = request();
+    assert_eq!(mac.step(&early), None);
+    assert!(!mac.device_set(&early).exists());
+    std::fs::remove_file(mac.host.record(early.lease.unwrap().id)).unwrap();
+
     mac.settings.enabled = false;
     mac.settings.write(mac.state.path()).unwrap();
     assert_eq!(mac.host.withdraw(), []);
@@ -282,6 +293,17 @@ fn a_grant_that_arrives_after_turning_them_off_starts_nothing() {
     assert_eq!(mac.host.withdraw(), []);
     assert_eq!(mac.settled(&granted), LeaseOutcome::Failed);
     assert!(!mac.device_set(&granted).exists());
+}
+
+#[test]
+fn the_simulators_move_only_while_they_are_off_and_gone() {
+    let mut settings = Mac::new().settings;
+    let (here, there) = (settings.storage.clone(), Path::new("/elsewhere"));
+    assert!(command::may_move(&settings, &here, true).is_ok());
+    assert!(command::may_move(&settings, there, false).is_err());
+    settings.enabled = false;
+    assert!(command::may_move(&settings, there, true).is_err());
+    assert!(command::may_move(&settings, there, false).is_ok());
 }
 
 /// Control is away, and so is the daemon when only the command runs.
@@ -618,7 +640,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;
     use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
-    use canaverald::TargetConnector;
+    use canaverald::{RefusingConnector, TargetConnector};
     use serde_json::{json, Value};
 
     let mac = Mac::new();
@@ -628,7 +650,10 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let id = lease.lease.unwrap().id;
     let host = Mac::open(&mac.world, mac.state.path(), &mac.settings);
     let targets = Arc::new(CarriedTargets::default());
-    let connector = CarriedConnector(Arc::clone(&targets));
+    let connector = CarriedConnector {
+        targets: Arc::clone(&targets),
+        others: Arc::new(RefusingConnector),
+    };
     let target = LeaseTarget {
         scope: LeaseScope {
             project: lease.project,
@@ -641,7 +666,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         .carry(
             NODE,
             id,
-            canaveral_mobile::SimulatorControl::advertisement(),
+            canaveral_mobile_control::SimulatorControl::advertisement(),
         )
         .unwrap();
     // Small, so that a file does not pass in one piece.
@@ -650,7 +675,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let control = host.control(id).unwrap();
     let carrying = tokio::spawn(line::carry(far, control, Arc::clone(&host), id));
 
-    assert!(connector.reaches(target));
+    assert!(connector.reaches(NODE));
     let simulator = targets.provider();
     let channel = Uuid::from_u128(8);
     let ask = async |operation, mutation, arguments: Value| {
@@ -702,7 +727,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     // Without its Mac the simulator is out of reach.
     carrying.abort();
     serving.await.unwrap();
-    assert!(!connector.reaches(target));
+    assert!(!connector.reaches(NODE));
     assert_eq!(
         ask(Operation::AppsList, None, list).await,
         Err(ErrorCode::CapabilityUnavailable)

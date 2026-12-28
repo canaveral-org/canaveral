@@ -4435,6 +4435,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::RouteRedirects,
         ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4457,7 +4462,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceClients, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSecrets, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4469,6 +4474,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
         serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -8376,25 +8382,14 @@ async fn committed_voter_can_still_forward_a_replicated_session_verifier() {
     group.close().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner() {
+/// An execution that no store knows, so a read that is admitted ends in the
+/// domain's own refusal.
+fn endpoint_consumer(node: canaveral_domain::NodeActor) -> canaveral_domain::PermanentWork {
     use canaveral_domain::{
-        Collection, ErrorCode, NodeActor, Object, PermanentKind, PermanentProtection,
-        PermanentWork, ProjectScope, ReportPermit,
+        Collection, Object, PermanentKind, PermanentProtection, PermanentWork, ProjectScope,
+        ReportPermit,
     };
-    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
-    let local = group.node(0);
-    let revision = local
-        .applied_control_snapshot()
-        .await
-        .unwrap()
-        .unwrap()
-        .membership;
-    let node = NodeActor {
-        node_id: group.id(0),
-        incarnation: 1,
-    };
-    let consumer = PermanentWork {
+    PermanentWork {
         object: Object {
             id: Uuid::from_u128(77),
             collection: Collection::Permanent {
@@ -8413,7 +8408,25 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             node,
             generation: 1,
         },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_endpoint_read_checks_the_applied_revision_beside_a_learner() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
+    let local = group.node(0);
+    let revision = local
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
     };
+    let consumer = endpoint_consumer(node);
     let result = local
         .read_project_endpoints(revision, node, consumer)
         .await
@@ -8443,7 +8456,7 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             .read_project_endpoints(wrong, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        Err(ErrorCode::Unavailable)
     );
 
     // The mesh's project slices are read only at the applied position the
@@ -8479,13 +8492,79 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
         .unwrap()
         .unwrap()
         .membership;
+    // A learner has no vote, so the leader still answers, under the new
+    // revision only.
     assert_eq!(
         local
             .read_project_endpoints(with_learner, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        result
     );
+    assert_eq!(
+        local
+            .read_project_endpoints(revision, node, consumer)
+            .await
+            .unwrap(),
+        Err(ErrorCode::Unavailable)
+    );
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let group = Group::start_group(278, 3, GateMode::Test, true).await;
+    let revision = group
+        .node(0)
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
+    };
+    let consumer = endpoint_consumer(node);
+    let read = |index: usize| {
+        let store = group.node(index);
+        async move {
+            let plain = store
+                .read_project_endpoints(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            let named = store
+                .read_project_endpoints_with_aliases(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(plain, named);
+            plain
+        }
+    };
+    let admitted = |code| matches!(code, ErrorCode::NotFound | ErrorCode::InvalidCredentials);
+    assert!(admitted(read(0).await));
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+
+    // The leader has not noticed yet that nobody follows it any more.
+    for other in [1, 2] {
+        group.network.cut(group.id(0), group.id(other), true);
+        group.network.cut(group.id(other), group.id(0), true);
+    }
+    assert_eq!(
+        group.node(0).raft.metrics().borrow_watched().state,
+        ServerState::Leader
+    );
+    // Another node does not wait for the leader that it still knows.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+    assert!(asked.elapsed() < Duration::from_millis(crate::raft::RPC_DEADLINE_MS));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
+    let successor = group.leader(0).await;
+    assert!(admitted(read(successor).await));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
     group.close().await;
 }
 

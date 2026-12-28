@@ -255,7 +255,8 @@ fn spec(controller: &Controller, network: network::Network, id: u128) -> network
         replica,
         egress: network::Egress::None,
         deadline: Some(network::Deadline {
-            millis: NonZeroU64::new(now.millis.get() + 60_000).unwrap(),
+            // Outlives the test: no case waits for a guest lease to end.
+            millis: NonZeroU64::new(now.millis.get() + 600_000).unwrap(),
             ..now
         }),
     }
@@ -575,6 +576,19 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         local: Mutex::new(vec![passing(project, backends[0].permit, local_handle)]),
     });
     let platform = LinuxPlatform::open(host.clone()).unwrap();
+    let again = |lease: Horizon| Horizon {
+        lease_deadline_nanos: lease.lease_deadline_nanos,
+        ..horizon()
+    };
+    // A snapshot admits new connections for three seconds. Renewing the
+    // routed attachment runs several tools first, which can use most of that
+    // on a busy machine. Renew it, then take a fresh snapshot under the same
+    // lease, so that the packet gate gets its full window.
+    let renewed = |projection: &IngressProjection| {
+        let lease = horizon();
+        platform.prepare_blocking(projection, lease, &[]).unwrap();
+        again(lease)
+    };
     let retirement = IngressRetirement {
         route,
         generation: 1,
@@ -776,9 +790,8 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         for refresh in [Refresh::Runs, Refresh::Skipped, Refresh::FailsUnchanged] {
             let case = format!("{fault}, update {refresh:?}");
             *host.local.lock().unwrap() = vec![healthy];
-            let prepared = platform
-                .prepare_blocking(&projection, horizon(), &[])
-                .unwrap();
+            let lease = renewed(&projection);
+            let prepared = platform.prepare_blocking(&projection, lease, &[]).unwrap();
             assert!(
                 prepared.gates.contains_key(&(route, local_backend.permit)),
                 "{case}: the healthy local backend has no gate"
@@ -790,7 +803,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
             if fault == "failed port check" {
                 relabel("foreign");
             }
-            let mut current = horizon();
+            let mut current = again(lease);
             match refresh {
                 Refresh::Runs => {}
                 // Under a second of admission is left, so no batch runs.
@@ -842,16 +855,15 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // A short local observation bounds local admission only. A stream that
     // was already open and the remote backend keep their own cutoffs.
     *host.local.lock().unwrap() = vec![healthy];
-    platform
-        .prepare_blocking(&projection, horizon(), &[])
-        .unwrap();
+    let lease = renewed(&projection);
+    platform.prepare_blocking(&projection, lease, &[]).unwrap();
     let mut held = direct(local_target(&namespace()));
     let (mut held_backend, _) = tokio::time::timeout(WAIT, local_listen.accept())
         .await
         .unwrap()
         .unwrap();
     copy_response(&mut held, &mut held_backend).await;
-    let current = horizon();
+    let current = again(lease);
     let until = current.sent_nanos + 1_500_000_000;
     *host.local.lock().unwrap() = vec![LocalReplica {
         local_until: Some(Instant(until)),
@@ -875,16 +887,15 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // The same handle's observation ending earlier while no update runs
     // narrows the kernel's new admission to it on that pass. The stream it
     // already carries and the remote backend keep their cutoffs.
-    platform
-        .prepare_blocking(&projection, horizon(), &[])
-        .unwrap();
+    let lease = renewed(&projection);
+    platform.prepare_blocking(&projection, lease, &[]).unwrap();
     let mut held = direct(local_target(&namespace()));
     let (mut held_backend, _) = tokio::time::timeout(WAIT, local_listen.accept())
         .await
         .unwrap()
         .unwrap();
     copy_response(&mut held, &mut held_backend).await;
-    let mut skipped = horizon();
+    let mut skipped = again(lease);
     let until = skipped.sent_nanos + 1_000_000_000;
     // Model a wall-clamped reactor deadline that is already earlier
     // than the observation. The kernel's boot timer is still later.
@@ -943,9 +954,8 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // A stale gate must be revoked even if the cached flow window
     // appears elapsed. Fail both revocation and detach. A pinned
     // namespace must stay tracked until closure can be confirmed.
-    let prepared = platform
-        .prepare_blocking(&projection, horizon(), &[])
-        .unwrap();
+    let lease = renewed(&projection);
+    let prepared = platform.prepare_blocking(&projection, lease, &[]).unwrap();
     assert!(prepared.gates.contains_key(&(route, local_backend.permit)));
     let pinned = namespace();
     {
@@ -985,9 +995,8 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // Replacement must discard the entire previous gate before detach.
     // Simulate a source mismatch in the in-memory journal. The network
     // controller refuses to detach someone else's address.
-    let prepared = platform
-        .prepare_blocking(&projection, horizon(), &[])
-        .unwrap();
+    let lease = renewed(&projection);
+    let prepared = platform.prepare_blocking(&projection, lease, &[]).unwrap();
     assert!(prepared.gates.contains_key(&(route, remote_backend.permit)));
     assert!(prepared.gates.contains_key(&(route, local_backend.permit)));
     let pinned = namespace();
@@ -1027,13 +1036,12 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // unknown. The gate is closed and read back closed, so no backend is
     // reported or reachable until the next update installs it again.
     for step in ["commit", "readback"] {
-        let prepared = platform
-            .prepare_blocking(&projection, horizon(), &[])
-            .unwrap();
+        let lease = renewed(&projection);
+        let prepared = platform.prepare_blocking(&projection, lease, &[]).unwrap();
         assert!(prepared.gates.contains_key(&(route, remote_backend.permit)));
         nft.fail("once", step, &namespace());
         let prepared = platform
-            .prepare_blocking(&projection, horizon(), &[])
+            .prepare_blocking(&projection, again(lease), &[])
             .unwrap();
         assert!(!nft.pending(), "{step}: the update did not run");
         assert!(
@@ -1047,7 +1055,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         refused(remote_target(&namespace())).await;
         refused(local_target(&namespace())).await;
         let prepared = platform
-            .prepare_blocking(&projection, horizon(), &[])
+            .prepare_blocking(&projection, again(lease), &[])
             .unwrap();
         assert!(prepared.gates.contains_key(&(route, remote_backend.permit)));
         assert!(prepared.gates.contains_key(&(route, local_backend.permit)));
@@ -1058,10 +1066,11 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     // While no read back can confirm the closure, nothing is reported and
     // nothing is installed. Here each replacement did commit, so the kernel
     // refuses too. The first confirmed closure lets the update run again.
+    let lease = renewed(&projection);
     nft.fail("always", "readback", &namespace());
     for _ in 0..2 {
         let prepared = platform
-            .prepare_blocking(&projection, horizon(), &[])
+            .prepare_blocking(&projection, again(lease), &[])
             .unwrap();
         assert!(
             prepared.gates.is_empty(),
@@ -1073,7 +1082,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     refused(local_target(&namespace())).await;
     nft.clear();
     let prepared = platform
-        .prepare_blocking(&projection, horizon(), &[])
+        .prepare_blocking(&projection, again(lease), &[])
         .unwrap();
     assert!(!platform.state.lock().unwrap().live[&key(retirement)].closing);
     assert!(prepared.gates.contains_key(&(route, remote_backend.permit)));
@@ -1082,7 +1091,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
     connects(local_target(&namespace()), &local_listen).await;
 
     drop(occupied);
-    let current = horizon();
+    let current = renewed(&projection);
     let prepared = platform.prepare(&projection, current, &[]).await.unwrap();
     assert_eq!(prepared.ports.len(), 1);
     assert!(prepared.address_in_use.is_empty());

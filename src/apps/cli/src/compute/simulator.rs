@@ -15,7 +15,7 @@ use uuid::Uuid;
 
 const POLL: Duration = Duration::from_secs(1);
 
-// `canaveral simulator --organisation O --project P ...`
+// `canaveral simulator -o ORGANISATION -p PROJECT ...`
 #[derive(Subcommand)]
 pub(super) enum Simulator {
     /// List the devices and iOS versions that Macs lend to this project.

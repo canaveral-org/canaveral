@@ -2,11 +2,13 @@
 //! every connection: it says what it can start now and what became of its
 //! leases, and control answers with every lease the node still holds.
 
-use super::*;
+use super::{
+    microvm_agents::{AgentRequest, MicroVms},
+    *,
+};
 use canaveral_domain::{
     EphemeralImage, EphemeralKind, EphemeralOffer, EphemeralRequest, Resources, WorkloadKind,
 };
-use canaverald::ephemeral_scheduler::Offers;
 use std::{collections::BTreeSet, path::PathBuf};
 
 /// Bounds that keep a poll within one request frame.
@@ -59,6 +61,9 @@ pub(super) struct Leases {
     /// The committed clock, read after the leases.
     pub(super) at: canaveral_domain::Timestamp,
     pub(super) leases: Vec<EphemeralRequest>,
+    /// Connections to agents that the node must open now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) agents: Vec<AgentRequest>,
 }
 
 impl Report {
@@ -97,7 +102,7 @@ impl Report {
 pub(super) async fn answer(
     store: &canaveral_store::SqliteStore,
     signal: Option<&canaverald::ChangeSignal>,
-    offers: &Offers,
+    microvms: &MicroVms,
     controller: NodeActor,
     node: NodeActor,
     poll: Poll,
@@ -114,7 +119,7 @@ pub(super) async fn answer(
     }
     commit(store, signal, node, poll.reports).await?;
     match poll.capacity {
-        Some(capacity) => offers.record(EphemeralOffer {
+        Some(capacity) => microvms.offers.record(EphemeralOffer {
             node,
             kind: EphemeralKind::LinuxSandbox,
             workload_kind: WorkloadKind::General,
@@ -128,9 +133,13 @@ pub(super) async fn answer(
             },
             images: capacity.images,
         }),
-        None => offers.withdraw(node.node_id),
+        None => microvms.offers.withdraw(node.node_id),
     }
-    held(store, controller, node).await
+    let leases = held(store, controller, node).await?;
+    Ok(Leases {
+        agents: microvms.polled(node),
+        ..leases
+    })
 }
 
 /// Commit what a node reports about its own leases.
@@ -180,6 +189,7 @@ pub(super) async fn held(
     Ok(Leases {
         at: placement::committed_clock(store).await?,
         leases,
+        agents: vec![],
     })
 }
 

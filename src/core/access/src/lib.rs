@@ -95,8 +95,9 @@ pub struct AgentConnection {
 pub trait TargetConnector: Send + Sync {
     fn connect(&self, target: LeaseTarget) -> CapabilityFuture<'_, AgentConnection>;
 
-    /// Whether this node can call a target that another node holds.
-    fn reaches(&self, _target: LeaseTarget) -> bool {
+    /// Whether `connect` reaches targets on `node`, which may be another
+    /// node than this one.
+    fn reaches(&self, _node: NodeActor) -> bool {
         false
     }
 
@@ -156,9 +157,6 @@ pub struct TargetAdvertisement {
 /// The control-to-host seam. Both calls carry a lease proof and the exact host incarnation.
 /// Each exchange carries one bounded request and at most one bounded reply.
 pub trait CapabilityHop: Send + Sync {
-    /// Whether this node can call the target itself: its own, or one whose node connects
-    /// to this one.
-    fn check_reach(&self, target: LeaseTarget) -> CapabilityResult<()>;
     fn open_network(
         &self,
         caller: TargetGrant,
@@ -253,14 +251,18 @@ impl LocalCapabilityHop {
     }
 }
 
-impl CapabilityHop for LocalCapabilityHop {
-    fn check_reach(&self, target: LeaseTarget) -> CapabilityResult<()> {
-        match check_local(self.node, target) {
-            Err(ErrorCode::CapabilityRemote) if self.connector.reaches(target) => Ok(()),
-            checked => checked,
+impl LocalCapabilityHop {
+    /// Whether this node serves `target`: it runs here, or the connector
+    /// reaches the node that runs it.
+    pub fn check_target(&self, target: LeaseTarget) -> CapabilityResult<()> {
+        if self.connector.reaches(target.node) {
+            return Ok(());
         }
+        check_local(self.node, target)
     }
+}
 
+impl CapabilityHop for LocalCapabilityHop {
     fn open_network(
         &self,
         caller: TargetGrant,

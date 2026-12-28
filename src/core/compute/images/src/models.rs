@@ -14,6 +14,7 @@ use tokio::sync::watch;
 use uuid::Uuid;
 
 pub mod hub;
+pub mod shelf;
 mod transfer;
 use transfer::ResumingOrigin;
 pub use transfer::{ModelSource, ModelSourceResponse};

@@ -371,8 +371,16 @@
       "sdk",
       "foundation"
     ],
-    "core/console-daemon": [
+    "core/console-link": [
+      "console",
+      "sdk",
       "foundation"
+    ],
+    "core/console-daemon": [
+      "foundation",
+      "capability",
+      "generated",
+      "contract-probe"
     ],
     "core/sdk": [
       "sdk"

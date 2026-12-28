@@ -2,10 +2,10 @@
 //! reports about its crashes.
 
 use super::*;
-use crate::traces::{self, Crash};
 use canaveral_capability::{
     AppCrash, AppCrashRead, AppLog, AppLogLine, ByteRange, Bytes, CHUNK_BYTES,
 };
+use serde_json::{json, Value};
 
 /// How far back a log is read. The log of a whole system fills quickly.
 const PAST: &str = "10m";
@@ -27,7 +27,7 @@ impl SimulatorControl {
         let args: AppLog = request.args()?;
         let bundle = self.installed(&args.app).await?.bundle_id;
         let folder = ["get_app_container", &self.udid, &bundle, "app"].map(str::to_owned);
-        let folder = self.tools.simctl(folder.into()).await?;
+        let folder = self.simctl(folder.into()).await?;
         // The container has a name of its own, so this means no other app.
         let mut parts = folder.rsplit('/').take(2).collect::<Vec<_>>();
         parts.reverse();
@@ -70,15 +70,12 @@ impl SimulatorControl {
     }
 
     async fn reports(&self) -> Result<Vec<Crash>> {
-        let home = self
-            .tools
-            .home
-            .clone()
-            .ok_or(Error::CapabilityUnsupported)?;
-        let udid = self.udid.clone();
-        tokio::task::spawn_blocking(move || traces::crashes(&home, &udid))
+        let (tools, udid) = (self.tools.clone(), self.udid.clone());
+        tokio::task::spawn_blocking(move || tools.crash_reports(&udid))
             .await
-            .map_err(|_| Error::Io)
+            .map_err(|_| Error::Io)?
+            .map(crashes)
+            .ok_or(Error::CapabilityUnsupported)
     }
 
     /// The crashes in this simulator, the newest first.
@@ -104,6 +101,66 @@ impl SimulatorControl {
             data: Bytes::new(rest[..count].to_vec())?,
             eof: count == rest.len(),
         })
+    }
+}
+
+/// A process of the simulator that crashed.
+struct Crash {
+    crash: AppCrash,
+    body: Value,
+}
+
+/// The crashes that these reports are about, the newest first.
+fn crashes(reports: Vec<Value>) -> Vec<Crash> {
+    let mut found: Vec<_> = reports
+        .into_iter()
+        .filter_map(|body| {
+            let text = |value: &Value| value.as_str().map(str::to_owned);
+            let app = text(&body["bundleInfo"]["CFBundleIdentifier"]);
+            let crash = AppCrash {
+                crash: text(&body["incident"])?,
+                app: app.or_else(|| text(&body["procName"]))?,
+                at: text(&body["captureTime"])?,
+            };
+            Some(Crash { crash, body })
+        })
+        .collect();
+    found.sort_by(|a, b| b.crash.at.cmp(&a.crash.at));
+    found
+}
+
+impl Crash {
+    /// The report without what it says about the Mac: its model, its system, its owner's
+    /// name in paths and the numbers that would recognize it elsewhere.
+    fn report(&self) -> String {
+        const KEPT: [&str; 12] = [
+            "procName",
+            "bundleInfo",
+            "captureTime",
+            "procLaunch",
+            "exception",
+            "termination",
+            "asi",
+            "lastExceptionBacktrace",
+            "faultingThread",
+            "threads",
+            "legacyInfo",
+            "ktriageinfo",
+        ];
+        let mut report = json!({});
+        for name in KEPT {
+            if let Some(value) = self.body.get(name) {
+                report[name] = value.clone();
+            }
+        }
+        // Frames count from these, and `atos` needs the rest to name a line.
+        let images = self.body["usedImages"].as_array().into_iter().flatten();
+        let images = images.map(|image| {
+            json!({"name": image["name"], "uuid": image["uuid"], "arch": image["arch"],
+                "base": image["base"], "size": image["size"]})
+        });
+        report["usedImages"] = images.collect();
+        format!("{report:#}")
     }
 }
 
