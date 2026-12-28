@@ -200,6 +200,14 @@ struct Replacement {
 }
 
 impl Replacement {
+    fn is_due(&self, now: Due) -> bool {
+        self.due.is_none_or(|due| due <= now)
+    }
+
+    fn waits_for_mesh(&self) -> bool {
+        self.previous == Some(ReplacementStep::WaitingForMesh)
+    }
+
     /// Notes a step. False when the host has to wait before the next one.
     fn took(&mut self, node: NodeActor, step: ReplacementStep) -> bool {
         if self.previous.replace(step) != Some(step) {
@@ -388,16 +396,23 @@ impl Detector {
         for node in closed {
             self.replacements.entry(node).or_default();
         }
-        let mut due: Vec<_> = self
+        let now = Due::now();
+        if !self.replacements.values().any(|host| host.is_due(now)) {
+            return;
+        }
+        // Hosts that are lost together wait for the mesh a write apart. When
+        // one is due the others are asked too, or it would move its VMs
+        // before their levels were known.
+        let mut hosts: Vec<_> = self
             .replacements
             .iter_mut()
-            .filter(|(_, replacement)| replacement.due.is_none_or(|due| due <= Due::now()))
-            .map(|(node, replacement)| (*node, replacement))
+            .filter(|(_, host)| host.is_due(now) || host.waits_for_mesh())
+            .map(|(node, host)| (*node, host))
             .collect();
-        if let [(node, replacement)] = &mut due[..] {
+        if let [(node, replacement)] = &mut hosts[..] {
             drive(store, *node, replacement).await;
         } else {
-            drive_by_level(store, due).await;
+            drive_by_level(store, hosts).await;
         }
     }
 }
@@ -431,37 +446,44 @@ async fn drive(store: &impl Control, node: NodeActor, replacement: &mut Replacem
 
 /// Advance several hosts. Each does everything that comes before a move at
 /// once. Then VMs move one at a time, the one on the highest level first
-/// whichever host it was on. A host that is not ready keeps nothing from the
-/// others, so no host waits for another one to be ready.
+/// whichever host it was on. No host waits for another one to be ready. One
+/// that still waits for the mesh is asked again after every move, so it takes
+/// its turn as soon as it can.
 async fn drive_by_level(store: &impl Control, mut hosts: Vec<(NodeActor, &mut Replacement)>) {
     let mut moves = hosts.len() * (PROGRESS_BUDGET + 1);
-    while !hosts.is_empty() {
-        let mut ready = Vec::with_capacity(hosts.len());
+    loop {
+        // A move takes room, so every host is asked again after it.
+        let mut asked = Vec::with_capacity(hosts.len());
         for (node, replacement) in hosts {
-            if let Some(level) = prepare(store, node, replacement).await {
-                ready.push((level, node, replacement));
+            let level = prepare(store, node, replacement).await;
+            if level.is_some() || replacement.waits_for_mesh() {
+                asked.push((level, node, replacement));
             }
         }
-        // A move takes room, so every host is asked again after it.
-        let highest = ready
+        let highest = asked
             .iter()
             .enumerate()
-            .min_by_key(|(_, (level, node, _))| (*level, *node))
-            .map(|(index, _)| index);
-        if let Some(index) = highest.filter(|_| moves > 0) {
-            moves -= 1;
-            let (_, node, replacement) = &mut ready[index];
-            let step = store.advance(*node, &mut replacement.observation).await;
-            if !replacement.took(*node, step) {
-                ready.remove(index);
+            .filter_map(|(index, (level, node, _))| level.map(|level| (level, *node, index)))
+            .min();
+        let Some((_, node, index)) = highest else {
+            return;
+        };
+        if moves == 0 {
+            for (level, _, replacement) in asked {
+                if level.is_some() {
+                    replacement.due = Some(Due::now() + MESH_READBACK);
+                }
             }
-            tokio::task::yield_now().await;
-        } else {
-            for (_, _, replacement) in ready.drain(..) {
-                replacement.due = Some(Due::now() + MESH_READBACK);
-            }
+            return;
         }
-        hosts = ready
+        moves -= 1;
+        let replacement = &mut asked[index].2;
+        let step = store.advance(node, &mut replacement.observation).await;
+        if !replacement.took(node, step) {
+            asked.remove(index);
+        }
+        tokio::task::yield_now().await;
+        hosts = asked
             .into_iter()
             .map(|(_, node, replacement)| (node, replacement))
             .collect();
