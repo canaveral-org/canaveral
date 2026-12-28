@@ -1583,6 +1583,10 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
+    },
     // Before schema 71 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
@@ -1697,6 +1701,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
             },
             EncodedCommand::HostDrain { host_drain } => Self::Command {
                 command: Box::new(host_drain.command),
@@ -1827,6 +1836,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

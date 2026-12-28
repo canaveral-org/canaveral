@@ -67,6 +67,17 @@ fn source_allowed(
     }
 }
 
+/// Whether this node can give the service the internet access it asks for now.
+/// Only for choosing a node: a copy that has one keeps it.
+fn internet_ready(node: &Node, spec: &PermanentSpec) -> bool {
+    match &spec.workload {
+        PermanentConfig::Service(service) => {
+            !service.internet_access || node.inventory.features.contains(INTERNET_READY_FEATURE)
+        }
+        _ => true,
+    }
+}
+
 fn value_reservation(
     reader: &impl Reader,
     workload_id: Uuid,
@@ -351,6 +362,8 @@ pub(in crate::apply) fn host_request(
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
+    } else if !internet_ready(node, &value.spec) {
+        Some(InternetAccessUnavailable)
     } else {
         None
     };
@@ -490,7 +503,8 @@ fn host_step(
             HostVerdict::Refused(reason) => {
                 use PlacementBlockReason::*;
                 let possible = match reason {
-                    ProjectNetworkPoolExhausted
+                    InternetAccessUnavailable
+                    | ProjectNetworkPoolExhausted
                     | ProjectHostSlicesExhausted
                     | ProjectHostAddressesExhausted
                     | HostProjectNetworkLimit
