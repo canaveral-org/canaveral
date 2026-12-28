@@ -578,6 +578,7 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                     .is_some_and(|s| {
                         !s.is_empty() && s.bytes().all(|ch| ch.is_ascii_lowercase() || ch == b'_')
                     }),
+                "^[a-z0-9_.]{1,64}$" => value.as_str().is_some_and(canaveral_domain::settings::is_key),
                 "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$" | "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" => value
                     .as_str()
                     .is_some_and(canaveral_domain_foundation::label),
@@ -630,11 +631,11 @@ fn resource_event_and_problem_samples_match_the_contract() {
             _ => {}
         }
         let (schema, subject) = match &resource {
-            Resource::NodeDefaults(_) | Resource::JoinToken(_) => {
-                let schema = if matches!(resource, Resource::NodeDefaults(_)) {
-                    "NodeDefaults"
-                } else {
-                    "JoinToken"
+            Resource::NodeDefaults(_) | Resource::JoinToken(_) | Resource::SettingChange(_) => {
+                let schema = match resource {
+                    Resource::NodeDefaults(_) => "NodeDefaults",
+                    Resource::JoinToken(_) => "JoinToken",
+                    _ => "SettingChange",
                 };
                 assert!(seen.insert(schema));
                 assert!(conforms(
@@ -796,6 +797,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "Installation",
             "Node",
             "NodeDefaults",
+            "SettingChange",
             "JoinToken",
             "Organisation",
             "OrganisationMember",

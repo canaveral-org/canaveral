@@ -16,11 +16,11 @@ async fn settings_are_listed_changed_reset_and_recorded() {
     let cluster = "/installation/settings".to_owned();
     let project = format!("{}/settings", f.project_path());
     let (operator, admin) = (f.auth("operator"), f.auth("project_admin"));
+    let api = &server;
     let get =
-        |path: String, auth| async { server.send(Method::GET, &path, auth, None, None).await };
-    let patch = |path: String, auth, body: Value, version| async {
-        server
-            .send(Method::PATCH, &path, auth, Some(body), Some(version))
+        |path: String, auth| async move { api.send(Method::GET, &path, auth, None, None).await };
+    let patch = |path: String, auth, body: Value, version| async move {
+        api.send(Method::PATCH, &path, auth, Some(body), Some(version))
             .await
     };
 

@@ -874,24 +874,41 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
     let in_project = ["--organisation", &organisation, "--project", &project];
 
     let shown = session.ok(&["settings", "show", KEY]).await;
-    assert_eq!((&shown["source"], &shown["version"]), (&json!("default"), &json!(4)));
+    assert_eq!(
+        (&shown["source"], &shown["version"]),
+        (&json!("default"), &json!(4))
+    );
     assert_eq!(api.requests()[0]["path"], "/installation/settings");
 
     for (args, body) in [
-        (vec!["settings", "set", KEY, "30"], json!({"key": KEY, "value": 30})),
-        (vec!["settings", "reset", KEY], json!({"key": KEY, "reset": true})),
+        (
+            vec!["settings", "set", KEY, "30"],
+            json!({"key": KEY, "value": 30}),
+        ),
+        (
+            vec!["settings", "reset", KEY],
+            json!({"key": KEY, "reset": true}),
+        ),
     ] {
         let mut args = args;
         args.extend(in_project);
         session.ok(&args).await;
         let [read, change] = api.requests().try_into().unwrap();
-        assert_eq!((&read["method"], &read["path"]), (&json!("GET"), &json!(scope)));
-        assert_eq!((&change["method"], &change["path"]), (&json!("PATCH"), &json!(scope)));
+        assert_eq!(
+            (&read["method"], &read["path"]),
+            (&json!("GET"), &json!(scope))
+        );
+        assert_eq!(
+            (&change["method"], &change["path"]),
+            (&json!("PATCH"), &json!(scope))
+        );
         assert_eq!(change["headers"]["if-match"], "\"4\"");
         assert_eq!(change["body"], body);
     }
 
-    let refused = session.run_with_output("text", &["settings", "set", KEY, "900"]).await;
+    let refused = session
+        .run_with_output("text", &["settings", "set", KEY, "900"])
+        .await;
     assert!(!refused.status.success());
     let message = String::from_utf8_lossy(&refused.stderr);
     assert!(message.contains("Allowed: 1 to 365 days"), "{message}");
@@ -904,6 +921,9 @@ async fn settings_commands_use_the_list_and_explain_refusals() {
         vec!["--operation-id", &id, "settings", "set", KEY, "30"],
     ] {
         assert_eq!(session.run(&args).await.status.code(), Some(2));
-        assert!(api.requests().iter().all(|request| request["method"] == "GET"));
+        assert!(api
+            .requests()
+            .iter()
+            .all(|request| request["method"] == "GET"));
     }
 }

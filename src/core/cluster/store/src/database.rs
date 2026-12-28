@@ -1401,9 +1401,11 @@ fn migrate(
             // Format 58 gates the rule that only project owners build.
             // Format 59 gates service volume destinations.
             // Format 60 gates the project admin rule and role history.
-            // Format 61 gates stored settings and the record of their changes.
+            // Format 61 gates service images by digest, environment variables
+            // and node features.
+            // Format 64 gates stored settings and the record of their changes.
             // None of them changes the SQLite tables.
-            56..=61 => {
+            56..=64 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

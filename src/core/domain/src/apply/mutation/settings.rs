@@ -263,7 +263,16 @@ pub(super) fn prepare(
     }
 }
 
-/// Forgets what a removed project or machine chose. Its history stays.
-pub(in crate::apply) fn forget(plan: &mut Plan, place: SettingsPlace) {
-    plan.put(RecordKey::Settings(place), Record::Pruned);
+/// Forgets what a removed project or machine chose. Its history stays. One
+/// that chose nothing stages no write, so earlier log entries keep theirs.
+pub(in crate::apply) fn forget(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    place: SettingsPlace,
+) -> StorageResult<()> {
+    let key = RecordKey::Settings(place);
+    if reader.get(&key)?.is_some() {
+        plan.put(key, Record::Pruned);
+    }
+    Ok(())
 }

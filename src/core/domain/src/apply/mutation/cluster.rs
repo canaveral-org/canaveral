@@ -455,6 +455,9 @@ fn report_inventory(
     {
         return Err(ErrorCode::ArchitectureMismatch.into());
     }
+    if !inventory.features_valid() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     let capacity_changed = node.inventory.capacity() != inventory.capacity();
     node.inventory = inventory.clone();
     if capacity_changed {
@@ -597,7 +600,7 @@ pub(in crate::apply) fn prepare(
             Ok(plan)
         }
         Mutation::SetNodeDefaults { roles, budgets } => {
-            // Only for log entries from before store schema 61. A new
+            // Only for log entries from before store schema 64. A new
             // change is recorded, as `ChangeJoinDefaults`.
             let previous = node_defaults(reader)?;
             expect_version(previous.version, version)?;

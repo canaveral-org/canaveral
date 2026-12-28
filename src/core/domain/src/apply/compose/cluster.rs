@@ -151,10 +151,11 @@ pub(in crate::apply) fn prepare(
             permanent::prune_node_cleanup(&mut plan, reader, *node)?;
             mutation::settings::forget(
                 &mut plan,
+                reader,
                 crate::settings::SettingsPlace::Machine {
                     node_id: node.node_id,
                 },
-            );
+            )?;
             plan.outcome = Applied::Empty;
             Ok(plan)
         }

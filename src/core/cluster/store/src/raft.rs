@@ -1576,6 +1576,15 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 64 knows settings. An earlier version cannot read the entry.
+    Settings {
+        settings: RuleCommand,
+    },
+    // Schema 61 recognizes registry images and environment variables in raw
+    // service patches.
+    ServiceInputs {
+        service_inputs: RuleCommand,
+    },
     AdminsBuild {
         admins_build: RuleCommand,
     },
@@ -1630,6 +1639,16 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::Settings { settings } => Self::Command {
+                command: Box::new(settings.command),
+                forwarded_by: settings.forwarded_by,
+                rules: CommandRules::Settings,
+            },
+            EncodedCommand::ServiceInputs { service_inputs } => Self::Command {
+                command: Box::new(service_inputs.command),
+                forwarded_by: service_inputs.forwarded_by,
+                rules: CommandRules::ServiceInputs,
+            },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
                 forwarded_by: admins_build.forwarded_by,
@@ -1698,6 +1717,26 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::Settings,
+            } => Self::Settings {
+                settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInputs,
+            } => Self::ServiceInputs {
+                service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

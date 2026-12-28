@@ -110,7 +110,7 @@ async fn upgraded_voters_agree_on_earlier_entries_and_never_adopt_an_uncommitted
         let path = group.path(index);
         assert!(!logged(&path, 820).unwrap().contains("owners_build"));
         assert!(logged(&path, 821).is_none(), "seed {seed}: voter {index}");
-        assert!(logged(&path, 822).unwrap().contains("admins_build"));
+        assert!(logged(&path, 822).unwrap().contains("settings"));
     }
 }
 
@@ -249,6 +249,100 @@ async fn schema_59_voters_agree_after_replaying_lost_role_rows() {
         assert_eq!(change.changed_at, proposed_at);
         assert_eq!(&current[1..], history);
         assert_eq!(committed_time(group.node(index)).await, clock);
+    }
+    group.close().await;
+}
+
+/// A setting that was logged under the rule from before settings changes
+/// nothing on any voter. One logged under its own rule gives every voter the
+/// same rows, also the voter that has to replay it after an upgrade.
+#[tokio::test(start_paused = true)]
+async fn voters_agree_on_settings_and_refuse_one_under_an_earlier_rule() {
+    use crate::format::before_settings;
+    use canaveral_domain::{
+        settings::{edit, SettingsPlace},
+        CommandRules, Mutation,
+    };
+
+    let mut group = Group::start(311, 3).await;
+    seed_project(group.node(0)).await;
+    let settled = group.node(0).health().await.unwrap().last_applied.unwrap();
+    for index in 0..3 {
+        group.applied(index, settled).await;
+    }
+    group.stop(2).await;
+    let before = group.directory.path().join("before-settings.db");
+    copy_closed(&group.path(2), &before);
+    group.restart(2).await;
+
+    let change = |sequence, version, days: Option<u64>| {
+        let (place, key) = (SettingsPlace::Cluster, "paused_microvm.retention");
+        let edit = edit(place, key, days.is_none(), days.map(Into::into), None).unwrap();
+        let key = key.to_owned();
+        command(
+            crate::tests::operator(),
+            sequence,
+            Some(version),
+            Mutation::ChangeSetting { place, key, edit },
+        )
+    };
+    let leader = group.leader(usize::MAX).await;
+    let untouched = committed_rows(group.node(leader)).await;
+    let earlier = Prepared::Command {
+        command: Box::new(change(8300, 1, Some(30))),
+        forwarded_by: None,
+        rules: CommandRules::ServiceInputs,
+    };
+    let refused = group.node(leader).raft.client_write(earlier).await.unwrap();
+    assert_eq!(
+        refused.data,
+        Some(Applied::Rejected(ErrorCode::InvalidRequest).into())
+    );
+    for index in 0..3 {
+        group.applied(index, refused.log_id.index).await;
+        assert_eq!(committed_rows(group.node(index)).await, untouched);
+    }
+
+    // The versions before settings do not know this envelope.
+    let entry = serde_json::to_value(Prepared::local(change(8301, 1, Some(30)))).unwrap();
+    assert_eq!(
+        entry.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["settings"]
+    );
+    let mut last = 0;
+    for (sequence, version, days) in [(8301, 1, Some(30)), (8302, 2, Some(7)), (8303, 3, None)] {
+        let applied = group
+            .node(leader)
+            .raft
+            .client_write(Prepared::local(change(sequence, version, days)))
+            .await
+            .unwrap();
+        assert_eq!(applied.data, Some(Applied::Empty.into()));
+        last = applied.log_id.index;
+    }
+    for index in 0..3 {
+        group.applied(index, last).await;
+    }
+    let expected = committed_rows(group.node(leader)).await;
+    assert_ne!(expected, untouched);
+
+    for index in 0..3 {
+        group.stop(index).await;
+    }
+    keep_only_the_log(&before, &group.path(2));
+    copy_closed(&before, &group.path(2));
+    for index in 0..3 {
+        set_schema(&group.path(index), before_settings::SCHEMA_VERSION);
+        group.restart(index).await;
+    }
+    group.leader(usize::MAX).await;
+    for index in 0..3 {
+        group.applied(index, last).await;
+        assert_eq!(
+            committed_rows(group.node(index)).await,
+            expected,
+            "voter {index}"
+        );
     }
     group.close().await;
 }

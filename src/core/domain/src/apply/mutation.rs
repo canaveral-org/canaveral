@@ -935,7 +935,7 @@ fn tenant(
         Some(project) => {
             network::forget_project(&mut plan, project, &removed_members);
             environment::drop_project(&mut plan, reader, project)?;
-            settings::forget(&mut plan, SettingsPlace::Project { project });
+            settings::forget(&mut plan, reader, SettingsPlace::Project { project })?;
         }
         None => {
             for member in removed_members {

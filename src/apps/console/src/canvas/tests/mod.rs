@@ -1,5 +1,6 @@
 mod counter;
 mod geometry;
+mod menu;
 mod readout;
 mod removal;
 mod view;
@@ -235,6 +236,7 @@ fn every_action_has_its_own_answer_and_missing_answers_disable_it() {
         Action::Change,
         Action::ConnectFrom,
         Action::ConnectTo,
+        Action::Disconnect,
         Action::Remove,
     ];
     let refusal = Refusal {
@@ -276,21 +278,19 @@ fn committed_moves_undo_in_order_without_changing_connections() {
         .unwrap();
     let destination = BlockPosition { x: -12.5, y: 30.0 };
 
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
     canvas.move_block(COUNTER, destination).unwrap();
     canvas.move_block(placed_readout, destination).unwrap();
     canvas.move_block(COUNTER, destination).unwrap();
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     assert_eq!(canvas.block_position(placed_readout), Some(destination));
 
-    assert_eq!(canvas.undo_move(), Ok(vec![placed_readout]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![placed_readout])));
     assert_eq!(canvas.block_position(placed_readout), Some(initial));
-    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![COUNTER])));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
     assert_eq!(
         canvas.visible_connections().next(),
         Some((
@@ -398,8 +398,8 @@ fn a_block_the_app_removes_takes_its_lines_group_and_moves_along() {
     assert_eq!(canvas.block_position(COUNTER), None);
     assert_eq!(canvas.connection_state(line), None);
     assert_eq!(canvas.connection_state(kept), Some(&ConnectionState::Real));
-    assert_eq!(canvas.undo_move(), Ok(vec![READOUT]));
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![READOUT])));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
 
     // A later block with this ID starts anew.
     canvas.observe_block(COUNTER, counter::KIND).unwrap();
@@ -422,9 +422,9 @@ fn a_place_from_the_app_needs_no_answer_and_is_not_undone() {
     counter.action_override.replace(Some((Action::Move, None)));
     canvas.place_block(COUNTER, theirs).unwrap();
     assert_eq!(canvas.block_position(COUNTER), Some(theirs));
-    assert_eq!(canvas.undo_move(), Ok(vec![READOUT]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![READOUT])));
     assert_eq!(canvas.block_position(COUNTER), Some(theirs));
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
 
     let nowhere = BlockPosition {
         x: 0.,
@@ -459,7 +459,7 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
 
     counter.action_override.replace(None);
     canvas.move_block(COUNTER, destination).unwrap();
@@ -471,15 +471,15 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     counter
         .action_override
         .replace(Some((Action::Move, Some(Err(refusal.clone())))));
-    assert_eq!(canvas.undo_move(), Err(refusal));
+    assert_eq!(canvas.undo(), Err(refusal));
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![COUNTER])));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
 }
 
 #[test]
@@ -497,16 +497,16 @@ fn revoking_look_blocks_move_and_undo_until_access_returns() {
         canvas.move_block(COUNTER, BlockPosition::default()),
         Err(refusal.clone())
     );
-    assert_eq!(canvas.undo_move(), Err(refusal));
+    assert_eq!(canvas.undo(), Err(refusal));
     assert_eq!(canvas.block_position(COUNTER), Some(destination));
 
     counter.action_override.replace(None);
-    assert_eq!(canvas.undo_move(), Ok(vec![COUNTER]));
+    assert_eq!(canvas.undo(), Ok(Undone::Moved(vec![COUNTER])));
     assert_eq!(
         canvas.block_position(COUNTER),
         Some(BlockPosition::default())
     );
-    assert_eq!(canvas.undo_move(), Ok(vec![]));
+    assert_eq!(canvas.undo(), Ok(Undone::Nothing));
 }
 
 #[test]

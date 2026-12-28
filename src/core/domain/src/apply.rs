@@ -820,15 +820,37 @@ pub enum CommandRules {
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
     AdminsBuild,
+    /// Also recognizes registry images and environment variables in an edit.
+    ServiceInputs,
+    /// Also knows stored settings and the record of their changes.
+    Settings,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::AdminsBuild;
+    pub const CURRENT: Self = Self::Settings;
 
     fn service_volume_destinations(self) -> bool {
         match self {
             Self::MembersBuild | Self::OwnersBuild => false,
-            Self::ServiceEdit | Self::AdminsBuild => true,
+            Self::ServiceEdit | Self::AdminsBuild | Self::ServiceInputs | Self::Settings => true,
+        }
+    }
+
+    fn service_inputs(self) -> bool {
+        match self {
+            Self::MembersBuild | Self::OwnersBuild | Self::ServiceEdit | Self::AdminsBuild => false,
+            Self::ServiceInputs | Self::Settings => true,
+        }
+    }
+
+    fn settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs => false,
+            Self::Settings => true,
         }
     }
 
@@ -836,7 +858,7 @@ impl CommandRules {
         match self {
             Self::MembersBuild => ProjectRules::MembersBuild,
             Self::OwnersBuild | Self::ServiceEdit => ProjectRules::OwnersBuild,
-            Self::AdminsBuild => ProjectRules::AdminsBuild,
+            Self::AdminsBuild | Self::ServiceInputs | Self::Settings => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1060,7 +1082,15 @@ fn settle(tx: &impl Reader, command: &CommandV2, rules: ProjectRules) -> Decisio
 fn replay(reader: &impl Reader, command: &CommandV2) -> Decision<Option<Outcome>> {
     Ok(match settle(reader, command, ProjectRules::CURRENT)? {
         Settled::Replay(outcome) => Some(outcome),
-        Settled::New { .. } => None,
+        Settled::New { receipt_key, .. } => {
+            if let Some(key) = receipt_key {
+                let budget = receipt_budget(reader, key.principal, &command.mutation)?;
+                if !maintenance::has_room(reader, budget, command.at)? {
+                    return Err(ErrorCode::ReceiptQuotaExceeded.into());
+                }
+            }
+            None
+        }
     })
 }
 
@@ -1070,6 +1100,16 @@ fn apply_command(
     rules: CommandRules,
     proposed_at: Timestamp,
 ) -> Decision<Outcome> {
+    // An entry from before settings existed never carries one, so no voter
+    // may change a setting that an earlier version could not.
+    if !rules.settings()
+        && matches!(
+            command.mutation,
+            Mutation::ChangeSetting { .. } | Mutation::ChangeJoinDefaults { .. }
+        )
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
     let (identity, receipt_key, binding_replay) = match settle(tx, command, rules.project_rules())?
     {
         Settled::Replay(outcome) => return Ok(outcome),

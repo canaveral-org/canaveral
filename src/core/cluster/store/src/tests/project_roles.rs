@@ -38,7 +38,8 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     name: "web".into(),
                     image: ImageRef {
                         id: Uuid::from_u128(840),
-                    },
+                    }
+                    .into(),
                     resources: Resources {
                         cpu_millicores: 100,
                         ..Resources::default()
@@ -50,6 +51,7 @@ pub(crate) fn create_service(project: ProjectScope, id: u128) -> Mutation {
                     secrets: vec![],
                     command: None,
                     args: None,
+                    environment: None,
                 }],
             }),
         }),
@@ -444,7 +446,7 @@ async fn an_acknowledged_build_survives_an_upgrade_that_lost_its_rows() {
     );
     let upgraded = committed_rows(&store).await;
     store.shutdown().await.unwrap();
-    assert!(logged(&lost, 822).unwrap().contains("admins_build"));
+    assert!(logged(&lost, 822).unwrap().contains("settings"));
 
     // Both kinds of entry replayed together, after a cut on schema 58.
     keep_only_the_log(&lost_again, &lost);
