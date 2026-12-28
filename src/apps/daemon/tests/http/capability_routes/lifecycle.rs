@@ -947,6 +947,11 @@ impl TargetConnector for CrashSupervisor {
     }
 }
 
+/// A worker builds a whole daemon fixture before it reaches its gate, which
+/// takes many seconds on a busy machine. The gate file and the exit decide
+/// these waits. This only ends a worker that hangs.
+const WORKER_LIMIT: Duration = Duration::from_secs(120);
+
 #[tokio::test]
 async fn lifecycle_crash_worker() {
     let Some(directory) = std::env::var_os("CANAVERAL_TEST_LIFECYCLE_DIR").map(PathBuf::from)
@@ -1033,7 +1038,7 @@ async fn lifecycle_crash_worker() {
         timeout(WAIT, server.stop()).await.unwrap();
         return;
     }
-    let replay = timeout(WAIT, async {
+    let replay = timeout(WORKER_LIMIT, async {
         loop {
             let reply = invoke(cap::Operation::LifecycleStop, 1).await;
             if reply.status != 503 {
@@ -1097,7 +1102,7 @@ async fn lifecycle_daemon_crash_recovers_each_effect_boundary() {
             child.spawn().unwrap()
         };
         let mut running = process(false);
-        timeout(WAIT, async {
+        timeout(WORKER_LIMIT, async {
             while std::fs::read(directory.path().join("kill-ready"))
                 .as_deref()
                 .ok()
@@ -1122,14 +1127,17 @@ async fn lifecycle_daemon_crash_recovers_each_effect_boundary() {
         }
         running.start_kill().unwrap();
         assert_eq!(
-            timeout(WAIT, running.wait())
+            timeout(WORKER_LIMIT, running.wait())
                 .await
                 .unwrap()
                 .unwrap()
                 .signal(),
             Some(9)
         );
-        let status = timeout(WAIT, process(true).wait()).await.unwrap().unwrap();
+        let status = timeout(WORKER_LIMIT, process(true).wait())
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             status.success(),
             "recovery after {boundary} failed: {status}"

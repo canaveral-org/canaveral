@@ -182,6 +182,10 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    Secrets,
+    Secret,
+    /// The writes that carry a value.
+    SealSecret,
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
@@ -641,6 +645,9 @@ impl Endpoint {
             | Self::DiscardVolumeCopy => Collection::Volumes {
                 project: ids.project()?,
             },
+            Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
+                project: ids.project()?,
+            },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
             Self::Models | Self::Model => Collection::Models,
@@ -680,6 +687,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::Secret
+            | Self::SealSecret
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
             | Self::ServiceConnection => ids.resource_id,
@@ -792,7 +801,14 @@ async fn dispatch<S: Store + 'static>(
     if matches!(endpoint, Endpoint::Password) {
         return identity::change_password(&state, credentials.actor, request, id).await;
     }
-    let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
+    let mut sealed_request = None;
+    let (actor, mutation) = if matches!(endpoint, Endpoint::SealSecret) {
+        let actor = credentials.actor;
+        let (mutation, fingerprint) =
+            storage::seal(&state, actor, &ids, if_match, id, request).await?;
+        sealed_request = Some(fingerprint);
+        (actor, mutation)
+    } else if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
         (
             actor,
@@ -806,7 +822,10 @@ async fn dispatch<S: Store + 'static>(
             input::mutation(endpoint, &expected, ids, node, request).await?,
         )
     };
-    let fingerprint = input::fingerprint(&mutation, actor, if_match)?;
+    let fingerprint = match sealed_request {
+        Some(fingerprint) => fingerprint,
+        None => input::fingerprint(&mutation, actor, if_match)?,
+    };
     let mutation = compute::protect_vm_create(state.store.as_ref(), mutation).await?;
     let command = CommandV2 {
         actor,
@@ -1589,19 +1608,24 @@ mod tests {
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
+                    "createSecret",
                     "createVolume",
+                    "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
                     "getModel",
+                    "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
                     "growVolume",
                     "listDatabases",
                     "listModels",
+                    "listSecrets",
                     "listVolumes",
                     "lookUpModel",
                     "removeModel",
+                    "replaceSecret",
                     "setModelNodes",
                 ],
             ),

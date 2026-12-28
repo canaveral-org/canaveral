@@ -14,8 +14,10 @@ pub mod machine;
 pub mod mark;
 pub mod menu;
 pub mod meter;
+mod miniature;
 mod paint;
 pub mod ring;
+mod said;
 pub mod search;
 pub mod theme;
 pub mod tile;
@@ -31,18 +33,15 @@ use gpui_kit::{
         clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
-        live_region::LiveRegion,
-        menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
-        TitleBar, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, TitleBar, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    px, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId, Entity,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels,
+    RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, TestSupportExt as _, Toggled, Window,
 };
 
@@ -50,12 +49,15 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
+    side_panel, small_cards, spoken, technical, uneven_cards,
 };
-pub use charts::{chip, copies, joined, meter, ring, sparkline};
+pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
-pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use menu::{more, pick, pick_field, Pick};
+pub use miniature::{miniature, Picture};
+pub use said::{announce, announced, announcement, problem, Announced};
 
 pub use colors::colors;
 
@@ -129,7 +131,16 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
+    div()
+        .id("scroll-area")
+        // The tests compare the place of the focus with this.
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(area)
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -268,34 +279,6 @@ pub fn named_main_action(
             .disabled(!enabled)
             .on_click(on_click),
     )
-}
-
-/// Three dots that open a menu of what is seldom done, such as removing.
-/// `name` says what the menu is about.
-pub fn more(
-    id: impl Into<ElementId>,
-    name: String,
-    enabled: bool,
-    entries: Vec<(String, OnSelect)>,
-) -> impl IntoElement {
-    let title = name.clone();
-    Button::new(id)
-        .ghost()
-        .icon(Icon::Ellipsis)
-        .accessibility_label(name)
-        .disabled(!enabled)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            entries.iter().fold(
-                menu.accessibility_label(title.clone()),
-                |menu, (label, on_select)| {
-                    let on_select = on_select.clone();
-                    menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .on_click(move |_, window, cx| on_select(window, cx)),
-                    )
-                },
-            )
-        })
 }
 
 /// A one-line text field with a visible label, which is also its name for a
@@ -515,6 +498,16 @@ impl RenderOnce for Pressable {
     }
 }
 
+/// A button that is in use, with the surface that a tab in use has.
+#[derive(IntoElement)]
+struct Chosen(Button);
+
+impl RenderOnce for Chosen {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.bg(look::hsla(palette(cx).tile))
+    }
+}
+
 /// Ways to look at the same thing, side by side, of which one is in use.
 pub fn views<const N: usize>(
     id: &'static str,
@@ -527,14 +520,15 @@ pub fn views<const N: usize>(
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
         let button = Button::new(label).label(label);
-        let button = if index == chosen {
-            button
-                .selected(true)
-                .accessibility_label(format!("{label}, shown now"))
+        let button = button
+            .ghost()
+            .on_click(move |_, window, cx| on_change(&index, window, cx));
+        if index == chosen {
+            let name = format!("{label}, shown now");
+            Chosen(button.accessibility_label(name)).into_any_element()
         } else {
-            button.ghost()
-        };
-        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+            button.into_any_element()
+        }
     });
     div()
         .id(id)
@@ -543,86 +537,6 @@ pub fn views<const N: usize>(
         .flex()
         .gap_1()
         .children(buttons)
-}
-
-/// One thing to choose in a [`pick`].
-pub struct Pick {
-    pub label: String,
-    /// Why it cannot be chosen, if it cannot.
-    pub refused: Option<&'static str>,
-}
-
-/// A small menu that shows what is chosen, such as "Example Lab", and lists the
-/// others when it opens. What cannot be chosen comes last and says why.
-pub fn pick(
-    id: &'static str,
-    name: &'static str,
-    options: Vec<Pick>,
-    selected: Option<usize>,
-    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let shown = selected
-        .and_then(|selected| options.get(selected))
-        .map_or(name.into(), |option| {
-            SharedString::from(option.label.clone())
-        });
-    let options: Rc<Vec<_>> = Rc::new(options);
-    let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
-        .min_w_0()
-        .accessibility_label(format!("{name}, {shown}"))
-        // Not `label`, which does not cut off a name that has no room.
-        .child(div().min_w_0().truncate().child(shown))
-        .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            let (open, refused): (Vec<_>, Vec<_>) = options
-                .iter()
-                .enumerate()
-                .partition(|(_, option)| option.refused.is_none());
-            let mut menu = menu.accessibility_label(name).scrollable(true);
-            for (index, option) in open {
-                let on_change = on_change.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(option.label.clone())
-                        .checked(selected == Some(index))
-                        .on_click(move |_, window, cx| on_change(index, window, cx)),
-                );
-            }
-            if !refused.is_empty() {
-                menu = menu.separator();
-            }
-            for (_, option) in refused {
-                let why = option.refused.unwrap_or_default();
-                let label = SharedString::from(option.label.clone());
-                menu = menu.item(
-                    PopupMenuItem::element({
-                        let label = label.clone();
-                        move |_, _| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .py_1()
-                                .child(label.clone())
-                                .child(div().text_xs().child(why))
-                        }
-                    })
-                    .accessibility_label(format!("{label}. {why}"))
-                    .disabled(true),
-                );
-            }
-            menu
-        });
-    div()
-        .id(SharedString::from(format!("{id}-group")))
-        .role(Role::Group)
-        .test_support()
-        .aria_label(name)
-        // Not a flex box: the library puts a box around the button that would
-        // stay as wide as the whole name in one.
-        .min_w_0()
-        .max_w_64()
-        .child(menu)
 }
 
 /// A box to tick, with its words as its name.
@@ -828,14 +742,6 @@ pub fn rows(
         .children(rows)
 }
 
-/// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-    LiveRegion::new(id, text)
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-}
-
 /// What a screen shows for data it reads, in every state but
 /// [`LiveState::Loaded`], which `loaded` draws. A screen shows its own
 /// signed-out form, with [`signed_out`], before it gets here.
@@ -867,11 +773,7 @@ pub fn live<T>(
             .flex()
             .flex_col()
             .gap_3()
-            .child(paragraphs(
-                "failed",
-                vec![wording.what.to_string(), wording.then.to_string()],
-                cx,
-            ))
+            .child(problem("failed", wording, cx))
             .child(button("reload", TRY_AGAIN, reload))
             .into_any_element(),
         LiveState::Loaded(value) => loaded(value),

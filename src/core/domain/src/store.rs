@@ -185,6 +185,9 @@ pub enum QueryKind {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
@@ -333,6 +336,13 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    },
     LeaseAdmission {
         execution_generation: Uuid,
     },
@@ -340,11 +350,22 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
+    },
     /// The permits an executor may be asked about again, so it can forget the
     /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
     /// everything and asks again later.
     SettledPermits {
         node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
     },
 }
 
@@ -397,6 +418,7 @@ pub enum View {
         /// Seconds from the service clock to the time of day, once known.
         ahead: Option<i64>,
     },
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -505,6 +527,9 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
     /// Control never asks the node again about a service permit up to `through`
     /// that is not in `open`. Both come from one committed state, so `through`
     /// is below every permit committed after it.
@@ -512,6 +537,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
