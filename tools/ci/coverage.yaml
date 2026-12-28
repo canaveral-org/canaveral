@@ -14001,7 +14001,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lane_failures::remote_endpoint_page_never_lists_an_ineligible_permit
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lane_failures::remote_endpoint_page_withholds_a_replica_without_ready_volume_access
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lane_failures::remote_resumed_evidence_advances_the_endpoint_revision_at_the_same_clock
-          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lane_failures::remote_replica_status_after_lapsed_evidence
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::lane_failures::a_silent_hosts_replica_is_not_shown_as_ready
           - canaveral_domain::apply::cluster_tests::permanent_tests::service_heartbeat_extends_expiry_without_changing_edit_version
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::failed_readiness_leaves_the_ready_set_without_a_restart
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::the_ready_set_is_in_replica_order_and_marks_an_ineligible_host

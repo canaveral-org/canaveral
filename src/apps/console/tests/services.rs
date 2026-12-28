@@ -401,6 +401,25 @@ async fn a_copy_that_its_node_lost_is_not_shown_as_healthy(cx: &mut TestAppConte
     );
     assert!(!tree.contains("execution_supervision_lost"), "{tree}");
 
+    // Its machine went silent. The API says since when.
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let mut silent = one_copy("uncertain", 0);
+    silent["conditions"] = condition("execution_unreported", Some("Replica 0, permit 1"));
+    silent["conditions"][0]["since"] = json!(now - 12 * 60 - 5);
+    read_again(cx, &fixture, &shell, silent);
+    let tree = spoken(cx, window);
+    expect(
+        &tree,
+        &[
+            "Copy 1: unknown.",
+            "Not known right now. Its machine last reported 12 minutes ago.",
+        ],
+    );
+    assert!(!tree.contains("execution_unreported"), "{tree}");
+
     // A condition that no copy says is shown as it is.
     let mut other = one_copy("ready", 0);
     other["conditions"] = condition("later_reason", None);

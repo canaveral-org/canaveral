@@ -53,6 +53,15 @@ pub fn valid_until(service: &ServiceSpec, health: &Health, now: Timestamp) -> Op
     (deadline > now).then_some(deadline)
 }
 
+/// When the evidence that `valid_until` judges was last complete.
+pub fn last_seen(service: &ServiceSpec, health: &Health) -> Timestamp {
+    let probes = service.containers.iter().zip(&health.probes);
+    probes
+        .filter(|(container, _)| container.health_check.is_some())
+        .map(|(_, probe)| probe.at)
+        .fold(health.observed_at, Timestamp::min)
+}
+
 pub fn healthy(service: &ServiceSpec, health: &Health, now: Timestamp) -> bool {
     valid_until(service, health, now).is_some()
 }

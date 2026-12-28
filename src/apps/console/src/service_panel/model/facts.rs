@@ -340,6 +340,7 @@ mod tests {
             restarts: 0,
             exits: 0,
             stopped: false,
+            silent_since: None,
         }
     }
 

@@ -1,5 +1,7 @@
 //! Values written the way the interface shows them.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 const MONTHS: [&str; 12] = [
     "January",
     "February",
@@ -86,6 +88,18 @@ pub fn duration(seconds: u64) -> String {
         })
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// How long ago something was, in its largest unit, such as "12 minutes ago".
+pub fn ago(unix_seconds: u64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let seconds = now
+        .map_or(0, |now| now.as_secs())
+        .saturating_sub(unix_seconds);
+    // The clocks of the two machines may differ by a little.
+    let time = duration(seconds.max(1));
+    let words: Vec<_> = time.split(' ').take(2).collect();
+    format!("{} ago", words.join(" "))
 }
 
 /// Processor capacity in millicores, as CPUs, such as "1.5 CPUs".

@@ -351,7 +351,7 @@ components:
         ]
     PermanentCondition:
       type: object
-      description: Only stopping and stopped carry since. It is when the stop was requested, or when the last replica was confirmed gone.
+      description: Only stopping, stopped and the reason execution_unreported carry since. It is when the stop was requested, when the last replica was confirmed gone, or when the replica's node last reported it ready.
       required: [type, reason]
       properties:
         type: {$ref: '#/components/schemas/PermanentConditionType'}

@@ -1,6 +1,6 @@
 use crate::apply::permanent::*;
 use crate::apply::*;
-use canaveral_domain_container::{healthy, probe_check, valid_until};
+use canaveral_domain_container::{healthy, last_seen, probe_check, valid_until};
 pub use canaveral_domain_container::{running, Health};
 
 fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
@@ -28,6 +28,38 @@ pub(in crate::apply) fn require_ready(
         )
     {
         return Err(ErrorCode::PermanentReportStale.into());
+    }
+    Ok(())
+}
+
+/// Call no copy ready on the word of a host that went silent: routes and
+/// names have stopped using it by then. The stored state stays, because only
+/// its host may change it.
+pub(in crate::apply) fn project_silence(
+    reader: &impl Reader,
+    value: &mut PermanentResource,
+) -> StorageResult<()> {
+    let PermanentConfig::Service(service) = &value.spec.workload else {
+        return Ok(());
+    };
+    let now = maintenance::clock(reader)?.at;
+    for report in &mut value.observed {
+        if report.state != ReplicaState::Ready {
+            continue;
+        }
+        let health = super::health(&OwnerView::reader(reader), report.permit_id)?;
+        let health = health.unwrap_or_default();
+        if healthy(service, &health, now) {
+            continue;
+        }
+        report.state = ReplicaState::Uncertain;
+        let seen = last_seen(service, &health);
+        value.conditions.push(PermanentCondition {
+            reason: "execution_unreported".into(),
+            message: Some(refusal_message(report.replica, report.permit_id)),
+            since: (seen > 0).then_some(seen),
+            ..PermanentConditionType::HostUncertain.condition()
+        });
     }
     Ok(())
 }

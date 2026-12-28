@@ -653,15 +653,11 @@ fn remote_reserve_with_a_lost_reply_never_charges_twice() {
     assert_eq!(ledger(&tx), charged);
 }
 
-/// Known limitation. `RefreshServiceReadiness` is accepted only from the
-/// permit's own node and the remote host member does not propose it, so a
-/// remotely placed replica whose running evidence lapses keeps reading
-/// `ready` in its owner's view while its endpoint is withdrawn (by
-/// `valid_until`). Only fresh evidence from the host changes that status,
-/// and none arrives when the host stops reporting. This pins today's
-/// behaviour so a fix has to change it on purpose.
+/// A host that stops reporting changes nothing that is stored. Its owner is
+/// told that the replica's state is unknown, and since when, from the moment
+/// its endpoint is withdrawn until the host reports again.
 #[test]
-fn remote_replica_status_after_lapsed_evidence() {
+fn a_silent_hosts_replica_is_not_shown_as_ready() {
     let (mut tx, object, owner, _) = fixture_with_hosts(&[HOST, SECOND], 1, None);
     attest(&mut tx, HOST);
     resource_reply(remote(
@@ -688,7 +684,44 @@ fn remote_replica_status_after_lapsed_evidence() {
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
     let page = endpoints(&tx, object);
     assert_eq!(listed(&page), [(0, work.permit.id)]);
-    maintenance::advance(&mut tx, page.items[0].valid_until).unwrap();
+    let seen = maintenance::clock(&tx).unwrap().at;
+    let until = page.items[0].valid_until;
+    maintenance::advance(&mut tx, until - 1).unwrap();
+    assert_eq!(status(&tx), Some(ReplicaState::Ready));
+    maintenance::advance(&mut tx, until).unwrap();
     assert!(endpoints(&tx, object).items.is_empty());
+    assert_eq!(status(&tx), Some(ReplicaState::Uncertain));
+    // A list of services says the same.
+    let View::Page(page) = read_as(
+        &tx,
+        owner,
+        QueryKind::List {
+            collection: object.collection,
+            after: None,
+            limit: 10,
+        },
+    )
+    .unwrap() else {
+        panic!("no page")
+    };
+    let Resource::Permanent(listed) = &page.items[0] else {
+        panic!("no service")
+    };
+    for value in [&shown(&tx, owner, object), listed.as_ref()] {
+        let silent: Vec<_> = (value.conditions.iter())
+            .filter(|condition| condition.reason == "execution_unreported")
+            .collect();
+        assert_eq!(silent.len(), 1);
+        assert_eq!(silent[0].kind, PermanentConditionType::HostUncertain);
+        assert_eq!(silent[0].since, Some(seen));
+        assert_eq!(value.observed[0].state, ReplicaState::Uncertain);
+    }
+    let stored = permanent::row(&tx, object).ok().unwrap();
+    assert_eq!(stored.observed[0].state, ReplicaState::Ready);
+    // It reports again.
+    let applied = report(&mut tx, work, 4, RemoteResult::Started);
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
+    let applied = report(&mut tx, work, 5, probe(true, 2));
+    assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
     assert_eq!(status(&tx), Some(ReplicaState::Ready));
 }

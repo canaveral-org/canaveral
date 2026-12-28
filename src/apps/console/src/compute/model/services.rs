@@ -56,6 +56,8 @@ pub struct Copy {
     pub exits: u64,
     /// How often its node started it again.
     pub restarts: u64,
+    /// When its node last reported it healthy, for one that went silent.
+    pub silent_since: Option<u64>,
 }
 
 fn reported(report: &PermanentReplicaReport) -> CopyState {
@@ -91,6 +93,16 @@ fn lost(service: &ServiceResource, replica: u64, newest: Option<&PermanentReplic
             && subject(condition).is_some_and(|(of, permit)| {
                 of == replica && newest.is_none_or(|report| report.permit_id <= permit)
             })
+    })
+}
+
+/// Since when the node of a copy says nothing about it any more.
+fn silent_since(service: &ServiceResource, report: &PermanentReplicaReport) -> Option<u64> {
+    service.conditions.iter().find_map(|condition| {
+        let about = subject(condition) == Some((report.replica, report.permit_id));
+        (condition.reason == "execution_unreported" && about)
+            .then_some(condition.since)
+            .flatten()
     })
 }
 
@@ -146,6 +158,7 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
         stopped: exits > 0,
         exits,
         restarts: current.map_or(0, |report| report.restarts),
+        silent_since: report.and_then(|report| silent_since(service, report)),
     }
 }
 
@@ -173,6 +186,7 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
             stopped: report.exits > 0,
             exits: report.exits,
             restarts: report.restarts,
+            silent_since: None,
         })
     });
     (0..wanted)
@@ -514,6 +528,7 @@ mod tests {
             stopped: exits > 0,
             exits,
             restarts: exits,
+            silent_since: None,
         };
         let exited = |replica: u64, stdout: &str, stderr: &str| {
             let tail = |text: &str| json!({ "text": text, "truncated": false });
