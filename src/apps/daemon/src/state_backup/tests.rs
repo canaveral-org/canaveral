@@ -115,6 +115,30 @@ fn copies_only_into_a_folder_that_is_there() {
 }
 
 #[test]
+fn a_backup_never_fills_the_disk() {
+    let state = tempfile::tempdir().unwrap();
+    let store = state.path().join(STORE);
+    fs::create_dir(store.parent().unwrap()).unwrap();
+    fs::write(&store, [0; 5000]).unwrap();
+    assert_eq!(room(state.path(), state.path()).unwrap().0, 5000);
+    // What is written but not yet moved into the store counts too.
+    fs::write(store.with_extension("sqlite3-wal"), [0; 300]).unwrap();
+    let (size, free) = room(state.path(), state.path()).unwrap();
+    assert_eq!(size, 5300);
+    assert!(free > 0);
+
+    let needed = 2 * 1_000_000_000 + LEFT_FREE;
+    assert_eq!(refuse_without_room(1_000_000_000, needed), Ok(()));
+    assert_eq!(
+        refuse_without_room(1_000_000_000, needed - 1),
+        Err(
+            "a backup needs 2269 MB of free disk space and there are 2268 MB; free some space"
+                .into()
+        )
+    );
+}
+
+#[test]
 fn a_backup_is_named_after_its_time() {
     assert_eq!(
         name(1_000_000_000),

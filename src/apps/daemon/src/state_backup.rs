@@ -36,6 +36,8 @@ const STORE: &str = "store/state.sqlite3";
 /// Work in progress in a folder of backups.
 const IMAGE: &str = ".image-";
 const PARTIAL: &str = ".partial-";
+/// Room that a backup leaves to the store and everything else on the disk.
+const LEFT_FREE: u64 = 256 << 20;
 /// The same for a copy on another machine. A control node with a host role
 /// looks for that too, while it may be making a backup.
 const FETCHED: &str = ".fetched-";
@@ -136,11 +138,43 @@ fn describe(error: BackupError) -> String {
     }
 }
 
+/// Refuse a backup that could fill the disk. The store stops when it can't
+/// write, and no backup is worth that. For a moment there are two more copies
+/// of the state: the image, and the encrypted file made from it.
+fn refuse_without_room(store: u64, free: u64) -> Result<(), String> {
+    let needed = store.saturating_mul(2).saturating_add(LEFT_FREE);
+    if free >= needed {
+        return Ok(());
+    }
+    Err(format!(
+        "a backup needs {} MB of free disk space and there are {} MB; free some space",
+        needed.div_ceil(1_000_000),
+        free / 1_000_000
+    ))
+}
+
+/// The size of the store on disk, and what is free beside it.
+fn room(state: &Path, directory: &Path) -> io::Result<(u64, u64)> {
+    let store = state.join(STORE);
+    let mut size = fs::metadata(&store)?.len();
+    let mut log = store.into_os_string();
+    log.push("-wal");
+    match fs::metadata(log) {
+        Ok(log) => size += log.len(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let disk = rustix::fs::statvfs(directory)?;
+    Ok((size, disk.f_bavail.saturating_mul(disk.f_frsize)))
+}
+
 /// Make one backup and return when it was made.
 async fn create(store: &SqliteStore, settings: &Settings, at: u64) -> Result<PathBuf, String> {
     let failed = |error: io::Error| format!("could not write the backup: {error}");
     let directory = settings.state.join(DIRECTORY);
     private_file::private_state_dir(&directory).map_err(failed)?;
+    let (size, free) = room(&settings.state, &directory).map_err(failed)?;
+    refuse_without_room(size, free)?;
     if mesh::IdentityFile::pending(&settings.state).map_err(|error| error.to_string())? {
         return Err("a new mesh key is not published yet; trying again soon".into());
     }
