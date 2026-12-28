@@ -3156,7 +3156,8 @@ mod tests {
         assert_eq!(start.elapsed(), REPORT_INTERVAL);
         refused(ErrorCode::Unavailable);
         turns.next().await;
-        let early = REPORT_INTERVAL + REPORT_SPACING;
+        // Control refuses two reports within five seconds.
+        let early = REPORT_INTERVAL + Duration::from_secs(6);
         assert_eq!(start.elapsed(), early);
 
         // Still cut off: the next one waits a whole interval.
@@ -3198,7 +3199,10 @@ mod tests {
             executions: vec![],
         });
         turns.next().await;
-        assert_eq!(start.elapsed(), REPORT_INTERVAL * 2 + REPORT_SPACING);
+        assert_eq!(
+            start.elapsed(),
+            REPORT_INTERVAL * 2 + Duration::from_secs(6)
+        );
     }
 
     #[test]
