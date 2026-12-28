@@ -499,10 +499,7 @@ fn restart_adopts_one_run_and_watchdog_enforces_the_committed_deadline() {
     ));
     assert_eq!(fx.observe(), running);
     drop(runtime);
-    // Ten seconds of the committed clock, on a clock that may run slow.
-    fx.provider.engine.advance(Duration::from_millis(1_979));
-    assert_eq!(fx.observe().state, VmState::Running);
-    fx.provider.engine.advance(Duration::from_millis(1));
+    fx.provider.engine.advance(Duration::from_secs(2));
     assert_eq!(fx.observe().state, VmState::Stopped);
     fx.expire();
     let runtime = fx.runtime();

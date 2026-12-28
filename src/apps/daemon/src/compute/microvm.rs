@@ -3,8 +3,8 @@
 use super::{journal, spec, MediaRefusal, ResolvedBoot};
 use canaveral_agent_protocol::boot::sandbox_command_line;
 use canaveral_domain::{
-    committed_seconds, EphemeralImage, EphemeralKind, EphemeralRequest, EphemeralState,
-    Fingerprint, ImageSource, NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
+    EphemeralImage, EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource,
+    NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
     Architecture, Boot, Driver, DriverError, ErrorCode, InstanceHandle, Network, Probe, RunRef,
@@ -408,7 +408,7 @@ impl LinuxMicroVm {
             return Err(LeaseError::StaleRequest);
         }
         let local = sampled_at
-            .checked_add(committed_seconds(remaining))
+            .checked_add(Duration::from_secs(remaining))
             .ok_or(LeaseError::StaleRequest)?;
         let mut record = if let Some(record) = journal::read::<Record>(&path)? {
             if record.project != request.project
