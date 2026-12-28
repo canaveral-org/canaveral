@@ -146,7 +146,12 @@ where
             Request::GoBack(order) => self.go_back(&order)?,
             Request::ShutDown(order) => self.stop(order, SHUT_DOWN_UNIT)?,
             Request::RestartService(order) => self.restart_service(&order)?,
-            Request::Services {} => Answer::Services(self.services("*.service")?),
+            Request::Services {} => {
+                // The pattern leaves out a service that is stopped.
+                let mut names: Vec<_> = SERVICE_UNITS.iter().map(|(name, _)| *name).collect();
+                names.push("*.service");
+                Answer::Services(self.services(&names)?)
+            }
             Request::Log(wanted) => self.log(&wanted)?,
             Request::Hardware {} => {
                 // The rest matters most when the network service is the problem.
@@ -280,10 +285,11 @@ where
         self.text(RESTARTS).map(Some)
     }
 
-    /// Services that match a fixed pattern, or one that can be restarted.
-    fn services(&self, which: &'static str) -> io::Result<Vec<Service>> {
+    /// Services by a fixed name or pattern.
+    fn services(&self, which: &[&'static str]) -> io::Result<Vec<Service>> {
         const FIELDS: &str = "--property=Id,Description,LoadState,ActiveState,Result,ActiveEnterTimestamp,InvocationID";
-        let output = (self.read)("systemctl", &["show", "--timestamp=unix", FIELDS, which])?;
+        let arguments = [&["show", "--timestamp=unix", FIELDS][..], which].concat();
+        let output = (self.read)("systemctl", &arguments)?;
         Ok(look::services(&output, |name| {
             self.path(SERVICE_FILE).exists()
                 && SERVICE_UNITS.iter().any(|(service, _)| *service == name)
@@ -297,7 +303,7 @@ where
         let Some((service, unit)) = known.filter(|_| self.path(SERVICE_FILE).exists()) else {
             return Ok(Answer::Unsupported);
         };
-        let Some(present) = self.services(service)?.pop() else {
+        let Some(present) = self.services(&[*service])?.pop() else {
             return Ok(Answer::Unsupported);
         };
         if present.start_id != order.start_id {
@@ -753,6 +759,51 @@ mod tests {
         assert_eq!(
             boundary.answer(Request::Update(order(BOOT, 1))).unwrap(),
             Answer::Unsupported
+        );
+    }
+
+    #[test]
+    fn the_list_has_a_stopped_service_that_can_be_started() {
+        let root = machine();
+        let file = root.path().join(SERVICE_FILE);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+        let boundary = Boundary {
+            root: root.path(),
+            start: |_| false,
+            // As systemd does: a pattern finds only what is in memory, and
+            // something can be there twice.
+            read: |_: &'static str, arguments: &[&str]| {
+                let state = |name: &str, state: &str| {
+                    format!("Id={name}\nLoadState=loaded\nActiveState={state}\n\n")
+                };
+                let mut output = String::new();
+                for name in &arguments[3..] {
+                    output += &match *name {
+                        "*.service" => {
+                            state("dbus.service", "active")
+                                + &state("systemd-networkd.service", "active")
+                        }
+                        "systemd-networkd.service" => state(name, "active"),
+                        name => state(name, "inactive"),
+                    };
+                }
+                Ok(output)
+            },
+        };
+        let Answer::Services(found) = boundary.answer(Request::Services {}).unwrap() else {
+            panic!("no services");
+        };
+        let found: Vec<_> = found.iter().map(|s| (&*s.name, &*s.state)).collect();
+        assert_eq!(
+            found,
+            [
+                ("canaveral-core.service", "inactive"),
+                ("systemd-networkd.service", "active"),
+                ("systemd-resolved.service", "inactive"),
+                ("systemd-timesyncd.service", "inactive"),
+                ("dbus.service", "active"),
+            ]
         );
     }
 

@@ -12370,6 +12370,7 @@ coverage:
           - canaverald::node_system::boundary::tests::new_settings_replace_the_old_ones_and_nothing_else
           - canaverald::node_system::boundary::tests::going_back_names_the_version_that_was_seen
           - canaverald::node_system::boundary::tests::a_service_from_the_list_restarts_once_for_the_start_that_was_seen
+          - canaverald::node_system::boundary::tests::the_list_has_a_stopped_service_that_can_be_started
           - canaverald::node_system::boundary::tests::a_log_and_the_hardware_come_from_fixed_programs
           - canaverald::node_system::boundary::tests::a_machine_that_shuts_down_takes_no_restart
           - canaverald::node_system::details::tests::only_one_service_can_be_named
