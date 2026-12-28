@@ -465,13 +465,15 @@ const PLANNED_END_SECONDS: u64 = 120;
 /// Leave out the holds that a planned end or a start brings by itself. The
 /// host answers "unknown" while it cleans up a replica that has to go, and
 /// while a launch is under way. As long as control is in contact with it, the
-/// host settles both without anyone's help, so nobody has to clear them. A
-/// launch that waits is still named, as part of the readiness it holds up.
-fn project_expected_holds(
+/// host settles both without anyone's help, so nobody has to clear them.
+/// Contact does not prove that the clean-up works, so a hold is left out only
+/// where another condition says what the service waits for.
+pub(in crate::apply) fn project_expected_holds(
     reader: &impl Reader,
     object: Object,
     value: &mut PermanentResource,
 ) -> Decision<()> {
+    use PermanentConditionType::{DeletionPending, ReadinessPending, ScalingDown, Stopping};
     if !value
         .conditions
         .iter()
@@ -480,17 +482,34 @@ fn project_expected_holds(
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
-    let overdue = value.conditions.iter().any(|condition| {
-        condition.kind == PermanentConditionType::Stopping
-            && condition
-                .since
-                .is_some_and(|since| clock.saturating_sub(since) > PLANNED_END_SECONDS)
-    });
+    let mut waiting: BTreeMap<usize, BTreeSet<(u16, &str)>> = BTreeMap::new();
+    let mut expected = BTreeSet::new();
     for (work, launching) in permanent::held_remote_starts(reader, object)? {
         let leaving = value.state == PermanentState::Deleting
             || work.generation() != value.generation
             || work.replica >= value.spec.replica_count();
-        if overdue || !(leaving || launching) {
+        let (what, carriers) = match (leaving, launching) {
+            (true, _) => (
+                "end",
+                &[Stopping, DeletionPending, ScalingDown, ReadinessPending][..],
+            ),
+            (false, true) => ("start", &[ReadinessPending][..]),
+            (false, false) => continue,
+        };
+        // The first that is there, of those that have nothing else to say.
+        let Some(carrier) = carriers.iter().find_map(|kind| {
+            value.conditions.iter().position(|condition| {
+                condition.kind == *kind && (*kind == Stopping || condition.message.is_none())
+            })
+        }) else {
+            continue;
+        };
+        let stopping = &value.conditions[carrier];
+        if stopping.kind == Stopping
+            && stopping
+                .since
+                .is_none_or(|since| clock.saturating_sub(since) > PLANNED_END_SECONDS)
+        {
             continue;
         }
         let host = match mutation::cluster_view::node_at(reader, work.node()) {
@@ -501,24 +520,34 @@ fn project_expected_holds(
         if !network::mesh_admitted(reader, &host, clock, Gate::Committed)? {
             continue;
         }
-        let shown = permanent::hold_message(work);
-        value.conditions.retain(|condition| {
-            !PermanentHold::is_start_reason(&condition.reason)
-                || condition.message.as_ref() != Some(&shown)
-        });
-        if leaving {
+        expected.insert(permanent::hold_message(work));
+        waiting
+            .entry(carrier)
+            .or_default()
+            .insert((work.replica, what));
+    }
+    for (carrier, replicas) in waiting {
+        let condition = &mut value.conditions[carrier];
+        // This one counts its own replicas.
+        if condition.kind == Stopping {
             continue;
         }
-        if let Some(pending) = value.conditions.iter_mut().find(|condition| {
-            condition.kind == PermanentConditionType::ReadinessPending
-                && condition.message.is_none()
-        }) {
-            pending.message = Some(format!(
-                "Waiting for its node to confirm the start of replica {}.",
-                work.replica
-            ));
-        }
+        let replicas: Vec<_> = replicas
+            .into_iter()
+            .map(|(replica, what)| format!("the {what} of replica {replica}"))
+            .collect();
+        condition.message = Some(format!(
+            "Waiting for confirmation of {}",
+            replicas.join(" and ")
+        ));
     }
+    value.conditions.retain(|condition| {
+        !PermanentHold::is_start_reason(&condition.reason)
+            || condition
+                .message
+                .as_ref()
+                .is_none_or(|message| !expected.contains(message))
+    });
     Ok(())
 }
 
