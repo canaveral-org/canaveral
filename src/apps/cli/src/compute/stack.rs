@@ -1,4 +1,7 @@
-use super::{Api, Failure, Output};
+use super::{
+    render::{safe, Format, View},
+    Api, Failure,
+};
 use canaveral_sdk::stack::{
     read, Action, ApplyError, ApplyFailure, Blocker, Choices, Consent, Done, File, Item, Kind,
     Listener, Plan, State, Step,
@@ -58,7 +61,7 @@ impl Command {
         api: &Api,
         organisation: Uuid,
         project: Uuid,
-        output: Output,
+        format: Format,
     ) -> Result<Option<Value>, Failure> {
         if api.operation_id.is_some() {
             return Err(crate::local(
@@ -85,7 +88,9 @@ impl Command {
         let client = api.client.with_credentials(api.session()?);
         let on = client.stack_project(organisation, project).await?;
         let plan = on.plan(&file, &choices);
-        let json = matches!(output, Output::Json);
+        // As everywhere: a person at a terminal reads text, a pipe gets JSON.
+        let json = !matches!(format, Format::Person(_));
+        let print = |value: Value| print!("{}", View::Document.render(&value, format));
         if !json {
             print!(
                 "{}",
@@ -97,7 +102,7 @@ impl Command {
         }
         if !plan.ready() {
             if json {
-                println!("{}", plan.json());
+                print(plan.json());
             }
             return Err(Failure::StackBlocked);
         }
@@ -108,7 +113,7 @@ impl Command {
             // Standard input may have been the file.
             let ask = !json && options.file != Path::new("-") && std::io::stdin().is_terminal();
             if json {
-                println!("{}", plan.json());
+                print(plan.json());
             }
             if !ask {
                 return Err(Failure::StackNeedsYes);
@@ -130,7 +135,7 @@ impl Command {
             })
             .await;
         if json {
-            println!("{}", report(&plan, &done, result.is_ok()));
+            print(report(&plan, &done, result.is_ok()));
         } else if result.is_ok() {
             print!("{}", unpublished(&file, &done, organisation, project));
         }
@@ -395,19 +400,6 @@ fn advice(blocker: &Blocker) -> String {
     }
 }
 
-/// Text from the cluster cannot move the cursor or colour the terminal.
-fn safe(text: &str) -> String {
-    text.chars()
-        .map(|c| {
-            if c.is_control() {
-                c.escape_default().to_string()
-            } else {
-                c.into()
-            }
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,7 +556,7 @@ Stack shop: 3 to create, 0 to change, 0 to remove, 0 unchanged.
             panic!("another command");
         };
         let api = super::super::fake_api(fake, directory.path());
-        command.run(&api, PROJECT, PROJECT, Output::Json).await
+        command.run(&api, PROJECT, PROJECT, Format::Json).await
     }
 
     fn project(fake: &FakeApi, services: Vec<Value>) {

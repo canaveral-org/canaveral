@@ -1116,7 +1116,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => return command.run(&api, organisation, project, args.output).await,
+        } => {
+            let format = Format::detect(args.output);
+            return command.run(&api, organisation, project, format).await;
+        }
     };
     Ok(Some(result))
 }
