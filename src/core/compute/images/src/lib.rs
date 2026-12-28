@@ -3,9 +3,11 @@
 mod cache;
 pub mod catalog;
 mod disk;
+pub mod download;
 mod journal;
 pub mod models;
 mod origin;
+pub mod system;
 #[cfg(test)]
 mod tests;
 

@@ -34,6 +34,8 @@ pub mod routes;
 pub mod services;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volumes.rs"]
+pub mod volumes;
 
 use canaveral_sdk::types::OrganisationRole;
 
@@ -262,6 +264,11 @@ pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
 }
 
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
+}
+
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
     let mut text = vec![format!("Remove the profile {}?", row.name)];
@@ -349,6 +356,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 
