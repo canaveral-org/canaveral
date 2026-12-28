@@ -970,6 +970,8 @@ fn permanent_condition_types_match_contract() {
         ManagementDrift,
         DeletionPending,
         ScalingDown,
+        Stopping,
+        Stopped,
         PlacementBlocked,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();
