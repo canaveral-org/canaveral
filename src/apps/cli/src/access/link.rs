@@ -256,6 +256,8 @@ mod tests {
                 client: self.cluster.client_with(options),
                 store,
                 operation_id: None,
+                context: None,
+                person: false,
             };
             let signing = Signing {
                 profiles: self.profiles.clone(),
