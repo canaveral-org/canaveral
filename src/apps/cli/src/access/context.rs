@@ -35,7 +35,8 @@ impl FromStr for Reference {
     }
 }
 
-/// Where a command works. Both fall back to what `canaveral use` remembers.
+// Where a command works. Both fall back to what `canaveral use` remembers. This
+// is no doc comment: clap would show it as the help of each command.
 #[derive(Args, Clone, Default)]
 pub struct Place {
     /// Organisation, by name or ID [default: the one set with `use`]

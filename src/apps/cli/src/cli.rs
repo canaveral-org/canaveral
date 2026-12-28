@@ -1134,6 +1134,20 @@ mod outcome_tests {
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
 
     #[test]
+    fn shared_options_never_replace_the_help_of_a_command() {
+        use clap::CommandFactory;
+        for command in Args::command().get_subcommands() {
+            let about = command.get_about().map(ToString::to_string);
+            let about = about.unwrap_or_default();
+            assert!(
+                !about.contains("fall back"),
+                "{}: {about}",
+                command.get_name()
+            );
+        }
+    }
+
+    #[test]
     fn an_address_keeps_the_certificate_of_its_sign_in_without_the_option() {
         let directory = tempfile::tempdir().unwrap();
         let profiles = ProfileStore::new(directory.path().join("profiles"));
