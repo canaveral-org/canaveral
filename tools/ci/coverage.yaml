@@ -11003,6 +11003,7 @@ coverage:
           - canaveral_domain_access::heartbeat_tests::clock_requires_two_samples_after_monotonic_or_wall_gap
   - capabilities:
       - limit:MAX_CAPABILITY_SOCKETS_PER_ORGANISATION
+      - limit:MAX_CAPABILITY_NETWORK_SOCKETS_PER_ORGANISATION
       - limit:MAX_CAPABILITY_SESSIONS_PER_ORGANISATION
       - limit:MAX_CAPABILITY_ADVERTISEMENTS_PER_LEASE
       - feature:capability-local-incarnation-unavailable
