@@ -357,14 +357,24 @@ struct Receipt {
     outcome: Outcome,
 }
 
+impl Operation {
+    /// Only these take a replica away, so nothing may keep them from it.
+    fn contains(&self) -> bool {
+        matches!(self, Self::Mutate(Effect::Stop | Effect::Destroy))
+    }
+}
+
 impl Receipt {
-    /// An earlier version stored this refusal of a stop or destroy, although
+    /// An earlier version stored these refusals of a stop or destroy, although
     /// it had sent nothing. The same request may ask again.
-    fn stale_ownership_refusal(&self, request: Request, operation: &Operation) -> bool {
+    fn may_ask_again(&self, request: Request, operation: &Operation) -> bool {
         self.execution == request.execution
             && &self.operation == operation
-            && matches!(operation, Operation::Mutate(Effect::Stop | Effect::Destroy))
-            && self.outcome == Outcome::Refused(Refusal::Ownership)
+            && operation.contains()
+            && matches!(
+                self.outcome,
+                Outcome::Refused(Refusal::Ownership | Refusal::Capacity)
+            )
     }
 }
 
@@ -917,7 +927,7 @@ impl Runtime {
             .state
             .receipts
             .get(&request.operation)
-            .is_some_and(|receipt| receipt.stale_ownership_refusal(request, operation))
+            .is_some_and(|receipt| receipt.may_ask_again(request, operation))
         {
             self.state.receipts.remove(&request.operation);
         }
@@ -930,19 +940,42 @@ impl Runtime {
                 },
             ));
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS {
+        // A full journal still takes a stop and a destroy of each replica it
+        // holds. Otherwise a full host could never be emptied.
+        let full = self.full() && !operation.contains();
+        if full && self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS {
             return Err(Error::ReceiptCapacity);
         }
         let refusal = if request.execution.organisation != self.state.organisation {
             Some(Refusal::Ownership)
-        } else if self.state.receipts.len() >= MAX_RECEIPTS {
+        } else if full {
             Some(Refusal::Capacity)
         } else {
             None
         };
         refusal
-            .map(|refusal| self.record(request, operation.clone(), Outcome::Refused(refusal)))
+            .map(|refusal| self.refuse(request, operation.clone(), refusal))
             .transpose()
+    }
+
+    fn full(&self) -> bool {
+        self.state.receipts.len() >= MAX_RECEIPTS
+    }
+
+    /// Stores the refusal, so that a repeated request gets the same answer.
+    /// A stop or destroy looks again when ownership was in doubt, and adds
+    /// nothing to a full journal unless it reaches the engine.
+    fn refuse(
+        &mut self,
+        request: Request,
+        operation: Operation,
+        refusal: Refusal,
+    ) -> Result<Outcome, Error> {
+        let outcome = Outcome::Refused(refusal);
+        if operation.contains() && (refusal == Refusal::Ownership || self.full()) {
+            return Ok(outcome);
+        }
+        self.record(request, operation, outcome)
     }
 
     fn record(
@@ -1074,11 +1107,7 @@ impl Runtime {
             return Ok(outcome);
         }
         let Some(index) = self.find(request.execution) else {
-            return self.record(
-                request,
-                operation,
-                Outcome::Refused(Refusal::StaleExecution),
-            );
+            return self.refuse(request, operation, Refusal::StaleExecution);
         };
         let entry = &self.state.replicas[index];
         if let Some(mut pending) = entry.pending {
@@ -1104,7 +1133,7 @@ impl Runtime {
                 | (Phase::Stopped, Effect::Destroy)
         );
         if !allowed {
-            return self.record(request, operation, Outcome::Refused(Refusal::WrongPhase));
+            return self.refuse(request, operation, Refusal::WrongPhase);
         }
         let target = entry.target(self.root, self.namespace_owner(entry.execution));
         let probe = self.engine.probe(&target);
@@ -1112,14 +1141,7 @@ impl Runtime {
             return Ok(Outcome::Held);
         };
         if probe.states.contains(&EngineMember::Foreign) {
-            let refused = Outcome::Refused(Refusal::Ownership);
-            // Nothing was sent, and another look can recognise the replica.
-            // A stored refusal would keep it from ever being stopped.
-            return if matches!(effect, Effect::Stop | Effect::Destroy) {
-                Ok(refused)
-            } else {
-                self.record(request, operation, refused)
-            };
+            return self.refuse(request, operation, Refusal::Ownership);
         }
         if effect == Effect::Start && probe.directory_authority_lost {
             return Ok(Outcome::Held);
