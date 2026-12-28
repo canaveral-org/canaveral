@@ -105,6 +105,24 @@ impl Settings {
     }
 }
 
+/// Tries again until `open` succeeds. What was missing can come after the
+/// executor started, such as KVM itself, and a restart would leave the
+/// containers alone for a while.
+pub(super) async fn until_open(open: impl Fn() -> Result<(), Failure> + Send + Sync + 'static) {
+    const LONGEST: Duration = Duration::from_secs(300);
+    let open = Arc::new(open);
+    let mut pause = Duration::from_secs(5);
+    loop {
+        tokio::time::sleep(pause).await;
+        pause = (pause * 2).min(LONGEST);
+        let open = open.clone();
+        if let Ok(Ok(())) = tokio::task::spawn_blocking(move || open()).await {
+            tracing::info!("this host can run virtual machines now");
+            return;
+        }
+    }
+}
+
 /// The program that watches over a machine's deadline: this one.
 fn helper() -> std::io::Result<PathBuf> {
     // A test binary cannot take the part of the daemon.
@@ -263,7 +281,7 @@ impl Host {
         };
         let machines = self
             .machines
-            .clone()
+            .get()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
         let image =
             system_image(intent).ok_or_else(|| local("host_executor_workload_unsupported"))?;
@@ -358,6 +376,21 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_host_that_could_not_run_machines_tries_again() {
+        let tries = Arc::new(AtomicUsize::new(0));
+        let started = tokio::time::Instant::now();
+        let seen = tries.clone();
+        until_open(move || match seen.fetch_add(1, Ordering::Relaxed) {
+            0..=9 => Err(local(UNAVAILABLE)),
+            _ => Ok(()),
+        })
+        .await;
+        assert_eq!(tries.load(Ordering::Relaxed), 11);
+        // 5, 10, 20, 40, 80 and 160 seconds, then every five minutes.
+        assert_eq!(started.elapsed().as_secs(), 315 + 5 * 300);
+    }
 
     #[test]
     fn a_guest_gets_a_host_name_that_is_valid() {

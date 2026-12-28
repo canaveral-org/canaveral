@@ -289,7 +289,8 @@ struct Host {
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
-    machines: Option<Arc<machine::Machines>>,
+    /// Empty while this host cannot run virtual machines.
+    machines: Arc<std::sync::OnceLock<machine::Machines>>,
     /// Executions cleaned up since the volume worker last looked.
     containers_ended: Arc<AtomicUsize>,
     output: Arc<super::output::HostOutput>,
@@ -622,15 +623,7 @@ impl Worker {
             _ => None,
         };
         let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
-        let _door = served
-            .map(|served| {
-                Served {
-                    machines: host.machines.is_some(),
-                    ..served
-                }
-                .open(&host.io, host.queue.clone())
-            })
-            .transpose()?;
+        let _open = host.open_to_daemon(served)?;
         if let Some(routed) = &host.settings.routed_network {
             routed.keep_bridges_unfiltered()?;
         }
@@ -668,16 +661,10 @@ impl Worker {
             daemon_account: None,
         }
         .build_host(socket.as_ref().map(|_| own))?;
-        let _door = socket
-            .map(|socket| {
-                Served {
-                    socket,
-                    daemon: own,
-                    machines: host.machines.is_some(),
-                }
-                .open(&host.io, host.queue.clone())
-            })
-            .transpose()?;
+        let _open = host.open_to_daemon(socket.map(|socket| Served {
+            socket,
+            daemon: own,
+        }))?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
         control
@@ -712,23 +699,13 @@ impl Worker {
         settings.organisation = Some(serving(&self.queue, settings.organisation, &identity)?);
         let queue = Queue::open(self.queue, subject)?;
         let io = Arc::new(threads::io_runtime().map_err(engine_unavailable)?);
-        let machines = settings
-            .virtual_machines
-            .as_ref()
-            .and_then(|machines| {
-                // The host still runs its containers. Control sends it no
-                // machine, because it does not report the feature.
-                let opened = machines.open(
-                    subject.installation_id,
-                    &settings.cgroup_parent,
-                    io.handle(),
-                );
-                opened.ok()
-            })
-            .map(Arc::new);
+        let machines = Arc::default();
+        // Without them the host still runs its containers. Control sends it
+        // no machine, because it does not report the feature.
+        let _ = settings.open_machines(&machines, subject.installation_id, io.handle());
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            super::publish_features(&queue.root, machines.is_some())?;
+            super::publish_features(&queue.root, machines.get().is_some())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
@@ -977,7 +954,52 @@ impl Drop for Background {
     }
 }
 
+impl Settings {
+    fn open_machines(
+        &self,
+        machines: &std::sync::OnceLock<machine::Machines>,
+        installation: Uuid,
+        io: &tokio::runtime::Handle,
+    ) -> Result<(), Failure> {
+        if let (Some(settings), None) = (&self.virtual_machines, machines.get()) {
+            let opened = settings.open(installation, &self.cgroup_parent, io)?;
+            // Only one caller at a time opens them.
+            let _ = machines.set(opened);
+        }
+        Ok(())
+    }
+}
+
 impl Host {
+    /// Answers a daemon with an account of its own, and keeps trying to open
+    /// the engine for virtual machines if that failed.
+    fn open_to_daemon(
+        &self,
+        served: Option<Served>,
+    ) -> Result<(Option<socket::Door>, Option<Background>), Failure> {
+        let machines = self.machines.get().is_some();
+        let door = served
+            .clone()
+            .map(|served| served.open(machines, &self.io, self.queue.clone()))
+            .transpose()?;
+        if machines || self.settings.virtual_machines.is_none() {
+            return Ok((door, None));
+        }
+        let (settings, machines) = (self.settings.clone(), self.machines.clone());
+        let installation = self.queue.subject.installation_id;
+        let queue = self.queue.root.clone();
+        // The runtime may not end inside a task of its own.
+        let io = self.io.handle().clone();
+        let later = machine::until_open(move || {
+            settings.open_machines(&machines, installation, &io)?;
+            match &served {
+                Some(served) => served.publish_features(true).map_err(engine_unavailable),
+                None => super::publish_features(&queue, true),
+            }
+        });
+        Ok((door, Some(Background(self.io.spawn(later)))))
+    }
+
     fn namespace_claim(&self) -> Result<containers::NamespaceClaim, Failure> {
         let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
         runtime.namespace_claim().map_err(engine_unavailable)
@@ -2835,7 +2857,7 @@ impl Cleanup<'_> {
     fn machines(&self) -> Result<&machine::Machines, Failure> {
         self.host
             .machines
-            .as_deref()
+            .get()
             .ok_or_else(|| local("host_executor_workload_unsupported"))
     }
 
@@ -2915,7 +2937,7 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
 
     fn remove_tasks(&mut self, may_have_started: bool) -> Result<(), Failure> {
         if is_machine(self.intent) {
-            return match &self.host.machines {
+            return match self.host.machines.get() {
                 // A host without the engine never made one.
                 None if !may_have_started => Ok(()),
                 _ => {

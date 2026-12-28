@@ -104,11 +104,14 @@ impl Drop for Machines {
             .arg(&self.0)
             .status();
         let _ = std::fs::remove_dir_all(&self.0);
+        let _ = std::fs::remove_file(&self.0);
     }
 }
 
-/// The part of the executor's settings that makes it a host for VMs.
+/// The part of the executor's settings that makes it a host for VMs. It
+/// cannot be one before the case takes a file away.
 pub(super) fn settings(private: &Path) -> serde_json::Value {
+    std::fs::write(machines(private), "in the way").unwrap();
     let engine = engine();
     serde_json::json!({
         "root": machines(private),
@@ -333,8 +336,18 @@ impl Case<'_> {
         loop {
             if !self.reported {
                 let inventory = canaverald::inventory(self.daemon, true).await.unwrap();
-                if !inventory.features.is_empty() {
-                    let mut expected = all_features();
+                let mut expected = all_features();
+                let in_the_way = machines(self.local);
+                if in_the_way.is_file() {
+                    // The executor is there, and says it runs no machines.
+                    if !inventory.features.is_empty() {
+                        assert_eq!(inventory.features, expected);
+                        std::fs::remove_file(in_the_way).unwrap();
+                    }
+                } else if inventory
+                    .features
+                    .contains(canaveral_domain::LINUX_VM_FEATURE)
+                {
                     expected.insert(canaveral_domain::LINUX_VM_FEATURE.into());
                     assert_eq!(inventory.features, expected);
                     propose(
