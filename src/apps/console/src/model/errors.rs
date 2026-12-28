@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 
-use canaveral_sdk::{stored::StoreError, ConfigError, Error, ErrorCode};
+use canaveral_sdk::{stored::StoreError, CertificateProblem, ConfigError, Error, ErrorCode};
 
 /// What happened, and what the person can do about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -540,6 +540,9 @@ const ASK_OPERATOR: &str = "Ask the operator of the installation to look at it."
 
 /// The text for a failed request.
 pub fn describe(error: &Error) -> Wording {
+    if let Some(problem) = error.certificate_problem() {
+        return certificate(problem);
+    }
     match error {
         Error::UncertainMutation(_) => w(
             "The change may have been made, but its answer was lost.",
@@ -599,16 +602,30 @@ pub fn describe_without_receipt(error: &Error) -> Wording {
     }
 }
 
+/// The text for a server whose certificate the SDK refused. Nothing was sent.
+pub fn certificate(problem: CertificateProblem) -> Wording {
+    match problem {
+        CertificateProblem::Untrusted => w(
+            "The certificate at this address is not the one that this cluster should have. Nothing was sent.",
+            "If the cluster got a new certificate, ask its admin for a new connection link. If not, something else may be answering at its address.",
+        ),
+        CertificateProblem::OtherAddress => w(
+            "The certificate at this address is for another address. Nothing was sent.",
+            "Ask the cluster's admin for a connection link with an address that the certificate names.",
+        ),
+        CertificateProblem::OutOfDate => w(
+            "The cluster's certificate has expired or is not valid yet. Nothing was sent.",
+            "Check the clock of this computer. If it is right, ask the cluster's admin to renew the certificate.",
+        ),
+    }
+}
+
 /// The text for an address or certificate the SDK refused.
 pub fn config(error: ConfigError) -> Wording {
     match error {
         ConfigError::InvalidOrigin => w(
             "The installation's address cannot be used.",
             "Use an https address, or an http address on this computer, without a path.",
-        ),
-        ConfigError::CaCertificateRequired => w(
-            "An https address needs the installation's certificate authority.",
-            "Set CANAVERAL_CORE_CA_CERT to the certificate file, as for the command line tool.",
         ),
         ConfigError::InvalidCaCertificate => w(
             "The certificate authority file is not a certificate.",
@@ -665,6 +682,18 @@ pub fn store(error: StoreError) -> Option<Wording> {
         StoreError::UnwritableProfile => w(
             "The Console could not save the profile.",
             "Check that you can write to your home folder, then try again.",
+        ),
+        StoreError::InvalidClusterName => w(
+            "The name cannot be used.",
+            "Enter a name of 1 to 64 characters.",
+        ),
+        StoreError::ClusterNameTaken => w(
+            "Another saved cluster has this name.",
+            "If you expected to find that one, check the link with the cluster's admin. If they are two clusters, give this one another name.",
+        ),
+        StoreError::ClusterChanged => w(
+            "The link gives a saved cluster another address or certificate.",
+            "If you did not expect that, ask the cluster's admin before you go on.",
         ),
         // Only reading a credential file reports this, which the Console does not do.
         StoreError::UnreadableCredential => w(
@@ -1279,7 +1308,6 @@ mod tests {
     fn store_and_address_problems_have_wording() {
         for error in [
             ConfigError::InvalidOrigin,
-            ConfigError::CaCertificateRequired,
             ConfigError::InvalidCaCertificate,
             ConfigError::Unavailable,
         ] {
@@ -1300,10 +1328,16 @@ mod tests {
             StoreError::InvalidProfileName,
             StoreError::UnreadableProfile,
             StoreError::UnwritableProfile,
+            StoreError::InvalidClusterName,
+            StoreError::ClusterNameTaken,
+            StoreError::ClusterChanged,
         ] {
             sentences(&store(error).unwrap());
         }
         for wording in [
+            certificate(CertificateProblem::Untrusted),
+            certificate(CertificateProblem::OtherAddress),
+            certificate(CertificateProblem::OutOfDate),
             SESSION_FILE_AND_PROFILE,
             ACCOUNT_ID_INVALID,
             DISPLAY_NAME_MISSING,
