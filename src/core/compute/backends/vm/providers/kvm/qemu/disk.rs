@@ -87,6 +87,22 @@ pub(super) fn sync(path: &Path) -> io::Result<()> {
 }
 
 impl BaseStamp {
+    /// The stamp of a disk that its own guest writes. Only which file it is
+    /// and its size stay the same, so it has no times.
+    fn private(file: &File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        if !metadata.is_file() {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        Ok(Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            size: metadata.size(),
+            modified: (0, 0),
+            changed: (0, 0),
+        })
+    }
+
     pub(super) fn read(file: &File) -> io::Result<Self> {
         let metadata = file.metadata()?;
         if !metadata.is_file() || metadata.mode() & 0o222 != 0 {
@@ -102,7 +118,13 @@ impl BaseStamp {
     }
 
     pub(super) fn verify(self, file: &File) -> io::Result<()> {
-        if Self::read(file)? == self {
+        let private = self.modified == (0, 0) && self.changed == (0, 0);
+        let now = if private {
+            Self::private(file)?
+        } else {
+            Self::read(file)?
+        };
+        if now == self {
             Ok(())
         } else {
             Err(io::ErrorKind::InvalidData.into())
@@ -116,7 +138,7 @@ pub(super) fn open_private(path: &Path) -> io::Result<(File, BaseStamp)> {
     if file.as_raw_fd() < 3 {
         file = rustix::io::fcntl_dupfd_cloexec(&file, 3)?.into();
     }
-    let stamp = BaseStamp::read(&file)?;
+    let stamp = BaseStamp::private(&file)?;
     Ok((file, stamp))
 }
 

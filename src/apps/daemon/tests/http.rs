@@ -1526,6 +1526,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             | "cancelEphemeral"
             | "renewEphemeral"
             | "releaseEphemeral"
+            | "pauseEphemeral"
+            | "resumeEphemeral"
     ) {
         return;
     }
@@ -1572,15 +1574,20 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
     if operation == "submitEphemeral" {
         return;
     }
-    let token = f
-        .auth("project_admin")
-        .0
-        .as_deref()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap();
-    let owner = Actor::Session(verifier(CredentialKind::Session, token));
     for role in ["project_admin", "member", "project_key", "multi_org_member"] {
+        // Only who submitted a request may resume it.
+        let submitter = if operation == "resumeEphemeral" {
+            role
+        } else {
+            "project_admin"
+        };
+        let token = f.auth(submitter).0.as_deref().unwrap();
+        let token = token.strip_prefix("Bearer ").unwrap();
+        let owner = if submitter == "project_key" {
+            Actor::ProjectKey(verifier(CredentialKind::ProjectKey, token))
+        } else {
+            Actor::Session(verifier(CredentialKind::Session, token))
+        };
         proposal(
             &f.s,
             owner,
@@ -1593,7 +1600,8 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             time(),
         )
         .await;
-        if matches!(operation, "renewEphemeral" | "releaseEphemeral") {
+        let pauses = matches!(operation, "pauseEphemeral" | "resumeEphemeral");
+        if pauses || matches!(operation, "renewEphemeral" | "releaseEphemeral") {
             let View::EphemeralAdmission(Some(expected)) =
                 f.s.read(Query {
                     actor: Actor::Node(node),
@@ -1607,17 +1615,41 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
             else {
                 panic!("fixture could not place ephemeral")
             };
-            proposal(
-                &f.s,
-                Actor::Node(node),
-                Mutation::AdmitEphemeral {
-                    expected,
-                    lease_id: Uuid::new_v4(),
-                },
-                None,
-                time(),
-            )
-            .await;
+            let lease_id = Uuid::new_v4();
+            let (project, request_id) = (f.project, ephemeral_request_id(role));
+            let generation = ephemeral_generation(role);
+            let admit = Mutation::AdmitEphemeral { expected, lease_id };
+            proposal(&f.s, Actor::Node(node), admit, None, time()).await;
+            let ready = Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            };
+            let pause = Mutation::PauseEphemeral {
+                project,
+                request_id,
+                generation,
+            };
+            let paused = Mutation::PausedEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            };
+            let steps = [
+                (Actor::Node(node), ready),
+                (owner, pause),
+                (Actor::Node(node), paused),
+            ];
+            let taken = match operation {
+                "pauseEphemeral" => 1,
+                "resumeEphemeral" => 3,
+                _ => 0,
+            };
+            for (actor, step) in steps.into_iter().take(taken) {
+                proposal(&f.s, actor, step, None, time()).await;
+            }
         }
     }
 }
@@ -1925,7 +1957,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "renewEphemeral" => {
             Some(json!({"ttlSeconds": 4000, "generation": ephemeral_generation(actor)}))
         }
-        "cancelEphemeral" | "releaseEphemeral" => {
+        "cancelEphemeral" | "releaseEphemeral" | "pauseEphemeral" | "resumeEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
         "placeCanvasBlocks" => Some(json!({

@@ -152,7 +152,7 @@
     "name": "environment_status"
   },
   {
-    "description": "Wait for ready or a terminal state, up to 30 seconds.",
+    "description": "Wait for ready, paused or a terminal state, up to 30 seconds.",
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
@@ -245,6 +245,70 @@
       "type": "object"
     },
     "name": "environment_release"
+  },
+  {
+    "description": "Stop an environment and keep its files. Its lease key ends.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "generation"
+      ],
+      "type": "object"
+    },
+    "name": "environment_pause"
+  },
+  {
+    "description": "Start a paused environment again with its files, once there is room.",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "generation": {
+          "maximum": 9007199254740991,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "operationId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        },
+        "requestId": {
+          "format": "uuid",
+          "maxLength": 36,
+          "minLength": 36,
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "generation"
+      ],
+      "type": "object"
+    },
+    "name": "environment_resume"
   },
   {
     "description": "Cancel a waiting request.",

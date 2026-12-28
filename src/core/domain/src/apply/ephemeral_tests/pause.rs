@@ -92,6 +92,24 @@ impl World {
         )
     }
 
+    /// Claims the lease key once: a repeated claim gets no key.
+    fn claim(&mut self, scope: LeaseScope, verifier: Verifier) -> Applied {
+        self.op += 1;
+        let mut claim = command(
+            self.owner,
+            self.op,
+            None,
+            Mutation::IssueLeaseKey {
+                scope,
+                generation: self.request(1).generation,
+                previous: None,
+                verifier,
+            },
+        );
+        claim.at = now(&self.tx);
+        run(&mut self.tx, claim)
+    }
+
     /// The node reports that only the disk is left.
     fn stopped(&mut self, request: u128) -> Applied {
         let lease_id = self.lease(request).id;
@@ -178,8 +196,11 @@ impl World {
         let reserved = self
             .request(request)
             .lease
-            .and_then(|lease| ledger.reservations.get(&lease.id).copied());
-        (project.held, reserved.map(|value| value.resources))
+            .and_then(|lease| ledger.reservations.get(&lease.id));
+        (
+            project.held.resources,
+            reserved.map(|value| value.resources),
+        )
     }
 
     /// The paused environments that can start now.
@@ -292,12 +313,6 @@ fn only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause() {
         request_id: id(1),
         lease_id,
     };
-    let key = |verifier| Mutation::IssueLeaseKey {
-        scope,
-        generation: LIVE,
-        previous: None,
-        verifier,
-    };
     let opens = |world: &World| {
         let verifier = verifier(60);
         let kind = QueryKind::LeaseTarget { scope, verifier };
@@ -306,7 +321,7 @@ fn only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause() {
     let mut node = fixture_node(&world.tx, CONTROL);
     node.cluster.identity.enrolment_public_key = Some("fixture".into());
     put_node(&mut world.tx, node);
-    assert_eq!(world.send(world.owner, key(verifier(60))), Applied::Empty);
+    assert_eq!(world.claim(scope, verifier(60)), Applied::Empty);
     assert!(opens(&world));
     state(world.pause(world.member, 1), EphemeralState::Pausing);
     assert!(!opens(&world));
@@ -320,7 +335,7 @@ fn only_who_started_an_environment_resumes_it_and_its_key_ends_with_a_pause() {
     state(world.admit(1), EphemeralState::Admitted);
     world.answer(1);
     assert!(!opens(&world), "the old key opened the resumed environment");
-    assert_eq!(world.send(world.owner, key(verifier(61))), Applied::Empty);
+    assert_eq!(world.claim(scope, verifier(61)), Applied::Empty);
 }
 
 #[test]
