@@ -545,7 +545,7 @@ impl OrganisationScreen {
                 cx,
             )
             .into_any_element(),
-            kit::status("used", tone, words::used(record), cx)
+            kit::status("used", tone, words::used(record, format::now()), cx)
                 .wraps()
                 .into_any_element(),
         ];
@@ -560,7 +560,9 @@ impl OrganisationScreen {
                 },
                 move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
                 |record| {
+                    // The top of the card has no room for all of it.
                     let mut details = vec![
+                        (words::ISSUED_FOR, words::audit_for(record, known)),
                         (words::ISSUED_BY, words::audit_by(record, known)),
                         (words::ISSUED, format::moment(record.created_at)),
                         (words::EXPIRES, format::moment(record.expires_at)),

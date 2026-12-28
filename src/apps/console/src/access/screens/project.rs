@@ -470,8 +470,8 @@ impl ProjectScreen {
     fn overview(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let project = self.project.clone();
         // Of how many it tells once they have been read.
-        let members = self.members.read(cx).state().loaded().map(Vec::len);
-        let keys = self.keys.read(cx).state().loaded().map(Vec::len);
+        let members = self.members.read(cx).state().items().map(<[_]>::len);
+        let keys = self.keys.read(cx).state().items().map(<[_]>::len);
         let counts = [(words::PEOPLE, members), (words::KEYS_SECTION, keys)];
         kit::live(
             "project-data",
@@ -714,6 +714,8 @@ impl ProjectScreen {
                 move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
                 |key| {
                     let details = vec![
+                        // The top of the card has no room for a long one.
+                        (text::NAME, key.name.clone()),
                         (text::CREATED, format::moment(key.created_at)),
                         (words::KEY_ID, key.id.to_string()),
                     ];

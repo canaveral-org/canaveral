@@ -192,8 +192,8 @@ fn circle(cx: &App) -> Div {
         .bg(hsla(palette(cx).tile))
 }
 
-/// The top of a card of someone. Without a name they have not joined yet, so
-/// there are no letters to draw.
+/// The top of a card of someone, with their whole name. Without a name they have
+/// not joined yet, so there are no letters to draw.
 pub fn person_head(
     name: Option<&str>,
     title: impl Into<SharedString>,
@@ -208,6 +208,7 @@ pub fn person_head(
             circle(cx).size_12().child(symbol).into_any_element()
         }
     };
+    let title = div().child(title.into());
     head(picture, title, detail, cx)
 }
 
@@ -218,12 +219,13 @@ pub fn card_head(
     detail: impl Into<SharedString>,
     cx: &App,
 ) -> impl IntoElement {
+    let title = div().truncate().child(title.into());
     head(symbol_tile(symbol, cx), title, detail, cx)
 }
 
 fn head(
     picture: impl IntoElement,
-    title: impl Into<SharedString>,
+    title: Div,
     detail: impl Into<SharedString>,
     cx: &App,
 ) -> impl IntoElement {
@@ -238,13 +240,7 @@ fn head(
                 .flex()
                 .flex_col()
                 .min_w_0()
-                .child(
-                    div()
-                        .truncate()
-                        .text_sm()
-                        .font_semibold()
-                        .child(title.into()),
-                )
+                .child(title.text_sm().font_semibold())
                 .child(
                     div()
                         .truncate()

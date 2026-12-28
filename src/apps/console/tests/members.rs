@@ -110,7 +110,7 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
         "Setup credential for Grace Example, Issued 15 December 2025",
         "Used 15 December 2025",
         "Setup credential for Member not set up yet, Issued 15 December 2025",
-        words::NOT_USED,
+        words::EXPIRED,
         words::ADD,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -388,6 +388,25 @@ async fn nobody_is_called_a_former_member_before_the_members_are_read(cx: &mut T
     }
 }
 
+/// The card cuts off so long a name, so its details have all of it.
+#[gpui_kit::test]
+async fn an_invitation_of_a_former_member_says_whose_it_was(cx: &mut TestAppContext) {
+    let gone = "6a1b2c3d-0000-4000-8000-0000000000ff";
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let mut audit = common::setup_audit();
+    audit["items"][0]["memberId"] = json!(gone);
+    let record = audit["items"][0].clone();
+    for (operation, body) in [("listSetupAudit", audit), ("getSetupAudit", record)] {
+        fixture.api.reply(operation, FakeResponse::new(200, body));
+    }
+    let (window, _) = on_lab(cx, &fixture).await;
+    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    let tree = spoken(cx, window);
+    let expected = format!("For: A former member ({gone})");
+    assert!(tree.contains(&expected), "lacks {expected}: {tree}");
+}
+
 #[gpui_kit::test]
 async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -404,6 +423,7 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         .ends_with(GRACE_SETUP));
     let tree = spoken(cx, window);
     for expected in [
+        "For: Grace Example",
         "Issued by: Ada Example",
         "Issued: 15 December 2025, 00:00 UTC",
         "Expires: 16 December 2025, 00:00 UTC",

@@ -43,11 +43,13 @@ pub const AUDIT_LIST: &str = "Setup credentials issued";
 pub const AUDIT_LOADING: &str = "Loading the invitations…";
 pub const AUDIT_EMPTY: &str = "Nobody has been invited to this organisation yet.";
 pub const AUDIT_RECORD_LOADING: &str = "Loading the setup credential…";
+pub const ISSUED_FOR: &str = "For";
 pub const ISSUED_BY: &str = "Issued by";
 pub const ISSUED: &str = "Issued";
 pub const EXPIRES: &str = "Expires";
 pub const OUTCOME: &str = "Outcome";
 pub const NOT_USED: &str = "Not used";
+pub const EXPIRED: &str = "Not used, expired";
 pub const NOTE: &str = "Note";
 pub const SETUP_ID: &str = "Setup ID";
 
@@ -135,9 +137,11 @@ pub fn outcome(record: &SetupAudit, members: Option<&[OrganisationMember]>) -> S
 }
 
 /// The same on a card, without the name: that is most often who it was for.
-pub fn used(record: &SetupAudit) -> String {
+/// `now` is the time here.
+pub fn used(record: &SetupAudit, now: u64) -> String {
     match record.redeemed_at {
         Some(at) => format!("Used {}", format::date(at)),
+        None if record.expires_at <= now => EXPIRED.into(),
         None => NOT_USED.into(),
     }
 }
@@ -213,7 +217,8 @@ mod tests {
             audit_by(&record, Some(std::slice::from_ref(&ada))),
             "Ada Example"
         );
-        assert_eq!(used(&record), "Not used");
+        assert_eq!(used(&record, 1_765_843_199), "Not used");
+        assert_eq!(used(&record, 1_765_843_200), "Not used, expired");
         record.redeemed_at = Some(1_765_800_000);
         record.redeemed_by = ada.account_id;
         assert_eq!(
@@ -229,7 +234,7 @@ mod tests {
             outcome(&record, None),
             "Used by account 0b7d6c1e-3f2a-4c5d-8e9f-a0b1c2d3e4f5 on 15 December 2025"
         );
-        assert_eq!(used(&record), "Used 15 December 2025");
+        assert_eq!(used(&record, 1_765_843_200), "Used 15 December 2025");
         assert_eq!(
             super::super::dialogs::expiry(Some(1_765_843_200)),
             ["It expires on 16 December 2025, 00:00 UTC."]
