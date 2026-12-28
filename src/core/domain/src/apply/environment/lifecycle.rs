@@ -635,9 +635,10 @@ pub(in crate::apply) fn prepare(
             let mut value = live(reader, *project, *request_id, *generation)?;
             let mut lease = value.lease.ok_or(StoreError::Corrupt)?;
             let expected = match value.state {
+                EphemeralState::Pausing => true,
                 // After a restore from before the pause, or if a resumed one
                 // stopped just as control heard that it was ready.
-                EphemeralState::Pausing | EphemeralState::Ready => true,
+                EphemeralState::Ready => pause_fits(reader, &value)?,
                 // A resumed environment that cannot start is paused again.
                 EphemeralState::Admitted => lease.resumed_until.is_some(),
                 _ => false,

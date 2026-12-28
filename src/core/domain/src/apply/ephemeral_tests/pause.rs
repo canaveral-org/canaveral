@@ -370,10 +370,16 @@ fn an_environment_that_its_node_paused_before_a_restore_is_paused_again() {
     state(world.resume(world.owner, 1), EphemeralState::Resuming);
     state(world.admit(1), EphemeralState::Admitted);
     world.answer(1);
+    // The part of the disk for paused ones is full.
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
+    world.ready(2, size(100, 150));
+    world.ready(3, size(100, 150));
+    world.paused(2);
+    world.paused(3);
+    assert_eq!(world.stopped(1), refused);
     // Its end is not undone.
-    let ended = Applied::Rejected(ErrorCode::EphemeralTransition);
     state(world.release(1), EphemeralState::Released);
-    assert_eq!(world.stopped(1), ended);
+    assert_eq!(world.stopped(1), refused);
 }
 
 /// The scan for lapsed leases reads a few at a time. A paused environment does
