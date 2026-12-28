@@ -314,6 +314,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 

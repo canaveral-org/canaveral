@@ -294,21 +294,22 @@ enum Delivery {
     Bearer,
 }
 
-pub(crate) async fn sign_in<S: Store + 'static>(
-    state: &Arc<State<S>>,
-    req: Request,
-    source: IpAddr,
-    session_id: Uuid,
-    operation_id: Uuid,
-) -> ApiResult<Response> {
-    let supplied_origin = req.headers().contains_key(header::ORIGIN);
-    let input: Login = body(req).await?;
-    if matches!(input.delivery, Delivery::Cookie) && !supplied_origin {
-        return Err(ErrorCode::OriginRejected.into());
-    }
-    if input.password.is_empty() || input.password.len() > MAX_PASSWORD_BYTES {
+/// The rule for a password someone chooses.
+pub(crate) fn new_password(password: &str) -> ApiResult<()> {
+    if !(12..=MAX_PASSWORD_BYTES).contains(&password.len()) {
         return Err(ErrorCode::InvalidRequest.into());
     }
+    Ok(())
+}
+
+/// Checks `password` against the account under the sign-in limits, and
+/// returns the account version it was checked against.
+async fn verify<S: Store>(
+    state: &State<S>,
+    account_id: Uuid,
+    password: String,
+    source: IpAddr,
+) -> ApiResult<u64> {
     if !state
         .rate
         .lock()
@@ -318,12 +319,7 @@ pub(crate) async fn sign_in<S: Store + 'static>(
         return Err(ErrorCode::RateLimited.into());
     }
     let login = state
-        .read(
-            Actor::Internal,
-            QueryKind::Login {
-                account_id: input.account_id,
-            },
-        )
+        .read(Actor::Internal, QueryKind::Login { account_id })
         .await;
     let (version, hash) = match login {
         Ok(Versioned {
@@ -336,8 +332,7 @@ pub(crate) async fn sign_in<S: Store + 'static>(
         Err(error) => return Err(error),
         Ok(_) => return Err(ErrorCode::Internal.into()),
     };
-    let mut attempt =
-        RateLimit::begin(&state.rate, input.account_id, source.into(), Instant::now())?;
+    let mut attempt = RateLimit::begin(&state.rate, account_id, source.into(), Instant::now())?;
     // Queue only this account after distributed failures. Other accounts and
     // the sign-in hashing pool remain available during the delay.
     let paced = if let Some(pacer) = &attempt.pacer {
@@ -353,7 +348,6 @@ pub(crate) async fn sign_in<S: Store + 'static>(
     let permit = Arc::clone(&state.sign_in_slots)
         .try_acquire_owned()
         .map_err(|_| ErrorCode::Unavailable)?;
-    let password = input.password;
     let valid = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let _paced = paced;
@@ -367,9 +361,90 @@ pub(crate) async fn sign_in<S: Store + 'static>(
     })
     .await
     .map_err(|_| ErrorCode::Internal)?;
-    let version = version
+    version
         .filter(|_| valid)
-        .ok_or(ErrorCode::InvalidCredentials)?;
+        .ok_or_else(|| ErrorCode::InvalidCredentials.into())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PasswordChange {
+    current_password: String,
+    new_password: String,
+}
+
+/// Replaces the caller's password after checking the current one. A session
+/// alone, such as a stolen one, is not enough.
+pub(crate) async fn change_password<S: Store + 'static>(
+    state: &Arc<State<S>>,
+    actor: Actor,
+    req: Request,
+    source: IpAddr,
+    operation_id: Uuid,
+) -> ApiResult<Response> {
+    let account_id = match state.read(actor, QueryKind::Session).await?.value {
+        View::Session(session) => session.account_id,
+        _ => return Err(ErrorCode::Internal.into()),
+    };
+    let input: PasswordChange = body(req).await?;
+    if input.current_password.is_empty() || input.current_password.len() > MAX_PASSWORD_BYTES {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    new_password(&input.new_password)?;
+    let change = |checked_version, password| CommandV2 {
+        actor,
+        at: 0,
+        // The receipt never holds anything derived from a password.
+        operation: Some(Operation {
+            id: operation_id,
+            fingerprint: Fingerprint::of(b"change-password"),
+        }),
+        if_match: None,
+        mutation: Mutation::ChangePassword {
+            checked_version,
+            password,
+        },
+    };
+    // The current password no longer fits once the change committed, so a
+    // retry is answered from its receipt first.
+    if state
+        .replay(change(0, state.dummy.clone()))
+        .await?
+        .is_none()
+    {
+        let version = verify(state, account_id, input.current_password, source).await?;
+        let permit = Arc::clone(&state.setup_slots)
+            .try_acquire_owned()
+            .map_err(|_| ErrorCode::Unavailable)?;
+        let password = input.new_password;
+        let password = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            PasswordHash::prepare(&password)
+        })
+        .await
+        .map_err(|_| ErrorCode::Internal)?
+        .map_err(|_| ErrorCode::Internal)?;
+        state.propose(change(version, password)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
+pub(crate) async fn sign_in<S: Store + 'static>(
+    state: &Arc<State<S>>,
+    req: Request,
+    source: IpAddr,
+    session_id: Uuid,
+    operation_id: Uuid,
+) -> ApiResult<Response> {
+    let supplied_origin = req.headers().contains_key(header::ORIGIN);
+    let input: Login = body(req).await?;
+    if matches!(input.delivery, Delivery::Cookie) && !supplied_origin {
+        return Err(ErrorCode::OriginRejected.into());
+    }
+    if input.password.is_empty() || input.password.len() > MAX_PASSWORD_BYTES {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    let version = verify(state, input.account_id, input.password, source).await?;
     let token = generate(CredentialKind::Session)?;
     let verifier = token_verifier(CredentialKind::Session, &token, ErrorCode::Internal)?;
     let result = state

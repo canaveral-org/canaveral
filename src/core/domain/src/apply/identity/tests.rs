@@ -8,6 +8,9 @@ use super::*;
 use crate::store::MemoryTransaction;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "operator_tests.rs"]
+mod operator_tests;
+
 const AT: Timestamp = 1_000;
 const CONTROL: NodeActor = NodeActor {
     node_id: Uuid::from_u128(1),
@@ -837,6 +840,30 @@ fn mutation_rows(world: &World) -> Vec<(&'static str, Mutation, Option<Version>)
         ),
         ("sign-out", Mutation::SignOut, None),
         (
+            "invite-operator",
+            Mutation::InviteOperator {
+                operator_id: id(608),
+                setup: grant(67),
+                note: None,
+            },
+            None,
+        ),
+        (
+            "remove-operator",
+            Mutation::RemoveOperator {
+                operator_id: world.accounts[&Who::Operator],
+            },
+            Some(1),
+        ),
+        (
+            "change-password",
+            Mutation::ChangePassword {
+                checked_version: 1,
+                password: password(),
+            },
+            None,
+        ),
+        (
             "issue-lease-key",
             Mutation::IssueLeaseKey {
                 scope: LEASE,
@@ -875,6 +902,9 @@ redeem-setup                cred      cred   cred    cred    cred  cred  ok     
 accept-setup                ok        dup    dup     dup     cred  cred  cred   cred       cred     ok       cred
 sign-in                     403       403    403     403     403   401   401    401        401      403      ok
 sign-out                    ok        ok     ok      ok      403   401   401    401        401      ok       403
+invite-operator             ok        404    404     404     404   404   401    401        401      404      404
+remove-operator             last_operator 404 404    404     404   404   401    401        401      404      404
+change-password             ok        ok     ok      ok      403   401   401    401        401      ok       403
 issue-lease-key             404       404    ok      404     404   401   401    401        401      404      404
 ";
 
