@@ -74,6 +74,7 @@ fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermi
                 object,
                 generation,
                 images: Some(images()),
+                failure: None,
             },
             VisitAction::Reserve {
                 node,
@@ -138,6 +139,7 @@ fn a_restored_service_runs_again_as_a_writer_nobody_has_seen() {
                         object: f.service,
                         generation: 1,
                         images: Some(images()),
+                        failure: None,
                     },
                 ));
                 reserve_replica(&mut f.tx, f.service, 0);
@@ -289,6 +291,7 @@ fn offer_all(tx: &mut MemoryTransaction, services: [Object; 2]) -> Vec<Version> 
                     object,
                     generation,
                     images: Some(images()),
+                    failure: None,
                 },
             ));
             place_replica(tx, object, 0);
@@ -335,6 +338,7 @@ fn a_service_that_finished_does_not_run_again_after_a_restore() {
                     object: service,
                     generation: 1,
                     images: Some(images()),
+                    failure: None,
                 },
             ));
             assert_eq!(place_replica(&mut tx, service, 0), HOST);
