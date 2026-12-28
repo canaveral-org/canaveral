@@ -4247,7 +4247,15 @@ async fn existing_account_accepts_invitation() {
 #[tokio::test]
 async fn receipt_quota_still_replays() {
     let f = Fixture::build().await;
-    let server = f.serve().await;
+    let store = refused_changes::Counted::new(&f.s);
+    let server = Server::start_with(
+        Arc::clone(&store),
+        ListenConfig {
+            bind: ([127, 0, 0, 1], 0).into(),
+            ..ListenConfig::default()
+        },
+    )
+    .await;
     let viewer = f.auth("viewer");
     let operation = Uuid::new_v4();
     let body = Some(json!({"displayName": "Test name at capacity"}));
@@ -4268,11 +4276,14 @@ async fn receipt_quota_still_replays() {
             .await
             .assert_status(200);
     }
+    assert_eq!(store.take(), usize::from(RECEIPT_QUOTA));
     let version = u64::from(RECEIPT_QUOTA) + 1;
     server
         .send(Method::PATCH, "/me", viewer, body.clone(), Some(version))
         .await
         .code(ErrorCode::ReceiptQuotaExceeded);
+    // Every proposal is written to the log, also a refused one.
+    assert_eq!(store.take(), 0, "the refused change was proposed");
     let replay = server
         .send_id(Method::PATCH, "/me", viewer, body, Some(1), operation)
         .await;
