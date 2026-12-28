@@ -111,7 +111,7 @@ your own backup of the state directory first.
 Replicated clusters: `--allow-state-format-change` permits a local change
 only. It cannot keep a mixed group available or coordinate rollback across
 nodes. A rolling upgrade across a replication protocol change, such as
-database schema 59 to 60, is unsupported. Plan for loss of quorum.
+database schema 63 to 64, is unsupported. Plan for loss of quorum.
 
 One control node with host-only workers: only the control node holds the
 cluster's database, and workers do not use the replication protocol, so there

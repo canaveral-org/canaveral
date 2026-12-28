@@ -11,8 +11,11 @@ use std::{
 
 use canaveral_sdk::{
     collect_pages,
-    types::{Id, NodeUsage, OrganisationListItem, Project, ServiceResource},
-    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListOptions,
+    types::{
+        Id, NodeMetrics, NodeMetricsList, NodeUsage, OrganisationListItem, Project, ServiceResource,
+    },
+    Call, CanaveralClient, Error, ErrorCode, GetServiceOptions, ListNodeMetricsOptions,
+    ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Entity};
 use serde_json::Value;
@@ -116,6 +119,25 @@ pub fn node_usages(nodes: Vec<Id>, cx: &mut App) -> Entity<Live<HashMap<Id, Node
                         }
                     });
                     Ok(read.await?.into_iter().flatten().collect())
+                })
+            }),
+            |_| false,
+            cx,
+        )
+        .while_seen()
+    })
+}
+
+/// What each machine uses now, as it was measured last: `listNodeMetrics`.
+pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
+    cx.new(|cx| {
+        Live::new(
+            Arc::new(|client: &CanaveralClient| {
+                let call = client.list_node_metrics(ListNodeMetricsOptions::default());
+                Box::pin(async move {
+                    let list: NodeMetricsList =
+                        one(call, |value| serde_json::from_value(value).ok()).await?;
+                    Ok(list.nodes.into_iter().map(|of| (of.node_id, of)).collect())
                 })
             }),
             |_| false,
