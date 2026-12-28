@@ -515,7 +515,7 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id: Reference::Id(id) }, ..
+            command: Service::Show { id: crate::cli::reference::Reference::Id(id) }, ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);
