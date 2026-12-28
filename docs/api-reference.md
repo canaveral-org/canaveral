@@ -3359,7 +3359,7 @@ Path parameters:
 | `projectId` | `Id` | yes |  |
 | `requestId` | `Id` | yes |  |
 | `leaseId` | `Id` | yes |  |
-| `capabilityOperation` | one of `files.list`, `files.stat`, `files.read`, `files.write`, `files.upload`, `files.download`, `files.delete`, `terminal.open`, `terminal.attach`, `terminal.resize`, `terminal.write`, `terminal.reconnect`, `terminal.close`, `commands.run`, `commands.inspect`, `commands.cancel`, `display.open`, `display.frames`, `display.close`, `input.pointer`, `input.keys`, `input.text`, `input.gestures`, `accessibility.tree`, `accessibility.query`, `accessibility.act`, `apps.install`, `apps.launch`, `apps.terminate`, `apps.list`, `network.tunnel`, `network.forward`, `lifecycle.start`, `lifecycle.stop`, `lifecycle.restart`, `lifecycle.snapshot`, `lifecycle.restore` | yes |  |
+| `capabilityOperation` | one of `files.list`, `files.stat`, `files.read`, `files.write`, `files.upload`, `files.download`, `files.delete`, `terminal.open`, `terminal.attach`, `terminal.resize`, `terminal.write`, `terminal.reconnect`, `terminal.close`, `commands.run`, `commands.inspect`, `commands.cancel`, `display.open`, `display.frames`, `display.close`, `display.record`, `input.pointer`, `input.keys`, `input.text`, `input.gestures`, `accessibility.tree`, `accessibility.query`, `accessibility.act`, `apps.install`, `apps.launch`, `apps.terminate`, `apps.list`, `apps.remove`, `apps.open`, `apps.notify`, `apps.log`, `apps.crashes`, `apps.crash`, `network.tunnel`, `network.forward`, `lifecycle.start`, `lifecycle.stop`, `lifecycle.restart`, `lifecycle.snapshot`, `lifecycle.restore`, `device.controls`, `device.press`, `device.set` | yes |  |
 
 Headers:
 
@@ -6066,9 +6066,17 @@ Messages: to the API none, from the API none.
 | `AccessibilityTree` | `canaveral_sdk::types::AccessibilityTree` |
 | `Account` | `canaveral_sdk::types::Account` |
 | `AccountPatch` | `canaveral_sdk::types::AccountPatch` |
+| `AppCrash` | `canaveral_sdk::types::AppCrash` |
+| `AppCrashPage` | `canaveral_sdk::types::AppCrashPage` |
+| `AppCrashRead` | `canaveral_sdk::types::AppCrashRead` |
 | `AppId` | `canaveral_sdk::types::AppId` |
 | `AppInstall` | `canaveral_sdk::types::AppInstall` |
+| `AppLink` | `canaveral_sdk::types::AppLink` |
 | `AppList` | `canaveral_sdk::types::AppList` |
+| `AppLog` | `canaveral_sdk::types::AppLog` |
+| `AppLogLine` | `canaveral_sdk::types::AppLogLine` |
+| `AppLogPage` | `canaveral_sdk::types::AppLogPage` |
+| `AppMessage` | `canaveral_sdk::types::AppMessage` |
 | `AppPage` | `canaveral_sdk::types::AppPage` |
 | `BearerSession` | `canaveral_sdk::types::BearerSession` |
 | `BrowserSession` | `canaveral_sdk::types::BrowserSession` |
@@ -6114,11 +6122,25 @@ Messages: to the API none, from the API none.
 | `DatabasePage` | `canaveral_sdk::types::DatabasePage` |
 | `DatabaseResource` | `canaveral_sdk::types::DatabaseResource` |
 | `DatabaseSpec` | `canaveral_sdk::types::DatabaseSpec` |
+| `DeviceAppearance` | `canaveral_sdk::types::DeviceAppearance` |
+| `DeviceButton` | `canaveral_sdk::types::DeviceButton` |
+| `DeviceControls` | `canaveral_sdk::types::DeviceControls` |
+| `DeviceLanguage` | `canaveral_sdk::types::DeviceLanguage` |
+| `DeviceLocation` | `canaveral_sdk::types::DeviceLocation` |
+| `DevicePermission` | `canaveral_sdk::types::DevicePermission` |
+| `DevicePermit` | `canaveral_sdk::types::DevicePermit` |
+| `DevicePress` | `canaveral_sdk::types::DevicePress` |
+| `DeviceRotation` | `canaveral_sdk::types::DeviceRotation` |
+| `DeviceSetting` | `canaveral_sdk::types::DeviceSetting` |
 | `DisplayControl` | `canaveral_sdk::types::DisplayControl` |
 | `DisplayEvent` | `canaveral_sdk::types::DisplayEvent` |
 | `DisplayFrame` | `canaveral_sdk::types::DisplayFrame` |
 | `DisplayFrames` | `canaveral_sdk::types::DisplayFrames` |
 | `DisplayOpen` | `canaveral_sdk::types::DisplayOpen` |
+| `DisplayRecordingChange` | `canaveral_sdk::types::DisplayRecordingChange` |
+| `DisplayRecordingId` | `canaveral_sdk::types::DisplayRecordingId` |
+| `DisplayRecordingRead` | `canaveral_sdk::types::DisplayRecordingRead` |
+| `DisplayRecordingReady` | `canaveral_sdk::types::DisplayRecordingReady` |
 | `DisplaySubscribe` | `canaveral_sdk::types::DisplaySubscribe` |
 | `DisplayViewId` | `canaveral_sdk::types::DisplayViewId` |
 | `EnrolmentProblem` | `canaveral_sdk::types::EnrolmentProblem` |

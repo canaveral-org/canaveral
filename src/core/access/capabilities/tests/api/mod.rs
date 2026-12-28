@@ -151,6 +151,24 @@ const ARGUMENT_RULES: Rules = &[
     ("accessibility.tree", &[("limit", AtLeast(1))]),
     ("accessibility.query", &[("limit", AtLeast(1))]),
     ("apps.list", &[("limit", AtLeast(1))]),
+    ("apps.log", &[("limit", AtLeast(1))]),
+    ("apps.crashes", &[("limit", AtLeast(1))]),
+    ("apps.crash", &[("limit", AtLeast(1))]),
+    ("display.record stop", &[("recording", AtLeast(1))]),
+    (
+        "display.record read",
+        &[("recording", AtLeast(1)), ("limit", AtLeast(1))],
+    ),
+    ("device.press", &[("button", Known(BUTTONS))]),
+    ("device.set rotation", &[("value", Known(ORIENTATIONS))]),
+    (
+        "device.set appearance",
+        &[("value", Known(&["light", "dark"]))],
+    ),
+    (
+        "device.set permission",
+        &[("permission", Known(PERMISSIONS))],
+    ),
     (
         "network.tunnel",
         &[("port", AtLeast(1)), ("stream", AtLeast(1))],
@@ -202,6 +220,41 @@ const RESULT_RULES: Rules = &[
         &[("cursor", Present), ("entries.0.parent", Present)],
     ),
     ("AppPage", &[("cursor", Present)]),
+    ("AppLogPage", &[("cursor", Present)]),
+    ("AppCrashPage", &[("cursor", Present)]),
+    (
+        "DeviceControls",
+        &[
+            ("buttons.0", Known(BUTTONS)),
+            ("settings.0", Known(SETTINGS)),
+            ("permissions.0", Known(PERMISSIONS)),
+        ],
+    ),
+    ("RecordingId", &[("recording", AtLeast(1))]),
+    ("RecordingReady", &[("recording", AtLeast(1))]),
+];
+
+const BUTTONS: &[&str] = &["home", "lock", "side", "siri", "volume_up", "volume_down"];
+const ORIENTATIONS: &[&str] = &[
+    "portrait",
+    "portrait_upside_down",
+    "landscape_left",
+    "landscape_right",
+];
+const SETTINGS: &[&str] = &[
+    "rotation",
+    "appearance",
+    "language",
+    "location",
+    "permission",
+];
+const PERMISSIONS: &[&str] = &[
+    "camera",
+    "contacts",
+    "location",
+    "microphone",
+    "notifications",
+    "photos",
 ];
 
 const FILE_KINDS: &[&str] = &["file", "directory", "other"];
@@ -241,6 +294,11 @@ const RESULTS: &[(&str, &str)] = &[
     ("AccessibilityPage", "AccessibilityPage"),
     ("AppId", "AppId"),
     ("AppPage", "AppPage"),
+    ("AppLogPage", "AppLogPage"),
+    ("AppCrashPage", "AppCrashPage"),
+    ("DeviceControls", "DeviceControls"),
+    ("RecordingId", "DisplayRecordingId"),
+    ("RecordingReady", "DisplayRecordingReady"),
     ("SnapshotId", "LifecycleSnapshotId"),
 ];
 
@@ -273,7 +331,7 @@ impl Api {
             .unwrap()
     }
 
-    /// The argument object of each operation, or of each transfer step.
+    /// The argument object of each operation, or of each of its steps or settings.
     fn arguments(&self) -> BTreeMap<String, &Value> {
         let mut arguments = BTreeMap::new();
         for envelope in ["CapabilityNumberedRequest", "CapabilityUnnumberedRequest"] {
@@ -290,7 +348,9 @@ impl Api {
                     None => vec![schema],
                 };
                 for option in options {
-                    let step = &option["properties"]["step"];
+                    let option = self.resolve(option);
+                    let fields = &option["properties"];
+                    let step = fields.get("setting").unwrap_or(&fields["step"]);
                     let steps = match step["enum"].as_array() {
                         Some(steps) => steps.iter().collect(),
                         None => vec![&step["const"]],
@@ -348,6 +408,20 @@ fn label(operation: &str, step: Option<&str>) -> String {
     step.map_or(operation.into(), |step| format!("{operation} {step}"))
 }
 
+/// The step or the setting that says which record these arguments are.
+fn step(arguments: &Value) -> Option<&str> {
+    let tag = arguments.get("setting").or_else(|| arguments.get("step"));
+    tag.and_then(Value::as_str)
+}
+
+/// The call as the results name it. Every setting has the same one.
+fn result<'a>(name: &'a str, call: &Request) -> &'a str {
+    match call.operation {
+        Operation::DeviceSet => "device.set",
+        _ => name,
+    }
+}
+
 fn join(path: &str, name: &str) -> String {
     if path.is_empty() {
         name.into()
@@ -370,14 +444,18 @@ fn calls() -> Vec<(String, Request)> {
         let declared = match operation {
             Operation::FilesUpload => Some(("upload", Upload::STEPS)),
             Operation::FilesDownload => Some(("download", Download::STEPS)),
+            Operation::DisplayRecord => Some(("recording", Recording::STEPS)),
+            Operation::DeviceSet => Some(("setting", DeviceSetting::STEPS)),
             _ => None,
         };
         let arguments: Vec<Value> = match declared {
             Some((key, steps)) => {
                 let samples = transfers[key].as_array().unwrap();
-                let found: Vec<_> = samples.iter().map(|sample| &sample["step"]).collect();
-                assert_eq!(found, steps.iter().collect::<Vec<_>>());
-                let known = samples.iter().filter(|sample| sample["step"] != "unknown");
+                let found: Vec<_> = samples.iter().map(step).collect();
+                assert_eq!(found, steps.iter().copied().map(Some).collect::<Vec<_>>());
+                let known = samples
+                    .iter()
+                    .filter(|sample| step(sample) != Some("unknown"));
                 known.cloned().collect()
             }
             None => vec![fixture.arguments],
@@ -388,7 +466,7 @@ fn calls() -> Vec<(String, Request)> {
                     *env = json!({"LANG": "C"});
                 }
             }
-            let name = label(name, arguments["step"].as_str());
+            let name = label(name, step(&arguments));
             let mut call = Request::new(*operation, None, arguments).unwrap();
             call.mutation = call.requires_mutation().unwrap().then_some(1);
             // The sample names every Rust field: encoding adds none.
@@ -667,7 +745,15 @@ fn operations_match_the_api() {
     let declared: BTreeSet<_> = calls.iter().map(|(name, _)| name.clone()).collect();
     let arguments = api.arguments();
     assert_eq!(arguments.keys().cloned().collect::<BTreeSet<_>>(), declared);
-    assert_eq!(api.results().into_keys().collect::<BTreeSet<_>>(), declared);
+    let returning: BTreeSet<_> = calls
+        .iter()
+        .map(|(name, call)| result(name, call))
+        .collect();
+    let results = api.results();
+    assert_eq!(
+        results.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        returning
+    );
 
     let schema = api.validator(api.named("CapabilityRequest"));
     let envelopes = ["CapabilityNumberedRequest", "CapabilityUnnumberedRequest"]
@@ -842,7 +928,7 @@ fn results_match_the_api() {
     // the same bounds.
     let results = api.results();
     for (name, call) in calls() {
-        let schema = api.validator(results[&name]);
+        let schema = api.validator(results[result(&name, &call)]);
         let validate = call.success_validator(ContractVersion::V1);
         for (record, sample) in &samples {
             assert_eq!(
@@ -883,6 +969,18 @@ fn enums_and_bounds_match_the_api() {
         DeadlineExceeded, Io);
     let kinds = known!(FileKind: File, Directory, Other);
     let states = known!(ProcessState: Running, Exited, Cancelled, TimedOut, Failed);
+    let buttons = known!(DeviceButton: Home, Lock, Side, Siri, VolumeUp, VolumeDown);
+    let settings = known!(DeviceSettingKind: Rotation, Appearance, Language, Location, Permission);
+    let permissions = known!(DevicePermission: Camera, Contacts, Location, Microphone,
+        Notifications, Photos);
+    let orientations = known!(DeviceOrientation: Portrait, PortraitUpsideDown, LandscapeLeft,
+        LandscapeRight);
+    assert_eq!(names(&buttons), BUTTONS);
+    assert_eq!(names(&settings), SETTINGS);
+    assert_eq!(names(&permissions), PERMISSIONS);
+    assert_eq!(names(&orientations), ORIENTATIONS);
+    assert_eq!(api.named("DeviceButton")["enum"], buttons);
+    assert_eq!(api.named("DevicePermission")["enum"], permissions);
     assert_eq!(names(&errors), ERRORS);
     assert_eq!(names(&kinds), FILE_KINDS);
     assert_eq!(names(&states), PROCESS_STATES);

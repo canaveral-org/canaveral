@@ -9258,11 +9258,11 @@ coverage:
     checks:
       - job: core/capability-agent
         tests:
-          - contracts::stream_roles_and_reply_shapes_cover_all_nine_capabilities
+          - contracts::stream_roles_and_reply_shapes_cover_all_ten_capabilities
           - protocol::guest_notifications_cannot_choose_identifiers_or_cross_purposes
       - job: core/capability-windows
         tests:
-          - contracts::stream_roles_and_reply_shapes_cover_all_nine_capabilities
+          - contracts::stream_roles_and_reply_shapes_cover_all_ten_capabilities
           - protocol::guest_notifications_cannot_choose_identifiers_or_cross_purposes
   - capabilities:
       - feature:agent-stream-isolated-expiry
