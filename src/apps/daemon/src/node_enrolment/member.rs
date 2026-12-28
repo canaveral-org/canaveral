@@ -2353,7 +2353,7 @@ pub(super) async fn poll_client(
         Some((key, certificate)),
     )
     .await?;
-    placement_server(
+    pinned_voter(
         &stream,
         state.installation_id,
         &state.authorities,
