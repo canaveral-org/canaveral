@@ -1,0 +1,228 @@
+//! Plugs the things of a project into the canvas. The canvas asks these
+//! providers what a block looks like and what may be done with it, and they
+//! answer from the last [`Map`].
+
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
+
+use super::{
+    layout::arrange,
+    map::{Line, Map, Thing},
+    text,
+};
+use crate::canvas::{
+    Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, ConnectionId,
+    Direction, Endpoint, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
+};
+
+/// A connection to a port of a service.
+const TRAFFIC: PortType = PortType("traffic");
+/// A folder that a service keeps its data in.
+const STORAGE: PortType = PortType("storage");
+
+const fn port(name: &'static str, side: Side, kind: PortType, direction: Direction) -> Port {
+    Port {
+        name,
+        side,
+        kind,
+        direction,
+        capacity: None,
+    }
+}
+
+const SENDS: &str = "sends to";
+const RECEIVES: &str = "receives";
+const KEEPS: &str = "keeps data in";
+const HOLDS: &str = "holds data of";
+
+static ROUTE_PORTS: &[Port] = &[port(SENDS, Side::Right, TRAFFIC, Direction::Output)];
+static SERVICE_PORTS: &[Port] = &[
+    port(RECEIVES, Side::Left, TRAFFIC, Direction::Input),
+    port(KEEPS, Side::Right, STORAGE, Direction::Output),
+];
+static VOLUME_PORTS: &[Port] = &[port(HOLDS, Side::Left, STORAGE, Direction::Input)];
+
+const ROUTE: &str = "public address";
+const SERVICE: &str = "service";
+const VOLUME: &str = "volume";
+
+const fn color(light: u32, dark: u32) -> BlockColor {
+    BlockColor {
+        light: Rgb(light),
+        dark: Rgb(dark),
+    }
+}
+
+fn kind(thing: Thing) -> &'static str {
+    match thing {
+        Thing::Route(_) => ROUTE,
+        Thing::Service(_) => SERVICE,
+        Thing::Volume(_) => VOLUME,
+    }
+}
+
+/// What the providers of one canvas know.
+#[derive(Default)]
+struct Known {
+    map: RefCell<Map>,
+    things: RefCell<BTreeMap<BlockId, Thing>>,
+    /// The connection to Canaveral is lost, so what shows may be old.
+    stale: Cell<bool>,
+}
+
+struct Things(Rc<Known>);
+
+impl Provider for Things {
+    fn visual(&self, block: BlockId, _: Zoom) -> BlockVisual {
+        let things = self.0.things.borrow();
+        let map = self.0.map.borrow();
+        things
+            .get(&block)
+            .and_then(|thing| map.blocks.get(thing))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn action(&self, block: BlockId, action: Action) -> Option<Result<(), Refusal>> {
+        let thing = *self.0.things.borrow().get(&block)?;
+        self.0.map.borrow().blocks.get(&thing)?;
+        Some(match action {
+            Action::Look => Ok(()),
+            Action::Open => match thing {
+                Thing::Volume(_) => Err(Refusal::new(text::VOLUME_NOT_OPENED)),
+                Thing::Route(_) | Thing::Service(_) => Ok(()),
+            },
+            _ if self.0.stale.get() => Err(Refusal::new(text::STALE)),
+            Action::Move => Ok(()),
+            Action::Change | Action::ConnectFrom | Action::ConnectTo | Action::Remove => {
+                Err(Refusal::new(text::NOT_HERE))
+            }
+        })
+    }
+}
+
+/// Keeps a canvas the same as the project.
+pub struct ProjectBlocks {
+    known: Rc<Known>,
+    ids: BTreeMap<Thing, BlockId>,
+    lines: BTreeMap<Line, ConnectionId>,
+    next: u64,
+}
+
+impl ProjectBlocks {
+    /// An empty canvas that knows the kinds of blocks of a project.
+    pub fn canvas() -> (Self, Canvas) {
+        let known = Rc::new(Known::default());
+        let mut registry = Registry::default();
+        let (neutral, blue, purple) = (
+            color(0x57534d, 0xd6d2cb),
+            color(0x2b5fb0, 0x7fb0f5),
+            color(0x7447b8, 0xc29bf2),
+        );
+        for (name, icon, color, ports) in [
+            (ROUTE, "icons/globe.svg", neutral, ROUTE_PORTS),
+            (SERVICE, "icons/frame.svg", blue, SERVICE_PORTS),
+            (VOLUME, "icons/hard-drive.svg", purple, VOLUME_PORTS),
+        ] {
+            let kind = BlockKind {
+                name,
+                icon,
+                color,
+                ports,
+            };
+            registry
+                .register(kind, Things(known.clone()))
+                .expect("each kind has its own name");
+        }
+        let blocks = Self {
+            known,
+            ids: BTreeMap::new(),
+            lines: BTreeMap::new(),
+            next: 0,
+        };
+        (blocks, Canvas::new(registry))
+    }
+
+    pub fn thing(&self, block: BlockId) -> Option<Thing> {
+        self.known.things.borrow().get(&block).copied()
+    }
+
+    /// Everything on the canvas.
+    pub fn all(&self) -> impl Iterator<Item = (Thing, BlockId)> + '_ {
+        self.ids.iter().map(|(thing, block)| (*thing, *block))
+    }
+
+    pub fn block(&self, thing: Thing) -> Option<BlockId> {
+        self.ids.get(&thing).copied()
+    }
+
+    /// Whether what shows may be old. Refresh the view after a change.
+    pub fn set_stale(&self, stale: bool) -> bool {
+        self.known.stale.replace(stale) != stale
+    }
+
+    /// Makes the canvas show `map`: what is gone disappears with its lines,
+    /// and every block goes to its saved place. A block without one gets the
+    /// place that [`arrange`] gives it.
+    pub fn show(
+        &mut self,
+        map: Map,
+        saved: &BTreeMap<Thing, BlockPosition>,
+        canvas: &mut Canvas,
+    ) -> Result<(), Refusal> {
+        let gone: Vec<_> = self
+            .lines
+            .keys()
+            .filter(|line| !map.lines.contains(line))
+            .copied()
+            .collect();
+        for line in gone {
+            let id = self.lines.remove(&line).expect("a line of this canvas");
+            canvas.forget_connection(id)?;
+        }
+        let gone: Vec<_> = self
+            .ids
+            .keys()
+            .filter(|thing| !map.blocks.contains_key(thing))
+            .copied()
+            .collect();
+        for thing in gone {
+            let id = self.ids.remove(&thing).expect("a block of this canvas");
+            self.known.things.borrow_mut().remove(&id);
+            canvas.forget_block(id)?;
+        }
+        let places = arrange(&map, saved);
+        let lines = map.lines.clone();
+        self.known.map.replace(map);
+        for (thing, place) in places {
+            if let Some(id) = self.ids.get(&thing) {
+                canvas.place_block(*id, place)?;
+                continue;
+            }
+            let id = BlockId(self.next);
+            self.next += 1;
+            self.known.things.borrow_mut().insert(id, thing);
+            self.ids.insert(thing, id);
+            canvas.observe_block_at(id, kind(thing), place)?;
+        }
+        for line in lines {
+            if self.lines.contains_key(&line) {
+                continue;
+            }
+            let (from, to) = match line.to {
+                Thing::Volume(_) => (KEEPS, HOLDS),
+                _ => (SENDS, RECEIVES),
+            };
+            let end = |thing: &Thing, port: &str| Endpoint {
+                block: self.ids[thing],
+                port: port.into(),
+            };
+            let id = canvas.observe_connection(end(&line.from, from), end(&line.to, to))?;
+            self.lines.insert(line, id);
+        }
+        Ok(())
+    }
+}
