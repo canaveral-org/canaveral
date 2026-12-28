@@ -13,7 +13,9 @@ use common::{
     click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
     visit, Fixture,
 };
-use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+};
 use serde_json::json;
 
 async fn on_map(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandle, Entity<Shell>) {
@@ -208,6 +210,7 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
     assert_eq!(reads(), (1, 1));
     wait(cx);
     assert_eq!(reads(), (2, 2));
+    assert_spoken(&spoken(cx, window), &["Everything is healthy"]);
 
     // The last answer was still on screen, so one more read follows it.
     visit(cx, window, &shell, Route::Connection);
@@ -216,12 +219,15 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
         assert_eq!(reads(), (3, 3));
     }
     // It catches up at once. What it said before may be hours old, so that is
-    // gone before the new answer is there.
-    cx.update_window(window, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
-    })
-    .unwrap();
-    let tree = spoken(cx, window);
+    // gone before the new answer is there. One step, so that no answer can land
+    // before the first frame.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(Route::Nodes, window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
     assert_spoken(&tree, &["Every machine is healthy", words::WORK_LOADING]);
     for old in ["Everything is healthy", "% reserved", "orders"] {
         assert!(!tree.contains(old), "{old}: {tree}");
