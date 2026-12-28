@@ -321,7 +321,7 @@ pub fn check_snapshot_row(
         ) if *project == image.project
             && *id == image.id
             && !id.is_nil()
-            && image.version > 0
+            && image.version == 1
             && image.spec.valid() => {}
         (RecordKey::OwnImageCount(_), Record::OwnImageCount(count))
             if (1..=crate::MAX_OWN_IMAGES).contains(count) => {}

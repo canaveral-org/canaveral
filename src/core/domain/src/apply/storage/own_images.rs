@@ -76,7 +76,11 @@ fn remove(reader: &impl Reader, object: Object, expected: Option<Version>) -> De
     let Resource::OwnImage(image) = required(reader, object)? else {
         return Err(StoreError::Corrupt.into());
     };
-    mutation::expect_version(image.version, expected)?;
+    if expected.ok_or(ErrorCode::PreconditionRequired)? != image.version {
+        return Ok(Plan::new(Applied::PermanentVersionConflict {
+            version: image.version,
+        }));
+    }
     if starts_a_machine(reader, project, object.id)? {
         return Err(ErrorCode::SystemImageInUse.into());
     }

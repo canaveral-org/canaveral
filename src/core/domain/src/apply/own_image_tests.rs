@@ -124,13 +124,17 @@ fn a_removed_image_keeps_its_id_and_frees_its_place() {
     );
     assert_eq!(
         f.send(f.owner, Some(2), remove(first)),
-        Applied::Rejected(ErrorCode::VersionConflict)
+        Applied::PermanentVersionConflict { version: 1 }
+    );
+    assert_eq!(
+        f.send(f.owner, None, remove(first)),
+        Applied::Rejected(ErrorCode::PreconditionRequired)
     );
     assert_eq!(f.send(f.owner, Some(1), remove(first)), Applied::Empty);
-    assert!(matches!(
+    assert_eq!(
         f.send(f.owner, None, add(first)),
-        Applied::Rejected(_)
-    ));
+        Applied::Rejected(ErrorCode::AlreadyExists)
+    );
     added(f.send(f.owner, None, add(third)));
     assert_eq!(
         f.tx.get(&count),
@@ -181,4 +185,102 @@ fn an_image_stays_while_a_vm_of_its_project_starts_from_it() {
     let gone = run(&mut f.tx, confirm);
     assert!(!matches!(gone, Applied::Rejected(_)), "{gone:?}");
     assert_eq!(f.send(f.owner, Some(1), remove(image)), Applied::Empty);
+}
+
+#[test]
+fn a_project_with_an_image_stays_until_the_image_is_removed() {
+    let mut f = Fixture::new();
+    let image = own_image_object(f.project, id(800));
+    added(f.send(f.owner, None, add(image)));
+    let delete = Mutation::Delete {
+        object: project_object(f.project),
+    };
+    assert_eq!(
+        f.send(f.owner, Some(1), delete.clone()),
+        Applied::Rejected(ErrorCode::ParentNotEmpty)
+    );
+    assert_eq!(f.send(f.owner, Some(1), remove(image)), Applied::Empty);
+    let gone = f.send(f.owner, Some(1), delete);
+    assert!(!matches!(gone, Applied::Rejected(_)), "{gone:?}");
+}
+
+#[test]
+fn only_the_project_hears_of_its_images() {
+    let mut f = Fixture::new();
+    let object = own_image_object(f.project, id(800));
+    let watches = [
+        (f.viewer, f.project, 2),
+        (f.owner, f.project, 2),
+        (f.other, f.foreign_project, 0),
+    ]
+    .map(|(actor, project, expected)| {
+        let watch = WatchScope::Project { project };
+        let query = Query {
+            actor,
+            at: AT,
+            kind: QueryKind::WatchCheckpoint(watch),
+        };
+        let point = read_view(&f.tx, query).unwrap().unwrap();
+        let View::WatchCheckpoint(grant) = point.value else {
+            panic!("expected a watch checkpoint");
+        };
+        let scope = Scope {
+            actor,
+            watch,
+            grant,
+            at: AT,
+            limit: 10,
+        };
+        (scope, point.cursor, expected)
+    });
+    added(f.send(f.owner, None, add(object)));
+    assert_eq!(f.send(f.owner, Some(1), remove(object)), Applied::Empty);
+    for (scope, cursor, expected) in watches {
+        let batch = scan_changes(&f.tx, scope, cursor).unwrap().unwrap();
+        let seen = batch
+            .records
+            .iter()
+            .filter(|record| record.subject == Subject::Object(object))
+            .count();
+        assert_eq!(seen, expected, "{:?}", scope.actor);
+    }
+}
+
+#[test]
+fn a_snapshot_with_a_broken_image_is_refused() {
+    let project = Fixture::new().project;
+    let object = own_image_object(project, id(800));
+    let key = RecordKey::Subject(Subject::Object(object));
+    let check = |key: &RecordKey, record: &Record| {
+        crate::persistence::check_snapshot_row(key, record, id(1))
+    };
+    let good = OwnImage {
+        id: object.id,
+        project,
+        version: 1,
+        spec: spec(),
+    };
+    let row = |image: &OwnImage| Record::Resource(Resource::OwnImage(Box::new(image.clone())));
+    assert_eq!(check(&key, &row(&good)), Ok(()));
+    let count = RecordKey::OwnImageCount(project);
+    assert_eq!(
+        check(&count, &Record::OwnImageCount(MAX_OWN_IMAGES)),
+        Ok(())
+    );
+
+    let refused = Err("invalid system image row in snapshot");
+    let changes: [fn(&mut OwnImage); 3] = [
+        |image| image.id = id(801),
+        |image| image.version = 2,
+        |image| image.spec.checksum = "latest".into(),
+    ];
+    for change in changes {
+        let mut image = good.clone();
+        change(&mut image);
+        assert_eq!(check(&key, &row(&image)), refused, "{image:?}");
+    }
+    for number in [0, MAX_OWN_IMAGES + 1] {
+        assert_eq!(check(&count, &Record::OwnImageCount(number)), refused);
+    }
+    assert_eq!(check(&count, &row(&good)), refused);
 }

@@ -1486,6 +1486,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SystemImageQuota => w(
+            "The project has as many system images of its own as it may.",
+            "Remove one that no virtual machine uses.",
+        ),
+        SystemImageInUse => w(
+            "A virtual machine still uses this system image.",
+            "Remove that virtual machine first.",
+        ),
         SecretQuota => w(
             "The project has as many secrets as it may.",
             "Delete one that no service uses.",

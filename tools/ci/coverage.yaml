@@ -13149,6 +13149,9 @@ coverage:
           - canaveral_store::snapshot::an_own_image_its_count_and_receipt_survive_restart_and_snapshot
           - canaveral_domain::apply::cluster_tests::own_image_tests::a_removed_image_keeps_its_id_and_frees_its_place
           - canaveral_domain::apply::cluster_tests::own_image_tests::an_image_stays_while_a_vm_of_its_project_starts_from_it
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_project_with_an_image_stays_until_the_image_is_removed
+          - canaveral_domain::apply::cluster_tests::own_image_tests::only_the_project_hears_of_its_images
+          - canaveral_domain::apply::cluster_tests::own_image_tests::a_snapshot_with_a_broken_image_is_refused
       - job: core/sdk
         tests:
           - types::a_system_image_is_read_with_and_without_a_publisher

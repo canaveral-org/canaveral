@@ -285,7 +285,7 @@ enum Operation {
         #[command(subcommand)]
         command: model::Command,
     },
-    /// See the system images that VMs start from.
+    /// See the system images that VMs start from, and add your own.
     Image {
         #[command(flatten)]
         place: Place,
