@@ -9,8 +9,9 @@ use crate::node_enrolment::member::connect;
 use canaveral_store::{
     replication::{
         Clock, ConsensusGate, ControlEndpoints, DepartingVoter, DurableChange, FaultAction,
-        LeaderBarrier, LeaderBarrierError, MembershipChange, MembershipError, MembershipIntent,
-        MemoryNetwork, Peer, ReplicationOptions, Task, TokioClock, TrustCheckpointArchive,
+        LeaderBarrier, LeaderBarrierError, LogPosition, MembershipChange, MembershipError,
+        MembershipIntent, MemoryNetwork, Peer, ReplicationOptions, Task, TokioClock,
+        TrustCheckpointArchive,
     },
     CompactionOptions, OpenOptions, StartupOptions, StoreMarker,
 };
@@ -21,6 +22,8 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+#[path = "renewal_replication_tests/departing_signers.rs"]
+mod departing_signers;
 #[path = "renewal_replication_tests/learner_staging.rs"]
 mod learner_staging;
 #[path = "renewal_replication_tests/promise.rs"]
@@ -342,6 +345,43 @@ async fn commit_membership(
     sequence: u128,
     voters: &[TestVoter],
 ) {
+    commit_membership_signed_by(store, change, sequence, async |position| {
+        let evidence = store.committed_trust_evidence(position).await.unwrap();
+        let message = evidence
+            .checkpoint_bytes(evidence.predecessor_digest())
+            .unwrap();
+        // A joint predecessor needs signers from both of its sets.
+        let previous = evidence.predecessor.as_ref().unwrap();
+        voters
+            .iter()
+            .filter(|voter| {
+                previous
+                    .voter_sets
+                    .iter()
+                    .any(|set| set.contains(&voter.subject.node_id))
+            })
+            .map(|voter| {
+                (
+                    voter.subject.node_id,
+                    key_from_base64(&voter.ca.private_key)
+                        .unwrap()
+                        .sign(&message)
+                        .unwrap(),
+                )
+            })
+            .collect()
+    })
+    .await;
+}
+
+/// Commits a change whose required checkpoints get their signatures from
+/// `sign`.
+async fn commit_membership_signed_by(
+    store: &SqliteStore,
+    change: MembershipChange,
+    sequence: u128,
+    mut sign: impl AsyncFnMut(LogPosition) -> BTreeMap<Uuid, Vec<u8>>,
+) {
     let local = store.marker().node_id;
     let mut stage = String::from("prepare");
     let mut barrier = None;
@@ -377,33 +417,9 @@ async fn commit_membership(
                 }
                 Err(MembershipError::CheckpointRequired(position)) => {
                     stage = format!("archive {position:?}");
-                    let evidence = store.committed_trust_evidence(position).await.unwrap();
-                    let message = evidence
-                        .checkpoint_bytes(evidence.predecessor_digest())
-                        .unwrap();
-                    // A joint predecessor needs signers from both of its sets.
-                    let previous = evidence.predecessor.as_ref().unwrap();
-                    let signatures = voters
-                        .iter()
-                        .filter(|voter| {
-                            previous
-                                .voter_sets
-                                .iter()
-                                .any(|set| set.contains(&voter.subject.node_id))
-                        })
-                        .map(|voter| {
-                            (
-                                voter.subject.node_id,
-                                key_from_base64(&voter.ca.private_key)
-                                    .unwrap()
-                                    .sign(&message)
-                                    .unwrap(),
-                            )
-                        })
-                        .collect();
                     let archive = TrustCheckpointArchive {
                         position,
-                        signatures,
+                        signatures: sign(position).await,
                     };
                     while let Err(error) = store.archive_trust_checkpoint(archive.clone()).await {
                         lease_renewed(store, local, &stage, error, &mut barrier).await;
@@ -1081,7 +1097,7 @@ async fn wait_snapshot(store: &SqliteStore, index: u64) {
     }
 }
 
-async fn wait_applied(stores: &[SqliteStore], index: u64) {
+async fn wait_applied(stores: &[impl std::borrow::Borrow<SqliteStore>], index: u64) {
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let mut poll = tokio::time::interval(Duration::from_millis(20));
         loop {
@@ -1089,6 +1105,7 @@ async fn wait_applied(stores: &[SqliteStore], index: u64) {
             let mut all_applied = true;
             for store in stores {
                 all_applied &= store
+                    .borrow()
                     .health()
                     .await
                     .unwrap()
