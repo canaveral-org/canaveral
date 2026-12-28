@@ -42,7 +42,8 @@ pub(super) fn bind(ip: IpAddr) -> io::Result<std::net::TcpListener> {
 pub(super) struct Table {
     boot: Uuid,
     sent: u64,
-    until: u64,
+    fresh_until: u64,
+    lease_until: u64,
     names: BTreeMap<String, HostnameHttpGrant>,
     addresses: BTreeSet<IpAddr>,
     challenges: Option<ChallengeResponder>,
@@ -60,11 +61,16 @@ impl Table {
             .checked_sub(projection.clock)
             .and_then(|seconds| seconds.checked_sub(INGRESS_ACTIVATION_MARGIN_SECONDS))
             .ok_or_else(invalid)?;
-        let until = horizon
+        let lease_until = horizon
             .sent_nanos
-            .checked_add(nanos(MAX_SNAPSHOT_AGE.min(committed_seconds(lifetime))))
+            .checked_add(nanos(committed_seconds(lifetime)))
             .ok_or_else(invalid)?
             .min(horizon.lease_deadline_nanos);
+        let fresh_until = horizon
+            .sent_nanos
+            .checked_add(nanos(MAX_SNAPSHOT_AGE))
+            .ok_or_else(invalid)?
+            .min(lease_until);
         // Every projected row, and the ones this node serves. A row committed
         // before its name was reserved, such as one under `cvl`, is accepted
         // and kept inert so that the other names keep their grants.
@@ -107,17 +113,28 @@ impl Table {
         Ok(Self {
             boot: horizon.boot,
             sent: horizon.sent_nanos,
-            until,
+            fresh_until,
+            lease_until,
             names,
             addresses,
             challenges,
         })
     }
 
-    fn live(&self, clock: &dyn Clock) -> bool {
+    fn before(&self, clock: &dyn Clock, until: u64) -> bool {
         clock
             .sample()
-            .is_some_and(|(boot, now)| boot == self.boot && now >= self.sent && now < self.until)
+            .is_some_and(|(boot, now)| boot == self.boot && now >= self.sent && now < until)
+    }
+
+    /// Whether the port stays open.
+    fn live(&self, clock: &dyn Clock) -> bool {
+        self.before(clock, self.lease_until)
+    }
+
+    /// Whether a request may be answered from this table.
+    fn fresh(&self, clock: &dyn Clock) -> bool {
+        self.before(clock, self.fresh_until)
     }
 
     fn serves(&self, address: IpAddr) -> bool {
@@ -135,7 +152,7 @@ impl Table {
             return refused();
         };
         // Account for the method, two spaces, HTTP version and CRLF.
-        if !self.live(clock)
+        if !self.fresh(clock)
             || target.scheme().is_some()
             || target.authority().is_some()
             || !path.starts_with('/')
@@ -225,34 +242,58 @@ pub(super) struct Listeners {
     retry: BTreeMap<IpAddr, u64>,
     flows: Vec<JoinHandle<()>>,
     accepted: mpsc::Sender<(IpAddr, TcpStream)>,
+    receiver: mpsc::Receiver<(IpAddr, TcpStream)>,
+    /// Visitors taken from the queue who cannot be answered yet.
+    waiting: VecDeque<(IpAddr, TcpStream)>,
 }
 
 impl Listeners {
-    pub(super) fn new(
-        clock: Arc<dyn Clock>,
-        bind: Binder,
-    ) -> (Self, mpsc::Receiver<(IpAddr, TcpStream)>) {
+    pub(super) fn new(clock: Arc<dyn Clock>, bind: Binder) -> Self {
         let (accepted, receiver) = mpsc::channel(ACCEPT_QUEUE);
         let (table, _) = watch::channel(None);
-        (
-            Self {
-                clock,
-                bind,
-                table,
-                listeners: BTreeMap::new(),
-                retry: BTreeMap::new(),
-                flows: Vec::new(),
-                accepted,
-            },
+        Self {
+            clock,
+            bind,
+            table,
+            listeners: BTreeMap::new(),
+            retry: BTreeMap::new(),
+            flows: Vec::new(),
+            accepted,
             receiver,
-        )
+            waiting: VecDeque::new(),
+        }
+    }
+
+    /// The next visitor. Nobody is answered from a table that is too old, so
+    /// a visitor waits for the next one while the lease keeps the port open.
+    pub(super) async fn next(&mut self) -> (IpAddr, TcpStream) {
+        loop {
+            if self.late() {
+                return std::future::pending().await;
+            }
+            if let Some(visitor) = self.waiting.pop_front() {
+                return visitor;
+            }
+            // The table can become too old while this waits, so look again.
+            match self.receiver.recv().await {
+                Some(visitor) => self.waiting.push_back(visitor),
+                None => return std::future::pending().await,
+            }
+        }
+    }
+
+    fn late(&self) -> bool {
+        self.table
+            .borrow()
+            .as_ref()
+            .is_some_and(|table| !table.fresh(self.clock.as_ref()))
     }
 
     pub(super) fn acknowledgement(&self) -> Option<Version> {
         let snapshot = self.table.borrow();
         let table = snapshot.as_ref()?;
         let responder = table.challenges.as_ref()?;
-        if table.live(self.clock.as_ref())
+        if table.fresh(self.clock.as_ref())
             && responder.all_addresses(|ip| {
                 self.listeners
                     .get(ip)
@@ -366,6 +407,13 @@ impl Listeners {
             if let Some(task) = self.listeners.remove(&ip) {
                 super::reactor::finish(task).await;
             }
+            // Its visitors must not wait for an answer that cannot come.
+            self.waiting.retain(|(address, _)| keep(*address));
+            while let Ok((address, stream)) = self.receiver.try_recv() {
+                if keep(address) && self.waiting.len() < ACCEPT_QUEUE {
+                    self.waiting.push_back((address, stream));
+                }
+            }
         }
     }
 
@@ -419,17 +467,30 @@ impl Access {
             .filter(|table| table.live(self.clock.as_ref()) && table.serves(self.address))
             .cloned()
     }
+
+    /// The table to answer from, once control has confirmed it recently.
+    async fn fresh(&mut self) -> Option<Arc<Table>> {
+        loop {
+            let table = self.current()?;
+            if table.fresh(self.clock.as_ref()) {
+                return Some(table);
+            }
+            self.table.changed().await.ok()?;
+        }
+    }
 }
 
 async fn serve<T: AsyncRead + AsyncWrite + Unpin>(access: Access, stream: T) {
     let service_access = access.clone();
     let service = service_fn(move |request: Request<Incoming>| {
-        let access = &service_access;
-        let response = access.current().map_or_else(refused, |table| {
-            table.answer(access.clock.as_ref(), access.address, &request)
-        });
-        // No body is polled. Each connection carries a single response.
-        std::future::ready(Ok::<_, Infallible>(response))
+        let mut access = service_access.clone();
+        async move {
+            let response = access.fresh().await.map_or_else(refused, |table| {
+                table.answer(access.clock.as_ref(), access.address, &request)
+            });
+            // No body is polled. Each connection carries a single response.
+            Ok::<_, Infallible>(response)
+        }
     });
     let mut builder = http1::Builder::new();
     builder
