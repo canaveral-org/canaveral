@@ -5,6 +5,9 @@ use tokio::task::JoinSet;
 
 mod hello;
 use hello::read_hello;
+mod turns;
+pub(super) use turns::MAX_WAITING;
+use turns::{Place, Turns};
 mod worker;
 pub use worker::{Certificates, HttpWorker};
 
@@ -52,6 +55,7 @@ pub trait HostnameWorker: Send + 'static {
 pub enum HttpsRefusal {
     InvalidClientHello,
     ClientHelloTimeout,
+    ClientHelloQueueFull,
     UnservedName,
     AdmissionUnavailable,
     CertificateUnavailable,
@@ -289,13 +293,14 @@ pub(super) struct Front {
     next_listener: u64,
     accepted: mpsc::Sender<Accepted>,
     receiver: mpsc::Receiver<Accepted>,
+    turns: Turns<Accepted>,
     pending: JoinSet<Hello>,
     flows: Vec<Flow>,
     unattributed: BTreeMap<HttpsRefusal, u64>,
 }
 
 pub(super) enum Event {
-    Socket(Accepted),
+    Socket(Accepted, Place),
     Hello(Hello),
 }
 
@@ -318,6 +323,7 @@ impl Front {
             next_listener: 0,
             accepted,
             receiver,
+            turns: Turns::default(),
             pending: JoinSet::new(),
             flows: Vec::new(),
             unattributed: BTreeMap::new(),
@@ -326,10 +332,21 @@ impl Front {
 
     pub(super) async fn next(&mut self) -> Event {
         loop {
+            let room = self.pending.len() < MAX_PENDING;
+            if room {
+                if let Some((socket, place)) = self.turns.take() {
+                    return Event::Socket(socket, place);
+                }
+            }
             tokio::select! {
                 // A burst waits its turn: each hello ends within its time limit.
-                Some(socket) = self.receiver.recv(), if self.pending.len() < MAX_PENDING => {
-                    return Event::Socket(socket);
+                Some(socket) = self.receiver.recv(), if room => {
+                    let Ok(client) = socket.2.peer_addr() else {
+                        continue;
+                    };
+                    if !self.turns.push(client.ip(), socket) {
+                        count(&mut self.unattributed, HttpsRefusal::ClientHelloQueueFull);
+                    }
                 }
                 Some(hello) = self.pending.join_next() => {
                     if let Ok(hello) = hello {
@@ -354,7 +371,12 @@ impl Front {
                 .is_some_and(|(current, task)| *current == id && !task.is_finished())
     }
 
-    pub(super) fn read(&mut self, (address, id, mut stream): Accepted, budget: usize) {
+    pub(super) fn read(
+        &mut self,
+        (address, id, mut stream): Accepted,
+        place: Place,
+        budget: usize,
+    ) {
         if !self.live_listener(address, id) {
             return;
         }
@@ -373,6 +395,7 @@ impl Front {
             .expect("live listener has a table")
             .fresh_until;
         self.pending.spawn(async move {
+            let _place = place;
             let hello = read_hello(&mut stream).await;
             (address, id, until, stream, hello)
         });
@@ -735,6 +758,7 @@ impl Front {
             // These sockets have not started admission. Drain them before
             // reporting listener closure. New accepts carry fresh listener IDs.
             while self.receiver.try_recv().is_ok() {}
+            self.turns.clear();
         }
         if self.listeners.is_empty() {
             self.pending.shutdown().await;
@@ -765,6 +789,7 @@ impl Front {
         tcp_projects: &BTreeMap<ProjectScope, usize>,
     ) {
         if self.pending.len() + self.flows.len() > budget {
+            self.turns.clear();
             self.pending.shutdown().await;
         }
         let now = self.current().map(|(now, _)| now);

@@ -1268,7 +1268,11 @@ impl Connector for Dialer {
                 .map_err(|_| unavailable())?
                 .get(&((publication.route, publication.generation), backend.permit))
                 .cloned()
-                .filter(|target| target.backend == backend && target.source == publication.source)
+                .filter(|target| {
+                    // A refresh extends the validity here just before it
+                    // reaches the reactor, which checks it for itself.
+                    same_backend(&target.backend, &backend) && target.source == publication.source
+                })
                 .ok_or_else(unavailable)?;
             let (reply, result) = oneshot::channel();
             self.sockets

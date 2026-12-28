@@ -458,6 +458,11 @@ async fn https_forwards_to_every_ready_replica_and_describes_the_real_client() {
         .header("x-forwarded-for", "203.0.113.9")
         .header("forwarded", "for=203.0.113.9")
         .header("x-real-ip", "203.0.113.9")
+        .header("x_forwarded_for", "203.0.113.9")
+        .header("x_real_ip", "203.0.113.9")
+        .header("x-forwarded-prefix", "/claimed")
+        .header("x-forwarded-port", "1")
+        .header("x-forwarded-ssl", "claimed-off")
         .header("x-secret-hop", "1")
         .header("connection", "x-secret-hop")
         .header("upgrade", "h2c")
@@ -482,7 +487,14 @@ async fn https_forwards_to_every_ready_replica_and_describes_the_real_client() {
             "{expected}: {text}"
         );
     }
-    for hidden in ["203.0.113.9", "x-secret-hop", "h2c", "upgrade"] {
+    for hidden in [
+        "203.0.113.9",
+        "claimed",
+        "x-forwarded-port",
+        "x-secret-hop",
+        "h2c",
+        "upgrade",
+    ] {
         assert!(!text.contains(hidden), "{hidden}: {text}");
     }
     // The client's connection keeps its replica connection.
@@ -498,6 +510,15 @@ async fn https_forwards_to_every_ready_replica_and_describes_the_real_client() {
     fixture.projection.hostname_upstreams[0].backends.remove(0);
     fixture.apply().await;
     assert_eq!(client.get("/").await.headers()["x-replica"], "second");
+
+    // A search may send its question as the body of a GET.
+    let answer = raw(
+        &fixture,
+        "GET /upload HTTP/1.1\r\nhost: app.example.com\r\nconnection: close\r\n\
+         transfer-encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    )
+    .await;
+    assert!(answer.ends_with("\r\n\r\n5"), "{answer}");
 }
 
 #[tokio::test]

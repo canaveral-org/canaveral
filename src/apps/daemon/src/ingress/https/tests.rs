@@ -556,6 +556,18 @@ async fn shared_https_serves_a_burst_after_clients_that_say_nothing() {
     for _ in 0..80 {
         silent.push(TcpStream::connect(fixture.address()).await.unwrap());
     }
+    // Only Linux lets a test connect from a second loopback address.
+    #[cfg(target_os = "linux")]
+    {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind("127.0.0.2:0".parse().unwrap()).unwrap();
+        let mut other = socket.connect(fixture.address()).await.unwrap();
+        other.write_all(&hello(APP, true)).await.unwrap();
+        ready(&mut other).await;
+        // It did not have to wait for a silent client to time out.
+        let status = fixture.engine.https_status().await.unwrap();
+        assert_eq!(status.unattributed, BTreeMap::new());
+    }
     let mut visitor = fixture.admitted(APP).await;
     echo(&mut visitor).await;
     for client in &mut silent {

@@ -55,6 +55,7 @@ pub fn descriptor_budget_allows(limit: Option<u64>, listeners: u16, connections:
     let demand = EXECUTOR_RESERVE
         + ACCEPT_QUEUE as u64
         + http::ACCEPT_QUEUE as u64
+        + https::MAX_WAITING as u64
         + 2 * u64::from(listeners)
         + 2 * u64::from(connections);
     limit.is_none_or(|limit| demand <= limit)

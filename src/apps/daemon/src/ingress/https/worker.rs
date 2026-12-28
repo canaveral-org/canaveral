@@ -432,20 +432,25 @@ impl Proxy {
         *request.version_mut() = Version::HTTP_11;
         let peer =
             HeaderValue::from_str(&self.peer.to_string()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let length = hyper::body::Body::size_hint(request.body()).exact();
         let headers = request.headers_mut();
         strip_connection_headers(headers);
         // The server side already answers an expected 100 when the replica
         // starts to take the body.
         headers.remove(header::EXPECT);
-        // What a client claims about its own origin is not evidence.
-        headers.remove(header::FORWARDED);
-        headers.remove("x-real-ip");
+        drop_claims_of_origin(headers);
         headers.insert(header::HOST, self.host.clone());
         headers.insert(X_FORWARDED_FOR, peer);
         headers.insert(X_FORWARDED_HOST, self.host.clone());
         headers.insert(X_FORWARDED_PROTO, HeaderValue::from_static("https"));
         if websocket {
             restore_websocket(headers);
+        } else if length.is_none() {
+            // Without this, a GET would leave its body of unknown length out.
+            headers.insert(
+                header::TRANSFER_ENCODING,
+                HeaderValue::from_static("chunked"),
+            );
         }
         Ok(())
     }
@@ -545,6 +550,22 @@ fn strip_connection_headers(headers: &mut HeaderMap) {
     }
     headers.remove("keep-alive");
     headers.remove("proxy-connection");
+}
+
+/// What a client claims about its own origin is not evidence. Some servers
+/// read `_` in a name as `-`, so either form counts.
+fn drop_claims_of_origin(headers: &mut HeaderMap) {
+    let claims: Vec<HeaderName> = headers
+        .keys()
+        .filter(|name| {
+            let name = name.as_str().replace('_', "-");
+            name == "forwarded" || name == "x-real-ip" || name.starts_with("x-forwarded-")
+        })
+        .cloned()
+        .collect();
+    for name in claims {
+        headers.remove(name);
+    }
 }
 
 fn restore_websocket(headers: &mut HeaderMap) {
