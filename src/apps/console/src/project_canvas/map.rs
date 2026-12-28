@@ -85,6 +85,20 @@ pub struct Map {
     pub addresses: BTreeMap<Thing, Address>,
 }
 
+/// The block of a service that is not made yet: what it will be called, the
+/// image once one is known, and how many copies it will have.
+pub fn service_draft(name: &str, image: Option<String>, copies: usize) -> BlockVisual {
+    BlockVisual {
+        label: name.into(),
+        detail: Some(image.unwrap_or_else(|| text::SERVICE.into())),
+        state: Some(text::not_made(copies)),
+        // None of them runs.
+        copies: vec![Tone::Idle; copies],
+        draft: true,
+        ..Default::default()
+    }
+}
+
 impl Map {
     pub fn new(answers: Answers) -> Self {
         let mut map = Self::default();

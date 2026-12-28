@@ -589,7 +589,7 @@ impl ProjectCanvas {
         let address = map.addresses.get(&thing);
         let parts = [
             Some(details::about(about, shown.state.as_ref(), cx)),
-            address.map(|address| details::address(address, cx)),
+            address.map(details::address),
             details::facts(facts, cx),
             details::joined(joined, cx),
             open.map(|open| div().flex().child(open).into_any_element()),

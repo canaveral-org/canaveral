@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 use super::{
     layout::arrange,
-    map::{Answers, Line, Map, Thing},
+    map::{service_draft, Answers, Line, Map, Thing},
     provider::ProjectBlocks,
     text,
 };
@@ -718,4 +718,22 @@ fn a_thing_is_described_in_one_line_without_repeating_it() {
             "Volume"
         ]
     );
+}
+
+#[test]
+fn a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies() {
+    let draft = service_draft("shop", None, 2);
+    assert!(draft.draft);
+    assert_eq!(
+        (draft.label.as_str(), draft.detail.as_deref()),
+        ("shop", Some("Service"))
+    );
+    // None of them runs, so none is filled.
+    assert_eq!(draft.copies, [Tone::Idle; 2]);
+    assert_eq!(draft.state.unwrap().text, "Not created yet");
+
+    // More than a block can draw are counted in words.
+    let draft = service_draft("shop", Some("nginx:1.29".into()), 9);
+    assert_eq!(draft.detail.as_deref(), Some("nginx:1.29"));
+    assert_eq!(draft.state.unwrap().text, "Not created yet, 9 copies");
 }
