@@ -44,6 +44,8 @@ mod recovery_key;
 pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "storage/secret.rs"]
+mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
 #[path = "access/upgrade_preview.rs"]
@@ -258,6 +260,16 @@ enum Operation {
         project: Uuid,
         #[command(subcommand)]
         command: volume::Command,
+    },
+    /// Manage the passwords and keys a project keeps for its services.
+    /// Services cannot use them yet.
+    Secret {
+        #[arg(long)]
+        organisation: Uuid,
+        #[arg(long)]
+        project: Uuid,
+        #[command(subcommand)]
+        command: secret::Command,
     },
     Ingress {
         #[command(subcommand)]
@@ -1023,6 +1035,11 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             project,
             command,
         } => command.run(&api, organisation, project).await?,
+        Operation::Secret {
+            organisation,
+            project,
+            command,
+        } => command.run(&api, organisation, project).await?,
         Operation::Ingress { command } => command.run(&api).await?,
         Operation::Service { scope, command } => command.run(&api, scope).await?,
         Operation::Usage(usage) => usage.run(&api).await?,
@@ -1255,23 +1272,23 @@ mod setup_tests {
 #[cfg(test)]
 mod input_tests {
     use super::decode_known;
-    use canaveral_sdk::types::{IngressLimits, VolumeSpec};
+    use canaveral_sdk::types::{IngressLimits, VolumeCreate};
     use serde_json::json;
 
     #[test]
     fn inputs_decode_into_generated_types_and_refuse_unknown_fields() {
         let node = "00000000-0000-0000-0000-000000000001";
         let spec = json!({"sizeBytes": 1024, "placement": {"kind": "local", "nodeId": node}});
-        let decoded: VolumeSpec = decode_known(&spec).unwrap();
+        let decoded: VolumeCreate = decode_known(&spec).unwrap();
         assert_eq!(json!(decoded), spec);
         // A field the type does not declare is refused, also inside a union.
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         unknown = spec.clone();
         unknown["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
-        assert!(decode_known::<VolumeSpec>(&json!({"sizeBytes": 1024})).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
         // An optional field may be left out or be null.
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});

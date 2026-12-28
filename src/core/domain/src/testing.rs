@@ -2708,8 +2708,10 @@ async fn verify_volume_limits(store: &impl Store, at: Timestamp, operator: Actor
     ));
     let volume = |number| volume_object(project, id(number));
     let create = |number, size_bytes| Mutation::CreateVolume {
+        manager: Default::default(),
         object: volume(number),
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes,
             placement: VolumePlacement::Scheduled,
         },
@@ -2945,6 +2947,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 2,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: ImageRef { id: id(1) }.into(),
@@ -2955,6 +2958,7 @@ async fn verify_service_receipts(store: &impl Store, at: Timestamp, operator: Ac
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: Some(HealthCheck {
                     port: "http".into(),

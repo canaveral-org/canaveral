@@ -283,8 +283,11 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
                 engine: crate::DatabaseEngine::Postgresql,
+                server: None,
             },
             service_id: Some(first.id),
+            runtime: None,
+            status: None,
         })),
     );
     assert_eq!(listed(&tx)[0].1, "Critical");
@@ -400,8 +403,10 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         id: Uuid::from_u128(1_010),
     };
     let created = Mutation::CreateVolume {
+        manager: Default::default(),
         object: volume,
         spec: VolumeSpec {
+            name: String::new(),
             size_bytes: 4_096,
             placement: VolumePlacement::Scheduled,
         },
@@ -425,12 +430,18 @@ fn work_queue_does_not_promise_a_turn_to_a_virtual_machine_the_cluster_cannot_ru
         ));
     }
 
-    // The machine is empty, and none of them will ever start on it.
+    // The machine is empty but does not run virtual machines, and the disk of
+    // the second one is on no machine yet.
     let waiting = work(&tx, owner, project).waiting;
     assert_eq!(waiting.len(), 3);
     for vm in waiting {
         assert_eq!(vm.work.kind, WorkKind::Vm);
-        assert_eq!((vm.reason, vm.room), (WaitReason::Machine, None));
+        let expected = if vm.work.id == Some(Uuid::from_u128(1_012)) {
+            WaitReason::NotReady
+        } else {
+            WaitReason::Machine
+        };
+        assert_eq!((vm.reason, vm.room), (expected, None));
     }
 }
 

@@ -25,8 +25,10 @@ pub(super) async fn run(
     });
     for mutation in [
         Mutation::CreateVolume {
+            manager: Default::default(),
             object: pin,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 8192,
                 placement: VolumePlacement::Local {
                     node_id: target.node_id,

@@ -44,6 +44,18 @@ pub enum ErrorCode {
     CapabilityUnsupported,
     /// `certificate_change_forbidden`
     CertificateChangeForbidden,
+    /// `client_connection_limit`
+    ClientConnectionLimit,
+    /// `client_connection_refused`
+    ClientConnectionRefused,
+    /// `client_copy_lost`
+    ClientCopyLost,
+    /// `client_host_unreachable`
+    ClientHostUnreachable,
+    /// `client_no_healthy_copy`
+    ClientNoHealthyCopy,
+    /// `client_port_closed`
+    ClientPortClosed,
     /// `conflict`
     Conflict,
     /// `control_checkpoint_required`
@@ -294,6 +306,16 @@ pub enum ErrorCode {
     ReservationLimitExceeded,
     /// `role_has_reservations`
     RoleHasReservations,
+    /// `secret_in_use`
+    SecretInUse,
+    /// `secret_quota`
+    SecretQuota,
+    /// `secret_unresolved`
+    SecretUnresolved,
+    /// `secrets_key_unavailable`
+    SecretsKeyUnavailable,
+    /// `secrets_single_control`
+    SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
     /// `shared_web_listener_in_use`
@@ -320,6 +342,8 @@ pub enum ErrorCode {
     VolumeContribution,
     /// `volume_detach_held`
     VolumeDetachHeld,
+    /// `volume_name_taken`
+    VolumeNameTaken,
     /// `volume_not_ready`
     VolumeNotReady,
     /// `volume_quota`
@@ -364,6 +388,12 @@ impl ErrorCode {
         Self::CapabilityUnavailable,
         Self::CapabilityUnsupported,
         Self::CertificateChangeForbidden,
+        Self::ClientConnectionLimit,
+        Self::ClientConnectionRefused,
+        Self::ClientCopyLost,
+        Self::ClientHostUnreachable,
+        Self::ClientNoHealthyCopy,
+        Self::ClientPortClosed,
         Self::Conflict,
         Self::ControlCheckpointRequired,
         Self::ControlLeaderAddressUnavailable,
@@ -489,6 +519,11 @@ impl ErrorCode {
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
+        Self::SecretInUse,
+        Self::SecretQuota,
+        Self::SecretUnresolved,
+        Self::SecretsKeyUnavailable,
+        Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
         Self::SharedWebListenerInUse,
         Self::SharedWebListenerRequired,
@@ -502,6 +537,7 @@ impl ErrorCode {
         Self::VersionConflict,
         Self::VolumeContribution,
         Self::VolumeDetachHeld,
+        Self::VolumeNameTaken,
         Self::VolumeNotReady,
         Self::VolumeQuota,
         Self::VolumeReferenced,
@@ -534,6 +570,12 @@ impl ErrorCode {
             Self::CapabilityUnavailable => "capability_unavailable",
             Self::CapabilityUnsupported => "capability_unsupported",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
+            Self::ClientConnectionLimit => "client_connection_limit",
+            Self::ClientConnectionRefused => "client_connection_refused",
+            Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientHostUnreachable => "client_host_unreachable",
+            Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ClientPortClosed => "client_port_closed",
             Self::Conflict => "conflict",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeaderAddressUnavailable => "control_leader_address_unavailable",
@@ -659,6 +701,11 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
+            Self::SecretInUse => "secret_in_use",
+            Self::SecretQuota => "secret_quota",
+            Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyUnavailable => "secrets_key_unavailable",
+            Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::SharedWebListenerInUse => "shared_web_listener_in_use",
             Self::SharedWebListenerRequired => "shared_web_listener_required",
@@ -672,6 +719,7 @@ impl ErrorCode {
             Self::VersionConflict => "version_conflict",
             Self::VolumeContribution => "volume_contribution",
             Self::VolumeDetachHeld => "volume_detach_held",
+            Self::VolumeNameTaken => "volume_name_taken",
             Self::VolumeNotReady => "volume_not_ready",
             Self::VolumeQuota => "volume_quota",
             Self::VolumeReferenced => "volume_referenced",
@@ -707,6 +755,12 @@ impl From<&str> for ErrorCode {
             "capability_unavailable" => Self::CapabilityUnavailable,
             "capability_unsupported" => Self::CapabilityUnsupported,
             "certificate_change_forbidden" => Self::CertificateChangeForbidden,
+            "client_connection_limit" => Self::ClientConnectionLimit,
+            "client_connection_refused" => Self::ClientConnectionRefused,
+            "client_copy_lost" => Self::ClientCopyLost,
+            "client_host_unreachable" => Self::ClientHostUnreachable,
+            "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
+            "client_port_closed" => Self::ClientPortClosed,
             "conflict" => Self::Conflict,
             "control_checkpoint_required" => Self::ControlCheckpointRequired,
             "control_leader_address_unavailable" => Self::ControlLeaderAddressUnavailable,
@@ -832,6 +886,11 @@ impl From<&str> for ErrorCode {
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
+            "secret_in_use" => Self::SecretInUse,
+            "secret_quota" => Self::SecretQuota,
+            "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
+            "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
             "shared_web_listener_in_use" => Self::SharedWebListenerInUse,
             "shared_web_listener_required" => Self::SharedWebListenerRequired,
@@ -845,6 +904,7 @@ impl From<&str> for ErrorCode {
             "version_conflict" => Self::VersionConflict,
             "volume_contribution" => Self::VolumeContribution,
             "volume_detach_held" => Self::VolumeDetachHeld,
+            "volume_name_taken" => Self::VolumeNameTaken,
             "volume_not_ready" => Self::VolumeNotReady,
             "volume_quota" => Self::VolumeQuota,
             "volume_referenced" => Self::VolumeReferenced,

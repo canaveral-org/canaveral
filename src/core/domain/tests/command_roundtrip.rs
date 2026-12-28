@@ -391,6 +391,18 @@ fn samples() -> Golden {
             object: remote_service,
             replica: 0,
         }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Cover { home: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Vacate { replica: 0 },
+        }),
+        remote(RemotePlacement::Move {
+            object: remote_service,
+            next: ServiceMove::Retire { slot: 31 },
+        }),
         remote(RemotePlacement::ActivateNetwork {
             project: remote_service.collection.project().unwrap(),
             node: remote_node,
@@ -1193,6 +1205,8 @@ fn samples() -> Golden {
             },
             volumes: vec![VolumeRef { id }],
             secrets: vec![SecretRef { id }],
+            stopped: false,
+            ssh_keys: Vec::new(),
         }),
     };
     let service_spec = PermanentSpec {
@@ -1201,6 +1215,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Service(ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 3,
+            engine: None,
             containers: vec![
                 ServiceContainer {
                     name: "web".into(),
@@ -1212,6 +1227,7 @@ fn samples() -> Golden {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -1485,9 +1501,20 @@ fn samples() -> Golden {
     ]
     .map(|mutation| (Actor::Node(node), mutation));
     let volume = volume_object(project, id);
+    // As logged before volumes had names.
     let volume_spec = VolumeSpec {
+        name: String::new(),
         size_bytes: 4096,
         placement: VolumePlacement::Scheduled,
+    };
+    let named_volume_spec = VolumeSpec {
+        name: "fixture-volume".into(),
+        ..volume_spec
+    };
+    let volume_usage = VolumeUsage {
+        total_bytes: 4096,
+        used_bytes: 1024,
+        available_bytes: 3072,
     };
     let dispatch = VolumeDispatch {
         operation_id: 1,
@@ -1504,6 +1531,7 @@ fn samples() -> Golden {
     let database_spec = DatabaseSpec {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
+        server: None,
     };
     let model_spec = ModelSpec {
         repository: "example/tiny".into(),
@@ -1519,7 +1547,41 @@ fn samples() -> Golden {
         node_id: id,
         incarnation: 1,
     };
+    let secret = secret_object(project, id);
+    let sealed = SealedSecret::new({
+        let padded = SECRET_PADDING_BYTES;
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    })
+    .unwrap();
     let storage_mutations = [
+        (
+            Actor::Internal,
+            Mutation::RegisterSecretsKey {
+                key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateSecret {
+                object: secret,
+                name: "fixture-secret".into(),
+                sealed: sealed.clone(),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReplaceSecret {
+                object: secret,
+                revision: 2,
+                sealed,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteSecret { object: secret },
+        ),
         (
             Actor::Session(verifier),
             Mutation::AddModel {
@@ -1562,7 +1624,43 @@ fn samples() -> Golden {
             Mutation::CreateDatabase {
                 object: database,
                 spec: database_spec.clone(),
+                launch: None,
             },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateDatabase {
+                object: database,
+                spec: DatabaseSpec {
+                    server: Some(DatabaseServer {
+                        node_id: Some(id),
+                        ..DatabaseServer::default()
+                    }),
+                    ..database_spec.clone()
+                },
+                launch: Some(Box::new(postgresql_launch())),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: Some(Box::new(DatabaseStart {
+                    server: DatabaseServer::default(),
+                    launch: postgresql_launch(),
+                })),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetDatabaseRunning {
+                object: database,
+                start: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteDatabase { object: database },
         ),
         (
             Actor::Session(verifier),
@@ -1574,6 +1672,7 @@ fn samples() -> Golden {
         (
             Actor::Session(verifier),
             Mutation::CreateVolume {
+                manager: Default::default(),
                 object: volume,
                 spec: volume_spec,
             },
@@ -1583,6 +1682,39 @@ fn samples() -> Golden {
             Mutation::GrowVolume {
                 object: volume,
                 size_bytes: 8192,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateVolume {
+                object: volume,
+                spec: named_volume_spec.clone(),
+                manager: PermanentManager::Stack { id },
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::EditVolume {
+                object: volume,
+                name: Some("orders".into()),
+                size_bytes: Some(8192),
+                manager: PermanentManager::Direct,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ManageVolume {
+                object: volume,
+                manager: PermanentManager::Direct,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::ReportVolumeUsage {
+                object: volume,
+                copy_id: id,
+                epoch: 2,
+                usage: volume_usage,
             },
         ),
         (
@@ -1754,19 +1886,30 @@ fn samples() -> Golden {
                 ..ModelCopy::waiting(id)
             }],
         })),
+        Resource::Secret(Box::new(Secret {
+            id,
+            project,
+            name: "fixture-secret".into(),
+            version,
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,
             version,
             spec: database_spec,
             service_id: Some(id),
+            runtime: None,
+            status: None,
         })),
         Resource::Volume(Box::new(Volume {
+            managed_by: PermanentManager::Stack { id },
+            drift: Some(PermanentManager::Direct),
+            usage: Some(volume_usage),
             id,
             project,
             version,
             generation: 2,
-            spec: volume_spec,
+            spec: named_volume_spec,
             state: VolumeState::Desired,
             observed: Some(VolumeObservation {
                 copy_id: id,
@@ -2017,7 +2160,8 @@ fn command_roundtrip() {
                 matches!(
                     action["step"].as_str(),
                     Some(
-                        "release"
+                        "move"
+                            | "release"
                             | "release_network"
                             | "release_network_address"
                             | "activate_network"

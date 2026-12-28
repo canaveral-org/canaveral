@@ -9,6 +9,7 @@
 use super::*;
 
 pub(super) mod cluster;
+pub(super) mod database;
 mod rejoin;
 mod replace_vm;
 pub(super) mod work_queue;

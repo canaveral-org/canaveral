@@ -172,6 +172,7 @@ components:
                   - recovery_key_signature_invalid
                   - permission_denied
                   - ingress_port_not_delegated
+                  - client_port_closed
                   - priority_level_not_allowed
                 status:
                   const: 403
@@ -232,6 +233,7 @@ components:
                   - image_access_denied
                   - image_unsupported
                   - volume_shrink
+                  - volume_name_taken
                   - volume_topology_unsupported
                   - volume_quota
                   - volume_contribution
@@ -240,6 +242,11 @@ components:
                   - volume_writer_busy
                   - volume_detach_held
                   - volume_report_stale
+                  - secret_quota
+                  - secret_in_use
+                  - secret_unresolved
+                  - secrets_single_control
+                  - secrets_key_unavailable
                   - permanent_quota
                   - permanent_busy
                   - permanent_management_conflict
@@ -303,6 +310,7 @@ components:
                   - shared_web_listener_required
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
+                  - no_eligible_node
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -335,7 +343,7 @@ components:
       description: Resource version changed
       headers:
         ETag:
-          description: Current resource version on authorized permanent, volume and database mutations.
+          description: Current resource version on authorized permanent, volume, database and secret mutations.
           schema:
             type: string
     Problem413:
@@ -442,6 +450,7 @@ components:
                   - rate_limited
                   - capability_busy
                   - hostname_verification_limited
+                  - client_connection_limit
                 status:
                   const: 429
       description: Request rate, connection limit or operation receipt quota exceeded
@@ -476,9 +485,10 @@ components:
                   enum:
                   - io
                   - ssh_host_key_changed
+                  - client_connection_refused
                 status:
                   const: 502
-      description: Target capability I/O failed
+      description: Target capability I/O failed, or the service did not accept the connection
     Problem503:
       content:
         application/problem+json:
@@ -505,6 +515,9 @@ components:
                   - control_leader_address_unavailable
                   - hostname_wrapping_key_unavailable
                   - model_publisher_unavailable
+                  - client_no_healthy_copy
+                  - client_host_unreachable
+                  - client_copy_lost
                 status:
                   const: 503
       description: The store, the clock required for ephemeral leases or service endpoints, or a capability session is unavailable, a lease claim should be retried, or the node holds no voter's authority for the write (`voter_required`). Retry with backoff; for `voter_required`, send the request to a control voter.
@@ -1795,12 +1808,16 @@ components:
           $ref: '#/components/schemas/Id'
         project:
           $ref: '#/components/schemas/ProjectScope'
+        runtime:
+          $ref: '#/components/schemas/DatabaseRuntime'
         serviceId:
           anyOf:
           - $ref: '#/components/schemas/Id'
           - type: 'null'
         spec:
           $ref: '#/components/schemas/DatabaseSpec'
+        status:
+          $ref: '#/components/schemas/DatabaseStatus'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -1809,6 +1826,64 @@ components:
       - version
       - spec
       - serviceId
+      type: object
+    DatabaseRunning:
+      additionalProperties: false
+      properties:
+        running:
+          type: boolean
+      required:
+      - running
+      type: object
+    DatabaseRuntime:
+      additionalProperties: false
+      description: The server behind the database. Absent when the database was only declared.
+      properties:
+        engineVersion:
+          maxLength: 32
+          minLength: 1
+          type: string
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        serviceId:
+          $ref: '#/components/schemas/Id'
+          description: The service that runs the server.
+        state:
+          description: What was last asked for.
+          enum:
+          - running
+          - stopped
+          - deleting
+      required:
+      - state
+      - nodeId
+      - serviceId
+      - engineVersion
+      type: object
+    DatabaseServer:
+      additionalProperties: false
+      description: What the server of a PostgreSQL database may use. Absent in a request selects 10 GiB of disk, 512 MiB of memory and half a CPU on any suitable node.
+      properties:
+        cpuMillicores:
+          maximum: 9007199254740991
+          minimum: 100
+          type: integer
+        memoryBytes:
+          maximum: 9007199254740991
+          minimum: 268435456
+          type: integer
+        nodeId:
+          $ref: '#/components/schemas/Id'
+          description: The node that must hold the data. The data does not move to another node by itself.
+        sizeBytes:
+          maximum: 1099511627776
+          minimum: 536870912
+          multipleOf: 4096
+          type: integer
+      required:
+      - sizeBytes
+      - cpuMillicores
+      - memoryBytes
       type: object
     DatabaseSpec:
       additionalProperties: false
@@ -1820,9 +1895,37 @@ components:
           minLength: 1
           pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
           type: string
+        server:
+          $ref: '#/components/schemas/DatabaseServer'
       required:
       - name
       - engine
+      type: object
+    DatabaseStatus:
+      additionalProperties: false
+      description: What the database does now. Present on reads, absent from write responses and watch events.
+      properties:
+        address:
+          description: The name that services of the same project connect to, on port 5432.
+          maxLength: 67
+          minLength: 1
+          type: string
+        phase:
+          enum:
+          - declared
+          - starting
+          - running
+          - not_ready
+          - stopping
+          - stopped
+          - deleting
+        reason:
+          description: Why the database is not running yet, in the terms of its service.
+          maxLength: 128
+          minLength: 1
+          type: string
+      required:
+      - phase
       type: object
     DisplayControl:
       oneOf:
@@ -2406,6 +2509,7 @@ components:
       - ingress_claim_stale
       - volume_size_invalid
       - volume_shrink
+      - volume_name_taken
       - volume_topology_unsupported
       - volume_quota
       - volume_contribution
@@ -2415,6 +2519,11 @@ components:
       - volume_detach_held
       - volume_report_stale
       - volume_report_authority
+      - secret_quota
+      - secret_in_use
+      - secret_unresolved
+      - secrets_single_control
+      - secrets_key_unavailable
       - lease_key_already_issued
       - lease_key_claim_raced
       - capability_not_found
@@ -2516,6 +2625,12 @@ components:
       - service_clock_unavailable
       - hostname_wrapping_key_unavailable
       - priority_level_not_allowed
+      - client_port_closed
+      - client_no_healthy_copy
+      - client_host_unreachable
+      - client_copy_lost
+      - client_connection_refused
+      - client_connection_limit
       - ephemeral_policy_denied
       - ephemeral_unsatisfiable
       - ephemeral_admission_changed
@@ -3585,10 +3700,14 @@ components:
       - revoked
       type: string
     KeyAction:
+      description: secret:use lets a key name a secret in a service and change a service that names one. It needs permanent:write to change the service at all. Whoever can change a service's image can read its secrets. secret:write lets a key list, create, replace and delete secrets, without reading a value back. No other action allows either.
       enum:
       - project:read
       - ephemeral:use
       - permanent:write
+      - secret:use
+      - secret:write
+      - client:connect
       type: string
     LifecycleSnapshot:
       additionalProperties: false
@@ -4958,6 +5077,7 @@ components:
         restartPolicy:
           $ref: '#/components/schemas/PermanentRestartPolicy'
         secrets:
+          description: Secrets of this project. Naming one, or changing a service that names one, needs a project admin or a key with secret:use. Whoever can change the image can read them.
           items:
             $ref: '#/components/schemas/SecretRef'
           maxItems: 8
@@ -5229,6 +5349,11 @@ components:
           maxItems: 8
           minItems: 1
           type: array
+        engine:
+          description: Set by Canaveral on the service that runs a database. Such a service is changed through its database and refused in a write.
+          enum:
+          - postgresql
+          readOnly: true
         replicas:
           description: Desired count while the service runs. Scale-down retires highest ordinals first and retains reservations pending proof. A service with writable volumes is limited to one replica.
           maximum: 32
@@ -5244,6 +5369,9 @@ components:
       type: object
     PermanentServicePort:
       properties:
+        clients:
+          description: Whether people and project keys may reach the port from their own device with connectService. Omit it to keep the port closed to them. Changing only this keeps the service's generation and its running copies.
+          type: boolean
         name:
           maxLength: 63
           minLength: 1
@@ -5312,6 +5440,18 @@ components:
           maxItems: 8
           minItems: 0
           type: array
+        sshKeys:
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.
+          items:
+            maxLength: 2048
+            minLength: 1
+            type: string
+          maxItems: 16
+          minItems: 0
+          type: array
+        stopped:
+          description: While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.
+          type: boolean
         volumes:
           items:
             $ref: '#/components/schemas/VolumeRef'
@@ -5713,7 +5853,7 @@ components:
         actions:
           items:
             $ref: '#/components/schemas/KeyAction'
-          maxItems: 3
+          maxItems: 6
           type: array
           uniqueItems: true
         createdAt:
@@ -5760,7 +5900,7 @@ components:
         actions:
           items:
             $ref: '#/components/schemas/KeyAction'
-          maxItems: 3
+          maxItems: 6
           type: array
           uniqueItems: true
         name:
@@ -6292,13 +6432,83 @@ components:
       required:
       - work
       type: object
+    SecretName:
+      maxLength: 63
+      minLength: 1
+      pattern: ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$
+      type: string
+    SecretPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SecretResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    SecretPatch:
+      additionalProperties: false
+      properties:
+        valueBase64:
+          $ref: '#/components/schemas/SecretValue'
+      required:
+      - valueBase64
+      type: object
+    SecretPut:
+      additionalProperties: false
+      properties:
+        name:
+          $ref: '#/components/schemas/SecretName'
+        valueBase64:
+          $ref: '#/components/schemas/SecretValue'
+      required:
+      - name
+      - valueBase64
+      type: object
     SecretRef:
+      description: A secret by ID. Services cannot use secrets yet, so a service that names one does not start.
       properties:
         id:
           $ref: '#/components/schemas/Id'
       required:
       - id
       type: object
+    SecretResource:
+      additionalProperties: false
+      description: A secret's name and version. The version rises with every new value.
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/SecretName'
+        project:
+          $ref: '#/components/schemas/ProjectScope'
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - id
+      - project
+      - name
+      - version
+      type: object
+    SecretValue:
+      description: The value's bytes in standard base64 with padding. The value holds 1 to 32768 bytes. No response contains it.
+      format: byte
+      maxLength: 43692
+      minLength: 4
+      type: string
+      writeOnly: true
     ServiceCopyMetrics:
       additionalProperties: false
       properties:
@@ -7101,7 +7311,7 @@ components:
       multipleOf: 4096
       type: integer
     VolumeCondition:
-      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.
+      description: Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.
       enum:
       - allocation_pending
       - provision_pending
@@ -7112,15 +7322,42 @@ components:
       - unavailable
       - engine_refused
       - stale_copy
+      - management_drift
+      - nearly_full
       type: string
-    VolumeGrow:
+    VolumeCreate:
       additionalProperties: false
       properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        placement:
+          $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
       - sizeBytes
+      - placement
       type: object
+    VolumeEdit:
+      additionalProperties: false
+      description: Give a name, a size or both.
+      minProperties: 1
+      properties:
+        manager:
+          $ref: '#/components/schemas/PermanentWriteManager'
+        name:
+          $ref: '#/components/schemas/VolumeName'
+        sizeBytes:
+          $ref: '#/components/schemas/VolumeBytes'
+      type: object
+    VolumeName:
+      description: Unique among the volumes of the project, including one that is being deleted.
+      maxLength: 63
+      minLength: 1
+      pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+      type: string
     VolumeObservation:
       additionalProperties: false
       properties:
@@ -7231,10 +7468,16 @@ components:
           items:
             $ref: '#/components/schemas/VolumeCondition'
           type: array
+        drift:
+          anyOf:
+          - $ref: '#/components/schemas/PermanentManager'
+          - type: 'null'
         generation:
           $ref: '#/components/schemas/Version'
         id:
           $ref: '#/components/schemas/Id'
+        managedBy:
+          $ref: '#/components/schemas/PermanentManager'
         observed:
           anyOf:
           - $ref: '#/components/schemas/VolumeObservation'
@@ -7245,6 +7488,10 @@ components:
           $ref: '#/components/schemas/VolumeSpec'
         state:
           $ref: '#/components/schemas/VolumeState'
+        usage:
+          anyOf:
+          - $ref: '#/components/schemas/VolumeUsage'
+          - type: 'null'
         version:
           $ref: '#/components/schemas/Version'
       required:
@@ -7254,17 +7501,23 @@ components:
       - generation
       - spec
       - state
+      - managedBy
+      - drift
       - observed
+      - usage
       - conditions
       type: object
     VolumeSpec:
       additionalProperties: false
       properties:
+        name:
+          $ref: '#/components/schemas/VolumeName'
         placement:
           $ref: '#/components/schemas/VolumePlacement'
         sizeBytes:
           $ref: '#/components/schemas/VolumeBytes'
       required:
+      - name
       - sizeBytes
       - placement
       type: object
@@ -7273,6 +7526,27 @@ components:
       - desired
       - deleting
       type: string
+    VolumeUsage:
+      additionalProperties: false
+      description: What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.
+      properties:
+        availableBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        totalBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+        usedBytes:
+          maximum: 1099511627776
+          minimum: 0
+          type: integer
+      required:
+      - totalBytes
+      - usedBytes
+      - availableBytes
+      type: object
     WaitingWork:
       additionalProperties: false
       properties:
@@ -7410,6 +7684,7 @@ components:
           - route
           - volume
           - database
+          - secret
           type: string
         organisationId:
           $ref: '#/components/schemas/Id'
@@ -7440,6 +7715,7 @@ components:
           - $ref: '#/components/schemas/RouteResource'
           - $ref: '#/components/schemas/VolumeResource'
           - $ref: '#/components/schemas/DatabaseResource'
+          - $ref: '#/components/schemas/SecretResource'
         resourceVersion:
           $ref: '#/components/schemas/Version'
         subject:
@@ -9544,14 +9820,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -11134,6 +11414,68 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
   /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}:
+    delete:
+      description: Stops the server, then removes the data for good. Refused while a service is connected.
+      operationId: deleteDatabase
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/DatabaseResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Deletion recorded. The database remains visible until its data is removed.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '204':
+          description: The database had no data on a node and is gone.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Delete a database and its data
+      x-authorization:
+      - action: write_database
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::DeleteDatabase
     get:
       operationId: getDatabase
       responses:
@@ -11264,7 +11606,7 @@ paths:
         scope: project
       x-domain-binding: Mutation::BindDatabase
     put:
-      description: Records the desired database name and engine. The database starts without a service binding.
+      description: Creates the database without a service binding. A PostgreSQL database gets a server with its own disk space on one node and starts. An SQLite database is only recorded.
       operationId: createDatabase
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -11324,6 +11666,85 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::CreateDatabase
+  /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}/running:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      description: A stopped database keeps its data and disk space and gives back its memory and CPU. Starting a PostgreSQL database that was only declared gives it a server.
+      operationId: setDatabaseRunning
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatabaseRunning'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/DatabaseResource'
+                - $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Start or stop a database
+      x-authorization:
+      - action: write_database
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::SetDatabaseRunning
   /organisations/{organisationId}/projects/{projectId}/ephemeral-policy:
     get:
       operationId: getProjectEphemeralPolicy
@@ -14210,6 +14631,314 @@ paths:
         - project_admin
         scope: project
       x-domain-binding: Mutation::PublishIngress
+  /organisations/{organisationId}/projects/{projectId}/secrets:
+    get:
+      description: Returns names and versions. No request returns a value. Only a project admin and a key with the secret:write action see that a secret exists.
+      operationId: listSecrets
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: List secrets
+      x-authorization:
+      - action: read_secret
+        actors:
+        - project_admin
+        - secret_key
+        scope: project
+      x-domain-binding: QueryKind::List(Secrets)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}:
+    delete:
+      description: Returns secret_in_use while a service in the project names it. The ID cannot be used again.
+      operationId: deleteSecret
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Delete a secret
+      x-authorization:
+      - action: write_secret
+        actors:
+        - project_admin
+        - secret_key
+        scope: project
+      x-domain-binding: Mutation::DeleteSecret
+    get:
+      description: Never returns the value.
+      operationId: getSecret
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Read a secret's name and version
+      x-authorization:
+      - action: read_secret
+        actors:
+        - project_admin
+        - secret_key
+        scope: project
+      x-domain-binding: QueryKind::Get(Secrets)
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    patch:
+      description: The name and ID stay. Running copies of a service keep the old value until they start again.
+      operationId: replaceSecret
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretPatch'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Replace the value of a secret
+      x-authorization:
+      - action: write_secret
+        actors:
+        - project_admin
+        - secret_key
+        scope: project
+      x-domain-binding: Mutation::ReplaceSecret
+    put:
+      description: |-
+        Stores a value under a name that is unique in the project. Services cannot use secrets yet: this version stores and manages them only.
+
+        The control node that receives the value seals it before it stores or replicates anything, so the cluster's state holds only ciphertext. These limits remain. A control node that holds the secrets key can open every secret, so whoever takes over its API process can read them all. Ciphertext of a replaced or deleted value can remain in replication logs, snapshots and backups. A backup that includes the secrets key opens everything in it.
+
+        Needs a cluster with one control node for now.
+      operationId: createSecret
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SecretPut'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Create a secret
+      x-authorization:
+      - action: write_secret
+        actors:
+        - project_admin
+        - secret_key
+        scope: project
+      x-domain-binding: Mutation::CreateSecret
   /organisations/{organisationId}/projects/{projectId}/services:
     get:
       operationId: listServices
@@ -14681,6 +15410,115 @@ paths:
       required: true
       schema:
         $ref: '#/components/schemas/Id'
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect:
+    get:
+      description: |
+        Negotiate canaveral.connect.v1. Each WebSocket carries one TCP connection to one
+        healthy copy of exactly this service, on a port whose clients field is true. The API
+        checks access, picks a copy and connects to it before it accepts the upgrade, so
+        every refusal is a plain HTTP problem: client_port_closed, client_no_healthy_copy,
+        client_host_unreachable, client_connection_refused or client_connection_limit.
+
+        There is no first request. An open event confirms readiness. Binary frames contain
+        between 1 and 32768 bytes and must fit within available send credit. A half_close
+        event ends only its sender's direction. A close control cancels the connection, and a
+        close event reports that both directions ended.
+
+        The connection ends as soon as the caller may no longer use the port, the port or the
+        service goes, or the copy is no longer healthy. A problem frame then precedes Close.
+        Code 4400 means correct the framing. Codes 4401, 4403 and 4404 mean stop. Code 1013
+        means open a new connection, which can reach another copy. A connection cannot be
+        resumed. The server sends pings and closes a connection that stops answering them.
+      operationId: connectService
+      parameters:
+      - description: Must offer canaveral.connect.v1.
+        in: header
+        name: Sec-WebSocket-Protocol
+        required: true
+        schema:
+          type: string
+      responses:
+        '101':
+          description: WebSocket upgrade accepted. The connection to the copy is open.
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '426':
+          $ref: '#/components/responses/Problem426'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '502':
+          $ref: '#/components/responses/Problem502'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Open one TCP connection to a service port over WebSocket
+      x-authorization:
+      - action: connect_client
+        actors:
+        - project_admin
+        - member
+        - client_key
+        scope: project
+      x-domain-binding: QueryKind::ClientTarget
+      x-websocket-refusals:
+        '1013':
+        - client_copy_lost
+        - service_clock_unavailable
+        - unavailable
+        '4400':
+        - invalid_request
+        - limit_exceeded
+        '4401':
+        - unauthenticated
+        - invalid_credentials
+        '4403':
+        - forbidden
+        - client_port_closed
+        '4404': not_found
+      x-websocket-subprotocols:
+        canaveral.connect.v1:
+          binary: true
+          control:
+            $ref: '#/components/schemas/NetworkControl'
+          event:
+            $ref: '#/components/schemas/NetworkEvent'
+          problem:
+            $ref: '#/components/schemas/CapabilityFrame'
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: portName
+      required: true
+      schema:
+        maxLength: 63
+        minLength: 1
+        pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
+        type: string
   /organisations/{organisationId}/projects/{projectId}/vms:
     get:
       operationId: listVms
@@ -15263,8 +16101,8 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     patch:
-      description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
-      operationId: growVolume
+      description: A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.
+      operationId: editVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
       - $ref: '#/components/parameters/IfMatch'
@@ -15272,7 +16110,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeGrow'
+              $ref: '#/components/schemas/VolumeEdit'
         required: true
       responses:
         '200':
@@ -15324,15 +16162,16 @@ paths:
       - sessionCookie: []
       - sessionBearer: []
       - projectKey: []
-      summary: Grow a volume
+      summary: Rename or grow a volume
       x-authorization:
       - action: write_volume
         actors:
         - project_admin
         - permanent_key
         scope: project
-      x-domain-binding: Mutation::GrowVolume
+      x-domain-binding: Mutation::EditVolume
     put:
+      description: Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.
       operationId: createVolume
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -15340,7 +16179,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/VolumeSpec'
+              $ref: '#/components/schemas/VolumeCreate'
         required: true
       responses:
         '201':
@@ -15516,6 +16355,82 @@ paths:
         - operator
         scope: visible
       x-domain-binding: Mutation::DiscardVolumeCopy
+  /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    put:
+      operationId: manageVolume
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PermanentManagement'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VolumeResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Set who manages a volume
+      x-authorization:
+      - action: manage_permanent
+        actors:
+        - project_admin
+        scope: project
+      x-domain-binding: Mutation::ManageVolume
   /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery:
     get:
       operationId: getVolumeRecovery

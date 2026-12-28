@@ -107,6 +107,22 @@ impl Plan {
         self.writes.push((key, record));
     }
 
+    /// Adds what another owner's function planned for the same command. Test
+    /// builds hold it to the keys that owner may write.
+    pub(super) fn absorb(&mut self, owner: super::Owner, staged: Self) {
+        #[cfg(any(test, feature = "testing"))]
+        {
+            super::scope::check_staged(owner, &staged.writes, &staged.ported);
+            self.ported
+                .extend(staged.writes.iter().map(|(key, _)| key.clone()));
+        }
+        #[cfg(not(any(test, feature = "testing")))]
+        let _ = owner;
+        self.writes.extend(staged.writes);
+        self.events.extend(staged.events);
+        self.lease_generations.extend(staged.lease_generations);
+    }
+
     /// An owner's typed view of `reader` with this plan's writes laid over it.
     pub(super) fn view<'a>(&'a self, reader: &'a dyn Reader) -> super::scope::OwnerView<'a> {
         super::scope::OwnerView::new(reader, &self.writes)
@@ -224,20 +240,47 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         CreateDatabase { object, .. } => {
             return database::access(object, route(OperationId::CreateDatabase), true)
         }
+        SetDatabaseRunning { object, .. } => {
+            return database::access(object, route(OperationId::SetDatabaseRunning), false)
+        }
+        DeleteDatabase { object } => {
+            return database::access(object, route(OperationId::DeleteDatabase), false)
+        }
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
+        }
+        RegisterSecretsKey { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
+        CreateSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::CreateSecret), true)
+        }
+        ReplaceSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::ReplaceSecret), false)
+        }
+        DeleteSecret { object } => {
+            return secrets::access(object, route(OperationId::DeleteSecret), false)
         }
         CreateVolume { object, .. } => {
             return storage::access(object, route(OperationId::CreateVolume), true)
         }
-        GrowVolume { object, .. } => {
-            return storage::access(object, route(OperationId::GrowVolume), false)
+        GrowVolume { object, .. } | EditVolume { object, .. } => {
+            return storage::access(object, route(OperationId::EditVolume), false)
+        }
+        ManageVolume { object, .. } => {
+            return storage::access(object, route(OperationId::ManageVolume), false)
         }
         DeleteVolume { object } => {
             return storage::access(object, route(OperationId::DeleteVolume), false)
         }
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
+        ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
         BeginVolumeOperation { object, .. } => return storage::internal_access(object, "dispatch"),
         ClearVolumeHold { object, .. } => {
             return storage::access(object, route(OperationId::ClearVolumeHold), false)
@@ -696,6 +739,15 @@ pub(super) fn prepare_under(
             *time,
             action,
         ),
+        Mutation::CreateDatabase {
+            object,
+            spec,
+            launch: Some(launch),
+        } => compose::database::create(reader, *object, spec, launch),
+        Mutation::SetDatabaseRunning { object, start } => {
+            compose::database::set_running(reader, *object, version, start.as_deref())
+        }
+        Mutation::DeleteDatabase { object } => compose::database::delete(reader, *object, version),
         Mutation::AddModel { .. }
         | Mutation::SetModelNodes { .. }
         | Mutation::RemoveModel { .. }
@@ -703,8 +755,21 @@ pub(super) fn prepare_under(
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::ConfirmPermanentRemoval { object } => compose::database::confirm_removal(
+            reader,
+            *object,
+            at,
+            permanent::prepare_under(reader, &environment::Quota, identity, command, rules)?,
+        ),
+        Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
+        | Mutation::EditVolume { .. }
+        | Mutation::ManageVolume { .. }
+        | Mutation::ReportVolumeUsage { .. }
         | Mutation::DeleteVolume { .. }
         | Mutation::AllocateVolume { .. }
         | Mutation::BeginVolumeOperation { .. }
@@ -725,8 +790,7 @@ pub(super) fn prepare_under(
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun { .. }
         | Mutation::FencePermanentExecution { .. }
-        | Mutation::FinishServiceScaleDown { .. }
-        | Mutation::ConfirmPermanentRemoval { .. } => {
+        | Mutation::FinishServiceScaleDown { .. } => {
             permanent::prepare_under(reader, &environment::Quota, identity, command, rules)
         }
         Mutation::RelativeTime { .. } | Mutation::AdvanceClock { .. } => {
@@ -891,6 +955,7 @@ pub(super) fn prepare_under(
             identity,
             command,
             mutation,
+            rules,
         ),
     }
 }
@@ -982,6 +1047,7 @@ fn tenant(
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || secrets::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse
             } else {
