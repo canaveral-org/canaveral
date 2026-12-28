@@ -13,3 +13,6 @@ saphyr-parser = "0.4"
 serde.workspace = true
 serde_json.workspace = true
 uuid = { workspace = true, features = ["v5"] }
+
+[dev-dependencies]
+canaveral-domain = { path = "../../domain" }

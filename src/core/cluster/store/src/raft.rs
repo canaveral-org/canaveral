@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();
@@ -1576,21 +1583,16 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 75 accepts nested volume paths, temporary folders and commands
-    // given by name.
-    ServiceFolders {
-        service_folders: RuleCommand,
-    },
-    // Admits waiting environments by priority level.
-    LevelOrder {
-        level_order: RuleCommand,
+    // Schema 72 recognizes the internet access of a service in raw patches.
+    ServiceInternet {
+        service_internet: RuleCommand,
     },
     // Before schema 71 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
     HostDrain {
         host_drain: RuleCommand,
     },
-    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
     },
@@ -1670,16 +1672,6 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
-            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
-                command: Box::new(service_folders.command),
-                forwarded_by: service_folders.forwarded_by,
-                rules: CommandRules::ServiceFolders,
-            },
-            EncodedCommand::LevelOrder { level_order } => Self::Command {
-                command: Box::new(level_order.command),
-                forwarded_by: level_order.forwarded_by,
-                rules: CommandRules::LevelOrder,
-            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
@@ -1709,6 +1701,11 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
+            },
+            EncodedCommand::ServiceInternet { service_internet } => Self::Command {
+                command: Box::new(service_internet.command),
+                forwarded_by: service_internet.forwarded_by,
+                rules: CommandRules::ServiceInternet,
             },
             EncodedCommand::HostDrain { host_drain } => Self::Command {
                 command: Box::new(host_drain.command),
@@ -1786,26 +1783,6 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
-                rules: CommandRules::ServiceFolders,
-            } => Self::ServiceFolders {
-                service_folders: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
-                rules: CommandRules::LevelOrder,
-            } => Self::LevelOrder {
-                level_order: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
                 rules: CommandRules::ServiceClients,
             } => Self::ServiceClients {
                 service_clients: RuleCommand {
@@ -1859,6 +1836,16 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceInternet,
+            } => Self::ServiceInternet {
+                service_internet: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

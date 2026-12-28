@@ -64,12 +64,9 @@ pub enum VolumeMoveFailure {
 pub enum VolumeMoveBlock {
     /// An earlier move still holds a second copy.
     MoveInProgress,
-    /// A snapshot of the volume is being made.
-    SnapshotInProgress,
     /// The volume is not whole, is being deleted or is not on a node yet.
     VolumeNotReady,
-    /// Only a volume pinned to one worker node can move, and not one that
-    /// holds a database's data.
+    /// Only a volume pinned to one worker node can move.
     PlacementUnsupported,
     SameNode,
     NodeNotFound,

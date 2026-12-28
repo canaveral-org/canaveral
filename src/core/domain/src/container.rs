@@ -3,22 +3,24 @@
 use crate::permanent::{PermanentConfig, PermanentSpec};
 use canaveral_domain_container::service_launch_digest;
 pub use canaveral_domain_container::{
-    absolute_guest_path, environment_name_valid, environment_value_valid, folders_valid,
-    postgresql_launch, process_items_valid, service_volume_destination_valid,
-    start_arguments_valid, ClientPrincipal, ClientTarget, DatabaseLaunch, EnvironmentVariable,
-    HealthCheck, ImageName, PinnedServiceImages, RegistryBlob, RegistryImageDescriptor,
-    RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy, ServiceContainer,
-    ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine, ServiceImage,
-    ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
-    MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
-    MAX_TEMPORARY_FOLDERS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
-    SERVICE_FEATURES, SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE,
-    SERVICE_OBSERVATION_STALE_SECONDS, TEMPORARY_FOLDER_BYTES,
+    absolute_guest_path, environment_name_valid, environment_value_valid, process_arguments_valid,
+    process_items_valid, service_volume_destination_valid, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, PinnedServiceImages, ProjectImage,
+    RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
+    RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
+    ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
+    INTERNET_READY_FEATURE, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
+    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
+    SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_INTERNET_FEATURE,
+    SERVICE_OBSERVATION_STALE_SECONDS,
 };
+pub use canaveral_domain_container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;
-pub use visit::{plan_visit, slot_withdrawing, VisitAction, VisitPlacement};
+pub use visit::{
+    plan_lost, plan_visit, slot_withdrawing, LostAction, LostPermit, VisitAction, VisitPlacement,
+};
 
 pub fn container_launch_digest(spec: &PermanentSpec, images: &ServiceImages) -> Fingerprint {
     match &spec.workload {
@@ -74,7 +76,6 @@ mod tests {
             workload: PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas: 1,
-                engine: None,
                 containers: vec![ServiceContainer {
                     name: "fetch".into(),
                     image: ImageRef {
@@ -93,9 +94,9 @@ mod tests {
                     command: command.map(owned),
                     args: args.map(owned),
                     environment: None,
-                    temporary_folders: None,
                 }],
                 stopped: false,
+                internet_access: false,
             }),
         }
     }
@@ -141,6 +142,43 @@ mod tests {
     }
 
     #[test]
+    fn internet_access_is_off_until_asked_for_and_changes_the_launch() {
+        let closed = service(None, None);
+        let mut open = closed.clone();
+        let PermanentConfig::Service(config) = &mut open.workload else {
+            unreachable!()
+        };
+        config.internet_access = true;
+        assert!(open.validate().is_ok());
+        let encoded = serde_json::to_value(&open).unwrap();
+        assert_eq!(encoded["workload"]["config"]["internetAccess"], true);
+        assert_eq!(PermanentSpec::decode_write(encoded).unwrap(), open);
+        let images = ServiceImages::new();
+        assert_ne!(
+            container_launch_digest(&open, &images),
+            container_launch_digest(&closed, &images)
+        );
+
+        // A service without it is stored as before; `false` says the same.
+        let mut encoded = serde_json::to_value(&closed).unwrap();
+        assert!(encoded["workload"]["config"]
+            .get("internetAccess")
+            .is_none());
+        encoded["workload"]["config"]["internetAccess"] = json!(false);
+        assert_eq!(
+            PermanentSpec::decode_write(encoded.clone()).unwrap(),
+            closed
+        );
+        for value in [json!(null), json!("true"), json!(1)] {
+            encoded["workload"]["config"]["internetAccess"] = value;
+            assert_eq!(
+                PermanentSpec::decode_write(encoded.clone()),
+                Err(ErrorCode::InvalidRequest)
+            );
+        }
+    }
+
+    #[test]
     fn declared_process_bounds_are_enforced_at_the_api() {
         let item = "x".repeat(PROCESS_MAX_ITEM_BYTES);
         let long = "x".repeat(PROCESS_MAX_ITEM_BYTES + 1);
@@ -178,10 +216,7 @@ mod tests {
             (Some(vec!["/bin/sh"]), Some(past), false),
             (Some(Vec::new()), None, false),
             (Some(Vec::new()), Some(vec!["/bin/wget"]), false),
-            (Some(vec!["wget"]), None, true),
-            (Some(vec!["./wget"]), None, true),
-            (Some(vec!["../wget"]), None, false),
-            (Some(vec![""]), None, false),
+            (Some(vec!["wget"]), None, false),
             (Some(vec!["/bin/../wget"]), None, false),
             (Some(vec!["/bin//wget"]), None, false),
             (Some(vec!["/bin/wget/"]), None, false),
@@ -225,8 +260,10 @@ mod tests {
             launch(Some(vec!["/bin/wget"]), Some(Vec::new())),
             ["/bin/wget"]
         );
-        assert!(start_arguments_valid(&launch(None, None)));
-        assert!(!start_arguments_valid(&launch(None, Some(Vec::new()))[1..]));
+        assert!(process_arguments_valid(&launch(None, None)));
+        assert!(!process_arguments_valid(
+            &launch(None, Some(Vec::new()))[1..]
+        ));
     }
 
     #[test]

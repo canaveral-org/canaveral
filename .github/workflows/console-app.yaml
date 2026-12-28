@@ -42,7 +42,7 @@ jobs:
           node-version: '24.11.0'
       - name: Install the pinned Rust toolchain
         working-directory: src/apps/console
-        run: rustup toolchain install
+        run: ../../../tools/ci/retry.sh rustup toolchain install
       - name: Build and check the app
         run: node tools/release/console-app.mjs build --output "$RUNNER_TEMP/console-app"
       - name: Check the app that the archive holds
@@ -73,11 +73,11 @@ jobs:
           node-version: '24.11.0'
       - name: Install the pinned Rust toolchain
         working-directory: src/apps/console
-        run: rustup toolchain install
+        run: ../../../tools/ci/retry.sh rustup toolchain install
       - name: Install the libraries that GPUI links on Linux
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends desktop-file-utils libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends desktop-file-utils libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
       - name: Build and check the package
         run: node tools/release/console-deb.mjs build --output "$RUNNER_TEMP/console-deb"
       - name: Install the package as a person would

@@ -56,6 +56,8 @@ pub(super) struct Dot {
     pub port: Port,
     pub at: Place,
     pub connected: bool,
+    /// A line can start here, unless its block has a reason why not now.
+    pub starts: bool,
 }
 
 pub(super) struct Node {
@@ -92,8 +94,9 @@ pub(super) struct Line {
 
 /// What is drawn around the blocks of a group that is not collapsed.
 pub(super) struct Frame {
+    pub id: GroupId,
     pub label: String,
-    nodes: Vec<usize>,
+    pub nodes: Vec<usize>,
 }
 
 #[derive(Default)]
@@ -160,6 +163,7 @@ impl Scene {
                 .collect();
             if !collapsed && !nodes.is_empty() {
                 scene.frames.push(Frame {
+                    id,
                     label: label.into(),
                     nodes,
                 });
@@ -305,6 +309,7 @@ pub(super) fn alone(kind: &BlockKind, visual: BlockVisual) -> Node {
 fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> Option<Node> {
     let position = canvas.block_position(id)?;
     // Asked before the ports: a provider that fails here loses them.
+    let starting = starting(canvas, &[id]);
     let small = canvas.view(id, Zoom::Overview)?;
     let kind = canvas.kind(id);
     let mut icon = kind.map_or("icons/info.svg", |kind| kind.icon);
@@ -344,7 +349,11 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
         icon,
         color: kind.map(|kind| kind.color),
         area,
-        dots: dots(ports.iter().map(|&port| (id, port)).collect(), area),
+        dots: dots(
+            &starting,
+            ports.iter().map(|&port| (id, port)).collect(),
+            area,
+        ),
         visual,
         overview,
         texts,
@@ -373,6 +382,7 @@ fn group(
         places().map(|place| place.x).reduce(f32::min)?,
         places().map(|place| place.y).reduce(f32::min)?,
     );
+    let starting = starting(canvas, &blocks);
     // What needs attention still shows, the worst first.
     let mut troubles: Vec<_> = blocks
         .iter()
@@ -427,17 +437,33 @@ fn group(
         icon: "icons/gallery-vertical-end.svg",
         color: None,
         area,
-        dots: dots(ports, area),
+        dots: dots(&starting, ports, area),
         overview: visual.label.clone(),
         visual,
         texts,
     })
 }
 
+/// The ports of these blocks that a line can start at.
+fn starting(canvas: &Canvas, blocks: &[BlockId]) -> HashSet<(BlockId, &'static str)> {
+    let ports = blocks.iter().flat_map(|&id| {
+        let ports = canvas.ports(id).unwrap_or_default();
+        ports.iter().map(move |port| (id, port))
+    });
+    ports
+        .filter(|(id, port)| matches!(canvas.starts_at(*id, port), Some(Ok(()))))
+        .map(|(id, port)| (id, port.name))
+        .collect()
+}
+
 /// Ports start level with the name of their block, so that a line between
 /// two blocks side by side runs straight. When there are too many for that,
 /// they share the whole edge.
-fn dots(ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
+fn dots(
+    starting: &HashSet<(BlockId, &'static str)>,
+    ports: Vec<(BlockId, Port)>,
+    area: Rect,
+) -> Vec<Dot> {
     let on = |side| ports.iter().filter(move |(_, port)| port.side == side);
     [Side::Left, Side::Right, Side::Top, Side::Bottom]
         .into_iter()
@@ -462,6 +488,7 @@ fn dots(ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
                     port,
                     at,
                     connected: false,
+                    starts: starting.contains(&(block, port.name)),
                 }
             })
         })

@@ -6,7 +6,6 @@ fn service() -> ServiceSpec {
     ServiceSpec {
         architecture: "aarch64".into(),
         replicas: 1,
-        engine: None,
         containers: vec![ServiceContainer {
             name: "web".into(),
             image: ImageRef {
@@ -35,9 +34,9 @@ fn service() -> ServiceSpec {
             command: None,
             args: None,
             environment: None,
-            temporary_folders: None,
         }],
         stopped: false,
+        internet_access: false,
     }
 }
 
@@ -270,93 +269,6 @@ fn environment_variables_are_unique_and_bounded() {
     }
 }
 
-fn volume(path: &str) -> ServiceVolumeRef {
-    ServiceVolumeRef {
-        id: Uuid::from_u128(77),
-        destination: Some(path.into()),
-    }
-}
-
-#[test]
-fn folders_are_apart_and_outside_what_the_system_provides() {
-    for path in [
-        "/data",
-        "/var/lib/mysql",
-        "/var/lib/postgresql/data",
-        "/home/node/.n8n",
-        "/etc/caddy",
-        "/etc/hosts.d",
-        "/usr/share/App_1",
-        "/processes",
-        "/runner",
-    ] {
-        assert!(service_volume_destination_valid(path), "{path}");
-        assert!(accepts(
-            |container| container.temporary_folders = Some(vec![path.into()])
-        ));
-    }
-    let long = format!("/{}", "a".repeat(64));
-    let deep = "/abc".repeat(65);
-    for path in [
-        "",
-        "/",
-        "data",
-        "/data/",
-        "/a//b",
-        "/a/./b",
-        "/a/../b",
-        "/a b",
-        "/a\n",
-        "/a:b",
-        "/a,b",
-        "/var",
-        "/usr",
-        "/etc",
-        "/lib64",
-        "/proc/x",
-        "/proc",
-        "/sys/fs",
-        "/dev/shm",
-        "/run",
-        "/run/secrets",
-        "/run/app",
-        "/tmp",
-        "/tmp/x",
-        "/etc/hosts",
-        "/etc/resolv.conf",
-        &long,
-        &deep,
-    ] {
-        assert!(!service_volume_destination_valid(path), "{path}");
-        assert!(!accepts(
-            |container| container.temporary_folders = Some(vec![path.into()])
-        ));
-    }
-    for (volumes, temporary, valid) in [
-        (
-            vec!["/var/lib/app"],
-            vec!["/var/cache/app", "/var/lib/app2"],
-            true,
-        ),
-        (vec!["/data"], vec!["/data"], false),
-        (vec!["/data"], vec!["/data/cache"], false),
-        (vec!["/data/files"], vec!["/data"], false),
-        (vec![], vec!["/a", "/b", "/a/c"], false),
-    ] {
-        let accepted = accepts(|container| {
-            container.volumes = volumes.iter().map(|path| volume(path)).collect();
-            container.temporary_folders = Some(temporary.iter().map(|&path| path.into()).collect());
-        });
-        assert_eq!(accepted, valid, "{volumes:?} {temporary:?}");
-    }
-    let many = |count: usize| {
-        accepts(|container| {
-            container.temporary_folders = Some((0..count).map(|n| format!("/t{n}")).collect());
-        })
-    };
-    assert!(many(MAX_TEMPORARY_FOLDERS) && !many(MAX_TEMPORARY_FOLDERS + 1));
-}
-
 #[test]
 fn only_the_new_inputs_need_a_newer_host() {
     let none = BTreeSet::new();
@@ -375,39 +287,14 @@ fn only_the_new_inputs_need_a_newer_host() {
     assert!(configured.supported_by(&feature(SERVICE_ENVIRONMENT_FEATURE)));
     assert!(!configured.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
 
-    // So are a place for files that it would refuse, and a bare program name.
-    let changes: [fn(&mut ServiceContainer); 3] = [
-        |container| container.temporary_folders = Some(vec!["/cache".into()]),
-        |container| container.command = Some(vec!["server".into()]),
-        |container| container.volumes = vec![volume("/var/lib/mysql")],
-    ];
-    for change in changes {
-        let mut service = service();
-        change(&mut service.containers[0]);
-        assert_eq!(service.valid_workload(), Ok(true));
-        assert!(service.supported_by(&feature(SERVICE_FOLDERS_FEATURE)));
-        assert!(!service.supported_by(&feature(SERVICE_ENVIRONMENT_FEATURE)));
-        assert!(service.for_earlier_host().supported_by(&none));
-    }
-    let mut known = service();
-    known.containers[0].volumes = vec![volume("/data")];
-    known.containers[0].command = Some(vec!["/bin/server".into()]);
-    assert!(known.supported_by(&none));
-    assert_eq!(
-        known.for_earlier_host().containers[0].volumes,
-        known.containers[0].volumes
-    );
-
     named.containers[0].environment = configured.containers[0].environment.clone();
     assert!(!named.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
     assert!(named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
-
-    let mut database = service();
-    database.engine = Some(ServiceEngine::Postgresql);
-    assert!(database.supported_by(&feature(POSTGRESQL_FEATURE)));
-    assert!(!database.supported_by(&feature(SERVICE_IMAGE_FEATURE)));
-    assert_eq!(database.for_earlier_host(), service());
-
+    // A host without a connection now is not outdated, so only the setting counts.
+    named.internet_access = true;
+    assert!(!named.supported_by(&SERVICE_FEATURES.map(Into::into).into()));
+    let newer = [SERVICE_FEATURES.to_vec(), vec![SERVICE_INTERNET_FEATURE]].concat();
+    assert!(named.supported_by(&newer.into_iter().map(Into::into).collect()));
     let earlier = named.for_earlier_host();
     assert!(earlier.supported_by(&none));
     assert_eq!(
