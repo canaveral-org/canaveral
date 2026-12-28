@@ -11,9 +11,9 @@ pub mod daemon;
 mod fixture;
 pub mod walk;
 
+pub use canaveral_console::window_options;
 use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,
-    window_options,
 };
 use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
