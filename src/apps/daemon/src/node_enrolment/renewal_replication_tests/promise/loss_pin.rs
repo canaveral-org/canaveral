@@ -67,19 +67,18 @@ async fn make_suspect(
                 execution: row.execution,
                 expected: row.liveness,
             };
-            store
-                .propose_leader_command(
-                    authority,
-                    Command::V2(CommandV2 {
-                        actor: Actor::Internal,
-                        at: 0,
-                        if_match: None,
-                        operation: Some(canaveral_domain::loss_detector_operation(&mutation)),
-                        mutation,
-                    }),
-                )
-                .await
-                .unwrap();
+            propose_led(
+                store,
+                authority,
+                Command::V2(CommandV2 {
+                    actor: Actor::Internal,
+                    at: 0,
+                    if_match: None,
+                    operation: Some(canaveral_domain::loss_detector_operation(&mutation)),
+                    mutation,
+                }),
+            )
+            .await;
         }
     })
     .await
@@ -224,24 +223,23 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
             .collect(),
     };
     let authority = leader.leader_command_authority().await.unwrap();
-    let receipt = leader
-        .propose_leader_command(
-            authority,
-            Command::V2(CommandV2 {
-                actor: Actor::Internal,
-                at: 0,
-                if_match: None,
-                operation: Some(Operation {
-                    id: Uuid::from_u128(83_200),
-                    fingerprint: Fingerprint::of(b"pending pin timing"),
-                }),
-                mutation: Mutation::SetLossTimingProfile {
-                    profile: Box::new(profile),
-                },
+    let receipt = propose_led(
+        &leader,
+        authority,
+        Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            if_match: None,
+            operation: Some(Operation {
+                id: Uuid::from_u128(83_200),
+                fingerprint: Fingerprint::of(b"pending pin timing"),
             }),
-        )
-        .await
-        .unwrap();
+            mutation: Mutation::SetLossTimingProfile {
+                profile: Box::new(profile),
+            },
+        }),
+    )
+    .await;
     assert_eq!(receipt.outcome, Outcome::V1(Applied::Empty));
     // Both hosts hold ordinary authority at clock reading zero. H1 then
     // renews no more; H2 is the protected bystander.
@@ -274,23 +272,10 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
     let state =
         member::MemberState::vm_pair_fixture(hosts[0].1.clone(), &checkpoint, endpoints.to_vec());
     let (first, second) = tokio::join!(
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[0],
-            PromiseRequest::Roster
-        ),
-        member::vm_sessions::promise_exchange(
-            &state,
-            &hosts[0].0,
-            endpoints[1],
-            PromiseRequest::Roster
-        ),
+        attested_roster(&state, &hosts[0].0, endpoints[0]),
+        attested_roster(&state, &hosts[0].0, endpoints[1]),
     );
-    let attestations = [
-        first.expect("voter 0 roster"),
-        second.expect("voter 1 roster"),
-    ];
+    let attestations = [first, second];
     let scope = VerifiedRoster::verify(&roster, hosts[0].2.policy.duration, &attestations).unwrap();
     let send = |voter: usize, host: usize, heartbeat: Heartbeat| {
         let promise = scope.requests(heartbeat).unwrap().next().unwrap();
@@ -327,6 +312,15 @@ async fn follower_reservation_defers_a_real_confirmation_and_pins_only_the_leade
         .propose_leader_command(authority, declare.clone())
         .await
         .is_err());
+    // A lapsed lease refuses that attempt too, and then nothing is anchored.
+    // The clocks stand still, so a repeat anchors at the same reading.
+    tokio::time::timeout(SETTLE_LIMIT, async {
+        while leader.prepare_loss_wait(authority).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the leader did not install its loss wait");
     assert_eq!(
         leader.loss_pin_summary().await.unwrap(),
         LossPinSummary::default()

@@ -145,8 +145,10 @@ fn made() -> FakeResponse {
 /// What the screen of the new service and the list ask for.
 fn answer_new_service(fixture: &Fixture) {
     let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
-    let routes = FakeResponse::new(200, none);
-    fixture.api.reply("listRoutes", routes);
+    for operation in ["listRoutes", "listVolumes"] {
+        let none = FakeResponse::new(200, none.clone());
+        fixture.api.reply(operation, none);
+    }
     let used = FakeResponse::new(200, common::no_use());
     fixture.api.reply("getServiceMetrics", used);
     fixture.answer_services();

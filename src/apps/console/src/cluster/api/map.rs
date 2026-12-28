@@ -36,7 +36,7 @@ fn typed<T>(value: Value, status: u16, read: fn(Value) -> Option<T>) -> Result<T
     read(value).ok_or_else(|| invalid(status))
 }
 
-async fn one<T, R: Send + 'static>(
+pub(super) async fn one<T, R: Send + 'static>(
     call: Call<R>,
     read: fn(Value) -> Option<T>,
 ) -> Result<T, Error> {
@@ -75,7 +75,7 @@ pub(super) fn visible<T>(answer: Result<T, Error>) -> Result<Option<T>, Error> {
 
 /// Reads each of `items`, a few at a time, and keeps their order. The first
 /// failure ends it, and so does dropping it.
-async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
+pub(super) async fn each<I, T, F>(items: Vec<I>, read: impl Fn(I) -> F) -> Result<Vec<T>, Error>
 where
     F: Future<Output = Result<T, Error>>,
 {
