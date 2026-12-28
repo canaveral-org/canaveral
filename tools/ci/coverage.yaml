@@ -14379,6 +14379,7 @@ coverage:
         tests:
           - canaveral_store::replication::tests::liveness::a_departing_leader_hands_over_to_a_voter_that_stays
           - canaveral_store::replication::tests::liveness::a_joining_leader_hands_over_to_a_voter_that_stays
+          - canaveral_store::replication::tests::liveness::a_departing_leader_keeps_leading_until_a_voter_that_stays_answers
       - job: core/foundation
         tests:
           - durable::another_control_node_is_refused_while_a_service_exists
