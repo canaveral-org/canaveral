@@ -10,6 +10,10 @@ use std::{
     os::unix::fs::PermissionsExt as _,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
     thread,
     time::{Duration, Instant, SystemTime},
 };
@@ -120,15 +124,25 @@ impl Installed {
         let [app] = &entries[..] else {
             return Err(changed());
         };
-        let staged = work.path().join("app");
+        let staged = self.staged(work.path());
         fs::rename(app, &staged).map_err(|_| changed())?;
         self.check(&staged, offer)?;
-        Self { app: staged }.set_track(self.track())?;
+        // On the disk before it takes the place of the app that works, so a
+        // power cut cannot leave half of it there.
+        flush(&staged).map_err(|_| Problem::NotWritable)?;
+        let staged = Self { app: staged };
+        staged.set_track(self.track())?;
         Ok(Prepared {
             installed: self.clone(),
             number: offer.number,
             work,
         })
+    }
+
+    /// Where an update keeps the app that is not in use. It has the name of
+    /// the app, so that a person can open it from there.
+    fn staged(&self, work: &Path) -> PathBuf {
+        work.join(self.app.file_name().unwrap_or_default())
     }
 
     /// Whether `staged` is the app that the offer describes, signed by whoever
@@ -171,12 +185,43 @@ pub struct Prepared {
     work: TempDir,
 }
 
+/// Lets the Console quit while it is being replaced. Only this process can put
+/// the older app back, so quitting does that first.
+#[derive(Clone, Default)]
+pub struct Quitting(Arc<(AtomicBool, Mutex<()>)>);
+
+impl Quitting {
+    /// Stops an installation. When this returns, the new app has started or
+    /// the older one is in its place, and no exchange follows.
+    pub fn stop(&self) {
+        self.0 .0.store(true, Ordering::SeqCst);
+        drop(self.hold());
+    }
+
+    fn asked(&self) -> bool {
+        self.0 .0.load(Ordering::SeqCst)
+    }
+
+    /// Held from before the apps are exchanged until that is final.
+    fn hold(&self) -> MutexGuard<'_, ()> {
+        self.0 .1.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 impl Prepared {
     /// Exchanges the two apps, starts the new one and waits until its window
     /// is open. If that does not happen within `patience`, they are exchanged
-    /// again. `current` is the running build.
-    pub fn install(self, current: u64, patience: Duration) -> Result<(), Problem> {
-        let app = &self.installed.app;
+    /// again, and at once when the person quits. `current` is the running build.
+    pub fn install(
+        self,
+        current: u64,
+        patience: Duration,
+        quitting: &Quitting,
+    ) -> Result<(), Problem> {
+        let _held = quitting.hold();
+        // Dropped before the lock is, so that quitting leaves no folder behind.
+        let this = self;
+        let app = &this.installed.app;
         let number = |app: &Path| -> Option<u64> {
             information(app)?["CFBundleVersion"].as_str()?.parse().ok()
         };
@@ -184,32 +229,56 @@ impl Prepared {
         if number(app) != Some(current) {
             return Err(Problem::Replaced);
         }
-        let staged = self.work.path().join("app");
+        if quitting.asked() {
+            return Err(Problem::DoesNotStart);
+        }
+        let staged = this.installed.staged(this.work.path());
         let exchange = || renameat_with(CWD, &staged, CWD, app, RenameFlags::EXCHANGE);
         exchange().map_err(|_| Problem::NotWritable)?;
         // Started directly and not by macOS, so that it gets the same settings
         // from its environment.
         let started = Command::new(app.join(EXECUTABLE))
             .arg(UPDATED)
-            .arg(self.work.path())
+            .arg(this.work.path())
             .stdin(Stdio::null())
             .spawn()
-            .is_ok_and(|child| wait(child, &self.work.path().join(STARTED), patience));
+            .is_ok_and(|child| wait(child, &this.work.path().join(STARTED), patience, quitting));
         if started {
+            // The older app goes only once the exchange itself is on the disk.
+            let _ = app.parent().map(sync);
             return Ok(());
         }
         if exchange().is_err() || number(app) != Some(current) {
             // Keep both apps: one of them is the version that worked.
-            let kept = self.work.keep();
-            return Err(Problem::NotRestored(kept.join("app")));
+            let kept = this.installed.staged(&this.work.keep());
+            return Err(Problem::NotRestored(kept));
         }
-        debug_assert!(self.number > current);
+        debug_assert!(this.number > current);
         Err(Problem::DoesNotStart)
     }
 }
 
-/// Waits for a new build to say that it started, and stops one that does not.
-fn wait(mut child: Child, started: &Path, patience: Duration) -> bool {
+/// Writes a folder and everything in it to the disk.
+fn flush(path: &Path) -> std::io::Result<()> {
+    let kind = fs::symlink_metadata(path)?.file_type();
+    if kind.is_dir() {
+        for entry in fs::read_dir(path)? {
+            flush(&entry?.path())?;
+        }
+    }
+    if kind.is_dir() || kind.is_file() {
+        sync(path)?;
+    }
+    Ok(())
+}
+
+fn sync(path: &Path) -> std::io::Result<()> {
+    fs::File::open(path)?.sync_all()
+}
+
+/// Waits for a new build to say that it started, and stops one that does not,
+/// or that has not yet when the person quits.
+fn wait(mut child: Child, started: &Path, patience: Duration, quitting: &Quitting) -> bool {
     let end = Instant::now() + patience;
     while Instant::now() < end {
         if started.exists() {
@@ -217,6 +286,9 @@ fn wait(mut child: Child, started: &Path, patience: Duration) -> bool {
         }
         if !matches!(child.try_wait(), Ok(None)) {
             return false;
+        }
+        if quitting.asked() {
+            break;
         }
         thread::sleep(Duration::from_millis(50));
     }

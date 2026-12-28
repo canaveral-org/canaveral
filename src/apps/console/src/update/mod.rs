@@ -13,10 +13,10 @@ pub mod source;
 
 use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
-use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 
 use crate::bridge;
-use install::Installed;
+use install::{Installed, Quitting};
 use manifest::{Keys, Offer};
 use source::Source;
 
@@ -179,7 +179,9 @@ pub struct Updater {
     state: State,
     /// The check or the installation that is under way.
     working: Option<Task<()>>,
+    quitting: Quitting,
     _daily: Option<Task<()>>,
+    _quit: Subscription,
 }
 
 struct Shared(Entity<Updater>);
@@ -221,7 +223,13 @@ impl Updater {
             track: track.unwrap_or_default(),
             state,
             working: None,
+            quitting: Quitting::default(),
             _daily: daily,
+            // However the Console is quit, this runs before the process ends.
+            _quit: cx.on_app_quit(|this, _| {
+                this.quitting.stop();
+                std::future::ready(())
+            }),
         }
     }
 
@@ -283,11 +291,13 @@ impl Updater {
         };
         self.state = State::Installing(offer.clone());
         cx.notify();
+        let quitting = self.quitting.clone();
         let installed = bridge::run_blocking(cx, move || {
-            setup
-                .installed
-                .prepare(&offer, &*setup.source)?
-                .install(setup.number, PATIENCE)
+            setup.installed.prepare(&offer, &*setup.source)?.install(
+                setup.number,
+                PATIENCE,
+                &quitting,
+            )
         });
         self.working = Some(cx.spawn(async move |this, cx| {
             let installed = installed.await;

@@ -250,8 +250,20 @@ impl Mac {
 
     /// Releases `number` on stable with an app that says it is `says`.
     fn release(&self, number: u64, says: u64, starts: &str) -> PathBuf {
+        self.release_after(number, says, starts, |_| ())
+    }
+
+    /// The same, with something done to the app after it was signed.
+    fn release_after(
+        &self,
+        number: u64,
+        says: u64,
+        starts: &str,
+        change: impl FnOnce(&Path),
+    ) -> PathBuf {
         let made = self.directory.path().join("made/Canaveral Console.app");
         make_app(&made, says, starts);
+        change(&made);
         let release = self.source.root.join(format!("console-stable-{number}"));
         fs::create_dir(&release).unwrap();
         let archive = self.directory.path().join("made.zip");
@@ -274,10 +286,11 @@ impl Mac {
     fn update(&self) -> Result<(), Problem> {
         let setup = self.setup();
         let offer = setup.check(Track::Stable)?.expect("a newer build");
-        setup
-            .installed
-            .prepare(&offer, &*setup.source)?
-            .install(10, Duration::from_secs(2))
+        setup.installed.prepare(&offer, &*setup.source)?.install(
+            10,
+            Duration::from_secs(2),
+            &Quitting::default(),
+        )
     }
 
     fn installed_number(&self) -> String {
@@ -367,6 +380,14 @@ fn a_changed_archive_or_another_app_is_refused_and_the_app_stays() {
     let mac = Mac::new();
     mac.release(11, 9, STARTS);
     refused(&mac, Refusal::Changed.into());
+    // The app was changed after it was signed, and says what it should.
+    let mac = Mac::new();
+    mac.release_after(11, 11, STARTS, |app| {
+        let program = app.join(ANSWERS);
+        let script = fs::read_to_string(&program).unwrap() + "# changed\n";
+        fs::write(program, script).unwrap();
+    });
+    refused(&mac, Refusal::OtherSigner.into());
     // The download broke off.
     let mac = Mac::new();
     fs::remove_file(mac.release(11, 11, STARTS)).unwrap();
@@ -505,6 +526,32 @@ mod panel {
         assert_eq!(mac.source.asked.lock().unwrap().len(), 2);
         click(cx, window, "install-update");
         assert!(mac.installed_number().contains("build 11"));
+    }
+
+    #[gpui_kit::test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "needs the tools of macOS")]
+    async fn quitting_before_the_new_build_has_started_puts_this_one_back(cx: &mut TestAppContext) {
+        let mac = Mac::new();
+        mac.release(11, 11, "exec sleep 60");
+        let window = open(cx, Ok(mac.setup())).await;
+        settle(cx);
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("install-update", cx);
+        })
+        .unwrap();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !mac.installed_number().contains("build 11") {
+            assert!(Instant::now() < end, "the apps were not exchanged");
+            cx.run_until_parked();
+            thread::sleep(Duration::from_millis(5));
+        }
+        // The new build has a minute to start. Quitting does not wait for it.
+        let quit = Instant::now();
+        cx.quit();
+        assert!(mac.installed_number().contains("build 10"));
+        assert_eq!(mac.beside(), 1);
+        assert!(quit.elapsed() < Duration::from_secs(20));
     }
 
     #[gpui_kit::test]
