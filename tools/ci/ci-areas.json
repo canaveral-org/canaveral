@@ -158,7 +158,9 @@
       "src/core/storage/domain/api/",
       "src/core/api/fixtures/conformance/"
     ],
-    "storage": [],
+    "storage": [
+      "tools/ci/volume-fixture.sh"
+    ],
     "container": [],
     "container-native": [
       "tools/ci/container-fixture.sh",
@@ -389,6 +391,13 @@
     "src/core/storage/domain/api/storage.yaml",
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
+    "tools/release/console-update.mjs",
+    "tools/release/assets.mjs",
+    "tools/release/cargo.mjs",
+    "tools/release/licenses.mjs",
+    "tools/release/publish.mjs",
+    "tools/release/signing.mjs",
+    "tools/release/toolchain.mjs",
     "tools/release/console-deb.mjs",
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
@@ -552,6 +561,12 @@
       ],
       "reason": "Runs, through sudo env, the microvm_native test binary that its literal Cargo command builds, after building the guest agent and an image with tools/build/microvm-image/build.sh. It starts no other Cargo command."
     },
+    "tools/ci/volume-fixture.sh": {
+      "areas": [
+        "storage"
+      ],
+      "reason": "Runs, through sudo env and unshare --mount, the canaveral-volume test binary that its literal Cargo command builds, with the fixture path in the environment. It starts no other Cargo command."
+    },
     "tools/ci/linux-mesh-fixture.test.mjs": {
       "areas": [
         "linux-mesh-wire"
@@ -661,6 +676,9 @@
     ],
     "core/project-network-native": [
       "project-network"
+    ],
+    "core/storage-native": [
+      "storage"
     ],
     "core/host-executor-native": [
       "host-executor",
