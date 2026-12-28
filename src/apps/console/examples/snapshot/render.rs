@@ -16,7 +16,7 @@ mod pieces;
 use canaveral_console::{
     api::Connection,
     bridge, init, kit,
-    model::{palette::Appearance, route::Route},
+    model::{palette::Appearance, route::Route, text::new_service as words},
     screens::Navigate,
     service_panel::{self, ServicePanel},
     shell::Shell,
@@ -25,12 +25,12 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
-    div, platform, px, size,
+    div, platform, point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
     AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
     HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Result, Styled as _, Window,
-    WindowBounds,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render, Result, ScrollDelta,
+    ScrollEvent, Styled as _, Window, WindowBounds,
 };
 use image::RgbaImage;
 
@@ -58,6 +58,10 @@ pub enum Step {
     Press(String),
     /// Clicks the last control with this name.
     Click(String),
+    /// Opens the menu of what is at this point.
+    RightClick(f32, f32),
+    /// Creates the service of the form beside the canvas.
+    Create,
     /// Types into what has the focus. `@file` types what the file holds, so
     /// that a password is on no command line.
     Type(String),
@@ -169,6 +173,11 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 }
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
+    let mut shop = shop::Shop::new(snapshot.blocks);
+    let creates = snapshot
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Create));
     let fixture = match snapshot.session {
         FakeSession::SignedOut => Fixture::signed_out(),
         _ => Fixture::signed_in(),
@@ -189,10 +198,17 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         FakeSession::SignedIn => {
             fixture.answer_operator();
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
-                let shop = shop::Shop::new(snapshot.blocks);
                 shop.answer(&fixture);
-                // The arrow to the right selects this service first.
-                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                if creates {
+                    // Only the shop answers, first without the new service.
+                    let made = shop::Shop::new(1).services.remove(0);
+                    fixture
+                        .api
+                        .reply("createService", FakeResponse::new(201, made));
+                } else if !shop.services.is_empty() {
+                    // The arrow to the right selects this service first.
+                    shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+                }
             }
             fixture.api.reply(
                 "getOrganisation",
@@ -202,21 +218,26 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_projects();
             fixture.answer_project();
             // The workloads of Example Website, for whichever screen is drawn.
-            fixture.answer_services();
-            for answer in snapshot.service.answers() {
+            if !creates {
+                fixture.answer_services();
+                for answer in snapshot.service.answers() {
+                    fixture
+                        .api
+                        .reply("getService", FakeResponse::new(200, answer));
+                }
                 fixture
                     .api
-                    .reply("getService", FakeResponse::new(200, answer));
+                    .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
+                fixture.answer_routes();
+                fixture
+                    .api
+                    .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             }
-            fixture
-                .api
-                .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
             fixture
                 .api
                 .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
             fixture.answer_vms();
             fixture.answer_queue(true);
-            fixture.answer_routes();
             fixture.answer_databases();
             // Last, because the map reads some of the above too.
             fixture.answer_nodes();
@@ -226,9 +247,6 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("getRoute", FakeResponse::new(200, fixture::web()));
-            fixture
-                .api
-                .reply("getHostname", FakeResponse::new(200, fixture::hostname()));
             fixture.api.reply(
                 "getEphemeral",
                 FakeResponse::new(200, fixture::waiting_request()),
@@ -283,6 +301,16 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             window.render_frame(cx);
         })?;
         settle(&mut cx);
+        if matches!(step, Step::Create) {
+            shop.create(&fixture);
+            shop.answer(&fixture);
+            shop.answer_panel(&fixture, shop.services.len() - 1);
+            // The form leaves when it is drawn again, and then all is read.
+            for _ in 0..2 {
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
+                settle(&mut cx);
+            }
+        }
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     // What moves by the clock of the context, such as a dialog that fades in
@@ -364,42 +392,59 @@ fn take(step: &Step, window: &mut Window, cx: &mut App) {
                 window.input(text.trim_end(), cx);
             }
         },
+        Step::RightClick(x, y) => {
+            click(MouseButton::Right, point(px(*x), px(*y)), window, cx);
+        }
+        Step::Create => {
+            // The button is at the end of the form, which scrolls.
+            let size = window.viewport_size();
+            let wheel = ScrollEvent {
+                position: point(size.width - px(180.), size.height / 2.),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-100_000.))),
+                ..Default::default()
+            };
+            window.dispatch_event(wheel.to_platform_input(), cx);
+            window.render_frame(cx);
+            take(&Step::Click(words::CREATE.into()), window, cx);
+        }
         Step::Click(name) => {
             let target = window
                 .elements()
                 .into_iter()
                 .rfind(|element| element.label() == Some(name) && element.visible())
                 .unwrap_or_else(|| panic!("no control is named {name}"));
-            let position = target.bounds().center();
-            let modifiers = Modifiers::default();
-            let button = MouseButton::Left;
-            for event in [
-                MouseMoveEvent {
-                    position,
-                    pressed_button: None,
-                    modifiers,
-                }
-                .to_platform_input(),
-                MouseDownEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                    first_mouse: false,
-                }
-                .to_platform_input(),
-                MouseUpEvent {
-                    button,
-                    position,
-                    modifiers,
-                    click_count: 1,
-                }
-                .to_platform_input(),
-            ] {
-                window.dispatch_event(event, cx);
-                window.render_frame(cx);
-            }
+            click(MouseButton::Left, target.bounds().center(), window, cx);
         }
+    }
+}
+
+fn click(button: MouseButton, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    let modifiers = Modifiers::default();
+    for event in [
+        MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        }
+        .to_platform_input(),
+        MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        }
+        .to_platform_input(),
+        MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        }
+        .to_platform_input(),
+    ] {
+        window.dispatch_event(event, cx);
+        window.render_frame(cx);
     }
 }
 

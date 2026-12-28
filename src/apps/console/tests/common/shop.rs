@@ -226,6 +226,27 @@ impl Shop {
         fixture.api.reply("listVolumes", page(&self.volumes));
     }
 
+    /// Takes in the service that the Console asked for, healthy at once.
+    /// Answers its ID.
+    pub fn create(&mut self, fixture: &Fixture) -> String {
+        let requests = fixture.api.requests();
+        let mut requests = requests
+            .iter()
+            .filter(|request| request.operation == "createService");
+        let request = requests.next().expect("a service is created");
+        assert!(requests.next().is_none(), "only one service is created");
+        let id = request.path.rsplit('/').next().unwrap().to_owned();
+        let asked = &request.body["spec"];
+        let container = "/workload/config/containers/0/image";
+        let mut service = Self::new(1).services.remove(0);
+        service["id"] = json!(id);
+        service["spec"]["name"] = asked["name"].clone();
+        *service["spec"].pointer_mut(container).unwrap() =
+            asked.pointer(container).unwrap().clone();
+        self.services.push(service);
+        id
+    }
+
     /// Answers the reads of the panel of one service, which are its own.
     pub fn answer_panel(&self, fixture: &Fixture, service: usize) {
         let service = &self.services[service];

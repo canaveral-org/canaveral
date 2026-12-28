@@ -6,7 +6,7 @@ use gpui_kit::{
     point, px, InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
     ScrollDelta, ScrollEvent,
 };
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{
     common::{found_image, retype, value},
@@ -54,21 +54,11 @@ fn click_at_end(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static s
     settle(cx);
 }
 
-/// The service that was asked for, as the API answers it from now on.
-fn created(fixture: &Fixture, shop: &Shop) -> (Id, Value) {
-    let requests = fixture.api.requests();
-    let mut created = requests
-        .iter()
-        .filter(|request| request.operation == "createService");
-    let request = created.next().expect("a service is created");
-    assert!(created.next().is_none(), "only one service is created");
-    let service = request.path.rsplit('/').next().unwrap();
-    let mut answer = shop.services[0].clone();
-    answer["id"] = json!(service);
-    answer["spec"]["name"] = request.body["spec"]["name"].clone();
-    answer["spec"]["workload"]["config"]["containers"][0]["volumes"] = json!([]);
-    answer["ingressRoutes"] = json!([]);
-    (parsed(service), answer)
+/// The service is made, and everything that is read after that has it.
+fn answer_created(fixture: &Fixture, shop: &mut Shop) {
+    shop.create(fixture);
+    shop.answer(fixture);
+    shop.answer_panel(fixture, shop.services.len() - 1);
 }
 
 fn right_click(cx: &mut TestAppContext, window: AnyWindowHandle, at: Point<Pixels>) {
@@ -123,10 +113,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     let api = &fixture.api;
     api.reply("createService", FakeResponse::new(201, answer));
     click_at_end(cx, window, "create");
-    let (service, answer) = created(&fixture, &shop);
-    shop.services.push(answer);
-    shop.answer(&fixture);
-    shop.answer_panel(&fixture, 1);
+    answer_created(&fixture, &mut shop);
     // Drawing the form once more leaves it.
     spoken(cx, window);
     settle(cx);
@@ -146,12 +133,14 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     });
     assert_eq!(selected, [BlockId(3)]);
     let tree = spoken(cx, window);
-    assert!(tree.contains("blog"), "{tree}");
+    for text in ["blog", "nginx:1.29"] {
+        assert!(tree.contains(text), "lacks {text}: {tree}");
+    }
     assert!(!tree.contains("Look up"), "the form is closed: {tree}");
     assert_eq!(
         cx.update(|cx| form.read(cx).fields()[0].value(cx)),
         "",
-        "the form is empty for the next one, after {service}"
+        "the form is empty for the next one"
     );
 }
 
@@ -195,15 +184,12 @@ async fn the_first_service_of_a_project_is_added_beside_the_empty_one(cx: &mut T
     }
     let form = form(cx, &screen);
     name_image(cx, &fixture, window, &form);
-    let mut shop = Shop::new(1);
-    let answer = shop.services[0].clone();
+    let mut shop = Shop::default();
+    let answer = Shop::new(1).services[0].clone();
     let api = &fixture.api;
     api.reply("createService", FakeResponse::new(201, answer));
     click_at_end(cx, window, "create");
-    let (_, answer) = created(&fixture, &shop);
-    shop.services = vec![answer];
-    shop.answer(&fixture);
-    shop.answer_panel(&fixture, 0);
+    answer_created(&fixture, &mut shop);
     spoken(cx, window);
     settle(cx);
     spoken(cx, window);
