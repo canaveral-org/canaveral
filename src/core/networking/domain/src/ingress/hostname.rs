@@ -307,6 +307,8 @@ pub enum HostnameQuery {
         environment: crate::AcmeEnvironment,
     },
     WrappingKey,
+    /// The service clock and how far the time of day is ahead of it.
+    CertificateClock,
     IngressCertificate {
         route: Object,
         generation: Version,

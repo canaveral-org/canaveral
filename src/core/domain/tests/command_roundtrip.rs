@@ -226,6 +226,7 @@ fn samples() -> Golden {
         ),
         (
             Actor::Internal,
+            Mutation::SetCertificateClock { time_of_day: 12 },
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },
@@ -1802,7 +1803,7 @@ fn samples() -> Golden {
             Applied::PermanentPermit(ReportPermit { id: 1, reservation_revision: Some(2), node, generation: 1, protection: PermanentProtection::Local }),
             Applied::PermanentReceipt { version: 1 },
             Applied::IngressProjection(Box::new(IngressProjection {
-                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, grant_deadline: at + 35,
+                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, certificate_clock: None, grant_deadline: at + 35,
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),

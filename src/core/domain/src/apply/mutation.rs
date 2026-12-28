@@ -168,7 +168,9 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         ObserveHostnameNode { route, .. } => {
             return permanent::internal_path(route, "hostname-observe")
         }
-        CheckHostnameWrappingKey { .. } | UpdateHostnameAcmeAccount { .. } => {
+        CheckHostnameWrappingKey { .. }
+        | SetCertificateClock { .. }
+        | UpdateHostnameAcmeAccount { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,

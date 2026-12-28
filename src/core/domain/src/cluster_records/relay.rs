@@ -234,6 +234,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::RefreshHostnameProof { .. }
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }

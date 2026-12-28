@@ -2,6 +2,7 @@ use super::*;
 use std::net::IpAddr;
 
 pub(in crate::apply::network) mod challenge;
+pub(in crate::apply::network) mod dates;
 pub(in crate::apply::network) mod http;
 pub(in crate::apply::network) mod https;
 mod keys;
@@ -235,6 +236,13 @@ pub(in crate::apply::network) fn read(
             check(reader, identity, Action::Internal, Target::Public)?;
             Ok(View::HostnameWrappingKey(keys::wrapping_key(reader)?))
         }
+        HostnameQuery::CertificateClock => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            Ok(View::CertificateClock {
+                clock: maintenance::clock(reader)?.at,
+                ahead: dates::ahead(reader)?,
+            })
+        }
         HostnameQuery::IngressCertificate {
             route,
             generation,
@@ -319,6 +327,7 @@ pub(in crate::apply::network) fn guard(
         Mutation::RefreshHostnameProof { .. }
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -940,6 +949,9 @@ pub(in crate::apply::network) fn prepare(
     let (route, generation) = match &command.mutation {
         Mutation::CheckHostnameWrappingKey { check } => {
             return keys::check_wrapping_key(reader, *check)
+        }
+        Mutation::SetCertificateClock { time_of_day } => {
+            return dates::set(reader, command.at, *time_of_day)
         }
         Mutation::UpdateHostnameAcmeAccount {
             environment,

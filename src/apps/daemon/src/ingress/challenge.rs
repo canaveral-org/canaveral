@@ -157,6 +157,7 @@ mod tests {
             node,
             revision: 1,
             clock: 10,
+            certificate_clock: None,
             grant_deadline: 45,
             limits: Default::default(),
             publications: Vec::new(),

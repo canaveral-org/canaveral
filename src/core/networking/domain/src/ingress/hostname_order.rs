@@ -41,6 +41,8 @@ pub enum HostnameOrderFailure {
     AuthorityLimited,
     /// This installation's daily order limit is used up. Only reported.
     OrderLimitReached,
+    /// The control leader's date does not fit a new certificate.
+    ControlClockWrong,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -108,6 +110,8 @@ pub enum HostnameOrderUpdate {
         lifetime: HostnameCertificateLifetime,
         chain_pem: String,
     },
+    /// Keep the finished order and say that the leader's date is wrong.
+    WaitForClock,
     Fail {
         reason: HostnameOrderFailure,
     },

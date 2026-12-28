@@ -2,8 +2,8 @@
 
 use super::AuthorityError;
 use canaveral_domain::{
-    Actor, Applied, Command, CommandV2, Mutation, NodeActor, Outcome, Query, QueryKind, Store,
-    Timestamp, View,
+    Actor, Applied, Command, CommandV2, HostnameQuery, Mutation, NodeActor, Outcome, Query,
+    QueryKind, Store, Timestamp, View,
 };
 use canaveral_store::{replication::LeaderCommandAuthority, SqliteStore};
 use std::future::Future;
@@ -15,6 +15,8 @@ use std::future::Future;
 pub(super) trait OrderControl: Sync {
     fn read(&self, kind: QueryKind) -> impl Future<Output = Result<View, AuthorityError>> + Send;
     fn clock(&self) -> impl Future<Output = Result<Timestamp, AuthorityError>> + Send;
+    /// The committed time of day, for certificate dates only.
+    fn today(&self) -> impl Future<Output = Result<Timestamp, AuthorityError>> + Send;
     fn check_leader(&self) -> impl Future<Output = Result<(), AuthorityError>> + Send;
     fn commit(
         &self,
@@ -52,6 +54,11 @@ impl OrderControl for LeaderControl<'_> {
         }
     }
 
+    async fn today(&self) -> Result<Timestamp, AuthorityError> {
+        let (clock, ahead) = certificate_clock(self).await?;
+        Ok(clock.saturating_add_signed(ahead.unwrap_or(0)))
+    }
+
     async fn check_leader(&self) -> Result<(), AuthorityError> {
         if self.store.leader_command_authority().await.ok() == Some(self.leader)
             && self
@@ -84,6 +91,43 @@ impl OrderControl for LeaderControl<'_> {
             node_id: self.leader.leader.node_id,
             incarnation: self.leader.leader.incarnation,
         }
+    }
+}
+
+/// How far the committed time of day may be off before the leader corrects it.
+const CLOCK_SLACK_SECONDS: u64 = 10;
+
+/// Commit the leader's time of day once, and again when it moved against the
+/// service clock: after a stop of control, or when the date was set.
+pub(super) async fn keep_certificate_clock(
+    control: &impl OrderControl,
+    time_of_day: Timestamp,
+) -> Result<(), AuthorityError> {
+    let (clock, ahead) = certificate_clock(control).await?;
+    let known = ahead.map(|ahead| clock.saturating_add_signed(ahead));
+    if known.is_some_and(|known| known.abs_diff(time_of_day) <= CLOCK_SLACK_SECONDS) {
+        return Ok(());
+    }
+    control
+        .commit(Mutation::SetCertificateClock { time_of_day })
+        .await?;
+    if let Some(known) = known {
+        tracing::info!(
+            condition = "certificate_clock_corrected",
+            seconds = i128::from(time_of_day) - i128::from(known),
+            "the time of day moved against the service clock"
+        );
+    }
+    Ok(())
+}
+
+async fn certificate_clock(
+    control: &(impl OrderControl + ?Sized),
+) -> Result<(Timestamp, Option<i64>), AuthorityError> {
+    let query = QueryKind::Hostname(HostnameQuery::CertificateClock);
+    match control.read(query).await? {
+        View::CertificateClock { clock, ahead } => Ok((clock, ahead)),
+        _ => Err(AuthorityError::Unavailable),
     }
 }
 

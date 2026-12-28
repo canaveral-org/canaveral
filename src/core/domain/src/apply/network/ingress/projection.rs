@@ -315,6 +315,9 @@ pub(super) fn issue(
         node,
         revision,
         clock,
+        certificate_clock: serves_https
+            .then(|| hostname::dates::at(reader, clock))
+            .transpose()?,
         grant_deadline,
         limits,
         publications,
