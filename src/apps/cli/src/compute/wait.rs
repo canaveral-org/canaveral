@@ -221,7 +221,7 @@ mod tests {
             wait: wait(60),
         };
         let shown = delete.run(&api, id, id, Kind::Service).await.unwrap();
-        assert_eq!(shown, json!({"version": 4}));
+        assert_eq!(shown, json!({"id": id, "state": "deleted"}));
         // The version was looked up, because none was given.
         let sent = fake.requests();
         assert_eq!(sent[1].operation, "deleteService");

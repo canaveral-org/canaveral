@@ -652,9 +652,11 @@ impl Command {
                     version: response["version"].as_u64().ok_or(Failure::Network)?,
                 },
             };
-            if let Some(settled) = wait.until(api, org, project, id, goal).await? {
-                response = settled;
-            }
+            response = match wait.until(api, org, project, id, goal).await? {
+                Some(settled) => settled,
+                // The answer to the deletion still said that it is going.
+                None => json!({"id": id, "state": "deleted"}),
+            };
         }
         Ok(response)
     }
