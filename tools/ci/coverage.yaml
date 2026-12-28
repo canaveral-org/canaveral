@@ -4674,6 +4674,7 @@ coverage:
         tests:
           - canaveral_domain::apply::cluster_tests::cluster_authority_matrix_and_indistinguishable_node_errors
           - canaveral_domain::apply::cluster_tests::assignment_lookup_and_fencing_reconcile_pruned_receipts
+          - canaveral_domain::apply::cluster_tests::the_lookup_before_a_proposal_answers_a_full_quota_like_apply
           - canaveral_domain::apply::cluster_tests::one_principal_cannot_hold_back_another_principals_budget
           - canaveral_domain::apply::cluster_tests::assigns_at_one_ledger_revision_charge_the_ledger_once
           - canaveral_domain::apply::cluster_tests::replayed_assign_returns_the_original_receipt
