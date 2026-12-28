@@ -12,7 +12,7 @@
 
 use super::ServiceView;
 use crate::apply::*;
-use crate::MAX_SERVICE_REPLICAS;
+use canaveral_domain_container::MAX_SERVICE_REPLICAS;
 
 /// What the record says about one slot.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

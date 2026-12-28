@@ -5,7 +5,7 @@
 //! rebuilt controller would decide the same.
 
 use super::*;
-use crate::container::{plan_visit, VisitAction, VisitPlacement};
+use crate::container::{plan_visit, VisitAction, VisitPlacement, MAX_SERVICE_REPLICAS};
 
 struct Cluster {
     tx: MemoryTransaction,
@@ -217,6 +217,13 @@ impl Cluster {
                     let last = work.progress.map(|progress| progress.result);
                     let deleting = permanent::row(&self.tx, work.work.object)
                         .is_ok_and(|value| value.state == PermanentState::Deleting);
+                    if matches!(last, Some(RemoteResult::Exited { .. })) {
+                        after = next;
+                        if after.is_none() {
+                            break;
+                        }
+                        continue;
+                    }
                     let result = match last {
                         _ if work.images.is_empty() || deleting => RemoteResult::Absent,
                         None => RemoteResult::Accepted,
@@ -266,6 +273,27 @@ impl Cluster {
         });
     }
 
+    /// The program in this slot of the first service ends without an error, if
+    /// it runs.
+    fn finish(&mut self, slot: u16) -> bool {
+        let progress =
+            container::progress(&OwnerView::reader(&self.tx), self.service(), slot).unwrap();
+        let Some(work) = progress
+            .filter(|progress| progress.result == RemoteResult::Started)
+            .map(|progress| progress.work)
+        else {
+            return false;
+        };
+        self.report(
+            work,
+            RemoteResult::Exited {
+                container: 0,
+                exit_status: 0,
+            },
+        );
+        true
+    }
+
     fn serving(&self, object: Object) -> Vec<(u16, NodeActor)> {
         let clock = maintenance::clock(&self.tx).unwrap().at;
         let value = permanent::row(&self.tx, object).ok().unwrap();
@@ -283,7 +311,7 @@ impl Cluster {
     /// At least `least` copies of the first service serve after every step.
     fn settle(&mut self, least: u16) {
         let mut quiet = 0;
-        for _ in 0..40 {
+        for _ in 0..160 {
             let before = self.tx.rows().clone();
             self.control();
             self.check(least, "after control");
@@ -531,6 +559,55 @@ fn a_reboot_at_any_moment_does_not_change_the_outcome() {
             assert_eq!(cluster.moves(), ServiceMoves::default());
         }
     }
+}
+
+/// A program that runs once ends in the extra copy or in the copy it covers.
+/// Neither starts again, and the host still empties.
+#[test]
+fn a_copy_that_ends_for_good_does_not_hold_up_the_drain() {
+    for passes in 0..12 {
+        for finishing in [0, 31] {
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+            let service = cluster.service();
+            let mut spec = permanent::row(&cluster.tx, service).ok().unwrap().spec;
+            let PermanentConfig::Service(config) = &mut spec.workload else {
+                panic!("not a service")
+            };
+            config.containers[0].restart_policy = RestartPolicy::Never;
+            cluster.edit(serde_json::json!({"workload": {"config": config}}));
+            cluster.settle(0);
+            let from = cluster.serving(service)[0].1;
+            cluster.drain(from, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            let ended = cluster.finish(finishing);
+            cluster.settle(0);
+            let label = format!("slot {finishing} after {passes}");
+            assert_eq!(cluster.reserved(from), 0, "{label}");
+            assert_eq!(cluster.moves(), ServiceMoves::default(), "{label}");
+            let slots: Vec<_> = cluster.serving(service).iter().map(|one| one.0).collect();
+            let expected: &[u16] = if ended && finishing == 0 { &[] } else { &[0] };
+            assert_eq!(slots, expected, "{label}");
+        }
+    }
+}
+
+/// No slot number is left for an extra copy, so the others keep serving
+/// while the copies on the host move one at a time.
+#[test]
+fn a_service_with_every_slot_in_use_moves_one_copy_at_a_time() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], MAX_SERVICE_REPLICAS);
+    assert!(cluster.reserved(HOST) > 1);
+    cluster.drain(HOST, true);
+    cluster.settle(MAX_SERVICE_REPLICAS - 1);
+    assert_eq!(cluster.reserved(HOST), 0);
+    assert_eq!(
+        cluster.serving(cluster.service()).len(),
+        usize::from(MAX_SERVICE_REPLICAS)
+    );
+    assert_eq!(cluster.moves(), ServiceMoves::default());
 }
 
 #[test]

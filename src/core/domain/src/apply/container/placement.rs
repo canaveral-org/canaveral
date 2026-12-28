@@ -3,7 +3,7 @@ use crate::apply::mutation::PlacementHolds;
 use crate::apply::network::Gate;
 use crate::apply::permanent::TenantQuota;
 use crate::apply::*;
-use canaveral_domain_container::{eligible, serves};
+use canaveral_domain_container::{eligible, serves, MAX_SERVICE_REPLICAS};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in crate::apply) const IMAGE_RESOLUTION_UNCONFIRMED: &str = "registry_resolution_unconfirmed";
@@ -656,7 +656,8 @@ fn set_volume_wait(value: &mut PermanentResource, replica: u16, wait: Option<&st
 ///
 /// A started copy first gets an extra copy elsewhere, and stops once that one
 /// is ready. A slot where nothing runs just moves. Without room elsewhere a
-/// copy stays where it is and the drain waits. A service with volumes stays with
+/// copy stays where it is and the drain waits. A copy that ended for good covers
+/// nothing, and a slot that did needs no cover. A service with volumes stays with
 /// them: it stops once no service that can move is left on the host, and
 /// comes back when the host does.
 fn due_move(
@@ -698,10 +699,35 @@ fn due_move(
             .find(|report| report.replica == slot && report.generation == value.generation)
             .map(|report| report.state)
     };
+    // The restart policy starts nothing more in this slot.
+    let ended = |slot| permanent::restart_suppressed(reader, object, slot, value.generation);
+    // Every other copy is ready, and none of them was told to leave.
+    let others_stay = |replica| -> Decision<bool> {
+        for slot in (0..value.spec.replica_count()).filter(|slot| *slot != replica) {
+            if reported(slot) != Some(ReplicaState::Ready)
+                || moves::slot(reader, object, value, slot)?.withdrawn
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
     for (&slot, copy) in &moves.standins {
         if moves::over(value, copy) || copy.reason != MoveReason::Drain {
             continue;
         }
+        // The home slot still has to leave its host.
+        let leaving = || -> Decision<bool> {
+            Ok(
+                match value_reservation(reader, permanent_assignment(object, copy.home))? {
+                    Some(held) => {
+                        moves::draining(reader, held.node)?
+                            && !moves::slot(reader, object, value, copy.home)?.withdrawn
+                    }
+                    None => false,
+                },
+            )
+        };
         // An extra copy whose own host drains now leaves again while the home
         // slot still serves, so another host can take its place.
         let displaced = || -> Decision<bool> {
@@ -716,7 +742,8 @@ fn due_move(
                 },
             )
         };
-        if settled(copy.home)? || displaced()? {
+        if settled(copy.home)? || displaced()? || ended(copy.home)? || (ended(slot)? && !leaving()?)
+        {
             return Ok(Some(ServiceMove::Retire { slot }));
         }
     }
@@ -742,17 +769,27 @@ fn due_move(
             // an extra copy that is up and unhealthy too.
             !over
                 && (settled(slot)?
+                    || (ended(slot)? && fits(replica)?)
                     || (reported(slot).is_some() && reported(replica) != Some(ReplicaState::Ready)))
         } else if permanent::report_permit(reader, object, replica)?.is_none() {
             // Nothing runs, so there is nothing to cover.
             fits(replica)?
         } else {
-            if let Some(slot) = moves::free_slot(reader, object, value)? {
-                if fits(slot)? {
-                    return Ok(Some(ServiceMove::Cover { home: replica }));
+            match moves::free_slot(reader, object, value)? {
+                Some(slot) => {
+                    if fits(slot)? {
+                        return Ok(Some(ServiceMove::Cover { home: replica }));
+                    }
+                    false
+                }
+                // Every slot number is in use, so the other copies do the
+                // covering and one copy moves at a time.
+                None => {
+                    value.spec.replica_count() == MAX_SERVICE_REPLICAS
+                        && others_stay(replica)?
+                        && fits(replica)?
                 }
             }
-            false
         };
         if vacate {
             return Ok(Some(ServiceMove::Vacate { replica }));
@@ -1491,7 +1528,8 @@ pub(in crate::apply) fn prepare(
                 && permanent::restart_suppressed(reader, object, replica, slot.generation)?;
             if !retiring
                 && !moved.withdrawn
-                && (!(deleting || superseded || suppressed) || replica >= slot.visited_slots())
+                && (!(deleting || superseded || suppressed)
+                    || (!moved.standin && replica >= slot.visited_slots()))
             {
                 return Err(ErrorCode::PermanentReportStale.into());
             }
