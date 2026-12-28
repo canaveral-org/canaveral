@@ -490,7 +490,7 @@ pub fn project_members() -> Value {
         "items": [
             { "id": "8c000000-0000-4000-8000-000000000001", "createdAt": 1_765_756_800,
               "version": 1, "displayName": "Ada Example", "organisationMemberId": ADA_IN_LAB,
-              "project": scope, "role": "owner" },
+              "project": scope, "role": "admin" },
             { "id": GRACE_IN_PROJECT, "createdAt": 1_765_756_800, "version": 4,
               "displayName": "Grace Example", "organisationMemberId": GRACE,
               "project": scope, "role": "member" },
@@ -540,6 +540,7 @@ impl Fixture {
             "listGrantCandidates",
             FakeResponse::new(200, grant_candidates()),
         );
+        self.answer_role_history();
         self.api
             .reply("listProjectKeys", FakeResponse::new(200, project_keys()));
     }
@@ -556,6 +557,20 @@ impl Fixture {
         self.api.reply(
             "listGrantCandidates",
             FakeResponse::new(200, grant_candidates()),
+        );
+        self.answer_role_history();
+    }
+
+    /// An empty page of project role history.
+    pub fn answer_role_history(&self) {
+        self.api.reply(
+            "listProjectRoleChanges",
+            FakeResponse::new(
+                200,
+                json!({
+                    "items": [], "nextCursor": null, "watchCursor": null,
+                }),
+            ),
         );
     }
 }

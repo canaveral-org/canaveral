@@ -74,6 +74,10 @@ enum Operation {
         about = "Remove the container namespace a previous executor journal left behind, with the executor stopped"
     )]
     HostExecutorClearNamespace(crate::node_enrolment::executor::ClearNamespace),
+    #[command(
+        about = "Accept this host's control nodes for an executor that serves its daemon on a socket"
+    )]
+    HostExecutorTrustControl(crate::node_enrolment::executor::TrustControl),
     #[command(about = "Replace this node's local mesh key while the daemon is stopped")]
     MeshRotateLocal {
         #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -195,6 +199,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         }
         Operation::MeshLink(link) => link.run().map(Some),
         Operation::HostExecutorClearNamespace(clear) => clear.run().map(Some),
+        Operation::HostExecutorTrustControl(trust) => trust.run().map(Some),
         Operation::HostExecutor(worker) => {
             worker.run().await?;
             Ok(None)
@@ -270,6 +275,7 @@ mod tests {
             "mesh-link",
             "host-executor",
             "host-executor-clear-namespace",
+            "host-executor-trust-control",
             "mesh-rotate-local",
             "vm-placement",
             "status",

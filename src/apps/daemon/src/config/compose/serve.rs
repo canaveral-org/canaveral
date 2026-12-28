@@ -19,7 +19,6 @@ use canaverald::{
     Bootstrap, BoundListener, CapabilityPorts, Diagnostics, Limits, ListenConfig, LossBootstrap,
 };
 use std::{
-    env,
     fs::File,
     io::Read,
     net::SocketAddr,
@@ -734,7 +733,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             replica.is_bootstrap()
                 && host
                 && ordinary_renewal.enabled()
-                && env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").is_some()
+                && node_enrolment::executor::is_configured()
         });
         let member_mesh = first_host.map(|_| {
             let member_mesh = mesh.clone().member();
