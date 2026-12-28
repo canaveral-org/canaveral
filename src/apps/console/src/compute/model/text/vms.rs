@@ -245,3 +245,42 @@ pub fn details(vm: &VmResource) -> Vec<(&'static str, String)> {
     ]);
     details
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    const ID: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn vm(stopped: bool, state: &str, conditions: Value) -> VmResource {
+        serde_json::from_value(json!({
+            "id": ID, "version": 1, "generation": 1, "state": "desired", "drift": null,
+            "managedBy": { "kind": "direct" }, "conditions": conditions,
+            "observed": [{ "replica": 0, "state": state, "restarts": 0, "exits": 0,
+                           "generation": 1, "permitId": 1, "sequence": 1, "stopEvidence": null }],
+            "project": { "organisationId": ID, "projectId": ID },
+            "spec": { "name": "builder", "schemaVersion": 1, "workload": { "kind": "vm", "config": {
+                "architecture": "aarch64", "boot": { "platform": "linux", "image": { "id": ID } },
+                "resources": { "cpuMillicores": 1000, "memoryBytes": 1 << 30,
+                               "diskBytes": 0, "gpuMemoryBytes": 0 },
+                "secrets": [], "volumes": [], "stopped": stopped,
+            } } },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_vm_that_someone_switched_off_is_no_fault() {
+        let off = json!([{ "type": "stopped", "reason": "stopped" }]);
+        for (stopped, state, conditions, expected) in [
+            (true, "stopped", off, (Tone::Idle, "Off")),
+            (true, "ready", json!([]), (Tone::Busy, "Shutting down")),
+            (false, "ready", json!([]), (Tone::Active, "Running")),
+            (false, "stopped", json!([]), (Tone::Danger, "Stopped")),
+        ] {
+            let (tone, words) = standing(&vm(stopped, state, conditions));
+            assert_eq!((tone, words.as_str()), expected);
+        }
+    }
+}
