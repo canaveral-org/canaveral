@@ -954,14 +954,16 @@ fn due_move(
             )
         };
         // An extra copy whose own host drains now leaves again while the home
-        // slot still serves, so another host can take its place.
+        // slot still serves, so another host can take its place. One on a
+        // removed host covers nothing any more.
         let displaced = || -> Decision<bool> {
             Ok(
                 match value_reservation(reader, permanent_assignment(object, slot))? {
                     Some(held) => {
-                        moves::draining(reader, held.node)?
-                            && reported(copy.home) == Some(ReplicaState::Ready)
-                            && !moves::slot(reader, object, value, copy.home)?.withdrawn
+                        moves::gone(reader, held.node)?
+                            || (moves::draining(reader, held.node)?
+                                && reported(copy.home) == Some(ReplicaState::Ready)
+                                && !moves::slot(reader, object, value, copy.home)?.withdrawn)
                     }
                     None => false,
                 },

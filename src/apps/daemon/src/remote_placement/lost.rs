@@ -710,4 +710,46 @@ mod tests {
             cluster.store.shutdown().await.unwrap();
         }
     }
+
+    /// A service leaves a draining host, and the machine of its extra copy is
+    /// removed. Control forgets that copy when its lease has ended, and starts
+    /// another one elsewhere. The first copy runs on all the time.
+    #[tokio::test]
+    async fn an_extra_copy_on_a_removed_node_makes_room_for_another() {
+        const EXTRA: u16 = MAX_SERVICE_REPLICAS - 1;
+        for replicated in [false, true] {
+            let mut cluster = Cluster::running(replicated, 3, 1).await;
+            let (first, _) = cluster.running[&0];
+            let version = cluster.node(first.node()).await.version;
+            let drain = Mutation::SetNodeDraining {
+                node: first.node(),
+                draining: true,
+            };
+            cluster.change(cluster.operator, Some(version), drain).await;
+            cluster.attest().await;
+            for _ in 0..4 {
+                cluster.pass(20).await;
+            }
+            cluster.launch(EXTRA).await;
+            let (extra, lease) = cluster.running[&EXTRA];
+            let host = cluster.hosts.iter().position(|host| *host == extra.node());
+            cluster.remove(host.unwrap()).await;
+            cluster.hosts.remove(host.unwrap());
+            for seconds in [100, 101, 100 + WAIT - 1] {
+                cluster.pass(seconds).await;
+                assert_eq!(cluster.execution(EXTRA).await.permit, Some(extra.permit));
+                assert!(cluster.leased(lease).await);
+            }
+            cluster.attest().await;
+            for _ in 0..6 {
+                cluster.pass(100 + WAIT).await;
+            }
+            assert!(!cluster.leased(lease).await);
+            let next = cluster.execution(EXTRA).await.permit;
+            let next = next.expect("no other extra copy was started").node;
+            assert!(next != extra.node() && next != first.node());
+            assert_eq!(cluster.execution(0).await.permit, Some(first.permit));
+            cluster.store.shutdown().await.unwrap();
+        }
+    }
 }
