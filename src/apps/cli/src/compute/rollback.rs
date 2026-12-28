@@ -14,13 +14,13 @@ pub(super) struct Options {
     /// The generation to go back to, as `versions` shows it. Without this it
     /// is the version before the current one, if that one was ready.
     #[arg(long)]
-    to: Option<u64>,
+    pub(super) to: Option<u64>,
     /// Refuse if the service changed since this version.
     #[arg(long)]
-    version: Option<u64>,
+    pub(super) version: Option<u64>,
     /// Go back although the data in the volumes stays as it is now.
     #[arg(long)]
-    data_stays: bool,
+    pub(super) data_stays: bool,
 }
 
 pub(super) async fn versions(
@@ -33,14 +33,17 @@ pub(super) async fn versions(
     serde_json::from_value(api.send(call).await?).map_err(|_| Failure::Network)
 }
 
-/// Sends the rollback, after saying what does not come back with it.
+/// Sends the rollback, after saying what does not come back with it. When the
+/// caller gave the name of the service, `named` is the ID it led to.
 pub(super) async fn run(
     api: &Api,
     org: Uuid,
     project: Uuid,
     id: Uuid,
+    named: Option<Uuid>,
     options: Options,
 ) -> Result<Value, Failure> {
+    let given = options.version;
     let (generation, version) = match (options.to, options.version, options.data_stays) {
         // Nothing is left to look up, so a key that may only write can do it.
         (Some(to), Some(version), true) => (to, version),
@@ -75,6 +78,7 @@ pub(super) async fn run(
             .roll_back_service(org, project, id, version, body),
     )
     .await
+    .map_err(|failure| failure.of(named, given.is_none().then_some(version)))
 }
 
 fn choose(versions: &ServiceVersions, to: Option<u64>) -> Result<&ServiceVersion, Failure> {
@@ -115,7 +119,10 @@ fn has_volumes(spec: &ServiceSpec) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::permanent::{Command, Kind};
+    use super::super::{
+        permanent::{Command, Kind},
+        reference::Reference,
+    };
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
     use serde_json::json;
@@ -176,7 +183,7 @@ mod tests {
             FakeResponse::new(200, service(8, json!([]))),
         );
         let command = Command::Rollback {
-            id: ID,
+            id: Reference::Id(ID),
             options: case.options,
         };
         let outcome = command.run(&api, ID, ID, Kind::Service).await;
@@ -264,10 +271,13 @@ mod tests {
             version: Some(4),
             data_stays: true,
         };
-        let shown = Command::Rollback { id: ID, options }
-            .run(&api, ID, ID, Kind::Service)
-            .await
-            .unwrap();
+        let shown = Command::Rollback {
+            id: Reference::Id(ID),
+            options,
+        }
+        .run(&api, ID, ID, Kind::Service)
+        .await
+        .unwrap();
         // A key that may only write gets the new version, not the service.
         assert_eq!(shown, json!({"version": 5}));
         let requests = fake.requests();

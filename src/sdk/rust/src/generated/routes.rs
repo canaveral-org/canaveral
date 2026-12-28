@@ -1408,6 +1408,16 @@ pub(crate) const CONNECT_SERVICE: Route = Route {
     body: false,
 };
 
+/// `restartService`: `POST /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart`
+pub(crate) const RESTART_SERVICE: Route = Route {
+    operation_id: "restartService",
+    method: "POST",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `rollBackService`: `PUT /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback`
 pub(crate) const ROLL_BACK_SERVICE: Route = Route {
     operation_id: "rollBackService",
@@ -1810,6 +1820,7 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
+    RESTART_SERVICE,
     ROLL_BACK_SERVICE,
     LIST_SERVICE_VERSIONS,
     LIST_SYSTEM_IMAGES,
