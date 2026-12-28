@@ -515,6 +515,7 @@ pub(crate) struct Listener {
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
+    pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -544,6 +545,7 @@ impl Listener {
             renewal_lane: None,
             local_placement_probe: None,
             output: Arc::default(),
+            metrics: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -859,6 +861,7 @@ pub(crate) async fn listen(
                 let renewal_lane = Arc::clone(&renewal_lane);
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
+                let metrics = Arc::clone(&listener.metrics);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -869,7 +872,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -976,6 +979,7 @@ struct Admission {
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
+    metrics: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
@@ -1106,6 +1110,7 @@ impl Default for Admission {
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
+            metrics: MemberWindow::new(8).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -1331,6 +1336,7 @@ struct Services<'a> {
     renewal_lane: &'a Arc<renewal::Lane>,
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
+    metrics: &'a canaverald::metrics::Hub,
     wrapping_key_file: &'a Path,
 }
 
@@ -1466,6 +1472,21 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
+    if let Request::Checkpoint { anchor } = request {
+        let reply = match peer {
+            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
+                Ok(proof) => Reply::Checkpoint { proof },
+                Err(Failure::Api(code)) => Reply::Rejected { code },
+                Err(_) => Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+            },
+            _ => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+    }
     // TLS can complete using applied credentials during a cut. Heartbeats
     // refresh trust inside their own request budget below.
     let refreshed;
@@ -1487,6 +1508,34 @@ async fn connection(
     } else {
         captured
     };
+    if let Request::MetricsV1 { part, now } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        Admission::node_request(&limits.metrics, subject.node_id)?;
+        let host = captured
+            .nodes
+            .iter()
+            .find(|node| node.id == subject.node_id)
+            .ok_or_else(crypto_error)?;
+        let organisation = match host.cluster.tenancy {
+            NodeTenancy::Dedicated { organisation_id } => Some(organisation_id),
+            NodeTenancy::Shared => None,
+        };
+        return super::metrics::serve(
+            &mut stream,
+            services.metrics,
+            subject.actor(),
+            organisation,
+            part,
+            now,
+        )
+        .await;
+    }
     if let Request::OutputPollV1 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
@@ -1605,21 +1654,6 @@ async fn connection(
         };
         note_store_answer(services, MESH_PLAN, &reply, named).await;
         return write_frame(&mut stream, &reply, mesh::REPLY_BYTES).await;
-    }
-    if let Request::Checkpoint { anchor } = request {
-        let reply = match peer {
-            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
-                Ok(proof) => Reply::Checkpoint { proof },
-                Err(Failure::Api(code)) => Reply::Rejected { code },
-                Err(_) => Reply::Rejected {
-                    code: ErrorCode::Unavailable,
-                },
-            },
-            _ => Reply::Rejected {
-                code: ErrorCode::InvalidCredentials,
-            },
-        };
-        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::Heartbeat { envelope, attempt } = request {
         let (reply, cause) = match peer {
@@ -2783,12 +2817,28 @@ async fn renewal_reply(
     .await
 }
 
+/// The step after `anchor`, signed by this control when no quorum has archived
+/// signatures for it yet.
+///
+/// A committed step stays committed, so it needs no quorum read. A voter that
+/// a joint change removes cannot do one any more, while the change waits for
+/// the signatures of the voters it leaves. Only the answer that nothing
+/// follows `anchor` needs a quorum.
 async fn checkpoint_reply(
     services: Services<'_>,
     chain: &[CertificateDer<'_>],
     anchor: Position,
 ) -> Result<Option<Proof>, Failure> {
-    let current = cluster_for(services.store, true).await?;
+    let (current, fresh) = match cluster_for(services.store, true).await {
+        Ok(current) => (current, true),
+        Err(Failure::Api(ErrorCode::Unavailable)) => {
+            (applied_cluster(services.store).await?, false)
+        }
+        Err(error) => return Err(error),
+    };
+    if !current.authorities().contains(&services.ca.certificate) {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, _) = current.authenticate(leaf)?;
     services.limits.checkpoint(subject.node_id)?;
@@ -2796,11 +2846,18 @@ async fn checkpoint_reply(
         .client_verifier()?
         .verify_client_cert(leaf, intermediates, UnixTime::now())
         .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
-    let next = control_proof::successor(services.store, anchor)
-        .await
-        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+    let next = if fresh {
+        control_proof::successor(services.store, anchor).await
+    } else {
+        control_proof::applied_successor(services.store, anchor).await
+    }
+    .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
     let Some(mut proof) = next else {
-        return Ok(None);
+        return if fresh {
+            Ok(None)
+        } else {
+            Err(Failure::Api(ErrorCode::Unavailable))
+        };
     };
     if proof.signatures.is_empty() {
         let key = key_from_base64(&services.ca.private_key)?;
@@ -3814,6 +3871,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4129,6 +4187,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4818,6 +4877,7 @@ mod tests {
         spec: PermanentSpec,
         images: &ServiceImages,
     ) {
+        use crate::remote_placement::submit;
         let slow = Object {
             id: Uuid::from_u128(1),
             ..template
@@ -4885,7 +4945,7 @@ mod tests {
             Some(async move {
                 match wait {
                     Some((wait, completed)) => {
-                        let result = wait.await.map_err(|_| None);
+                        let result = wait.await.map_err(|_| Default::default());
                         completed.send(()).unwrap();
                         result
                     }
@@ -4956,11 +5016,61 @@ mod tests {
         let scaled = execution(other, 0).await.unwrap();
         assert!(scaled.retiring_replica.is_none());
         assert!(scaled.permit.is_some());
-        change(
-            Some(scaled.resource.version),
-            Mutation::DeletePermanent { object: other },
-        )
-        .await;
+        let hosts: std::collections::BTreeSet<_> = [&placed, &second]
+            .map(|slot| slot.permit.unwrap().node)
+            .into();
+        // Stopped, started and stopped again through the same loop. Only the
+        // edits change what it does, however often it runs in between.
+        let mut version = scaled.resource.version;
+        for stopped in [true, false, true] {
+            change(
+                Some(version),
+                Mutation::EditPermanent {
+                    object: other,
+                    patch: serde_json::json!({"workload": {"config": {"stopped": stopped}}}),
+                    manager: PermanentManager::Direct,
+                },
+            )
+            .await;
+            for _ in 0..16 {
+                planner
+                    .step_with_resolver(store, false, None, &mut resolve)
+                    .await
+                    .unwrap();
+            }
+            let view = execution(other, 0).await.unwrap();
+            assert_eq!(view.permit.is_some(), !stopped);
+            assert_eq!(view.reservation.is_some(), !stopped);
+            assert_eq!(
+                view.resource
+                    .conditions
+                    .iter()
+                    .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                stopped
+            );
+            version = view.resource.version;
+            // As its hosts do once the project's last replica there is gone.
+            for &host in &hosts {
+                let (networks, _) = store.host_project_networks(host, None).await.unwrap();
+                for network in networks.iter().filter(|network| network.slice.empty) {
+                    let released = submit(
+                        store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project: network.project,
+                            node: host,
+                            generation: network.slice.generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(released, Applied::Empty);
+                }
+            }
+        }
+        change(Some(version), Mutation::DeletePermanent { object: other }).await;
         for _ in 0..16 {
             if matches!(execution(other, 0).await, Err(ErrorCode::NotFound)) {
                 break;
