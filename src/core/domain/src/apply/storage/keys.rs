@@ -20,7 +20,7 @@ use crate::apply::obj;
 use crate::apply::scope::{OwnedKey, Owner};
 use crate::{
     Collection, EphemeralScope, Object, PinnedServiceImages, ProjectScope, Record, RecordKey,
-    Resource, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
+    Resource, SecretDeliveries, StorageResult, StoreError, Subject, Timestamp, Version, VolumeCopy,
     VolumeEngineFloor, VolumeRecoveryAction, VolumeRecoveryAudit,
 };
 use serde::{Deserialize, Serialize};
