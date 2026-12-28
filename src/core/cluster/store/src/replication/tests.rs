@@ -7096,6 +7096,29 @@ async fn committed_endpoint_update_supplies_the_leader_api_address() {
 
 impl Group {
     async fn stage_test_learner(&mut self, leader: usize) -> usize {
+        let (index, admitted) = self.admit_test_learner(leader).await;
+        if self.identities.len() > 2 {
+            // The test starts from an admitted learner with the preceding roster.
+            // Install that known image before scheduling voter promotion and failure.
+            let store = self.node(leader);
+            let vote = store
+                .raft
+                .with_raft_state(|state| *state.vote_ref())
+                .await
+                .unwrap();
+            let image = snapshot::build(&store.database).await.unwrap();
+            self.node(index)
+                .raft
+                .install_full_snapshot(vote, image)
+                .await
+                .unwrap();
+        }
+        self.applied(index, admitted.index).await;
+        index
+    }
+
+    /// Open an empty learner and admit it. It then replays the leader's log.
+    async fn admit_test_learner(&mut self, leader: usize) -> (usize, LogPosition) {
         let index = self.identities.len();
         self.identities.push(PeerIdentity {
             node_id: Uuid::from_u128(100 + index as u128),
@@ -7137,23 +7160,7 @@ impl Group {
             "seed {}: learner {index} admission committed at {}",
             self.seed, receipt.position.index
         );
-        if self.identities.len() > 2 {
-            // The test starts from an admitted learner with the preceding roster.
-            // Install that known image before scheduling voter promotion and failure.
-            let vote = store
-                .raft
-                .with_raft_state(|state| *state.vote_ref())
-                .await
-                .unwrap();
-            let image = snapshot::build(&store.database).await.unwrap();
-            self.node(index)
-                .raft
-                .install_full_snapshot(vote, image)
-                .await
-                .unwrap();
-        }
-        self.applied(index, receipt.position.index).await;
-        index
+        (index, receipt.position)
     }
 }
 
