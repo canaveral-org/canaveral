@@ -6,7 +6,7 @@ use canaveral_image_cache::{
     system::{
         listed::{listed, Listed},
         node::{NodeImages, Source, Sources},
-        ImageState,
+        ImageFiles, ImageState,
     },
     Limits, MediaKind,
 };
@@ -309,7 +309,7 @@ impl Case<'_> {
         else {
             panic!("the disk is gone")
         };
-        copy
+        *copy
     }
 
     pub(super) async fn run(mut self) {
@@ -372,6 +372,9 @@ impl Case<'_> {
             .until("a new VM answers over SSH", 600, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
+        // The other way round, by the name of the VM.
+        let look_up = "getent hosts lasting";
+        assert!(guest.say(look_up).starts_with(&guest.address));
         // The server answers one request and then rests for 15 seconds.
         let fetch = format!(
             "curl -fsS --retry 30 --retry-delay 1 --retry-all-errors --max-time 60 \

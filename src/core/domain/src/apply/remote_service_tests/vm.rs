@@ -148,13 +148,26 @@ fn a_linux_vm_looks_up_the_names_of_its_project() {
             Actor::Node(SECOND),
             QueryKind::ProjectEndpoints { consumer: work },
         )
-        .map(|view| matches!(view, View::ProjectEndpoints(_)))
+        .map(|view| {
+            let View::ProjectEndpoints(page) = view else {
+                panic!("no project view");
+            };
+            let names = crate::network::project_endpoint_aliases(tx, &page).unwrap();
+            assert_eq!(names.len(), page.endpoints.len());
+            (page.endpoints.iter().map(|row| row.service_id)).collect::<Vec<_>>()
+        })
     };
+    // It is one of the names itself, until its host has not been heard for
+    // a while. That never spoils the names of the others.
+    let vm = f.service.id;
     // It does so from a host that runs VMs only, and only while it runs.
     let mut node = fixture_node(&f.tx, SECOND);
     node.cluster.roles.host.remove(&HostRole::Container);
     put_node(&mut f.tx, node);
-    assert_eq!(names(&f.tx, work), Ok(true));
+    assert_eq!(names(&f.tx, work), Ok(vec![vm]));
+    let mut silent = f.tx.clone();
+    tick(&mut silent, 60);
+    assert_eq!(names(&silent, work), Ok(vec![]));
     let mut other = work;
     other.permit.id += 1;
     assert_eq!(names(&f.tx, other), Err(ErrorCode::NotFound));

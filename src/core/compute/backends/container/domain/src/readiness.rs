@@ -32,6 +32,11 @@ fn probe_lifetime(check: &HealthCheck) -> Timestamp {
         .max(SERVICE_OBSERVATION_STALE_SECONDS)
 }
 
+/// How long a host's word counts that something without probes runs.
+pub fn observed_until(health: &Health, now: Timestamp) -> Option<Timestamp> {
+    observation_deadline(health.observed_at).filter(|deadline| *deadline > now)
+}
+
 fn observation_deadline(at: Timestamp) -> Option<Timestamp> {
     issuer_deadline(at, SERVICE_OBSERVATION_STALE_SECONDS)
 }

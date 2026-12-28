@@ -11,7 +11,7 @@ use canaveral_image_cache::{
         node::{NodeImages, Source, Sources},
         ImageFiles, ImageProblem, ImageState,
     },
-    Digest, Limits, MediaKind,
+    Digest, Limits, MediaKind, ProjectLimits,
 };
 use canaveral_vm::{
     first_boot::FirstBoot,
@@ -121,6 +121,11 @@ impl Settings {
             &self.image_root,
             Limits {
                 total_bytes: self.image_cache_bytes,
+                // The listed images count as those of one project.
+                per_project: ProjectLimits {
+                    total_bytes: self.image_cache_bytes,
+                    ..ProjectLimits::default()
+                },
                 ..Limits::default()
             },
             IMAGES_KEEP_FREE,
@@ -151,9 +156,7 @@ fn helper() -> std::io::Result<PathBuf> {
 const UNAVAILABLE: &str = "host_executor_machines_unavailable";
 
 /// Repeat what a busy host did not answer. A refusal is an answer.
-fn patient<T>(
-    mut call: impl FnMut() -> canaveral_vm::Result<T>,
-) -> canaveral_vm::Result<T> {
+fn patient<T>(mut call: impl FnMut() -> canaveral_vm::Result<T>) -> canaveral_vm::Result<T> {
     let until = std::time::Instant::now() + PATIENCE;
     loop {
         match call() {
@@ -282,17 +285,33 @@ impl Machines {
         }
     }
 
+    /// An executor that stopped during the copy still holds the image.
+    pub(super) fn let_go(&self, intent: &Intent) {
+        let project = intent.dispatch.work.object.collection.project();
+        if let (Some(project), Some(image)) = (project, system_image(intent)) {
+            self.let_go_of(project.project_id, image, intent.generation);
+        }
+    }
+
+    fn let_go_of(&self, project: Uuid, image: Uuid, user: Uuid) {
+        if let Err(problem) = self.images.release(project, image, user) {
+            tracing::debug!(%image, %problem, "the system image stays held");
+        }
+    }
+
     /// Makes the disk on the first start and lets it grow with its volume.
-    /// `user` holds the image while it is copied.
+    /// `user` holds the image while it is copied. Says no when the image has
+    /// to be fetched again first.
     fn provision(
         &self,
         disk: &LastingBoot,
         project: Uuid,
         image: Uuid,
         user: Uuid,
-    ) -> Result<(), Failure> {
+    ) -> Result<bool, Failure> {
         const TOO_SMALL: &str = "host_executor_machine_disk_too_small";
         let mut refusal = None;
+        let mut gone = false;
         let bytes = disk_bytes(&disk.directory).map_err(disk_unavailable)?;
         if bytes == 0 {
             return Err(local(TOO_SMALL));
@@ -302,6 +321,8 @@ impl Machines {
                 .images
                 .open(project, image, MediaKind::RawDisk, user)
                 .map_err(|problem| {
+                    // Another image may have taken its room since.
+                    gone = matches!(problem, ImageProblem::NotReady);
                     refusal = Some(image_condition(problem));
                     std::io::Error::other(problem.to_string())
                 })?;
@@ -311,14 +332,23 @@ impl Machines {
             }
             Ok(opened.file)
         });
-        if let Err(problem) = self.images.release(project, image, user) {
-            tracing::debug!(%image, %problem, "the system image stays held");
-        }
+        self.let_go_of(project, image, user);
         match (result, refusal) {
-            (Ok(_), _) => Ok(()),
+            (Ok(_), _) => Ok(true),
+            _ if gone => Ok(false),
             (Err(_), Some(condition)) => Err(local(condition)),
             (Err(error), None) => Err(disk_unavailable(error)),
         }
+    }
+}
+
+fn system_image(intent: &Intent) -> Option<Uuid> {
+    match &intent.dispatch.spec.workload {
+        PermanentConfig::Vm(VmSpec {
+            boot: VmBoot::Linux { image },
+            ..
+        }) => Some(image.id),
+        _ => None,
     }
 }
 
@@ -421,9 +451,9 @@ impl Machine {
         let until = std::time::Instant::now() + SHUTDOWN;
         let asked = shut_down(&self.machines.driver, run, || {
             std::time::Instant::now() < until
-                && clock.sample_non_decreasing().is_some_and(|(_, now)| {
-                    now.0.saturating_add(SHUTDOWN_MARGIN_NS) < armed_until
-                })
+                && clock
+                    .sample_non_decreasing()
+                    .is_some_and(|(_, now)| now.0.saturating_add(SHUTDOWN_MARGIN_NS) < armed_until)
         });
         if let Err(error) = asked {
             tracing::warn!(condition = "host_executor_machine_shutdown_unconfirmed",
@@ -453,9 +483,8 @@ impl Host {
             .machines
             .clone()
             .ok_or_else(|| local("host_executor_workload_unsupported"))?;
-        let VmBoot::Linux { image } = &spec.boot else {
-            return Err(local("host_executor_workload_unsupported"));
-        };
+        let image = system_image(intent)
+            .ok_or_else(|| local("host_executor_workload_unsupported"))?;
         let [volume] = spec.volumes.as_slice() else {
             return Err(local("host_executor_workload_unsupported"));
         };
@@ -465,9 +494,12 @@ impl Host {
             .ok_or(ErrorCode::VolumeNotReady)
             .and_then(|writers| writers.machine_folder(intent.dispatch.work, volume.id))
             .map_err(Failure::Api)?;
-        if !directory.join("disk.raw").exists() {
-            let mut fence_read = std::time::Instant::now();
-            while !machines.image_ready(project.project_id, image.id)? {
+        let disk = LastingBoot { directory };
+        let mut fence_read = std::time::Instant::now();
+        loop {
+            while !disk.directory.join("disk.raw").exists()
+                && !machines.image_ready(project.project_id, image)?
+            {
                 if fence_read.elapsed() >= Duration::from_secs(10) {
                     fence_read = std::time::Instant::now();
                     // Without an answer the download goes on.
@@ -483,9 +515,10 @@ impl Host {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
+            if machines.provision(&disk, project.project_id, image, intent.generation)? {
+                break;
+            }
         }
-        let disk = LastingBoot { directory };
-        machines.provision(&disk, project.project_id, image.id, intent.generation)?;
         Ok(Some(Machine {
             machines,
             disk,

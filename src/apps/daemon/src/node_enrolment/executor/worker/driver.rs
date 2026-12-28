@@ -89,7 +89,10 @@ impl ExecutionDriver {
         let Engine::Machine(machine) = &self.engine else {
             return;
         };
-        if self.phase.lock().is_ok_and(|phase| *phase == Phase::Released)
+        if self
+            .phase
+            .lock()
+            .is_ok_and(|phase| *phase == Phase::Released)
             && self.exit.lock().is_ok_and(|exit| exit.is_none())
         {
             self.forced.store(true, Ordering::Release);

@@ -4065,6 +4065,20 @@ coverage:
           - canaveral_domain::apply::cluster_tests::permanent_tests::a_vm_turns_off_and_on_and_keeps_its_settings
           - canaveral_domain::apply::cluster_tests::permanent_tests::only_whole_public_keys_reach_a_linux_vm
   - capabilities:
+      - feature:linux-vm-looks-up-its-project
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_looks_up_the_names_of_its_project
+  - capabilities:
+      - feature:linux-vm-disk-fills-its-volume
+      - feature:linux-vm-has-a-host-name
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_disk_fills_its_volume_and_never_shrinks
+          - canaverald-bin::node_enrolment::executor::worker::machine::tests::a_guest_gets_a_host_name_that_is_valid
+  - capabilities:
       - feature:linux-vm-placed-beside-its-disk
       - feature:linux-vm-restarts-after-it-ended
       - feature:linux-vm-off-frees-room-and-keeps-disk

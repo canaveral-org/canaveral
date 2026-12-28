@@ -657,7 +657,11 @@ impl Worker {
             .virtual_machines
             .as_ref()
             .map(|machines| {
-                machines.open(subject.installation_id, &settings.cgroup_parent, io.handle())
+                machines.open(
+                    subject.installation_id,
+                    &settings.cgroup_parent,
+                    io.handle(),
+                )
             })
             .transpose()?
             .map(Arc::new);
@@ -2524,7 +2528,11 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             return match &self.host.machines {
                 // A host without the engine never made one.
                 None if !may_have_started => Ok(()),
-                _ => self.machines()?.remove(self.intent.generation),
+                _ => {
+                    let machines = self.machines()?;
+                    machines.let_go(self.intent);
+                    machines.remove(self.intent.generation)
+                }
             };
         }
         let request = |offset| containers::Request {

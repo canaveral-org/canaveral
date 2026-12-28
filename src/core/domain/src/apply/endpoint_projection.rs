@@ -87,8 +87,9 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is
 /// `PermanentReportAuthority`; a consumer that is neither a service nor a
-/// virtual machine, a host that may no longer run the project's work and an execution that is not
-/// runnable under exactly the consumer's permit are `NotFound`.
+/// virtual machine, a host that may no longer run the project's work and an
+/// execution that is not runnable under exactly the consumer's permit are
+/// `NotFound`.
 pub(super) fn consumer_project(
     reader: &impl Reader,
     identity: Identity,
@@ -127,7 +128,7 @@ pub(super) fn consumer_project(
     Ok(project)
 }
 
-/// The ready service replicas behind `assignments` of `project`'s network,
+/// The ready service replicas and virtual machines behind `assignments` of `project`'s network,
 /// in assignment order. Each assignment must be a reservation of exactly that
 /// node and assignment in `collection`, or the read is `Corrupt`. A replica
 /// that is not ready at `clock`, runs on another node or generation, or
@@ -172,10 +173,10 @@ pub(super) fn project_candidates(
     Ok(candidates)
 }
 
-/// Only publish names that are unique among the project's declared services.
-/// A service without ready replicas still blocks an ambiguous label. Bound
-/// the read by the endpoint budget and omit aliases if uniqueness cannot be
-/// determined within that budget.
+/// Only publish names that are unique among the project's declared services
+/// and virtual machines. One that is not ready still blocks an ambiguous
+/// label. Bound the read of each kind by the endpoint budget and omit aliases
+/// if uniqueness cannot be determined within that budget.
 pub(crate) fn project_endpoint_aliases(
     reader: &impl Reader,
     snapshot: &ProjectEndpointSnapshot,
@@ -189,31 +190,33 @@ pub(crate) fn project_endpoint_aliases(
         return Ok(BTreeMap::new());
     }
 
-    let collection = Collection::PermanentLive {
-        project: snapshot.project,
-        resource_kind: PermanentKind::Service,
-    };
     let mut names = BTreeMap::new();
-    let complete = every_row(reader, collection, |object, record| {
-        let Record::Resource(Resource::Permanent(value)) = record else {
-            return Err(StoreError::Corrupt);
+    for resource_kind in [PermanentKind::Service, PermanentKind::Vm] {
+        let collection = Collection::PermanentLive {
+            project: snapshot.project,
+            resource_kind,
         };
-        if value.project != snapshot.project
-            || value.id != object.id
-            || value.spec.kind() != PermanentKind::Service
-        {
-            return Err(StoreError::Corrupt);
+        let complete = every_row(reader, collection, |object, record| {
+            let Record::Resource(Resource::Permanent(value)) = record else {
+                return Err(StoreError::Corrupt);
+            };
+            if value.project != snapshot.project
+                || value.id != object.id
+                || value.spec.kind() != resource_kind
+            {
+                return Err(StoreError::Corrupt);
+            }
+            if valid_alias(&value.spec.name) {
+                names
+                    .entry(value.spec.name)
+                    .and_modify(|id| *id = None)
+                    .or_insert(Some(value.id));
+            }
+            Ok(())
+        })?;
+        if !complete {
+            return Ok(BTreeMap::new());
         }
-        if valid_alias(&value.spec.name) {
-            names
-                .entry(value.spec.name)
-                .and_modify(|id| *id = None)
-                .or_insert(Some(value.id));
-        }
-        Ok(())
-    })?;
-    if !complete {
-        return Ok(BTreeMap::new());
     }
     Ok(names
         .into_iter()
