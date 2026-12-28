@@ -17,7 +17,7 @@ use canaveral_volume::{Copied, CopySource, CopyTarget, Error, Pass, Refusal};
 use ring::digest::{digest, SHA256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -50,6 +50,9 @@ pub trait MoveNetwork: Send + Sync {
 pub struct Moves {
     network: Arc<dyn MoveNetwork>,
     halves: BTreeMap<Uuid, Half>,
+    /// Halves nobody wants any more, each with its volume. One that flushes a
+    /// disk cannot stop at once, and only its own volume has to wait for it.
+    ending: Vec<(Uuid, Half)>,
     /// The secret of each move this node is the target of. A restart makes
     /// a new one.
     secrets: BTreeMap<Uuid, [u8; 32]>,
@@ -111,6 +114,12 @@ impl Stop {
     }
 }
 
+impl Half {
+    fn runs(&self) -> bool {
+        self.work.as_ref().is_some_and(|work| !work.is_finished())
+    }
+}
+
 impl Drop for Half {
     fn drop(&mut self) {
         self.stop.set();
@@ -125,6 +134,7 @@ impl Moves {
         Self {
             network,
             halves: BTreeMap::new(),
+            ending: Vec::new(),
             secrets: BTreeMap::new(),
             door: None,
         }
@@ -133,11 +143,23 @@ impl Moves {
     /// End what runs on a volume before the engine handles that volume.
     pub(super) fn release(&mut self, volume: Uuid) {
         self.halves.remove(&volume);
+        self.ending.retain(|(ending, _)| *ending != volume);
+    }
+
+    /// End what runs on a volume without waiting for it.
+    fn end(&mut self, volume: Uuid) {
+        if let Some(half) = self.halves.remove(&volume) {
+            half.stop.set();
+            if half.runs() {
+                self.ending.push((volume, half));
+            }
+        }
     }
 
     /// End everything before the engine checks every volume.
     pub(super) fn release_all(&mut self) {
         self.halves.clear();
+        self.ending.clear();
         self.door = None;
     }
 
@@ -147,6 +169,7 @@ impl Moves {
         driver: &LocalVolumeDriver,
         mut exchange: impl AsyncFnMut(Request) -> Result<Reply, ErrorCode>,
     ) -> Result<(), ErrorCode> {
+        self.ending.retain(|(_, half)| half.runs());
         let mut listed = BTreeSet::new();
         let mut moves = BTreeSet::new();
         let mut after = None;
@@ -173,7 +196,7 @@ impl Moves {
                         // The move went on without this half. The next list
                         // says what is wanted now.
                         Err(ErrorCode::VolumeReportStale | ErrorCode::NotFound) => {
-                            self.halves.remove(&job.floor.volume_id);
+                            self.end(job.floor.volume_id);
                         }
                         Err(code) => return Err(code),
                     }
@@ -182,7 +205,10 @@ impl Moves {
             after = next_after;
             if after.is_none() {
                 // Only a complete list says that a half is no longer wanted.
-                self.halves.retain(|volume, _| listed.contains(volume));
+                let unwanted = |volume: &&Uuid| !listed.contains(*volume);
+                for volume in Vec::from_iter(self.halves.keys().filter(unwanted).copied()) {
+                    self.end(volume);
+                }
                 self.secrets.retain(|id, _| moves.contains(id));
                 if !self
                     .halves
@@ -206,7 +232,7 @@ impl Moves {
                 half.accepted = Some(Instant::now());
             }
             // The target may still need this half again.
-            _ => drop(self.halves.remove(&job.floor.volume_id)),
+            _ => self.end(job.floor.volume_id),
         }
     }
 
@@ -254,7 +280,10 @@ impl Moves {
                     _ => {}
                 }
             }
-            self.halves.remove(&volume);
+            self.end(volume);
+        }
+        if self.ending.iter().any(|(ending, _)| *ending == volume) {
+            return None;
         }
         let stop = Arc::new(Stop::default());
         let started = match job.side {
@@ -299,7 +328,7 @@ impl Moves {
                 Ended::Again
             })?);
         }
-        let callers = self.door.as_ref().ok_or(Ended::Again)?.callers.clone();
+        let port = self.door.as_ref().ok_or(Ended::Again)?.port.clone();
         let address = self.network.address(job.peer);
         let (stop, pass) = (stop.clone(), job.pass);
         let (id, epoch) = (job.floor.copy_id, job.floor.epoch);
@@ -311,8 +340,8 @@ impl Moves {
                     return ended(VolumeMoveSide::Source, error.into());
                 }
             }
-            let caller = Caller::expect(callers, address, access);
-            let Some(stream) = caller.wait(&stop) else {
+            let caller = Caller::expect(port, address, access);
+            let Some(stream) = caller.and_then(|caller| caller.wait(&stop)) else {
                 return Ended::Again;
             };
             match serve(&copy, id, stream, &stop) {
@@ -457,12 +486,13 @@ fn ended(side: VolumeMoveSide, fault: MoveFault) -> Ended {
     })
 }
 
-/// The targets that may call now: each one's secret, address and half.
-type Callers = Arc<Mutex<BTreeMap<Fingerprint, (IpAddr, SyncSender<TcpStream>)>>>;
+/// The targets that may call now: each one's secret, address and half. None
+/// once the port has closed, which also ends the halves that wait for a call.
+type Port = Arc<Mutex<Option<BTreeMap<Fingerprint, (IpAddr, SyncSender<TcpStream>)>>>>;
 
 /// The one port on which targets call. Open only while a source half runs.
 struct Door {
-    callers: Callers,
+    port: Port,
     stop: Arc<AtomicBool>,
     work: Option<JoinHandle<()>>,
 }
@@ -470,49 +500,53 @@ struct Door {
 struct Caller {
     access: Fingerprint,
     stream: Receiver<TcpStream>,
-    callers: Callers,
+    port: Port,
 }
 
 impl Door {
     fn open(network: &dyn MoveNetwork) -> io::Result<Self> {
         let listener = network.listen()?;
         listener.set_nonblocking(true)?;
-        let callers = Callers::default();
+        let port = Port::new(Mutex::new(Some(BTreeMap::new())));
         let stop = Arc::new(AtomicBool::new(false));
-        let (known, stopped) = (callers.clone(), stop.clone());
+        let (known, stopped) = (port.clone(), stop.clone());
         let work = std::thread::Builder::new()
             .name("volume-move-port".into())
-            .spawn(move || {
-                while !stopped.load(Ordering::Relaxed) {
-                    match listener.accept() {
-                        Ok((stream, caller)) => {
-                            // A stream that shows no known secret is closed.
-                            let _ = greet(&known, caller.ip(), stream, &stopped, GREETING);
-                        }
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                ErrorKind::WouldBlock | ErrorKind::Interrupted
-                            ) =>
-                        {
-                            std::thread::sleep(POLL);
-                        }
-                        // The network may have been replaced. The next half
-                        // opens the port again.
-                        Err(_) => return,
-                    }
-                }
-            })?;
+            .spawn(move || receive(|| listener.accept(), &known, &stopped))?;
         Ok(Self {
-            callers,
+            port,
             stop,
             work: Some(work),
         })
     }
 
     fn is_closed(&self) -> bool {
-        self.work.as_ref().is_none_or(JoinHandle::is_finished)
+        lock(&self.port).is_none()
     }
+}
+
+/// Hear callers until the port is to close or can no longer be used, and leave
+/// it closed. The network may have been replaced; the next half opens another.
+fn receive(
+    accept: impl Fn() -> io::Result<(TcpStream, SocketAddr)>,
+    port: &Port,
+    stopped: &AtomicBool,
+) {
+    while !stopped.load(Ordering::Relaxed) {
+        match accept() {
+            Ok((stream, caller)) => {
+                // A stream that shows no known secret is closed.
+                let _ = greet(port, caller.ip(), stream, stopped, GREETING);
+            }
+            Err(error)
+                if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) =>
+            {
+                std::thread::sleep(POLL);
+            }
+            Err(_) => break,
+        }
+    }
+    *lock(port) = None;
 }
 
 impl Drop for Door {
@@ -527,13 +561,14 @@ impl Drop for Door {
 /// One caller at a time. Only the address of an expected target is heard, and
 /// it must show its whole secret `within` this time.
 fn greet(
-    callers: &Callers,
+    port: &Port,
     address: IpAddr,
     mut stream: TcpStream,
     stopped: &AtomicBool,
     within: Duration,
 ) -> io::Result<()> {
-    if !lock(callers).values().any(|(known, _)| *known == address) {
+    let expected = |known: &BTreeMap<_, (IpAddr, _)>| known.values().any(|(ip, _)| *ip == address);
+    if !lock(port).as_ref().is_some_and(expected) {
         return Err(ErrorKind::PermissionDenied.into());
     }
     // An accepted stream can inherit the port's mode.
@@ -556,7 +591,10 @@ fn greet(
             Err(error) => return Err(error),
         }
     }
-    match lock(callers).get(&fingerprint(&secret)) {
+    match lock(port)
+        .as_ref()
+        .and_then(|known| known.get(&fingerprint(&secret)))
+    {
         Some((known, caller)) if *known == address => {
             let _ = caller.try_send(stream);
             Ok(())
@@ -566,14 +604,15 @@ fn greet(
 }
 
 impl Caller {
-    fn expect(callers: Callers, address: IpAddr, access: Fingerprint) -> Self {
+    /// None when the port has closed.
+    fn expect(port: Port, address: IpAddr, access: Fingerprint) -> Option<Self> {
         let (sender, stream) = sync_channel(1);
-        lock(&callers).insert(access, (address, sender));
-        Self {
+        lock(&port).as_mut()?.insert(access, (address, sender));
+        Some(Self {
             access,
             stream,
-            callers,
-        }
+            port,
+        })
     }
 
     fn wait(&self, stop: &Stop) -> Option<TcpStream> {
@@ -590,7 +629,9 @@ impl Caller {
 
 impl Drop for Caller {
     fn drop(&mut self) {
-        lock(&self.callers).remove(&self.access);
+        if let Some(known) = lock(&self.port).as_mut() {
+            known.remove(&self.access);
+        }
     }
 }
 

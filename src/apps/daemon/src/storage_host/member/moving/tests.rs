@@ -107,7 +107,10 @@ impl Machine {
     fn listens(&self) {
         let door = self.moves.door.as_ref().unwrap();
         for _ in 0..500 {
-            if !lock(&door.callers).is_empty() {
+            if lock(&door.port)
+                .as_ref()
+                .is_some_and(|known| !known.is_empty())
+            {
                 return;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -454,9 +457,9 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut slow = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     let (stream, address) = listener.accept().unwrap();
-    let callers = Callers::default();
+    let port = Port::new(Mutex::new(Some(BTreeMap::new())));
     let access = fingerprint(&[1; 32]);
-    let expected = Caller::expect(callers.clone(), address.ip(), access);
+    let expected = Caller::expect(port.clone(), address.ip(), access).unwrap();
     let dribble = std::thread::spawn(move || {
         for _ in 0..32 {
             if slow.write_all(&[1]).is_err() {
@@ -468,7 +471,7 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     let run = AtomicBool::new(false);
     let within = Duration::from_millis(500);
     let started = Instant::now();
-    let error = greet(&callers, address.ip(), stream, &run, within).unwrap_err();
+    let error = greet(&port, address.ip(), stream, &run, within).unwrap_err();
     assert_eq!(error.kind(), ErrorKind::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(expected.stream.try_recv().is_err());
@@ -480,8 +483,72 @@ fn a_slow_caller_holds_the_port_only_for_a_moment() {
     run.store(true, Ordering::Relaxed);
     let started = Instant::now();
     let long = Duration::from_secs(60);
-    assert!(greet(&callers, address.ip(), stream, &run, long).is_err());
+    assert!(greet(&port, address.ip(), stream, &run, long).is_err());
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// A port that failed ends the half that waits for a call, and a later turn
+/// opens another one. Without that the half would wait for good.
+#[tokio::test]
+async fn a_source_does_not_wait_on_a_port_that_closed() {
+    let (network, mut source, mut target) = pair();
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    source.listens();
+    let first = *lock(&network.0);
+    let door = source.moves.door.as_ref().unwrap();
+    let run = AtomicBool::new(false);
+    receive(|| Err(ErrorKind::OutOfMemory.into()), &door.port, &run);
+    assert!(door.is_closed());
+    control
+        .until(&mut source, &mut target, |control| {
+            control.sent().is_some() && control.received().is_some()
+        })
+        .await;
+    assert_ne!(*lock(&network.0), first);
+}
+
+/// A half that is still storing data cannot stop at once. Only its own volume
+/// waits for that.
+#[tokio::test]
+async fn a_half_that_cannot_stop_yet_holds_up_only_its_own_volume() {
+    let (_, mut source, _) = pair();
+    let (done, busy) = sync_channel::<()>(1);
+    let volume = source.floor.volume_id;
+    let work = std::thread::spawn(move || {
+        let _ = busy.recv();
+        Ended::Again
+    });
+    let half = Half {
+        id: Uuid::from_u128(1),
+        side: VolumeMoveSide::Source,
+        pass: VolumeMovePass::First,
+        access: None,
+        stop: Arc::default(),
+        work: Some(work),
+        ended: None,
+        accepted: None,
+    };
+    source.moves.halves.insert(volume, half);
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    // Control wants another half on that volume. The turn does not wait.
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    assert!(source.moves.halves.is_empty());
+    assert_eq!(source.moves.ending.len(), 1);
+    source.moves.release(Uuid::from_u128(77));
+    assert_eq!(source.moves.ending.len(), 1);
+    // The engine gets its own volume only once the half has ended.
+    done.send(()).unwrap();
+    source.moves.release(volume);
+    assert!(source.moves.ending.is_empty());
 }
 
 #[tokio::test]

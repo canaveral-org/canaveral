@@ -17715,6 +17715,8 @@ coverage:
           - canaverald::storage_host::member::moving::tests::a_caller_without_the_secret_learns_nothing
           - canaverald::storage_host::member::moving::tests::only_the_address_of_the_target_is_heard
           - canaverald::storage_host::member::moving::tests::a_slow_caller_holds_the_port_only_for_a_moment
+          - canaverald::storage_host::member::moving::tests::a_source_does_not_wait_on_a_port_that_closed
+          - canaverald::storage_host::member::moving::tests::a_half_that_cannot_stop_yet_holds_up_only_its_own_volume
           - canaverald::storage_host::member::moving::tests::the_engine_gets_a_copy_back_from_a_half_that_waits
           - canaverald::storage_host::member::moving::tests::an_unfinished_filesystem_is_not_copied
           - canaverald::storage_host::member::moving::tests::only_a_nodes_own_disk_counts_against_the_move
