@@ -421,6 +421,11 @@ pub fn policy(policy: &EphemeralPolicy) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The name of the button that shows all of one card of limits.
+pub fn technical(title: &str) -> String {
+    format!("{}: {title}", super::TECHNICAL)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

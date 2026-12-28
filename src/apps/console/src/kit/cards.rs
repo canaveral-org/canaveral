@@ -410,6 +410,18 @@ pub fn technical(
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
+    named_technical(id, text::TECHNICAL.into(), content, window, cx)
+}
+
+/// The same with a name of its own for a screen reader, such as on one card of
+/// several.
+pub fn named_technical(
+    id: &'static str,
+    name: String,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
     let chevron = if is_open {
@@ -447,9 +459,11 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().min_w_0().ml(px(-9.)).child(
-                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
-            ),
+            div()
+                .flex()
+                .min_w_0()
+                .ml(px(-9.))
+                .child(super::pressable("toggle", name, surface, toggle).expanded(is_open)),
         )
         .when(is_open, |this| this.child(content))
 }
