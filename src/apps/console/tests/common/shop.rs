@@ -199,7 +199,8 @@ impl Shop {
             self.volumes.push(json!({
                 "id": volume, "version": 1, "generation": 1, "state": "desired",
                 "project": scope,
-                "spec": { "sizeBytes": size << 30,
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": part.name, "sizeBytes": size << 30,
                           "placement": { "kind": "local", "nodeId": node(0) } },
                 "observed": { "attached": true, "copyId": id(0x4c, number),
                               "sizeBytes": size << 30 },
