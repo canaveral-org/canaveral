@@ -8,6 +8,9 @@ enum Fault {
     Renamed(&'static str),
     /// It is made, but the answer is lost.
     AnswerLost,
+    /// The answer is lost, and it is made only after the next lookup of an
+    /// operation.
+    Late,
     /// It is not made.
     Unreachable,
     /// The daemon gets no further.
@@ -20,6 +23,7 @@ struct Faulty {
     owner: Actor,
     service: Object,
     faults: Mutex<VecDeque<Fault>>,
+    late: Mutex<Option<Command>>,
 }
 
 impl Store for Faulty {
@@ -44,6 +48,10 @@ impl Store for Faulty {
                 self.store.propose(command).await?;
                 return Err(StoreError::Unavailable);
             }
+            Some(Fault::Late) => {
+                *self.late.lock().unwrap() = Some(command);
+                return Err(StoreError::Unavailable);
+            }
             Some(Fault::Unreachable) => return Err(StoreError::Unavailable),
             Some(Fault::Halted) => std::future::pending().await,
         }
@@ -51,7 +59,18 @@ impl Store for Faulty {
     }
 
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
-        self.store.read(query).await
+        let lookup = matches!(
+            query.kind,
+            QueryKind::Replay(_) | QueryKind::ReplayWithRoom { .. }
+        );
+        let view = self.store.read(query).await;
+        if lookup {
+            let late = self.late.lock().unwrap().take();
+            if let Some(command) = late {
+                self.store.propose(command).await?;
+            }
+        }
+        view
     }
 
     async fn changes(&self, scope: Scope, cursor: Cursor) -> ReadResult<Batch> {
@@ -102,6 +121,7 @@ impl Restarts {
             owner: self.owner(),
             service: self.service,
             faults: Mutex::new(faults.into_iter().collect()),
+            late: Mutex::new(None),
         };
         let config = ListenConfig {
             bind: ([127, 0, 0, 1], 0).into(),
@@ -172,6 +192,80 @@ async fn a_restart_ends_with_a_running_service_whatever_happens_in_between() {
     assert_eq!(after.spec.name, "two");
     assert!(after.generation > before.generation);
     assert_eq!(reply.json()["version"], after.version);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_edit_that_is_made_late_is_not_taken_for_one_of_someone_else() {
+    let test = Restarts::new().await;
+    let server = test.serve([Fault::Late, Fault::Late]).await;
+    let before = test.now().await;
+    let reply = test.restart(&server, "project_admin", Uuid::new_v4()).await;
+    reply.assert_status(200);
+    let after = test.now().await;
+    assert!(!after.spec.stopped());
+    assert_eq!(after.generation, before.generation + 1);
+    assert_eq!(reply.json(), json!({"version": after.version}));
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_service_is_not_stopped_without_room_to_start_it_again() {
+    // One for the stop and sixteen for a start that meets changes.
+    const ROOM: u16 = 17;
+    let test = Restarts::new().await;
+    let server = test.serve([]).await;
+    let command = |if_match| CommandV2 {
+        actor: test.owner(),
+        at: time(),
+        operation: Some(Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(b"room"),
+        }),
+        if_match,
+        mutation: Mutation::EditPermanent {
+            object: test.service,
+            patch: json!({"name": "web"}),
+            manager: PermanentManager::Direct,
+        },
+    };
+    let spend = async || {
+        let version = test.now().await.version;
+        let command = Command::V2(command(Some(version)));
+        let Outcome::V1(applied) = test.f.s.propose(command).await.unwrap();
+        applied
+    };
+    let room = async |receipts| {
+        let command = Box::new(command(None));
+        let query = Query {
+            actor: test.owner(),
+            at: time(),
+            kind: QueryKind::ReplayWithRoom { command, receipts },
+        };
+        test.f.s.read(query).await.unwrap()
+    };
+    while room(ROOM + 1).await.is_ok() {
+        spend().await;
+    }
+    // Exactly enough. It uses two.
+    let operation = Uuid::new_v4();
+    let done = test.restart(&server, "project_admin", operation).await;
+    done.assert_status(200);
+    let before = test.now().await;
+    test.restart(&server, "project_admin", Uuid::new_v4())
+        .await
+        .code(ErrorCode::ReceiptQuotaExceeded);
+    assert_eq!(test.now().await, before);
+    // What was done is still answered.
+    let again = test.restart(&server, "project_admin", operation).await;
+    again.assert_status(200);
+    assert_eq!(again.json(), done.json());
+    // The refusals took nothing, and the count is that of the store.
+    let refused = Applied::Rejected(ErrorCode::ReceiptQuotaExceeded);
+    for _ in 0..ROOM - 2 {
+        assert!(matches!(spend().await, Applied::Resource(_)));
+    }
+    assert_eq!(spend().await, refused);
     server.stop().await;
 }
 

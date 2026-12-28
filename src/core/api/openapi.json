@@ -22057,7 +22057,7 @@
         }
       ],
       "post": {
-        "description": "Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. If a restart fails halfway, the service stays stopped. The same request with the same operation ID then finishes it.",
+        "description": "Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.",
         "operationId": "restartService",
         "parameters": [
           {
