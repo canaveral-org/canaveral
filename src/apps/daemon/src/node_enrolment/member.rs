@@ -1358,7 +1358,7 @@ impl ReportTurns {
     }
 }
 
-async fn report_inventory(
+pub(super) async fn report_inventory(
     state: &mut MemberState,
     directory: &Path,
     key: &KeyPair,
