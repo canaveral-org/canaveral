@@ -803,6 +803,7 @@ impl DatabaseHost<'_> {
         let read = Read {
             slot,
             prefer_exit: false,
+            log: None,
         };
         match self.output.read(subject, vec![read]).await.unwrap().pop() {
             Some(Tail::Running { members }) => members[0].stderr.text.clone(),
