@@ -18,6 +18,7 @@ use crate::store::{
     remove_empty_child, remove_file_at, root_directory, save_at, Binding, Directory, FileLock,
     Layout, Stored,
 };
+use crate::traces;
 use crate::{
     Arch, Assignment, Code, IosDevice, IsolationClass, MobileError, NativeHost, ProcessRunner,
     Result,
@@ -1399,7 +1400,12 @@ impl IosDriver {
     /// Runs with the removal on record, and again when that one is resumed.
     fn empty_set(&self, machine: &Machine, binding: &Binding, storage: &Directory) -> Result<()> {
         let Some((udid, set)) = self.deletable(machine, binding, storage)? else {
-            return Ok(());
+            // An earlier try deleted it, but may not have come to its traces.
+            let created: Option<Creation> = read_at(&storage.file, CREATED)?;
+            return match created.and_then(|created| created.udid) {
+                Some(udid) if is_udid(&udid) => self.remove_traces(&udid),
+                _ => Ok(()),
+            };
         };
         set.checked_path()?;
         self.simctl_in(&set, &["delete", &udid], COMMAND)
@@ -1408,8 +1414,16 @@ impl IosDriver {
         let remaining = self.inventory(&set).map_err(unconfirmed)?;
         set.checked_path()?;
         match remaining.len() {
-            0 => Ok(()),
+            0 => self.remove_traces(&udid),
             _ => Err(unconfirmed(())),
+        }
+    }
+
+    /// CoreSimulator leaves the logs of a deleted simulator in the account's home.
+    fn remove_traces(&self, udid: &str) -> Result<()> {
+        match self.config.environment.get("HOME") {
+            Some(home) => traces::remove(Path::new(home), udid).map_err(unconfirmed),
+            None => Ok(()),
         }
     }
 
