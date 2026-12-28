@@ -53,14 +53,24 @@ impl ServiceWithVolume {
             Mutation::BeginVolumeOperation {
                 object: self.volume,
                 copy_id: copy.id,
-                generation: 1,
+                generation: self.volume_row().generation,
                 epoch: copy.epoch,
                 operation,
             },
         )
     }
 
-    fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
+    pub(super) fn volume_row(&self) -> Volume {
+        match self
+            .tx
+            .get(&RecordKey::Subject(Subject::Object(self.volume)))
+        {
+            Ok(Some(Record::Resource(Resource::Volume(volume)))) => *volume,
+            other => panic!("missing volume: {other:?}"),
+        }
+    }
+
+    pub(super) fn report_volume(&mut self, seq: u64, event: VolumeEvent) -> Applied {
         let copy = self.copy();
         let pending = copy.dispatch.unwrap();
         self.on_host(
