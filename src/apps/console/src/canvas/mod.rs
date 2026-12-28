@@ -50,11 +50,13 @@
 //!     .unwrap();
 //! ```
 
+mod arrange;
 mod geometry;
 mod graph;
 mod input;
 mod map;
 mod menu;
+mod outline;
 mod paint;
 mod picture;
 mod provider;

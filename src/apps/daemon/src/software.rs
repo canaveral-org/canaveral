@@ -1,25 +1,43 @@
 //! What this process runs, as it reports it to the cluster: its version, the
 //! program file, the stored state it works with and when it started.
 
-use canaveral_domain::RunningProgram;
+use canaveral_domain::{RunningProgram, Timestamp};
 use std::{
     io::Read,
     path::{Path, PathBuf},
-    sync::OnceLock,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        OnceLock,
+    },
 };
+
+/// When this process last read its own copy of the stored state as new as the
+/// leader's. A process without such a copy keeps the largest value.
+static STATE_READ: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Notes that this process read its copy of the stored state at `at`, or with
+/// zero that it has one and did not read it yet.
+pub(crate) fn read_state(at: Timestamp) {
+    STATE_READ.store(at, Ordering::Relaxed);
+}
 
 /// The names this process reports for itself in `role`. The first call reads
 /// the whole program file once.
 pub fn feature_names(role: &str) -> Vec<String> {
     static PROGRAM: OnceLock<RunningProgram> = OnceLock::new();
-    PROGRAM
-        .get_or_init(|| RunningProgram {
-            version: env!("CARGO_PKG_VERSION").into(),
-            build: program_file().and_then(|path| build(&path).ok()),
-            state_format: Some(canaveral_store::STATE_FORMAT_VERSION),
-            started_at: crate::now(),
-        })
-        .feature_names(role)
+    let state_read_at = STATE_READ.load(Ordering::Relaxed);
+    let program = PROGRAM.get_or_init(|| RunningProgram {
+        version: env!("CARGO_PKG_VERSION").into(),
+        build: program_file().and_then(|path| build(&path).ok()),
+        state_format: Some(canaveral_store::STATE_FORMAT_VERSION),
+        started_at: crate::now(),
+        state_read_at: None,
+    });
+    RunningProgram {
+        state_read_at: (state_read_at != u64::MAX).then_some(state_read_at),
+        ..program.clone()
+    }
+    .feature_names(role)
 }
 
 /// The file this process was started from. An update replaces the file at

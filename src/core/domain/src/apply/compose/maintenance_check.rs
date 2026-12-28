@@ -94,11 +94,17 @@ fn presence(reader: &impl Reader, node: &Node, software: &NodeSoftware) -> Decis
         incarnation: node.cluster.incarnation,
     };
     // A worker's contact carries the time of the control node that heard it.
-    // Only a machine that runs work has a new one with each report, and a
-    // control machine writes its own reports down itself. An old contact from
-    // before a change of roles says nothing about either.
+    // Only a machine that runs work has a new one with each report. A control
+    // machine is back once its own copy of the state keeps up, whichever
+    // control node wrote its report down. An old contact from before a change
+    // of roles says nothing about either.
     let roles = &node.cluster.roles;
-    let contact = if roles.control || roles.host.is_empty() {
+    let contact = if roles.control {
+        software
+            .daemon
+            .as_ref()
+            .and_then(|daemon| daemon.state_read_at)
+    } else if roles.host.is_empty() {
         None
     } else {
         crate::cluster_records::host_contact::read(&OwnerView::reader(reader), actor)?

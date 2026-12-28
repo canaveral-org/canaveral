@@ -153,7 +153,9 @@ fn away(node: &NodeMaintenance) -> Vec<String> {
         .map(|reason| {
             let what = match reason {
                 NotBackReason::Fenced => "is shut out, because the cluster took it for lost",
-                NotBackReason::NoContact => "does not report",
+                NotBackReason::NoContact => {
+                    "does not report or keep up with the others, or its clock is wrong"
+                }
                 NotBackReason::Unhealthy => "reports a fault, such as a full disk",
                 NotBackReason::JustStarted => "has only just started",
                 NotBackReason::Unknown(_) => "is not back",
@@ -909,7 +911,7 @@ mod tests {
         told.result.as_ref().unwrap();
         let paused = &told.lines[position(&told, "Paused")];
         for reason in [
-            "\"node-3\" does not report",
+            "\"node-3\" does not report or keep up with the others, or its clock is wrong",
             "\"shop\" is not ready on \"node-3\"",
             "no other machine has room for \"mail\"",
             "too few control machines",

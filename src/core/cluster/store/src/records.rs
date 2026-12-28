@@ -348,7 +348,11 @@ impl Transaction for Rows<'_> {
     fn append_change(&mut self, subject: Subject, change: Change) -> StorageResult<()> {
         let (previous_floor, latest) = self.change_bounds()?;
         let cursor = Cursor(latest.0.checked_add(1).ok_or(StoreError::Corrupt)?);
-        let floor = cursor.0.saturating_sub(PHASE_ZERO_CHANGE_RETENTION as u64);
+        // A restored store starts with an empty window above zero.
+        let floor = cursor
+            .0
+            .saturating_sub(PHASE_ZERO_CHANGE_RETENTION as u64)
+            .max(previous_floor.0);
         let data = encode(&ChangeRecord {
             cursor,
             subject,

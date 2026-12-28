@@ -1,7 +1,7 @@
 use crate::permanent::PermanentExecution;
 use canaveral_domain_cluster::PermanentRun;
 use canaveral_domain_container::{self as owner, ServiceSlot};
-pub use owner::{VisitAction, VisitPlacement};
+pub use owner::{LostAction, LostPermit, VisitAction, VisitPlacement};
 
 fn slot(view: &PermanentExecution) -> ServiceSlot<&[PermanentRun]> {
     ServiceSlot {
@@ -30,4 +30,8 @@ pub fn plan_visit(
     replica: u16,
 ) -> VisitAction {
     owner::plan_visit(&slot(view), placement, replica)
+}
+
+pub fn plan_lost(view: &PermanentExecution, lost: &LostPermit, replica: u16) -> LostAction {
+    owner::plan_lost(&slot(view), lost, replica)
 }

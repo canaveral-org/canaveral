@@ -25,6 +25,11 @@ pub struct RunningProgram {
     pub state_format: Option<u32>,
     /// When it started, by the node's own clock. It changes with every start.
     pub started_at: Timestamp,
+    /// When it last read its own copy of the stored state as new as the
+    /// leader's. Only a program with the control role has such a copy, and a
+    /// version from before this name does not say so.
+    #[serde(skip)]
+    pub state_read_at: Option<Timestamp>,
 }
 
 impl RunningProgram {
@@ -54,6 +59,11 @@ impl RunningProgram {
                 .iter()
                 .map(|format| format!("{role}_state_{format}")),
         );
+        names.extend(
+            self.state_read_at
+                .iter()
+                .map(|at| format!("{role}_read_{at}")),
+        );
         names
     }
 
@@ -71,6 +81,7 @@ impl RunningProgram {
             build: value("build").map(str::to_owned),
             state_format: value("state").and_then(|format| format.parse().ok()),
             started_at: value("started")?.parse().ok()?,
+            state_read_at: value("read").and_then(|at| at.parse().ok()),
         })
     }
 }
@@ -106,7 +117,8 @@ impl NodeSoftware {
 pub enum NotBackReason {
     /// It is shut out, because the cluster took it for lost.
     Fenced,
-    /// It has not reported lately.
+    /// It has not reported lately, or it has the control role and its own copy
+    /// of the stored state has fallen behind.
     NoContact,
     /// It says that something is wrong, such as a full disk.
     Unhealthy,
@@ -250,12 +262,14 @@ mod tests {
             build: Some("0123456789abcdef".into()),
             state_format: Some(72),
             started_at: 1_700_000_000,
+            state_read_at: Some(1_700_000_015),
         };
         let executor = RunningProgram {
             version: "0.9.12".into(),
             build: None,
             state_format: None,
             started_at: 9,
+            state_read_at: None,
         };
         let mut features: BTreeSet<String> = ["service_image".to_owned(), "linux_vm".into()].into();
         assert_eq!(

@@ -414,6 +414,14 @@ pub(super) fn forget_standin(
     {
         return Err(ErrorCode::PermanentBusy.into());
     }
+    if let Some(permit) = report_permit(reader, object, slot)? {
+        storage::ensure_detached(reader, permit)?;
+        plan.put(
+            RecordKey::PermanentExecutionFence(permit.id),
+            Record::Pruned,
+        );
+        plan.put(RecordKey::PermanentPermit(object, slot), Record::Pruned);
+    }
     plan.stage(container::stage_progress(object, slot, None));
     put_restart(&mut plan, object, slot, None);
     put_restart_streak(&mut plan, object, slot);
@@ -436,8 +444,7 @@ fn validate_spec(
     spec: &PermanentSpec,
     manager: PermanentManager,
 ) -> Decision<()> {
-    // Only a database command creates the service of an engine.
-    if kind != spec.kind() || !manager.enabled() || engine(spec) {
+    if kind != spec.kind() || !manager.enabled() {
         return Err(ErrorCode::InvalidRequest.into());
     }
     Ok(spec.validate()?)
@@ -955,6 +962,11 @@ pub(super) fn clean_retired_remote_run(
         RecordKey::PermanentPermit(work.object, work.replica),
         Record::Pruned,
     );
+    // Control fenced it if it settled the replica of a removed node.
+    plan.put(
+        RecordKey::PermanentExecutionFence(work.permit.id),
+        Record::Pruned,
+    );
     publish(plan, work.object, value)
 }
 
@@ -1015,6 +1027,41 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
         Err(Failure::Rejected(ErrorCode::NotFound | ErrorCode::StaleIncarnation)) => Ok(true),
         Err(error) => Err(error),
     }
+}
+
+/// The permit of a service replica when its node can never report it again.
+/// This is no stop proof either: the container runs on until its lease ends.
+pub(super) fn lost_permit(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> Decision<Option<crate::LostPermit>> {
+    let service = matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    );
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+        return Ok(None);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if !obsolete_node(reader, work)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::LostPermit {
+        permit,
+        execution: crate::cluster_records::live_container_execution(
+            &OwnerView::reader(reader),
+            work,
+        )?,
+        attached: storage::has_grants(reader, permit)?,
+    }))
 }
 
 // Loss of host authority is enough to discard tracking, but is not stop proof.
@@ -1227,6 +1274,25 @@ fn restart_state(
         }
         _ => Err(StoreError::Corrupt),
     }
+}
+
+/// Let what the restart policy decided at generation `from` hold at `to`.
+pub(super) fn carry_restart(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    from: Version,
+    to: Version,
+) -> StorageResult<()> {
+    if let Some(restart) = restart_state(reader, object, replica, from)? {
+        let restart = PermanentRestart {
+            generation: to,
+            ..restart
+        };
+        put_restart(plan, object, replica, Some(restart));
+    }
+    Ok(())
 }
 
 /// Whether the restart policy declined another execution of this slot at
@@ -2353,13 +2419,31 @@ fn hold_condition(run: &PermanentRun) -> Option<PermanentCondition> {
     Some(PermanentCondition {
         kind: PermanentConditionType::HostUncertain,
         reason: reason.into(),
-        message: Some(format!(
-            "Replica {}, permit {}",
-            run.work.replica, run.work.permit.id
-        )),
+        message: Some(hold_message(run.work)),
         choices: vec!["observe_again".into(), "clear_hold".into()],
         since: None,
     })
+}
+
+/// How a hold names its run.
+pub(super) fn hold_message(work: PermanentWork) -> String {
+    format!("Replica {}, permit {}", work.replica, work.permit.id)
+}
+
+/// The runs on other hosts that are held at their start, and whether their
+/// launch was never confirmed.
+pub(super) fn held_remote_starts(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Vec<(PermanentWork, bool)>> {
+    Ok(runs(reader, object)?
+        .into_values()
+        .filter(|run| {
+            run.hold == Some(PermanentHold::Start)
+                && run.first_dispatch == Some(remote_operation(run.work))
+        })
+        .map(|run| (run.work, run.sample.is_none()))
+        .collect())
 }
 
 fn is_run_condition(condition: &PermanentCondition) -> bool {
@@ -2582,221 +2666,6 @@ pub(super) fn prepare(
     prepare_under(reader, quota, identity, command, CommandRules::CURRENT)
 }
 
-/// Stages a new resource. The caller validated the spec.
-fn create(
-    plan: &mut Plan,
-    reader: &impl Reader,
-    quota: &impl TenantQuota,
-    project: ProjectScope,
-    object: Object,
-    spec: PermanentSpec,
-    manager: PermanentManager,
-) -> Decision<()> {
-    if object.id.is_nil() {
-        return Err(ErrorCode::InvalidRequest.into());
-    }
-    if reader
-        .get(&RecordKey::Subject(Subject::Object(object)))?
-        .is_some()
-    {
-        return Err(ErrorCode::AlreadyExists.into());
-    }
-    update_quota(plan, reader, quota, project, None, Some(&spec))?;
-    storage::update_references(plan, object, project, &BTreeSet::new(), &spec.volume_ids());
-    plan.put(reconcile_key(object), Record::PermanentObject(object));
-    let mut value = PermanentResource {
-        id: object.id,
-        project,
-        spec,
-        version: 0,
-        generation: 1,
-        state: PermanentState::Desired,
-        managed_by: manager,
-        drift: None,
-        observed: Vec::new(),
-        conditions: Vec::new(),
-        replica_steps: Vec::new(),
-        ingress_routes: Vec::new(),
-    };
-    if value.spec.stopped() {
-        project_retiring(plan, reader, object, &mut value, None, &[])?;
-    }
-    publish(plan, object, value)
-}
-
-/// Stages the service that runs a database's server.
-pub(in crate::apply) fn create_engine(
-    reader: &impl Reader,
-    quota: &impl TenantQuota,
-    project: ProjectScope,
-    object: Object,
-    spec: PermanentSpec,
-) -> Decision<Plan> {
-    spec.validate()?;
-    let mut plan = Plan::new(Applied::Empty);
-    create(
-        &mut plan,
-        reader,
-        quota,
-        project,
-        object,
-        spec,
-        PermanentManager::Direct,
-    )?;
-    Ok(plan)
-}
-
-/// Stops or starts the service of a database, or gives it a newer recipe.
-pub(in crate::apply) fn edit_engine(
-    reader: &impl Reader,
-    quota: &impl TenantQuota,
-    object: Object,
-    spec: PermanentSpec,
-    images: Option<ServiceImages>,
-) -> Decision<Plan> {
-    spec.validate()?;
-    let mut value = row(reader, object)?;
-    if value.state == PermanentState::Deleting {
-        return Err(ErrorCode::PermanentBusy.into());
-    }
-    let mut plan = Plan::new(Applied::Empty);
-    if value.spec != spec {
-        respec(&mut plan, reader, quota, object, &mut value, spec, images)?;
-        publish(&mut plan, object, value)?;
-    }
-    Ok(plan)
-}
-
-/// Asks the service of a deleted database to leave. `None` when
-/// it is gone; an empty plan when it is already leaving.
-pub(in crate::apply) fn retire_engine(
-    reader: &impl Reader,
-    object: Object,
-) -> Decision<Option<Plan>> {
-    let mut plan = Plan::new(Applied::Empty);
-    let Some(mut value) = engine_service(reader, object)? else {
-        return Ok(None);
-    };
-    if value.state != PermanentState::Deleting {
-        value.state = PermanentState::Deleting;
-        publish(&mut plan, object, value)?;
-    }
-    Ok(Some(plan))
-}
-
-/// The service that runs a database's server, until its removal is confirmed.
-pub(in crate::apply) fn engine_service(
-    reader: &impl Reader,
-    object: Object,
-) -> StorageResult<Option<PermanentResource>> {
-    match reader.get(&RecordKey::Subject(Subject::Object(object)))? {
-        None | Some(Record::Tombstone) => Ok(None),
-        Some(Record::Resource(Resource::Permanent(value))) => Ok(Some(*value)),
-        Some(_) => Err(StoreError::Corrupt),
-    }
-}
-
-fn engine(spec: &PermanentSpec) -> bool {
-    matches!(&spec.workload, PermanentConfig::Service(service) if service.engine.is_some())
-}
-
-/// Stages the change of a resource to `spec`. `images` are the pins of the new
-/// spec when the caller knows them; otherwise control resolves new images.
-fn respec(
-    plan: &mut Plan,
-    reader: &impl Reader,
-    quota: &impl TenantQuota,
-    object: Object,
-    value: &mut PermanentResource,
-    spec: PermanentSpec,
-    images: Option<ServiceImages>,
-) -> Decision<()> {
-    let project = value.project;
-    let cluster_vm = value.spec.kind() == PermanentKind::Vm
-        && protection(reader, object)? == PermanentProtection::FailoverProtected;
-    let previous_count = value.spec.replica_count();
-    let next_count = spec.replica_count();
-    // Which ports are open to clients changes nothing that runs, so that keeps
-    // the generation and every running copy too.
-    let running = |spec: &PermanentSpec| spec.with_replica_count(next_count).without_client_ports();
-    let count_only = running(&value.spec) == running(&spec);
-    let stop = value.spec.stopped() || spec.stopped();
-    let span = replica_span(reader, object, value)?;
-    let retiring = span > previous_count;
-    if retiring && !stop && (!count_only || next_count > previous_count) {
-        return Err(ErrorCode::PermanentBusy.into());
-    }
-    // An extra copy keeps its slot number until it is gone.
-    let standins = container::moves::standin_slots(reader, object)?;
-    if standins.iter().any(|slot| *slot < next_count) {
-        return Err(ErrorCode::PermanentBusy.into());
-    }
-    let mut held = span;
-    if count_only && !(retiring && next_count > previous_count) {
-        if next_count > previous_count {
-            update_quota(plan, reader, quota, project, Some(&value.spec), Some(&spec))?;
-        }
-    } else {
-        let same_shape = cluster_vm || value.spec.placement_shape() == spec.placement_shape();
-        // Replicas that a stop still retires keep their slots.
-        // They end before a slot is used again.
-        let first = match (same_shape, stop) {
-            (true, true) => span,
-            (true, false) => next_count,
-            (false, _) => 0,
-        };
-        // Every copy must be stopped, the extra ones too.
-        if !same_shape && !standins.is_empty() {
-            return Err(ErrorCode::PermanentBusy.into());
-        }
-        ensure_unbound(plan, reader, object, value, first..span)?;
-        let mut runs = runs(reader, object)?;
-        if prune_runs(plan, reader, object, value, &mut runs, |run| {
-            run.work.replica >= first
-        })? {
-            project_run_conditions(value, &runs);
-        }
-        held = first.min(span);
-        let kept = held.max(next_count);
-        value.observed.retain(|report| report.replica < kept);
-        update_quota(
-            plan,
-            reader,
-            quota,
-            project,
-            Some(&value.spec.with_replica_count(span)),
-            Some(&spec.with_replica_count(kept)),
-        )?;
-        storage::update_references(
-            plan,
-            object,
-            project,
-            &value.spec.volume_ids(),
-            &spec.volume_ids(),
-        );
-        value
-            .conditions
-            .retain(|condition| !is_volume_condition(condition));
-        let generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
-        // The same images start again, also without a registry.
-        let images = match images {
-            None if count_only => storage::pinned_images(reader, object, value.generation)?,
-            known => known,
-        };
-        if let Some(images) = images {
-            storage::pin_images(plan, object, generation, images);
-        }
-        value.generation = generation;
-    }
-    value.spec = spec;
-    if value.spec.kind() == PermanentKind::Service || stop {
-        let span = (held > next_count).then_some(held);
-        project_retiring(plan, reader, object, value, span, &standins)?;
-        container::moves::end_unneeded(plan, reader, object, value)?;
-    }
-    Ok(())
-}
-
 pub(super) fn prepare_under(
     reader: &impl Reader,
     quota: &impl TenantQuota,
@@ -2893,9 +2762,6 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
-        for volume in spec.volume_ids() {
-            database::require_not_data(reader, project, volume)?;
-        }
         if rules.service_secrets() {
             secrets::authorise_references(reader, identity, project, None, spec)?;
         }
@@ -2909,15 +2775,42 @@ pub(super) fn prepare_under(
                 Some(PermanentProtection::FailoverProtected),
             );
         }
-        create(
+        if object.id.is_nil() {
+            return Err(ErrorCode::InvalidRequest.into());
+        }
+        if reader
+            .get(&RecordKey::Subject(Subject::Object(object)))?
+            .is_some()
+        {
+            return Err(ErrorCode::AlreadyExists.into());
+        }
+        update_quota(&mut plan, reader, quota, project, None, Some(spec))?;
+        storage::update_references(
             &mut plan,
-            reader,
-            quota,
-            project,
             object,
-            spec.as_ref().clone(),
-            *manager,
-        )?;
+            project,
+            &BTreeSet::new(),
+            &spec.volume_ids(),
+        );
+        plan.put(reconcile_key(object), Record::PermanentObject(object));
+        let mut value = PermanentResource {
+            id: object.id,
+            project,
+            spec: *spec.clone(),
+            version: 0,
+            generation: 1,
+            state: PermanentState::Desired,
+            managed_by: *manager,
+            drift: None,
+            observed: Vec::new(),
+            conditions: Vec::new(),
+            replica_steps: Vec::new(),
+            ingress_routes: Vec::new(),
+        };
+        if spec.stopped() {
+            project_retiring(&mut plan, reader, object, &mut value, None, &[])?;
+        }
+        publish(&mut plan, object, value)?;
         redact_write(&mut plan, identity);
         return Ok(plan);
     }
@@ -2935,17 +2828,6 @@ pub(super) fn prepare_under(
         _ => None,
     };
     let mut value = row(reader, object)?;
-    if engine(&value.spec)
-        && matches!(
-            command.mutation,
-            EditPermanent { .. }
-                | DeletePermanent { .. }
-                | ManagePermanent { .. }
-                | SetPermanentProtection { .. }
-        )
-    {
-        return Err(ErrorCode::PermanentManagementConflict.into());
-    }
     let previous_generation = value.generation;
     if matches!(
         command.mutation,
@@ -3010,7 +2892,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a VM's `stopped` and `sshKeys` before schema 70.
+            // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
             if kind == PermanentKind::Vm
                 && !rules.vm_settings()
                 && ["stopped", "sshKeys"].iter().any(|field| {
@@ -3061,9 +2943,6 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
-            for volume in spec.volume_ids() {
-                database::require_not_data(reader, project, volume)?;
-            }
             if rules.service_secrets() {
                 secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
             }
@@ -3079,7 +2958,96 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
             if value.spec != spec {
-                respec(&mut plan, reader, quota, object, &mut value, spec, None)?;
+                let previous_count = value.spec.replica_count();
+                let next_count = spec.replica_count();
+                // Which ports are open to clients changes nothing that runs, so
+                // that keeps the generation and every running copy too.
+                let running = |spec: &PermanentSpec| {
+                    spec.with_replica_count(next_count).without_client_ports()
+                };
+                let count_only = running(&value.spec) == running(&spec);
+                let stop = value.spec.stopped() || spec.stopped();
+                let span = replica_span(reader, object, &value)?;
+                let retiring = span > previous_count;
+                if retiring && !stop && (!count_only || next_count > previous_count) {
+                    return Err(ErrorCode::PermanentBusy.into());
+                }
+                // An extra copy keeps its slot number until it is gone.
+                let standins = container::moves::standin_slots(reader, object)?;
+                if standins.iter().any(|slot| *slot < next_count) {
+                    return Err(ErrorCode::PermanentBusy.into());
+                }
+                let mut held = span;
+                if count_only && !(retiring && next_count > previous_count) {
+                    if next_count > previous_count {
+                        update_quota(
+                            &mut plan,
+                            reader,
+                            quota,
+                            project,
+                            Some(&value.spec),
+                            Some(&spec),
+                        )?;
+                    }
+                } else {
+                    let same_shape =
+                        cluster_vm || value.spec.placement_shape() == spec.placement_shape();
+                    // Replicas that a stop still retires keep their slots.
+                    // They end before a slot is used again.
+                    let first = match (same_shape, stop) {
+                        (true, true) => span,
+                        (true, false) => next_count,
+                        (false, _) => 0,
+                    };
+                    // Every copy must be stopped, the extra ones too.
+                    if !same_shape && !standins.is_empty() {
+                        return Err(ErrorCode::PermanentBusy.into());
+                    }
+                    ensure_unbound(&mut plan, reader, object, &value, first..span)?;
+                    let mut runs = runs(reader, object)?;
+                    if prune_runs(&mut plan, reader, object, &value, &mut runs, |run| {
+                        run.work.replica >= first
+                    })? {
+                        project_run_conditions(&mut value, &runs);
+                    }
+                    held = first.min(span);
+                    let kept = held.max(next_count);
+                    value.observed.retain(|report| report.replica < kept);
+                    update_quota(
+                        &mut plan,
+                        reader,
+                        quota,
+                        project,
+                        Some(&value.spec.with_replica_count(span)),
+                        Some(&spec.with_replica_count(kept)),
+                    )?;
+                    storage::update_references(
+                        &mut plan,
+                        object,
+                        project,
+                        &value.spec.volume_ids(),
+                        &spec.volume_ids(),
+                    );
+                    value
+                        .conditions
+                        .retain(|condition| !is_volume_condition(condition));
+                    let generation = value.generation.checked_add(1).ok_or(StoreError::Corrupt)?;
+                    if count_only {
+                        // The same images start again, also without a registry.
+                        if let Some(images) =
+                            storage::pinned_images(reader, object, value.generation)?
+                        {
+                            storage::pin_images(&mut plan, object, generation, images);
+                        }
+                    }
+                    value.generation = generation;
+                }
+                value.spec = spec;
+                if kind == PermanentKind::Service || stop {
+                    let span = (held > next_count).then_some(held);
+                    project_retiring(&mut plan, reader, object, &mut value, span, &standins)?;
+                    container::moves::end_unneeded(&mut plan, reader, object, &value)?;
+                }
                 if *manager != value.managed_by {
                     value.drift = Some(*manager);
                 }

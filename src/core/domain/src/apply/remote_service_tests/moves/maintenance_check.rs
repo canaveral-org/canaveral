@@ -18,6 +18,7 @@ impl Cluster {
                     build: None,
                     state_format: Some(7),
                     started_at: if restarted == Some(node) { at } else { 0 },
+                    state_read_at: None,
                 };
                 value
                     .inventory
@@ -272,6 +273,44 @@ fn an_old_contact_from_before_a_change_of_roles_says_nothing() {
             cluster.of(NOW + 46, SECOND).not_back,
             [NotBackReason::NoContact]
         );
+    }
+}
+
+/// The report of a control machine that also runs containers can go through
+/// another control machine, so on its own it does not prove that this one
+/// keeps up.
+#[test]
+fn a_control_machine_is_back_once_its_own_state_keeps_up() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 1);
+    for host in [true, false] {
+        for (read, back) in [
+            (None, true),
+            (Some(NOW), true),
+            (Some(NOW - 46), false),
+            (Some(0), false),
+        ] {
+            cluster.hear(NOW, None);
+            let mut value = fixture_node(&cluster.tx, SECOND);
+            value.cluster.roles.control = true;
+            if !host {
+                value.cluster.roles.host.clear();
+            }
+            value
+                .inventory
+                .features
+                .retain(|name| !name.starts_with("daemon_read_"));
+            value
+                .inventory
+                .features
+                .extend(read.map(|at: Timestamp| format!("daemon_read_{at}")));
+            put_node(&mut cluster.tx, value);
+            let missing = if back {
+                vec![]
+            } else {
+                vec![NotBackReason::NoContact]
+            };
+            assert_eq!(cluster.of(NOW, SECOND).not_back, missing, "{host} {read:?}");
+        }
     }
 }
 

@@ -1,6 +1,6 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceEngine, ServiceSpec};
+use crate::{RegistryImageDescriptor, ServiceSpec};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -21,11 +21,16 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
-/// A host with this feature runs the server of a PostgreSQL database.
-pub const POSTGRESQL_FEATURE: &str = "postgresql";
-/// The spec features this version's host executor carries out in full.
+/// A host executor with this feature keeps its containers through a change of
+/// the control nodes and starts them under several. No spec asks for it.
+pub const EXECUTOR_CONTROL_CHANGE_FEATURE: &str = "executor_control_change";
+/// A control node with this feature leaves its volumes to its host executor.
+/// The first control node serves its own and never reports it, so that no two
+/// processes serve one volume.
+pub const EXECUTOR_VOLUMES_FEATURE: &str = "executor_volumes";
+/// The features this version's host executor carries out in full.
 pub const SERVICE_FEATURES: [&str; 3] = [
-    POSTGRESQL_FEATURE,
+    EXECUTOR_CONTROL_CHANGE_FEATURE,
     SERVICE_ENVIRONMENT_FEATURE,
     SERVICE_IMAGE_FEATURE,
 ];
@@ -315,9 +320,6 @@ impl ServiceSpec {
                 ]
             })
             .flatten()
-            .chain(self.engine.map(|engine| match engine {
-                ServiceEngine::Postgresql => POSTGRESQL_FEATURE,
-            }))
             .collect()
     }
 
@@ -332,7 +334,6 @@ impl ServiceSpec {
     /// and launches nothing from this spec.
     pub fn for_earlier_host(&self) -> Self {
         let mut service = self.clone();
-        service.engine = None;
         for container in &mut service.containers {
             container.image = ImageRef {
                 id: container.image.key(),
