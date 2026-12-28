@@ -73,6 +73,9 @@ pub enum FakeService {
     Broken,
     /// No node can take its copies.
     Waiting,
+    /// Someone stopped it, and a copy still has to.
+    Stopping,
+    Stopped,
 }
 
 impl FakeService {
@@ -84,6 +87,8 @@ impl FakeService {
             Self::Starting => [fixture::starting_service(), fixture::starting_service()],
             Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
             Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
+            Self::Stopping => [fixture::stopping_service(), fixture::stopping_service()],
+            Self::Stopped => [fixture::stopped_service(), fixture::stopped_service()],
         }
     }
 }

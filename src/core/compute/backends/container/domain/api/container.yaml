@@ -486,7 +486,7 @@ components:
           minItems: 1
           maxItems: 64
         args:
-          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, and the host refuses it unless its first item is an absolute executable within the same bounds.
+          description: Replaces the image's Cmd. With command, these are the only arguments. Without command, args alone keep the image's Entrypoint; omit it to keep the image's Cmd, and an empty list removes it. The process is the resulting entrypoint followed by its arguments, within the same bounds. Without command, its first item may also be a name that is found along PATH in the container, or a path from the image's working directory without '..'.
           type: array
           items: { type: string, maxLength: 4096, description: "At most 4096 UTF-8 bytes. maxLength counts characters, so it is only an upper bound; the API enforces the byte limit." }
           minItems: 0

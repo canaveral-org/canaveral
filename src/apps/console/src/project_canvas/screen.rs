@@ -330,6 +330,7 @@ impl ProjectCanvas {
             | CanvasEvent::Drafted(_)
             | CanvasEvent::Removing(_)
             | CanvasEvent::Withdrawn
+            | CanvasEvent::Folded { .. }
             | CanvasEvent::Change(_)
             | CanvasEvent::Remove(_)
             | CanvasEvent::BlockCommand { .. }

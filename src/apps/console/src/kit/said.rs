@@ -1,14 +1,14 @@
 //! What a screen reader says by itself, without the person going there.
 
 use gpui_kit::{
-    component::live_region::LiveRegion, div, App, Global, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _,
+    component::live_region::LiveRegion, div, App, ElementId, Global, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _,
 };
 
 use crate::model::{errors::Wording, text};
 
 /// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
+pub fn announcement(id: impl Into<ElementId>, text: impl Into<SharedString>) -> impl IntoElement {
     LiveRegion::new(id, text)
         .absolute()
         .size_0()
