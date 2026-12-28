@@ -266,6 +266,42 @@ async fn an_answer_that_cannot_be_read_leaves_the_other_routes_alone(cx: &mut Te
     assert!(tree.contains(expected), "lacks {expected}: {tree}");
 }
 
+/// The other routes would meet it too, so nothing is asked for a while.
+#[gpui_kit::test]
+async fn an_overloaded_server_is_asked_for_routes_less_often(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let answer = || {
+        for (operation, answer) in [
+            ("listRoutes", common::routes()),
+            ("listServices", common::services()),
+            ("getIngressPublication", common::publication()),
+        ] {
+            fixture.api.reply(operation, FakeResponse::new(200, answer));
+        }
+        let busy = FakeResponse::problem(503, "unavailable");
+        fixture.api.reply("getHostname", busy);
+    };
+    fixture.answer_projects();
+    answer();
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let unread = "to Something on loan, port 5432, Could not be checked";
+    assert!(tree.contains(unread), "lacks {unread}: {tree}");
+
+    // After the first failure the wait is as usual, and then twice as long.
+    for asked in [2, 2, 3] {
+        answer_again(&fixture);
+        answer();
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+        assert_eq!(count(&fixture, "getHostname"), asked);
+    }
+}
+
 #[gpui_kit::test]
 async fn another_project_ends_the_questions_about_the_routes_of_the_last(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();

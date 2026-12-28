@@ -188,12 +188,16 @@ fn vms(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
 
 /// The map of the cluster without the machines that were removed. What was last
 /// on one of those is somewhere that nobody knows, instead of gone with it.
+/// There are no `nodes` for someone who may not see them.
 pub fn map(
-    nodes: &[Node],
+    nodes: Option<&[Node]>,
     metrics: &HashMap<Id, NodeMetrics>,
     work: &Work,
     clock: u64,
 ) -> ClusterMap {
+    let Some(nodes) = nodes else {
+        return map::without_machines(work);
+    };
     let removed = |node: &&Node| node.cluster.state == NodeState::Removed;
     let nodes: Vec<_> = nodes.iter().filter(|it| !removed(it)).cloned().collect();
     map::map(&nodes, &HashMap::new(), metrics, Some(work), clock)
@@ -488,7 +492,7 @@ mod tests {
         let work = site("http", "active");
         let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_100)];
         let says = |nodes: &[Node]| {
-            let map = map(nodes, &HashMap::new(), &work, 1_100);
+            let map = map(Some(nodes), &HashMap::new(), &work, 1_100);
             let concerns = concerns(&map, &work);
             (map.machines.len(), headline(&map, &work, &concerns).0)
         };
@@ -497,6 +501,26 @@ mod tests {
         let (machines, tone) = says(&nodes);
         assert_eq!(machines, 1);
         assert_ne!(tone, Tone::Active);
+    }
+
+    /// Their machines are not gone: this person only does not see them.
+    #[test]
+    fn someone_who_sees_no_machines_hears_how_their_apps_are() {
+        let says = |work: &Work| {
+            let map = map(None, &HashMap::new(), work, 1_100);
+            headline(&map, work, &concerns(&map, work))
+        };
+        let mut work = site("http", "active");
+        let healthy = "Everything is healthy";
+        assert_eq!(says(&work), (Tone::Active, healthy.into()));
+        work.hidden = 1;
+        let seen = (Tone::Active, text::SEEN_HEALTHY.into());
+        assert_eq!(says(&work), seen);
+        // Nor does it hide what is wrong.
+        let stopping = vec![(0, "stopped", 3)];
+        work.services = vec![api(vec![on(TWO)], stopping, json!([]))];
+        work.routes.clear();
+        assert_eq!(says(&work).0, Tone::Danger);
     }
 
     #[test]

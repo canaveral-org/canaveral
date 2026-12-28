@@ -243,6 +243,25 @@ pub fn action(
     )
 }
 
+/// The same without a name of its own, for a button that code gives the focus
+/// through `focus`.
+pub fn focus_action(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div().flex().child(
+        Button::new(id)
+            .outline()
+            .label(label)
+            .track_focus(focus)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
+}
+
 /// A button that is only words until someone points at it, for what is seldom
 /// done and should not be done by mistake.
 pub fn quiet_action(

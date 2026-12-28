@@ -100,6 +100,31 @@ async fn someone_without_machines_sees_only_what_they_run(cx: &mut TestAppContex
     assert!(!tree.contains(&machines), "{tree}");
 }
 
+/// The API tells them which machine has a copy, but not of any machine.
+#[gpui_kit::test]
+async fn someone_without_machines_hears_that_their_app_is_healthy(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let service = common::spread(0, "web", &[2]);
+    let list = json!({ "items": [service], "nextCursor": null, "watchCursor": null });
+    let canvas = json!({ "places": [] });
+    for _ in 0..8 {
+        for (operation, body) in [
+            ("listServices", &list),
+            ("getService", &service),
+            ("getProjectCanvas", &canvas),
+        ] {
+            let answer = FakeResponse::new(200, body.clone());
+            fixture.api.reply(operation, answer);
+        }
+    }
+    fixture.answer_home();
+    let (window, _) = at_home(cx, &fixture).await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::SEEN_HEALTHY), "{tree}");
+    assert!(!tree.contains("unknown state"), "{tree}");
+}
+
 /// What could not be read may be broken.
 #[gpui_kit::test]
 async fn home_never_calls_healthy_what_it_could_not_read(cx: &mut TestAppContext) {

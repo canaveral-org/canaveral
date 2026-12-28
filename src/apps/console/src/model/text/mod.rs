@@ -40,6 +40,8 @@ pub mod start;
 pub mod update;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volume_use.rs"]
+pub mod volume_use;
 #[path = "../../storage/model/text/volumes.rs"]
 pub mod volumes;
 

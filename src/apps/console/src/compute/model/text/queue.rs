@@ -21,6 +21,8 @@ pub const EMPTY_THEN: &str =
     "A request borrows a machine for a while, such as a Linux sandbox or a desktop.";
 /// In place of the requests where all of them are over.
 pub const NOTHING_NOW: &str = "Nothing waits or runs now.";
+/// Said of a request whose time is over while its machine still stops.
+const STOPPING: &str = "being cleaned up";
 /// The requests that are over.
 pub const EARLIER: &str = "Earlier";
 
@@ -173,27 +175,44 @@ fn yes_no(value: bool) -> String {
     if value { super::YES } else { super::NO }.into()
 }
 
-/// Whether nothing happens with the request any more.
+/// Whether nothing happens with the request any more, and it takes no room.
 pub fn is_over(request: &EphemeralRequest) -> bool {
     use EphemeralState::*;
     matches!(
         request.state,
-        Released | Expired | Preempted | Destroyed | Cancelled | DeadlinePassed | Refused
+        Destroyed | Cancelled | DeadlinePassed | Refused
     )
+}
+
+/// Whether its time is over but its machine still has to stop. It takes its
+/// room until then, which can be long where the machine does not answer.
+fn stops(request: &EphemeralRequest) -> bool {
+    use EphemeralState::*;
+    matches!(request.state, Released | Expired | Preempted)
 }
 
 /// How a request does.
 pub fn standing(request: &EphemeralRequest) -> (Tone, String) {
     use EphemeralState::*;
+    let how = request.lease.as_ref().and_then(|it| it.ended_as.as_ref());
+    if let (Destroyed, Some(how)) = (&request.state, how) {
+        // Why it ended says more than that nothing is left of it.
+        let tone = match how {
+            EphemeralLeaseEndedAs::Failed | EphemeralLeaseEndedAs::Preempted => Tone::Warning,
+            _ => Tone::Idle,
+        };
+        return (tone, ended(how));
+    }
     let tone = match &request.state {
         Ready => Tone::Active,
-        Waiting | Admitted => Tone::Busy,
+        Waiting | Admitted | Released | Expired => Tone::Busy,
         PreemptionNotice | Preempted | DeadlinePassed | Refused => Tone::Warning,
         _ => Tone::Idle,
     };
     let state = state(&request.state);
     let text = match &request.refusal {
         Some(reason) => format!("{state}, {}", refusal(reason)),
+        None if stops(request) => format!("{state}, {STOPPING}"),
         None => state,
     };
     (tone, text)
@@ -201,7 +220,7 @@ pub fn standing(request: &EphemeralRequest) -> (Tone, String) {
 
 /// How long it goes on waiting or running.
 pub fn until(request: &EphemeralRequest) -> Option<String> {
-    if is_over(request) {
+    if is_over(request) || stops(request) {
         return None;
     }
     if request.state == EphemeralState::Waiting {
@@ -374,11 +393,8 @@ pub fn waiting_now(policy: &EphemeralPolicy, waiting: Option<usize>) -> (String,
     }
 }
 
-/// What one request may be at most.
-pub fn each(policy: &EphemeralPolicy) -> String {
-    let runs = format::duration(policy.max_lifetime_seconds);
-    let waits = format::duration(policy.max_queue_seconds);
-    let size = &policy.max_size;
+/// Amounts in a sentence.
+fn all_of(size: &ResourceAmounts) -> String {
     let mut most = vec![match size.cpu_millicores {
         format::MAX_AMOUNT => "any number of CPUs".into(),
         cpu => format::cpu(cpu),
@@ -394,10 +410,26 @@ pub fn each(policy: &EphemeralPolicy) -> String {
             amount => most.push(format!("{} of {of}", format::bytes(amount))),
         }
     }
-    format!(
-        "One request gets at most {}. It waits up to {waits} and runs up to {runs}.",
-        most.join(", ")
-    )
+    most.join(", ")
+}
+
+/// What one request may be at most, and what those that wait may ask for
+/// together: that can be used up before their number is.
+pub fn each(policy: &EphemeralPolicy) -> String {
+    let runs = format::duration(policy.max_lifetime_seconds);
+    let waits = format::duration(policy.max_queue_seconds);
+    let one = all_of(&policy.max_size);
+    let mut each =
+        format!("One request gets at most {one}. It waits up to {waits} and runs up to {runs}.");
+    let together = &policy.waiting.resources;
+    let bounds = [together.cpu_millicores, together.memory_bytes];
+    if bounds.iter().any(|most| *most != format::MAX_AMOUNT) {
+        each += &format!(
+            " Together, those that wait ask for at most {}.",
+            all_of(together)
+        );
+    }
+    each
 }
 
 /// A policy, under plain labels.
@@ -435,10 +467,16 @@ mod tests {
                                         "diskBytes": 0, "gpuMemoryBytes": 0 });
         let id = "2e000000-0000-4000-8000-000000000001";
         let refusal = (state == "refused").then_some("ephemeral_quota");
-        let lease = (state == "ready").then(|| {
+        let ended = match state {
+            "ready" => Some(None),
+            "released" => Some(Some("released")),
+            "destroyed" => Some(Some("failed")),
+            _ => None,
+        };
+        let lease = ended.map(|ended| {
             serde_json::json!({ "id": id, "admittedAt": 100, "deadline": 3_600,
                                 "maxDeadline": 7_200, "noticeDeadline": null, "fenced": false,
-                                "endedAs": null })
+                                "endedAs": ended })
         });
         serde_json::from_value(serde_json::json!({
             "id": id, "version": 3, "generation": 2, "createdAt": 100, "state": state,
@@ -477,7 +515,15 @@ mod tests {
                 true,
                 format!("{is}, Refused, the project's quota is used up"),
             ),
-            ("released", Tone::Idle, true, format!("{is}, Released")),
+            // Its machine has yet to stop, so it still takes its room.
+            (
+                "released",
+                Tone::Busy,
+                false,
+                format!("{is}, Released, being cleaned up, {size}"),
+            ),
+            ("destroyed", Tone::Warning, true, format!("{is}, Failed")),
+            ("cancelled", Tone::Idle, true, format!("{is}, Cancelled")),
         ] {
             let request = request(state);
             assert_eq!(card_name(&request), expected);
@@ -508,8 +554,11 @@ mod tests {
         assert_eq!(
             each(&policy),
             "One request gets at most 2 CPUs, any amount of memory. It waits up to 30 minutes and \
-             runs up to 2 hours."
+             runs up to 2 hours. Together, those that wait ask for at most 8 CPUs, any amount of \
+             memory."
         );
+        policy.waiting.resources.cpu_millicores = format::MAX_AMOUNT;
+        assert!(!each(&policy).contains("Together"));
         policy.waiting.count = 0;
         assert_eq!(waiting_now(&policy, Some(0)), ("0 of 0".into(), None));
         policy.waiting.count = format::MAX_AMOUNT;

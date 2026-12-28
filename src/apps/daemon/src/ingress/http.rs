@@ -14,6 +14,8 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use std::{
     convert::Infallible,
     net::IpAddr,
+    pin::pin,
+    sync::atomic::AtomicBool,
     task::{Context, Poll},
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -29,6 +31,8 @@ const HEADER_TIMEOUT: Duration = Duration::from_secs(2);
 const CONNECTION_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_CONNECTIONS: usize = 64;
 pub(super) const ACCEPT_QUEUE: usize = 16;
+/// Visitors held next to the queue when an address is withdrawn.
+pub(super) const MAX_WAITING: usize = 2 * ACCEPT_QUEUE;
 const BIND_RETRY: Duration = Duration::from_secs(1);
 const CHALLENGE_PATH: &str = "/.well-known/acme-challenge/";
 
@@ -403,16 +407,20 @@ impl Listeners {
             .copied()
             .filter(|ip| !keep(*ip))
             .collect::<Vec<_>>();
+        if removed.is_empty() {
+            return;
+        }
         for ip in removed {
             if let Some(task) = self.listeners.remove(&ip) {
                 super::reactor::finish(task).await;
             }
-            // Its visitors must not wait for an answer that cannot come.
-            self.waiting.retain(|(address, _)| keep(*address));
-            while let Ok((address, stream)) = self.receiver.try_recv() {
-                if keep(address) && self.waiting.len() < ACCEPT_QUEUE {
-                    self.waiting.push_back((address, stream));
-                }
+        }
+        // Their visitors must not wait for an answer that cannot come. The
+        // others keep their place.
+        self.waiting.retain(|(address, _)| keep(*address));
+        while let Ok((address, stream)) = self.receiver.try_recv() {
+            if keep(address) && self.waiting.len() < MAX_WAITING {
+                self.waiting.push_back((address, stream));
             }
         }
     }
@@ -482,10 +490,15 @@ impl Access {
 
 async fn serve<T: AsyncRead + AsyncWrite + Unpin>(access: Access, stream: T) {
     let service_access = access.clone();
-    let service = service_fn(move |request: Request<Incoming>| {
+    let held = AtomicBool::new(false);
+    let service = service_fn(|request: Request<Incoming>| {
         let mut access = service_access.clone();
+        let held = &held;
         async move {
-            let response = access.fresh().await.map_or_else(refused, |table| {
+            held.store(true, Ordering::Relaxed);
+            let table = access.fresh().await;
+            held.store(false, Ordering::Relaxed);
+            let response = table.map_or_else(refused, |table| {
                 table.answer(access.clock.as_ref(), access.address, &request)
             });
             // No body is polled. Each connection carries a single response.
@@ -506,7 +519,14 @@ async fn serve<T: AsyncRead + AsyncWrite + Unpin>(access: Access, stream: T) {
         access,
         head: RequestHead::default(),
     };
-    let _ = tokio::time::timeout(CONNECTION_TIMEOUT, builder.serve_connection(io, service)).await;
+    let mut connection = pin!(builder.serve_connection(io, service));
+    // The limit is for a slow visitor. One who waits for control stays until
+    // the lease ends, which also ends the wait.
+    while tokio::time::timeout(CONNECTION_TIMEOUT, connection.as_mut())
+        .await
+        .is_err()
+        && held.load(Ordering::Relaxed)
+    {}
 }
 
 struct CutoffIo<T> {

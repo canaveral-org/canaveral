@@ -196,6 +196,25 @@ async fn a_project_lists_its_requests_and_its_policies(cx: &mut TestAppContext) 
     assert!(spoken(cx, window).contains(words::EMPTY));
 }
 
+/// It takes its room until its machine has stopped.
+#[gpui_kit::test]
+async fn a_request_that_is_cleaned_up_is_not_over_yet(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let mut released = common::waiting_request();
+    released["state"] = json!("released");
+    let list = json!({ "items": [released], "nextCursor": null, "watchCursor": null });
+    fixture
+        .api
+        .reply("listEphemeral", FakeResponse::new(200, list));
+    let (window, _) = on_queue(cx, &fixture, false).await;
+    let tree = spoken(cx, window);
+    let expected = "Released, being cleaned up, Processor 1 CPU, Memory 2 GB";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    for wrong in [words::NOTHING_NOW, words::EARLIER] {
+        assert!(!tree.contains(wrong), "{wrong}: {tree}");
+    }
+}
+
 #[gpui_kit::test]
 async fn a_member_of_an_organisation_does_not_read_its_policy(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
