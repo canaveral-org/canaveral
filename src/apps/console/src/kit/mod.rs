@@ -7,6 +7,7 @@ pub mod theme;
 use std::rc::Rc;
 
 use gpui_kit::{
+    base::actions::Cancel,
     component::{
         button::{Button, ButtonVariants as _},
         checkbox::Checkbox,
@@ -22,7 +23,7 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     App, AppContext as _, ClickEvent, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Role, SharedString,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Role, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, TestSupportExt as _, Window,
 };
 
@@ -33,6 +34,8 @@ pub use gpui_kit::component::IconName as Icon;
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
     gpui_kit::init(cx);
+    // Tab would leave a menu open behind it, where Escape no longer closes it.
+    cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
 }
 

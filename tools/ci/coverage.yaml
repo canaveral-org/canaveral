@@ -7758,7 +7758,7 @@ coverage:
           - accessibility::the_walk_visits_every_screen_of_the_navigation
           - accessibility::every_screen_works_with_only_a_keyboard
           - accessibility::every_signed_out_screen_works_with_only_a_keyboard
-          - accessibility::every_dialog_works_and_closes_with_only_a_keyboard
+          - accessibility::every_dialog_and_menu_works_and_closes_with_only_a_keyboard
           - boundaries::only_the_kit_module_makes_something_clickable
   - capabilities:
       - feature:console-theme

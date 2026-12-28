@@ -60,6 +60,7 @@ pub struct Node {
     parent: Option<String>,
     actions: Vec<String>,
     has_state: bool,
+    selected: bool,
 }
 
 impl Node {
@@ -129,12 +130,19 @@ impl Tree {
         false
     }
 
-    /// The dialog on top, which holds the keyboard until it closes.
+    /// The dialog on top, which holds the keyboard until it closes. The
+    /// component library also calls what floats around a menu a dialog.
     pub fn dialog(&self) -> Option<&Node> {
-        self.nodes
-            .iter()
-            .rev()
-            .find(|node| node.role == "Dialog" || node.role == "AlertDialog")
+        let menu = self.menu();
+        self.nodes.iter().rev().find(|node| {
+            (node.role == "Dialog" || node.role == "AlertDialog")
+                && !menu.is_some_and(|menu| self.within(menu, &node.id))
+        })
+    }
+
+    /// The menu that is open.
+    pub fn menu(&self) -> Option<&Node> {
+        self.nodes.iter().find(|node| node.role == "Menu")
     }
 
     /// What a person can use now: the whole window, or the dialog on top.
@@ -164,6 +172,7 @@ fn collect(nodes: &Value, short: &str, parent: Option<&str>, out: &mut Vec<Node>
             .as_array()
             .map(|actions| actions.iter().map(text).collect())
             .unwrap_or_default(),
+        selected: aria["selected"].as_bool() == Some(true),
         has_state: aria.get("toggled").is_some() || aria.get("selected").is_some(),
     });
     for child in node["children"].as_array().into_iter().flatten() {
@@ -329,6 +338,65 @@ pub fn problems(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String>
         || (tree.dialog().is_none() && back.len() != stops.len())
     {
         problems.push("Shift-Tab does not go back the way Tab came".to_owned());
+    }
+    problems
+}
+
+/// Everything wrong with the menu that `button` opened, which is open now.
+/// Leaves it closed.
+pub fn menu_problems(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    button: &Node,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let tree = Tree::read(cx, window);
+    let Some(menu) = tree.menu() else {
+        return vec!["no menu is open".to_owned()];
+    };
+    if menu.name.trim().is_empty() {
+        problems.push("the menu has no name".to_owned());
+    }
+    if tree.focus.as_ref() != Some(&menu.id) {
+        problems.push("the menu does not have the focus".to_owned());
+    }
+    let items: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.role == "MenuItem" && node.is_enabled())
+        .collect();
+    let mut selected = HashSet::new();
+    for _ in &items {
+        press(cx, window, "down");
+        let tree = Tree::read(cx, window);
+        let marked = tree
+            .nodes
+            .iter()
+            .filter(|node| node.role == "MenuItem" && node.selected);
+        selected.extend(marked.map(|node| node.id.clone()));
+    }
+    for item in items {
+        if item.name.trim().is_empty() {
+            problems.push(format!("{} has no name", item.describe()));
+        }
+        if !selected.contains(&item.id) {
+            problems.push(format!("Down does not reach {}", item.describe()));
+        }
+    }
+    // Each of these closes it and leads back to its button.
+    for key in ["tab", "shift-tab", "escape"] {
+        if Tree::read(cx, window).menu().is_none() {
+            press(cx, window, "enter");
+        }
+        press(cx, window, key);
+        let tree = Tree::read(cx, window);
+        if tree.menu().is_some() {
+            problems.push(format!("{key} does not close the menu"));
+        }
+        let back = tree.focused().map(|node| &node.name);
+        if back != Some(&button.name) {
+            problems.push(format!("{key} leaves the focus on {back:?}"));
+        }
     }
     problems
 }

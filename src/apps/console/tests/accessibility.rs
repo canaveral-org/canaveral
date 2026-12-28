@@ -1,6 +1,6 @@
 //! Every screen and every dialog, used with only a keyboard and read as a
 //! screen reader reads it. A screen joins by being a [`Route`]: the walk
-//! opens each dialog that a button of the screen opens.
+//! opens each dialog and menu that a button of the screen opens.
 
 mod common;
 
@@ -118,10 +118,10 @@ async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppCont
 const NOT_PRESSED: &[&str] = &[text::SIGN_OUT];
 
 #[gpui_kit::test]
-async fn every_dialog_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
+async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
     let mut problems = Vec::new();
-    let mut dialogs = 0;
+    let (mut dialogs, mut menus) = (0, 0);
     for route in every_screen() {
         visit(cx, window, &shell, route);
         for button in walk::buttons(&Tree::read(cx, window)) {
@@ -140,6 +140,12 @@ async fn every_dialog_works_and_closes_with_only_a_keyboard(cx: &mut TestAppCont
             let tree = Tree::read(cx, window);
             if tree.focused().is_none() {
                 problems.push(format!("{place}: the focus is lost after it"));
+            }
+            if tree.menu().is_some() {
+                menus += 1;
+                let found = walk::menu_problems(cx, window, &button);
+                problems.extend(found.iter().map(|it| format!("{place}: {it}")));
+                continue;
             }
             if tree.dialog().is_none() {
                 continue;
@@ -170,4 +176,5 @@ async fn every_dialog_works_and_closes_with_only_a_keyboard(cx: &mut TestAppCont
     }
     report(problems);
     assert!(dialogs > 20, "only {dialogs} dialogs were opened");
+    assert!(menus > 5, "only {menus} menus were opened");
 }
