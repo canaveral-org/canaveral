@@ -211,7 +211,9 @@ Two more services start with the machine, both as root:
 - `canaveral-containerd.service` runs the containers.
 - `canaveral-executor.service` starts and stops them for the daemon.
 
-The machine takes work once an administrator dedicates it to an organisation.
+The machine takes work once an administrator dedicates it to an organisation. It
+then stays with that organisation. To give it to another one, remove it with its
+data and install it again.
 `uninstall` ends the containers and keeps their images and volumes. With
 `--purge-all-state-without-confirmation` it deletes those too.
 

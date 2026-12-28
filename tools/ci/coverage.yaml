@@ -6662,6 +6662,13 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
+          - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
+  - capabilities:
+      - feature:host-executor-keeps-project-bridges-unfiltered
+    checks:
+      - job: core/linux-mesh-wire
+        tests:
+          - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
       - feature:daemon-host-executor-asks-its-organisation
     checks:
@@ -6684,7 +6691,7 @@ coverage:
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
           - canaveral_container::pinned::tests::only_the_pinned_files_are_installed
-          - canaveral_container::pinned::tests::the_set_of_the_release_before_stays
+          - canaveral_container::pinned::tests::the_set_that_ran_before_stays
   - capabilities:
       - feature:installer-managed-mesh
     checks:

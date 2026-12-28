@@ -92,8 +92,15 @@ impl ServiceCommand {
         test,
         allow(dead_code, reason = "The installer test runs no command line")
     )]
-    pub(crate) fn runs_containers(&self) -> bool {
-        matches!(self, Self::Install(args) if args.runtime.is_some())
+    pub(crate) fn runs_containers(
+        &self,
+        installed: impl FnOnce() -> canaveral_install::Result<Option<canaveral_install::Runtime>>,
+    ) -> canaveral_install::Result<bool> {
+        // An upgrade takes no flags, and still brings another runtime.
+        match self {
+            Self::Install(args) => Ok(args.runtime.is_some() || installed()?.is_some()),
+            Self::Uninstall(_) => Ok(false),
+        }
     }
 
     pub(crate) fn run(&self) -> canaveral_install::Result<Option<serde_json::Value>> {
@@ -231,6 +238,25 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[cfg(feature = "installer")]
+    #[test]
+    fn an_upgrade_without_flags_prepares_the_runtime_of_the_node() {
+        use canaveral_install::{Error, Runtime};
+        let containers = |line: &[&str], installed: Option<Runtime>| {
+            let words = ["canaverald"].iter().chain(line);
+            let args = Grammar::try_parse_from(words).unwrap();
+            args.command.runs_containers(|| Ok(installed)).unwrap()
+        };
+        let with_flag = ["install", "--mode", "host-join", "--runtime", "containers"];
+        assert!(containers(&with_flag, None));
+        assert!(containers(&["install"], Some(Runtime::Containers)));
+        assert!(!containers(&["install"], None));
+        assert!(!containers(&["uninstall"], Some(Runtime::Containers)));
+        // A record that cannot be read stops the upgrade before it starts.
+        let args = Grammar::try_parse_from(["canaverald", "install"]).unwrap();
+        assert!(args.command.runs_containers(|| Err(Error::Unhealthy)).is_err());
     }
 
     #[cfg(feature = "installer")]

@@ -302,6 +302,18 @@ pub fn install_current_with_options(
     }
 }
 
+/// What the installed node runs projects with, as its install record says.
+pub fn installed_runtime() -> Result<Option<Runtime>> {
+    let platform = Platform::native()?;
+    #[cfg(unix)]
+    return Installer::new(&NativeHost::new()?, platform).recorded_runtime();
+    #[cfg(not(unix))]
+    {
+        let _ = platform;
+        Err(Error::Unsupported)
+    }
+}
+
 /// Stop and remove the installed service. The default removal keeps state.
 pub fn uninstall_current(removal: Removal) -> Result<()> {
     let platform = Platform::native()?;
@@ -326,6 +338,10 @@ impl<'a, H: Host> Installer<'a, H> {
             host,
             layout: platform.layout(),
         }
+    }
+
+    pub fn recorded_runtime(&self) -> Result<Option<Runtime>> {
+        Ok(self.load()?.and_then(|manifest| manifest.deployment.runtime))
     }
 
     pub fn install(&self, version: &str) -> Result<InstallReport> {
@@ -919,11 +935,17 @@ impl<'a, H: Host> Installer<'a, H> {
         for (unit, _) in self.companions(deployment) {
             service::start(self.host, unit)?;
         }
-        if self.companions_ready(deployment)? {
-            Ok(())
-        } else {
-            Err(Error::Unhealthy)
+        // systemd reports a worker as started once its program runs. One that
+        // cannot work ends within moments, and stays down for two seconds.
+        for _ in 0..4 {
+            if !self.companions_ready(deployment)? {
+                return Err(Error::Unhealthy);
+            }
+            if deployment.managed_mesh {
+                self.host.pause();
+            }
         }
+        Ok(())
     }
 
     /// These run the installed binary. The network they work in stays. A new
@@ -950,6 +972,28 @@ impl<'a, H: Host> Installer<'a, H> {
             service::stop(self.host, self.layout.supervisor())?;
             service::require_vm_scope_halt(self.host)?;
         }
+        Ok(())
+    }
+
+    /// A network whose start failed has no stop, and systemd hides a stop that
+    /// fails. Only the installed program can remove what is left.
+    fn remove_network(&self, deployment: &Deployment) -> Result<()> {
+        if !deployment.managed_mesh || self.host.entry(self.layout.binary)?.is_none() {
+            return Ok(());
+        }
+        let Layout { state, account, .. } = self.layout;
+        command(
+            self.host,
+            self.layout.binary,
+            &[
+                "host-network",
+                "remove",
+                "--state-dir",
+                state,
+                "--daemon-account",
+                account,
+            ],
+        )?;
         Ok(())
     }
 
@@ -1074,6 +1118,7 @@ impl<'a, H: Host> Installer<'a, H> {
     ) -> Result<()> {
         self.check(manifest, target, true)?;
         self.stop_services(manifest)?;
+        self.remove_network(&manifest.deployment)?;
         service::disable(self.host, self.layout)?;
         for (unit, _) in self.companions(&manifest.deployment) {
             service::disable(self.host, unit)?;

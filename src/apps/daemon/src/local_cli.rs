@@ -181,11 +181,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         #[cfg(feature = "installer")]
         Operation::Installer(command) => {
             // Say what this machine lacks before anything changes.
-            if command.manages_mesh() {
+            // The installer itself refuses anybody but root.
+            if command.manages_mesh() && rustix::process::geteuid().is_root() {
                 crate::host_network::suitable()?;
             }
             #[cfg(target_os = "linux")]
-            if command.runs_containers() {
+            if rustix::process::geteuid().is_root()
+                && command
+                    .runs_containers(canaveral_install::installed_runtime)
+                    .map_err(|error| Failure::Startup(error.to_string()))?
+            {
                 crate::host_runtime::suitable()?;
             }
             command

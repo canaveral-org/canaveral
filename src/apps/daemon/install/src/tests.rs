@@ -52,8 +52,11 @@ struct FakeState {
     supervisor_running: bool,
     mesh_loaded: BTreeSet<&'static str>,
     mesh_running: BTreeSet<&'static str>,
-    /// The release whose mesh worker does not start.
+    /// The release whose mesh worker ends soon after systemd started it.
     fail_mesh: Vec<u8>,
+    /// What an incomplete start or stop of the network left.
+    network_left: bool,
+    keep_network: bool,
     incomplete_import: bool,
     /// useradd committed passwd but not shadow.
     shadow_missing: bool,
@@ -844,10 +847,6 @@ impl Host for Fake {
                     assert!(state.running);
                 } else {
                     assert!(state.mesh_running.contains(network.service));
-                    let binary = fs::read(self.path(self.layout.binary))?;
-                    if binary == state.fail_mesh {
-                        return Ok(output(1, ""));
-                    }
                 }
                 state.mesh_running.insert(unit.service);
             }
@@ -864,6 +863,16 @@ impl Host for Fake {
                     .mesh_running
                     .iter()
                     .all(|name| *name == network.service));
+            }
+            (_, ["host-network", "remove", "--state-dir", from, "--daemon-account", name])
+                if program == self.layout.binary =>
+            {
+                assert_eq!((*from, *name), (self.layout.state, account));
+                assert!(state.mesh_running.is_empty() && state.entries.contains_key(program));
+                if state.keep_network {
+                    return Ok(output(1, ""));
+                }
+                state.network_left = false;
             }
             (
                 "/usr/bin/systemctl",
@@ -1110,6 +1119,12 @@ impl Host for Fake {
     }
 
     fn pause(&self) {
+        let binary = fs::read(self.path(self.layout.binary)).unwrap_or_default();
+        let mut state = self.state.borrow_mut();
+        if !binary.is_empty() && binary == state.fail_mesh {
+            state.mesh_running.remove(layout::MESH_UNIT);
+        }
+        drop(state);
         #[cfg(feature = "testing")]
         if self.daemon.is_some() {
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -3481,6 +3496,10 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
             },
         )
         .unwrap();
+    assert_eq!(
+        installer.recorded_runtime().unwrap(),
+        Some(Runtime::Containers)
+    );
     let started = |state: &FakeState| -> Vec<String> {
         state
             .commands
@@ -3512,6 +3531,15 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     );
     assert!(text("/etc/systemd/system/canaveral-mesh.service")
         .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
+
+    // What only starts at its second attempt brings the services that need it.
+    let brings = |unit: &str, others: &str| {
+        let text = text(&format!("/etc/systemd/system/canaveral-{unit}.service"));
+        text.contains(&format!("\nWants=network-online.target {others}\n"))
+    };
+    let executor = "canaveral-executor.service";
+    assert!(brings("containerd", executor));
+    assert!(brings("network", &format!("canaveral-mesh.service {executor}")));
 
     // A new release brings its own runtime, so containerd starts again.
     host.state.borrow_mut().commands.clear();
@@ -3580,6 +3608,10 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     // A worker that was killed cannot take its link down, so systemd does.
     let close = format!("\nExecStopPost=+{} host-network close ", host.layout.binary);
     assert!(text.contains(&close));
+    assert!(text.contains("\nInaccessiblePaths=/sys/fs/cgroup\n"));
+    // A network that only comes up at its second attempt brings the worker.
+    let text = fs::read_to_string(host.path(network.definition)).unwrap();
+    assert!(text.contains("\nWants=network-online.target canaveral-mesh.service\n"));
     assert_eq!(
         installer.install("1.0.0").unwrap().change,
         InstallChange::Verified
@@ -3616,7 +3648,17 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     );
     assert_eq!(host.state.borrow().mesh_running, both);
 
+    // systemd does not run the stop of a network whose start failed.
+    {
+        let mut state = host.state.borrow_mut();
+        state.mesh_running.clear();
+        (state.network_left, state.keep_network) = (true, true);
+    }
+    assert!(installer.uninstall(Removal::KeepState).is_err());
+    assert!(host.entry(host.layout.binary).unwrap().is_some());
+    host.state.borrow_mut().keep_network = false;
     installer.uninstall(Removal::KeepState).unwrap();
+    assert!(!host.state.borrow().network_left);
     assert!(ran("stop", network.service));
     assert!(host.state.borrow().mesh_running.is_empty());
     for unit in units {
