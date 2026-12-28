@@ -265,14 +265,10 @@ impl Render for Screen {
             .on_modifiers_changed(cx.listener(Self::modifiers))
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .capture_any_mouse_up(cx.listener(Self::mouse_up))
-            .map(|this| {
-                // A drag may end beside the screen.
-                [MouseButton::Left, MouseButton::Middle, MouseButton::Right]
-                    .into_iter()
-                    .fold(this, |this, button| {
-                        this.on_mouse_up_out(button, cx.listener(Self::mouse_up))
-                    })
-            })
+            // A drag may end beside the screen.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll_wheel(cx.listener(Self::wheel))
             .child(
