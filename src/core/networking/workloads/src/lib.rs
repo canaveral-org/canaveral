@@ -348,7 +348,16 @@ pub enum Error {
     InternetNotClosed,
     /// An address no workload may reach was not refused on the internet
     /// link. The link is closed.
-    InternetNotIsolated,
+    InternetNotIsolated {
+        /// Probes sent, seen by the machine's rules, and refused by none.
+        sent: u64,
+        arrived: u64,
+        passed: u64,
+        /// Whether a probe reached the machine itself.
+        heard: bool,
+    },
+    /// The check needs UDP port 266 of the machine.
+    InternetProbePort(std::io::Error),
     /// The journal holds networks of the other mode, local bridges for a
     /// routed engine or routed slices for a local one. Their kernel state
     /// lives where this engine does not look, so the host must be drained
@@ -371,6 +380,10 @@ impl std::fmt::Display for Error {
         match self {
             Self::RoutedEgressUnavailable => out.write_str(
                 "routed workload egress is unavailable until an isolated uplink and DNS path are supported",
+            ),
+            Self::InternetProbePort(error) => write!(
+                out,
+                "UDP port 266, which the isolation check of the internet link needs, is not available: {error}"
             ),
             _ => write!(out, "{self:?}"),
         }

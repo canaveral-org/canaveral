@@ -4,24 +4,63 @@
 //! the listener has to hear a probe that is allowed.
 
 use super::*;
-use crate::internet_rules::{LINK, PROBE_MARK, PROBE_PORT};
+use crate::internet_rules::{HOST_LINK, LINK, PROBE_MARK, PROBE_PORT};
 use serde_json::Value;
 use socket2::{Domain, Protocol, Socket, Type};
+use std::io::{self, ErrorKind};
 use std::net::Ipv4Addr;
 
 /// The rules see a probe while it is sent. This is only for a busy machine.
 const SETTLE: Duration = Duration::from_millis(500);
 
 /// One address of every range in [`crate::INTERNAL`] that is routed in
-/// practice, and the address clouds serve a machine's credentials on.
-const SAMPLES: [Ipv4Addr; 6] = [
+/// practice, and the addresses clouds serve a machine's credentials on.
+const SAMPLES: [Ipv4Addr; 7] = [
     Ipv4Addr::new(10, 0, 0, 1),
     Ipv4Addr::new(10, 128, 0, 1),
     Ipv4Addr::new(100, 64, 0, 1),
     Ipv4Addr::new(172, 16, 0, 1),
     Ipv4Addr::new(192, 168, 0, 1),
     Ipv4Addr::new(169, 254, 169, 254),
+    Ipv4Addr::new(168, 63, 129, 16),
 ];
+
+type Nonce = [u8; 16];
+
+fn receives(listener: &UdpSocket, wanted: &Nonce) -> io::Result<bool> {
+    // One byte more, so that a longer packet is not taken for it.
+    let mut packet = [0; 17];
+    let (length, _) = listener.recv_from(&mut packet)?;
+    Ok(packet[..length] == *wanted)
+}
+
+/// Hear a packet that is allowed. Other programs of the machine can send to
+/// the port as well, so everything else is skipped.
+fn hears(listener: &UdpSocket, wanted: &Nonce) -> io::Result<()> {
+    let end = Instant::now() + SETTLE;
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        listener.set_read_timeout(Some(left))?;
+        if receives(listener, wanted)? {
+            return Ok(());
+        }
+    }
+}
+
+/// Whether `wanted` is among the packets that arrived.
+fn heard(listener: &UdpSocket, wanted: &Nonce) -> io::Result<bool> {
+    let mut found = false;
+    loop {
+        match receives(listener, wanted) {
+            Ok(same) => found |= same,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(found),
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 /// Probes the host's rules saw, and those of them no rule refused.
 #[derive(Clone, Copy)]
@@ -61,13 +100,20 @@ pub(super) fn isolated(
     arrivals: impl Fn() -> Result<Vec<u8>, Error>,
     denied: &[Ipv4Addr],
 ) -> Result<(), Error> {
-    let listener = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PROBE_PORT))?;
-    listener.set_read_timeout(Some(SETTLE))?;
-    let nonce = *Uuid::new_v4().as_bytes();
-    let mut heard = [0; 16];
+    // It never listens to the network, where anyone could fill its queue.
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.bind_device(Some(b"lo"))?;
+    socket
+        .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PROBE_PORT).into())
+        .map_err(Error::InternetProbePort)?;
+    let listener = UdpSocket::from(socket);
+    let [allowed, probe]: [Nonce; 2] = std::array::from_fn(|_| *Uuid::new_v4().as_bytes());
     let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
-    local.send_to(&nonce, (Ipv4Addr::LOCALHOST, PROBE_PORT))?;
-    listener.recv_from(&mut heard)?;
+    local.send_to(&allowed, (Ipv4Addr::LOCALHOST, PROBE_PORT))?;
+    hears(&listener, &allowed)?;
+    socket2::SockRef::from(&listener).bind_device(Some(HOST_LINK.as_bytes()))?;
+    listener.set_nonblocking(true)?;
+    heard(&listener, &probe)?;
 
     let targets: BTreeSet<Ipv4Addr> = denied.iter().chain(&SAMPLES).copied().collect();
     let sent = targets.len() as u64;
@@ -79,7 +125,7 @@ pub(super) fn isolated(
         // Without it the kernel refuses to send to a broadcast address.
         socket.set_broadcast(true)?;
         for target in targets {
-            socket.send_to(&nonce, &SocketAddrV4::new(target, PROBE_PORT).into())?;
+            socket.send_to(&probe, &SocketAddrV4::new(target, PROBE_PORT).into())?;
         }
         Ok(())
     })?;
@@ -91,15 +137,15 @@ pub(super) fn isolated(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    listener.set_nonblocking(true)?;
-    let silent = listener.recv_from(&mut heard).is_err();
-    if after.arrived - before.arrived == sent && after.passed == before.passed && silent {
+    let (arrived, passed) = (after.arrived - before.arrived, after.passed - before.passed);
+    let heard = heard(&listener, &probe)?;
+    if arrived == sent && passed == 0 && !heard {
         return Ok(());
     }
-    fixture_note(format_args!(
-        "internet link isolation: {sent} sent, {} arrived, {} passed, silent: {silent}",
-        after.arrived - before.arrived,
-        after.passed - before.passed
-    ));
-    Err(Error::InternetNotIsolated)
+    Err(Error::InternetNotIsolated {
+        sent,
+        arrived,
+        passed,
+        heard,
+    })
 }
