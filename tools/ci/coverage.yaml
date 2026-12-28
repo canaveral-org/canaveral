@@ -8251,6 +8251,14 @@ coverage:
         tests:
           - canaveral_console::update::tests::a_build_says_its_version_number_and_commit
   - capabilities:
+      - feature:console-debian-package
+    checks:
+      - job: core/tools
+        tests:
+          - release::a package is complete, depends on what the Console uses and runs
+          - release::a newer build replaces an older one and leaves the sign-ins alone
+          - release::a package that is incomplete or wrong is refused
+  - capabilities:
       - feature:release-reproducible-packages
     checks:
       - job: core/tools
