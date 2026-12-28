@@ -2,13 +2,35 @@
 
 Canaveral Console, the native desktop application, written in Rust with
 GPUI. It reaches the API only through the Rust SDK and is its own Cargo
-workspace. It is early: there is no release or installer, and it has not been
+workspace. It is early: there is no release yet, and it has not been
 accepted in a real window, against a real installation or with a screen
 reader. macOS comes first, then Linux.
 
 It shares sign-ins with the [command line tool](../cli/README.md) and reads the
 same `CANAVERAL_CORE_API`, `CANAVERAL_CORE_CA_CERT`, `CANAVERAL_CORE_PROFILE`
 and `CANAVERAL_CORE_SESSION_FILE` variables.
+
+## Install on a Mac
+
+The Console needs a Mac with Apple silicon and macOS 15 or later. There is no
+release yet. Once there is:
+
+1. Open [the releases](https://github.com/canaveralorg/canaveral/releases) and
+   download the zip of the newest one that is named Canaveral Console and
+   *stable*.
+2. Open the zip and move Canaveral Console to the Applications folder. The
+   Console cannot update itself from another place that macOS runs it from.
+3. Open it. macOS asks once whether to open an app from the internet.
+
+It looks for a newer build once a day and shows it at the end of the Connection
+screen. It installs one only when you choose **Install and restart**, and keeps
+the version you have when the new one is changed, not signed by Canaveral, older
+or does not start. **Updates** on the same screen chooses between stable,
+nightly and dev builds. An update keeps your sign-ins and settings.
+
+To remove it, quit it and move it to the Trash. That removes everything of its
+own. The sign-ins stay, because the command line tool uses them too: remove the
+profiles on the Connection screen first if you want them gone.
 
 ## Build, run and test
 

@@ -2,8 +2,8 @@
 //! the profiles and setting up an account.
 
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, Context, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, Window,
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, Entity,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use crate::{
@@ -15,6 +15,7 @@ use crate::{
         session::{Attempt, ProfileRow},
         text,
     },
+    update::panel::UpdatePanel,
 };
 
 pub struct ConnectionScreen {
@@ -36,6 +37,7 @@ pub struct ConnectionScreen {
     setting_up: bool,
     /// The profile whose removal waits for the person to confirm it.
     removing: Option<String>,
+    this_app: Entity<UpdatePanel>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -88,6 +90,7 @@ impl ConnectionScreen {
             adding: false,
             setting_up: false,
             removing: None,
+            this_app: cx.new(UpdatePanel::new),
             _subscriptions: subscriptions,
         }
     }
@@ -476,5 +479,6 @@ impl Render for ConnectionScreen {
             })
             .when(uses_profiles, |this| this.child(self.profiles(sending, cx)))
             .when(can_sign_in, |this| this.child(self.setup_form(sending, cx)))
+            .child(self.this_app.clone())
     }
 }

@@ -385,6 +385,7 @@
     "src/core/api/tests/support/fragments.rs",
     "tools/release/console-app.mjs",
     "tools/release/console-update.mjs",
+    "tools/release/fixtures/console-update.json",
     "tools/release/assets.mjs",
     "tools/release/cargo.mjs",
     "tools/release/licenses.mjs",

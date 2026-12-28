@@ -30,10 +30,12 @@ pub fn run() {
             })
             .detach();
             let window = gpui_kit::open_window(window_options(), cx, Shell::build);
-            cx.spawn(async move |cx| {
+            cx.spawn(async move |cx| match window.await {
+                // An update waits for this before it gives up the older version.
+                Ok(_) => update::install::confirm(std::env::args_os().skip(1)),
                 // Without its window the application has nothing to show and no
                 // way to be closed.
-                if let Err(error) = window.await {
+                Err(error) => {
                     eprintln!("{APP_NAME} could not open its window: {error:#}");
                     cx.update(|cx| cx.quit());
                 }
@@ -48,6 +50,7 @@ pub fn run() {
 pub fn init(connection: api::Connection, cx: &mut App) {
     kit::init(cx);
     api::init(connection, cx);
+    update::init(cx);
     shell::init(cx);
 }
 
