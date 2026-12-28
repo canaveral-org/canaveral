@@ -14427,6 +14427,14 @@ coverage:
         tests:
           - contract_lint::resource_event_and_problem_samples_match_the_contract
   - capabilities:
+      - feature:services-hold-back-another-control-node
+      - membership-op:knows_membership_operation
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::another_control_node_is_refused_while_a_service_exists
+          - canaverald::control_membership::tests::only_a_change_that_ends_the_sole_control_node_is_held_back
+  - capabilities:
       - feature:ephemeral-single-voter-clock
       - feature:installation-watch-operator-role-loss
       - config-limit:api_advertise
