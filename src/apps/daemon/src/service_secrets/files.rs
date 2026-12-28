@@ -53,7 +53,14 @@ impl KeyFiles {
                 }
                 key
             }
-            key => key?,
+            key => {
+                let key = key?;
+                // The process that moved it may have been killed in between.
+                if key.id == id && WrappingKey::load(&self.offered).is_ok_and(|key| key.id == id) {
+                    let _ = private_file::remove_durable(&self.offered);
+                }
+                key
+            }
         };
         if key.id == id {
             Ok(key)

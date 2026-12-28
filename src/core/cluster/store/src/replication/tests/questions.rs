@@ -87,6 +87,29 @@ async fn a_question_without_an_answer_is_an_error_and_nothing_else() {
     group.converge(0).await;
 }
 
+/// A daemon that stops needs its store back at once, not after the answer.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_stops_drops_the_answer_it_is_working_on() {
+    let group = Group::start(914, 3).await;
+    let echo = listen(&group, 1);
+    let started = tokio::time::Instant::now();
+    let stop = async {
+        while echo.0.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(Arc::strong_count(&echo), 2);
+        group.node(1).stop_answering().await;
+        assert_eq!(Arc::strong_count(&echo), 1);
+    };
+    let ask = group.node(0).ask_peer(group.id(1), b"never".to_vec());
+    let (answer, ()) = tokio::join!(ask, stop);
+    answer.unwrap_err();
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let later = group.node(0).ask_peer(group.id(1), b"later".to_vec());
+    later.await.unwrap_err();
+    group.converge(0).await;
+}
+
 /// Answers that hang must not take the workers that replication needs.
 #[tokio::test(start_paused = true)]
 async fn waiting_questions_leave_replication_alone() {

@@ -373,7 +373,15 @@ impl Custody {
                 let key = route
                     .open(receiver.private, &sealed)
                     .ok_or_else(|| denied("the offered key does not open"))?;
-                self.files.keep_offered(key_id, &key)?;
+                self.files.keep_offered(key_id, &key).inspect_err(|error| {
+                    tracing::warn!(
+                        condition = "secrets_key_not_kept",
+                        path = %self.files.path().display(),
+                        giver = %peer.node_id,
+                        %error,
+                        "this control node could not keep the key of this installation's secrets"
+                    );
+                })?;
                 tracing::info!(giver = %peer.node_id, "received the key of this installation's secrets");
                 Ok(Answer::Yes)
             }
@@ -439,6 +447,9 @@ impl Custody {
             })?;
             return self.commit(None, key.id).await;
         }
+        // A key that the leader before this one gives is either kept before
+        // this, and used, or refused after it.
+        let receiving = self.receiving.0.lock().await;
         let leader = self
             .store
             .leader_command_authority()
@@ -451,6 +462,7 @@ impl Custody {
         let key = self.files.first_key().map_err(|error| {
             self.key_unavailable(&error, "could not create or read the secrets key file")
         })?;
+        drop(receiving);
         ready.remove(&local);
         let missing = self.missing(&ready, key.id, Some(&key.secret)).await;
         ready.retain(|node| !missing.contains(node));
@@ -509,6 +521,13 @@ impl Custody {
         }
         let holders = &everyone - &missing;
         if keeps_the_key(before, after, &holders) {
+            if before.is_disjoint(&holders) {
+                tracing::warn!(
+                    condition = "secrets_key_not_found",
+                    ?before,
+                    "no control node says that it has the key of this installation's secrets"
+                );
+            }
             return Ok(());
         }
         tracing::warn!(
@@ -653,6 +672,10 @@ mod tests {
         assert!(files.committed_key(one).is_err());
         assert!(!path.exists());
         assert!(files.committed_key(two).unwrap().id == two);
+        assert!(path.exists() && !offered.exists());
+        // Killed between the two halves of the move.
+        std::fs::hard_link(&path, &offered).unwrap();
+        assert!(files.committed_key(two).is_ok());
         assert!(path.exists() && !offered.exists());
 
         assert!(files.keep_offered(one, &one_bytes).is_err());

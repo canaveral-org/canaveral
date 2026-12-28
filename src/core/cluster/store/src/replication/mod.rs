@@ -608,6 +608,8 @@ pub(crate) struct Replication {
     has_history: AtomicBool,
     vouched: StateLock<Vouched>,
     answers: OnceLock<std::sync::Weak<dyn AnswerPeers>>,
+    /// True once this node stops answering.
+    silent: tokio::sync::watch::Sender<bool>,
     answering: tokio::sync::Semaphore,
     /// Set when this node refused a peer of its group that its own
     /// configurations do not list; the vouching worker then asks its voters.
@@ -701,6 +703,7 @@ impl Replication {
             has_history: AtomicBool::new(false),
             vouched: StateLock::default(),
             answers: OnceLock::new(),
+            silent: tokio::sync::watch::Sender::new(false),
             answering: tokio::sync::Semaphore::new(questions::ANSWERING),
             refused_peer: AtomicBool::new(false),
             #[cfg(test)]

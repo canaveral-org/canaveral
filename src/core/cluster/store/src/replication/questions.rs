@@ -37,19 +37,25 @@ impl Replication {
     /// The peer of `channel` is a voter or a learner of this configuration.
     /// Whether a majority still thinks so is for the answer to find out.
     pub(super) async fn answer(&self, mut channel: Channel) -> io::Result<()> {
+        // Dropped last, so whoever has every turn knows that nothing is held.
         let _turn = self.answering.try_acquire().map_err(|_| unavailable())?;
+        let mut silent = self.silent.subscribe();
         let answers = self
             .answers
             .get()
             .and_then(Weak::upgrade)
             .ok_or_else(unavailable)?;
-        deadline(self.clock(), ANSWER_TIMEOUT, async {
+        let answer = deadline(self.clock(), ANSWER_TIMEOUT, async {
             self.authorize_role(channel.peer, PeerRole::Member).await?;
             let question = bounded(channel.receive.receive().await?)?;
             let answer = bounded(answers.answer(channel.peer, question).await?)?;
             channel.send.send(answer).await
-        })
-        .await
+        });
+        tokio::select! {
+            biased;
+            _ = silent.wait_for(|silent| *silent) => Err(unavailable()),
+            result = answer => result,
+        }
     }
 
     async fn ask(&self, node: Uuid, question: Vec<u8>) -> io::Result<Vec<u8>> {
@@ -84,6 +90,17 @@ impl SqliteStore {
     pub fn answer_peers(&self, answers: Weak<dyn AnswerPeers>) {
         if let Some(lane) = &self.replication {
             let _ = lane.answers.set(answers);
+        }
+    }
+
+    /// Answer no more, and drop the answers that are under way. After this
+    /// nothing here holds what `answer_peers` got.
+    pub async fn stop_answering(&self) {
+        if let Some(lane) = &self.replication {
+            lane.silent.send_replace(true);
+            let turns = u32::try_from(ANSWERING).unwrap_or(u32::MAX);
+            let _all = lane.answering.acquire_many(turns).await;
+            lane.answering.close();
         }
     }
 

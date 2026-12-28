@@ -1107,6 +1107,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     }
     .await;
 
+    // An answer to another control node also holds the store.
+    store.stop_answering().await;
     let close = match Arc::try_unwrap(store) {
         Ok(store) => store
             .shutdown()
