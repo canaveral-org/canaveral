@@ -1317,6 +1317,18 @@ mod tests {
             ..Work::default()
         };
         assert!(!empty(Some(0), &elsewhere));
+
+        // What can be there is said before the machine is emptied.
+        let mut nodes = nodes;
+        nodes[0].cluster.roles.host.push(HostRoleV1::Vm);
+        let can = |work| {
+            let machine = &draw(&nodes, work, 1).machines[0];
+            (machine.unseen, machine.vms)
+        };
+        assert_eq!(can(None), (true, true));
+        assert_eq!(can(Some(&hidden)), (true, true));
+        assert_eq!(can(Some(&elsewhere)), (false, true));
+        assert_eq!(can(Some(&nothing)), (false, false));
     }
 
     #[test]
