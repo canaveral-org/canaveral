@@ -1,6 +1,6 @@
 //! Ports of private services that are open on this computer. The application
 //! keeps them, so one stays open when the person goes to another screen, and
-//! closes when they close it, sign out or change to another account.
+//! closes when they close it, sign out or sign in again, also as themselves.
 //!
 //! A screen opens a port, observes [`LocalPorts`] and shows the state:
 //!
@@ -31,7 +31,7 @@
 use std::{collections::HashMap, net::SocketAddr};
 
 use canaveral_sdk::{
-    types::Id, CanaveralClient, Error, LocalPort, LocalPortError, LocalPortEvent,
+    CanaveralClient, Credentials, Error, LocalPort, LocalPortError, LocalPortEvent,
     ServicePortAddress,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Task};
@@ -79,8 +79,8 @@ pub struct LocalPorts {
     owner: Option<Owner>,
 }
 
-/// The installation and the account that the ports belong to.
-type Owner = (String, Id);
+/// The installation and the sign-in that the ports belong to.
+type Owner = (String, Credentials);
 
 struct LocalPortsGlobal(Entity<LocalPorts>);
 
@@ -150,7 +150,6 @@ impl LocalPorts {
             return;
         }
         let session = Session::global(cx).read(cx);
-        let epoch = session.epoch();
         self.owner = owner(session);
         let address = ServicePortAddress {
             organisation_id: service.0,
@@ -171,12 +170,8 @@ impl LocalPorts {
             };
             let refused = |error: Error, cx: &mut gpui_kit::AsyncApp| {
                 set(LocalPortState::Closed(errors::describe(&error)), cx);
-                cx.update(|cx| {
-                    // What ended may be an earlier sign-in of this person.
-                    if Session::global(cx).read(cx).epoch() == epoch {
-                        report(&error, cx);
-                    }
-                });
+                // The port closes with its sign-in, so this is about that one.
+                cx.update(|cx| report(&error, cx));
             };
             let mut port = match opening.await {
                 Ok(port) => port,
@@ -206,23 +201,20 @@ impl LocalPorts {
         cx.notify();
     }
 
-    /// Closes every port once somebody else, or nobody, is signed in. While
-    /// the Console reads the session again, or cannot reach the installation,
-    /// the ports stay.
+    /// Closes every port once its sign-in is no longer the one in use. While
+    /// the Console reads the saved session again, or cannot reach the
+    /// installation, the ports stay.
     fn follow(&mut self, session: Entity<Session>, cx: &mut Context<Self>) {
         let session = session.read(cx);
-        let stay = match session.state() {
-            model::Session::Connecting => true,
-            model::Session::SignedIn(_) => owner(session) == self.owner,
-            _ => {
-                session.is_reconnecting()
-                    && self
-                        .owner
-                        .as_ref()
-                        .is_some_and(|(address, _)| address == session.address())
-            }
+        let stay = match owner(session) {
+            Some(owner) => self.owner.as_ref() == Some(&owner),
+            None => *session.state() == model::Session::Connecting,
         };
-        if !stay && !self.entries.is_empty() {
+        if stay {
+            return;
+        }
+        self.owner = None;
+        if !self.entries.is_empty() {
             self.entries.clear();
             cx.notify();
         }
@@ -230,8 +222,8 @@ impl LocalPorts {
 }
 
 fn owner(session: &Session) -> Option<Owner> {
-    let me = session.state().me()?;
-    Some((session.address().to_owned(), me.account.id))
+    let credentials = session.credentials.clone()?;
+    Some((session.address().to_owned(), credentials))
 }
 
 /// Opens the port on the service's own number, or on a free one.

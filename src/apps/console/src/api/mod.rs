@@ -546,6 +546,8 @@ impl Session {
                 let _ = this.update(cx, |this, cx| {
                     this.client = Some(client);
                     this.credentials = Some(credentials);
+                    // Ports of an earlier sign-in close before the API answers.
+                    cx.notify();
                     this.read_me(cx);
                 });
             }

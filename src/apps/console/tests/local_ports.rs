@@ -4,8 +4,10 @@
 mod common;
 
 use std::{
+    cell::Cell,
     io::{ErrorKind, Read as _, Write as _},
     net::{SocketAddr, TcpListener, TcpStream},
+    rc::Rc,
     thread,
     time::Duration,
 };
@@ -156,27 +158,26 @@ async fn a_port_says_why_it_waits_and_why_it_closed(cx: &mut TestAppContext) {
     let address = open_port(cx, &fixture, 80);
     refuse(&fixture, 503, "client_no_healthy_copy");
     let service = accept(&fixture);
-    let _local = TcpStream::connect(address).unwrap();
+    // Both changes may come in one go, so every state is kept.
+    let waited = Rc::new(Cell::new(false));
     let why = errors::code(&ErrorCode::ClientNoHealthyCopy);
-    let mut waited = false;
-    for _ in 0..5_000 {
-        cx.run_until_parked();
-        match port(cx) {
-            Some(LocalPortState::Open {
+    cx.update(|cx| {
+        let waited = waited.clone();
+        cx.observe(&LocalPorts::global(cx), move |ports, cx| {
+            if let Some(LocalPortState::Open {
                 waiting: Some(told),
                 ..
-            }) => {
-                assert_eq!(told, why);
-                waited = true;
+            }) = ports.read(cx).state(SERVICE, "http")
+            {
+                assert_eq!(*told, why);
+                waited.set(true);
             }
-            Some(LocalPortState::Open { waiting: None, .. }) if waited => break,
-            _ => {}
-        }
-        thread::sleep(Duration::from_millis(1));
-    }
-    assert!(waited);
+        })
+        .detach();
+    });
+    let _local = TcpStream::connect(address).unwrap();
     wait(cx, |state| {
-        matches!(state, Some(LocalPortState::Open { waiting: None, .. }))
+        waited.get() && matches!(state, Some(LocalPortState::Open { waiting: None, .. }))
     });
 
     service.problem(403, "client_port_closed");
@@ -212,19 +213,30 @@ async fn ports_close_when_the_person_signs_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn ports_close_when_another_account_or_an_ended_session_follows(cx: &mut TestAppContext) {
+async fn ports_close_with_the_sign_in_that_opened_them(cx: &mut TestAppContext) {
     let fixture = signed_in(cx).await;
     let address = open_port(cx, &fixture, 80);
-    let mut other = common::me();
-    other["account"]["id"] = "0b7d6c1e-0000-4000-8000-000000000009".into();
-    fixture.api.reply("getMe", FakeResponse::new(200, other));
+
+    // The installation does not answer for a while. The same sign-in goes on.
+    let away = || FakeResponse::problem(503, "unavailable");
+    fixture.api.reply("getMe", away());
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    assert!(matches!(state(cx), Session::ConnectionLost(_)));
+    assert!(matches!(port(cx), Some(LocalPortState::Open { .. })));
+
+    // Somebody signs in, maybe somebody else: nobody can tell yet.
+    fixture.api.reply("getMe", away());
     fixture.save_session_for(fixture.api.client().origin());
     poll(cx);
-    assert!(matches!(state(cx), Session::SignedIn(_)));
+    assert!(matches!(state(cx), Session::ConnectionLost(_)));
     assert_eq!(port(cx), None);
     assert!(is_closed(address));
+}
 
-    // The API ends the session, and says so on the port first.
+#[gpui_kit::test]
+async fn a_port_that_hears_of_the_end_of_the_session_ends_it(cx: &mut TestAppContext) {
+    let fixture = signed_in(cx).await;
     let address = open_port(cx, &fixture, 80);
     refuse(&fixture, 401, "unauthenticated");
     // The port may reset the connection before this returns.
