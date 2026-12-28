@@ -10,6 +10,7 @@ mod details;
 pub mod layout;
 pub mod map;
 pub mod outline;
+mod places;
 pub mod provider;
 pub mod screen;
 mod text;

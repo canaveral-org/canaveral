@@ -27,6 +27,7 @@ jobs:
     outputs:
       round: ${{ steps.plan.outputs.round }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      arm: ${{ steps.plan.outputs.arm }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -109,8 +110,48 @@ jobs:
           name: round-${{ matrix.id }}
           path: ${{ runner.temp }}/round/${{ matrix.id }}.json
           retention-days: 1
+  # The native suites once more, on the other processor. No cache exists for it.
+  arm:
+    needs: plan
+    if: github.event.repository.visibility == 'public' && needs.plan.outputs.arm != '[]'
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.arm) }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24.22.3'
+      - run: npm --prefix tools/ci ci --ignore-scripts --no-audit --no-fund
+      - run: tools/ci/retry.sh rustup toolchain install
+      - name: Install what the native suite needs
+        if: matrix.packages != ''
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          read -ra packages <<< "$PACKAGES"
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends "${packages[@]}"
+      - name: Run the checks
+        timeout-minutes: 35
+        env:
+          ROUND_GROUP: ${{ matrix.group }}
+          RESULT: ${{ runner.temp }}/round/${{ matrix.id }}.json
+        run: node tools/ci/round.mjs run "$RESULT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: round-${{ matrix.id }}
+          path: ${{ runner.temp }}/round/${{ matrix.id }}.json
+          retention-days: 1
   summary:
-    needs: [plan, checks]
+    needs: [plan, checks, arm]
     if: always() && github.event.repository.visibility == 'public' && needs.plan.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
