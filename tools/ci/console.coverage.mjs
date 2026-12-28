@@ -6,8 +6,16 @@ export const rustRuns = [{
   job: 'core/console',
   command: 'cargo test --locked --features daemon-integration',
   cwd: 'src/apps/console',
-  targets: ['canaveral_console', 'boundaries', 'session', 'window', 'sign_in', 'profiles', 'setup', 'live', 'dialogs', 'invitations', 'installation', 'organisations', 'nodes', 'cluster_map', 'control', 'join', 'placement', 'members', 'projects', 'project_canvas', 'keys', 'services', 'new_service', 'service_panel', 'vms', 'queue', 'routes', 'databases', 'start'],
+  targets: ['canaveral_console', 'boundaries', 'session', 'window', 'sign_in', 'profiles', 'links', 'setup', 'live', 'dialogs', 'invitations', 'installation', 'organisations', 'nodes', 'cluster_map', 'control', 'join', 'placement', 'members', 'projects', 'project_canvas', 'keys', 'services', 'new_service', 'service_panel', 'vms', 'queue', 'routes', 'databases', 'start'],
   platformJob: true,
+}, {
+  // Replacing an app needs the tools of macOS. On Linux these tests are ignored.
+  job: 'core/console-app',
+  command: 'cargo test --locked --lib update::tests',
+  cwd: 'src/apps/console',
+  targets: ['canaveral_console'],
+  platformJob: true,
+  localCheck: true,
 }];
 // The app bundle, with the tools that only a Mac has. No hosted job runs it: the
 // Console app workflow builds and checks the real bundle.
