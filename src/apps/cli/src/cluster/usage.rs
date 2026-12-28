@@ -1,4 +1,4 @@
-use super::{Api, Failure};
+use super::{context::Place, Api, Failure};
 use canaveral_sdk::{GetNodeMetricsOptions, GetServiceMetricsOptions, ListNodeMetricsOptions};
 use clap::{Args, Subcommand};
 use serde_json::Value;
@@ -34,10 +34,8 @@ enum Of {
     /// Each copy of a service
     Service {
         id: Uuid,
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(flatten)]
         points: Points,
     },
@@ -69,18 +67,16 @@ impl Usage {
                 )
                 .await
             }
-            Some(Of::Service {
-                id,
-                organisation,
-                project,
-                points,
-            }) => {
+            Some(Of::Service { id, place, points }) => {
+                let scope = place.resolve(api).await?;
                 let (step, since) = points.split();
                 let options = GetServiceMetricsOptions { step, since };
-                api.send(
-                    api.client
-                        .get_service_metrics(organisation, project, id, options),
-                )
+                api.send(api.client.get_service_metrics(
+                    scope.organisation,
+                    scope.project,
+                    id,
+                    options,
+                ))
                 .await
             }
         }
@@ -116,9 +112,10 @@ mod tests {
             "--project",
             id
         ]));
-        // A machine and a project need to be named, and only two steps exist.
+        // The remembered project stands in for one that isn't named.
+        assert!(accepted(&["service", id]));
+        // A machine needs to be named, and only two steps exist.
         assert!(!accepted(&["node"]));
-        assert!(!accepted(&["service", id]));
         assert!(!accepted(&["--step", "30"]));
         assert!(!accepted(&["--since", "1798400000"]));
     }

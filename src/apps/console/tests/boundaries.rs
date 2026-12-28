@@ -72,6 +72,14 @@ fn only_the_kit_module_makes_something_clickable() {
     }
 }
 
+/// A problem that is only drawn is not read out. `kit::problem` does both.
+#[test]
+fn only_the_kit_module_words_a_problem_on_a_screen() {
+    let elsewhere = |path: &Path| !in_layer(path, "kit") && !in_layer(path, "model");
+    let found = offenders(elsewhere, "wording_paragraphs");
+    assert_eq!(found, Vec::<PathBuf>::new());
+}
+
 /// What the rest of the application may name of the SDK: what went wrong and
 /// the generated wire types, which are plain data, never what sends.
 const OUTSIDE_THE_API: &[&str] = &[

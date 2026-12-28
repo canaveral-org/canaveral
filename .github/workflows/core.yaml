@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -43,9 +44,6 @@ jobs:
       - run: cargo clippy -p canaverald -p canaveral-domain-access -p canaveral-cli -p canaveral-api-gen -p canaveral-api -p canaveral-contract-probe --features canaveral-api/server --all-targets --locked -- -D warnings
       - run: cargo build -p canaveral-agent --features unverified-workspace --bin canaveral-agent-unverified-test --locked
       - run: cargo build -p canaveral-cli --locked
-      - name: Build the Linux daemon
-        if: runner.os == 'Linux'
-        run: cargo build --locked -p canaverald --bin canaverald
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24.11.0'
@@ -80,6 +78,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -93,7 +92,7 @@ jobs:
           DENY_SHA256: ${{ matrix.deny-sha256 }}
         run: |
           release="cargo-deny-0.22.0-${DENY_TARGET}"
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
           printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$release.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
@@ -118,6 +117,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
       - run: cargo clippy -p canaveral-vm --all-targets --all-features --locked -- -D warnings
@@ -144,6 +144,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo clippy -p canaveral-mesh --all-targets --locked -- -D warnings
 
@@ -173,6 +174,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-supervisor --check
       - run: cargo clippy -p canaveral-supervisor --all-targets --locked -- -D warnings
@@ -192,6 +194,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         with:
           platform: ${{ matrix.os }}
@@ -214,6 +217,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -239,6 +243,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo clippy -p canaveral-install --all-targets --all-features --locked -- -D warnings
       - run: cargo check -p canaverald --bin canaverald --test install_commands --locked
@@ -257,6 +262,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --check
       - run: cargo clippy -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --all-targets --locked -- -D warnings
@@ -270,6 +276,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
+        shell: bash
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --check
       - run: cargo clippy -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --all-targets --locked -- -D warnings
@@ -287,6 +295,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-volume --check
       - run: cargo clippy -p canaveral-volume --all-targets --locked -- -D warnings
@@ -304,6 +313,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-image-cache --check
       - run: cargo clippy -p canaveral-image-cache --all-targets --all-features --locked -- -D warnings
@@ -321,6 +331,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - run: cargo fmt -p canaveral-container --check
       - run: cargo clippy -p canaveral-container --all-targets --locked -- -D warnings
 
@@ -337,6 +348,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
+        shell: bash
       - run: cargo fmt -p canaveral-network --check
       - run: cargo clippy -p canaveral-network --all-features --all-targets --locked -- -D warnings
 
@@ -353,6 +366,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-sdk -p canaveral-stack --check
       - run: cargo clippy -p canaveral-sdk -p canaveral-stack --all-targets --locked -- -D warnings
@@ -370,6 +384,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-boot-bundle --check
       - run: cargo clippy -p canaveral-boot-bundle --all-targets --locked -- -D warnings
@@ -387,13 +402,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-apple-native --check
       - run: cargo clippy -p canaveral-apple-native --all-targets --locked -- -D warnings
       - name: Check the helper on ARM64 Linux
         if: runner.os == 'Linux'
         run: |
-          rustup target add aarch64-unknown-linux-gnu
+          tools/ci/retry.sh rustup target add aarch64-unknown-linux-gnu
           cargo check -p canaveral-apple-native --target aarch64-unknown-linux-gnu --locked
 
   mobile-native:
@@ -409,6 +425,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-mobile-native --check
       - run: cargo clippy -p 'canaveral-mobile*' --all-targets --locked -- -D warnings
@@ -455,11 +472,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - run: bash tools/build/linux-agent/build.sh "$RUNNER_TEMP/canaveral-agent" "$RUNNER_TEMP/session-probe"
       # The static musl build that the Linux guest builder ships, with its
       # fully-static checks. Its kernel, root file system and erofs steps stay
       # operator-run.
-      - run: rustup target add aarch64-unknown-linux-musl
+      - run: tools/ci/retry.sh rustup target add aarch64-unknown-linux-musl
       - run: bash tools/build/linux-agent/build-static.sh "$RUNNER_TEMP/static"
 
   console:
@@ -477,50 +495,47 @@ jobs:
             deny-sha256: aa23e2f32eaf0b92efb36de3fc925f3e1b841fdafcc555ddab43d4d146cec251
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.os == 'macos-26' && '3' || '4' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      # As in cargo-cache: only a run on main skips the older caches.
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         id: console-cache
         env:
-          CACHE_PREFIX: console-v1-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('src/apps/console/rust-toolchain.toml', 'src/apps/console/Cargo.toml') }}-
+          CACHE_BASE: console-v2-${{ matrix.os }}-${{ runner.arch }}-
+          CACHE_MANIFESTS: ${{ hashFiles('src/apps/console/rust-toolchain.toml', 'src/apps/console/Cargo.toml') }}-
         with:
           path: |
             ~/.cargo/registry/cache
             src/apps/console/target/debug/build/*
             !src/apps/console/target/debug/build/canaveral-console
-          key: ${{ env.CACHE_PREFIX }}${{ hashFiles('src/apps/console/Cargo.lock') }}
-          restore-keys: ${{ env.CACHE_PREFIX }}
+          key: ${{ env.CACHE_BASE }}${{ env.CACHE_MANIFESTS }}${{ hashFiles('src/apps/console/Cargo.lock') }}
+          restore-keys: |
+            ${{ env.CACHE_BASE }}${{ env.CACHE_MANIFESTS }}
+            ${{ github.ref != 'refs/heads/main' && env.CACHE_BASE || '' }}
       # GPUI links these for fonts, the keyboard and X11. It opens Wayland and
       # the graphics drivers at run time.
       - name: Install the libraries that GPUI links on Linux
         run: |
           [[ $RUNNER_OS == Linux ]] || exit 0
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - run: ../../../tools/ci/retry.sh rustup toolchain install
+        working-directory: src/apps/console
       - run: cargo fmt --check
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
         working-directory: src/apps/console
-      # Clippy links nothing, so only this shows that the libraries above are
-      # enough. The build output then goes, to leave room in the repository's
-      # cache store: this leg is quick with only its downloads cached.
-      - name: Link the Console on Linux
-        working-directory: src/apps/console
-        env:
-          CARGO_PROFILE_DEV_DEBUG: '0'
-        run: |
-          [[ $RUNNER_OS == Linux ]] || exit 0
-          cargo build --locked
-          rm -rf target
       - name: Install checksum-pinned cargo-deny
         env:
           DENY_TARGET: ${{ matrix.deny-target }}
           DENY_SHA256: ${{ matrix.deny-sha256 }}
         run: |
           release="cargo-deny-0.22.0-${DENY_TARGET}"
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
           printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$release.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
@@ -536,23 +551,69 @@ jobs:
             !src/apps/console/target/debug/build/canaveral-console
           key: ${{ steps.console-cache.outputs.cache-primary-key }}
 
-  # The daemon the Console integration tests start. It builds beside the Console
-  # job, so a queue candidate does not wait for the two in turn.
-  console-daemon:
-    if: inputs.jobs == '' || fromJSON(inputs.jobs)['console-daemon'] == true
-    name: Canaveral Console daemon (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-26]
-    runs-on: ${{ matrix.os }}
+  # Clippy links nothing, so only this shows that the libraries are enough. It
+  # runs beside the Console job, so a queue candidate does not wait for both.
+  console-link:
+    if: inputs.jobs == '' || fromJSON(inputs.jobs)['console-link'] == true
+    name: Link the Canaveral Console (Linux)
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      CARGO_BUILD_JOBS: '3'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: link-cache
+        env:
+          CACHE_BASE: console-link-v1-ubuntu-24.04-${{ runner.arch }}-
+          CACHE_MANIFESTS: ${{ hashFiles('src/apps/console/rust-toolchain.toml', 'src/apps/console/Cargo.toml') }}-
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            src/apps/console/target/debug/build/*
+            !src/apps/console/target/debug/build/canaveral-console
+          key: ${{ env.CACHE_BASE }}${{ env.CACHE_MANIFESTS }}${{ hashFiles('src/apps/console/Cargo.lock') }}
+          restore-keys: |
+            ${{ env.CACHE_BASE }}${{ env.CACHE_MANIFESTS }}
+            ${{ github.ref != 'refs/heads/main' && env.CACHE_BASE || '' }}
+      - name: Install the libraries that GPUI links on Linux
+        run: |
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - run: ../../../tools/ci/retry.sh rustup toolchain install
+        working-directory: src/apps/console
+      - run: cargo build --locked
+        working-directory: src/apps/console
+      - if: github.ref == 'refs/heads/main' && steps.link-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            src/apps/console/target/debug/build/*
+            !src/apps/console/target/debug/build/canaveral-console
+          key: ${{ steps.link-cache.outputs.cache-primary-key }}
+
+  # The daemon as a program: the Linux build, and the one the Console integration
+  # tests start. It runs beside Clippy, so a queue candidate does not wait for both.
+  console-daemon:
+    if: inputs.jobs == '' || fromJSON(inputs.jobs)['console-daemon'] == true
+    name: Daemon program (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.os == 'macos-26' && '3' || '4' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:

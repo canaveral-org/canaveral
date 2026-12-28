@@ -1,7 +1,7 @@
 //! The network namespace a host keeps for its mesh and project containers.
 #![allow(unsafe_code)]
 
-use super::host_link::{inside, open_namespace};
+use super::host_link::{any_namespace, inside, open_namespace};
 use super::{context, gate::KernelGate, netlink, wire};
 use std::ffi::CString;
 use std::io;
@@ -16,8 +16,9 @@ const SETTINGS: [(&str, &str); 4] = [
     ("/proc/sys/net/ipv4/ip_forward", "1"),
     ("/proc/sys/net/ipv4/conf/all/rp_filter", "0"),
     ("/proc/sys/net/ipv4/conf/default/rp_filter", "0"),
-    ("/proc/sys/net/bridge/bridge-nf-call-iptables", "0"),
+    (BRIDGE_FILTER, "0"),
 ];
+const BRIDGE_FILTER: &str = "/proc/sys/net/bridge/bridge-nf-call-iptables";
 
 /// Wait until no other setup works in the directory of `path`, and keep it so
 /// while the result lives. `ip netns` takes the same lock.
@@ -30,10 +31,27 @@ pub fn lock_namespaces(path: &Path) -> io::Result<std::fs::File> {
             std::fs::set_permissions(directory, std::fs::Permissions::from_mode(0o755))?;
         }
     }
-    let directory = std::fs::File::open(directory)?;
-    directory.lock()?;
-    Ok(directory)
+    let lock = std::fs::File::open(directory)?;
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    while let Err(error) = lock.try_lock() {
+        match error {
+            std::fs::TryLockError::Error(error) => return Err(error),
+            std::fs::TryLockError::WouldBlock if std::time::Instant::now() >= deadline => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("another program keeps {} locked", directory.display()),
+                ));
+            }
+            std::fs::TryLockError::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    Ok(lock)
 }
+
+/// Any local user can take the lock, so nothing waits for it without end.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// Create the namespace at `path` unless it is there, and set it up. Returns
 /// whether it had to be created. Hold [`lock_namespaces`].
@@ -55,6 +73,22 @@ pub fn prepare_namespace(path: &Path) -> io::Result<bool> {
         mount_own_namespace(path)
     })?;
     Ok(true)
+}
+
+/// Turn the filter on bridged packets off again. A program that loads the
+/// module later, such as Docker, turns it on in every namespace. Returns
+/// whether it was on.
+pub fn restore_bridge_filter(path: &Path) -> io::Result<bool> {
+    inside(&open_namespace(path)?, || {
+        match std::fs::read_to_string(BRIDGE_FILTER) {
+            Ok(value) if value.trim() != "0" => {
+                std::fs::write(BRIDGE_FILTER, "0")?;
+                Ok(true)
+            }
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(false),
+        }
+    })
 }
 
 /// Remove the namespace at `path`. What still runs in it keeps it alive.
@@ -112,7 +146,7 @@ pub fn namespace_exists(path: &Path) -> io::Result<bool> {
     if metadata.is_file() && metadata.len() == 0 && metadata.dev() == directory.dev() {
         return Ok(false);
     }
-    open_namespace(path).map(|_| true)
+    any_namespace(path).map(|_| true)
 }
 
 fn configure() -> io::Result<()> {
