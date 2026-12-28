@@ -40,6 +40,7 @@ mod promise;
 mod renewal;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
+pub(crate) mod system;
 pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport};
 pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
 #[cfg(test)]
@@ -279,6 +280,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    SystemV1 {
+        system: Box<canaverald::node_system::System>,
+    },
 }
 
 impl Request {
@@ -294,7 +298,8 @@ impl Request {
             | Self::IngressV1 { .. }
             | Self::PlacementV1 { .. }
             | Self::OutputPollV1 { .. }
-            | Self::MetricsV1 { .. } => Err(crypto_error()),
+            | Self::MetricsV1 { .. }
+            | Self::SystemV1 { .. } => Err(crypto_error()),
         }
     }
 
@@ -370,6 +375,9 @@ enum Reply {
         after: u64,
         /// And call again after this long.
         seconds: u64,
+    },
+    SystemOfferV1 {
+        request: Option<canaverald::node_system::Request>,
     },
 }
 

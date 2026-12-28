@@ -634,6 +634,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
+        () = node_enrolment::system::run(&state, Path::new(canaverald::node_system::SOCKET), None, true) => Err(local("machine system reports stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -760,6 +761,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
         let hub = Arc::clone(&enrolment.metrics);
+        let systems = Arc::clone(&enrolment.systems);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let transport = node_enrolment::listen(
@@ -807,6 +809,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.systems = Arc::clone(&systems);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
@@ -928,6 +931,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = node_enrolment::system::run(&state, Path::new(canaverald::node_system::SOCKET), Some((&systems, bootstrap.node.actor())), replication.is_some()) => Err(local("machine system reports stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),

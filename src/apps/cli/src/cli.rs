@@ -373,6 +373,8 @@ pub enum Failure {
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
+    /// A machine did not do what was asked, or may have. Holds its receipt.
+    Machine(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -398,6 +400,11 @@ impl Failure {
         match self {
             Self::Local(_) | Self::Image(_) => 2,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::Machine(receipt) => match receipt["outcome"].as_str() {
+                Some("changed" | "unsupported" | "busy" | "refused") => 5,
+                Some("undelivered") => 7,
+                _ => 8,
+            },
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
@@ -420,6 +427,9 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Machine(receipt) => json!({
+                "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
+            }),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -453,6 +463,11 @@ impl fmt::Display for Failure {
                 let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
                 out.write_str(&pretty)
             }
+            Self::Machine(receipt) => out.write_str(
+                receipt["message"]
+                    .as_str()
+                    .unwrap_or("the machine gave an answer that this version does not know"),
+            ),
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",

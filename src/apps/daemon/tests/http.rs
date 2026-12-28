@@ -372,6 +372,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             metrics: Arc::default(),
+            systems: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
@@ -1769,6 +1770,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
+        "restartNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
         "addModel" => {
             ids.insert("modelId", model_actor_id(actor));
             Some(model_body(f.node))
@@ -2781,6 +2783,9 @@ async fn tenant_matrix() {
                         | "getNodeUsage"
                         | "listNodeMetrics"
                         | "getNodeMetrics"
+                        | "getNodeSystem"
+                        | "restartNode"
+                        | "updateNodeSystem"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2827,6 +2832,9 @@ async fn tenant_matrix() {
                             | "getNodeUsage"
                             | "listNodeMetrics"
                             | "getNodeMetrics"
+                            | "getNodeSystem"
+                            | "restartNode"
+                            | "updateNodeSystem"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2842,6 +2850,9 @@ async fn tenant_matrix() {
                         "listNodeMetrics" | "getNodeMetrics" => {
                             format!("/nodes/{}/metrics", id(9999))
                         }
+                        "getNodeSystem" => format!("/nodes/{}/system", id(9999)),
+                        "restartNode" => format!("/nodes/{}/system/restart", id(9999)),
+                        "updateNodeSystem" => format!("/nodes/{}/system/update", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -8258,5 +8269,114 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         )
         .await;
     reply.code(ErrorCode::NotFound);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
+    use canaverald::node_system::{Answer, Health, HealthState, Hub, Request, System};
+    let f = Fixture::build().await;
+    let listener = BoundListener::bind(ListenConfig {
+        bind: "127.0.0.1:0".parse().unwrap(),
+        ..ListenConfig::default()
+    })
+    .await
+    .unwrap();
+    let mut diagnostics = Server::fixture_diagnostics::<_, false>(
+        f.s.as_ref(),
+        Arc::new(hostname_cases::TxtFixture::default()),
+    )
+    .await;
+    let hub = Arc::new(Hub::default());
+    diagnostics.systems = Arc::clone(&hub);
+    let node = NodeActor {
+        node_id: diagnostics.node_id,
+        incarnation: diagnostics.incarnation,
+    };
+    let server = Server::launch(listener, Arc::clone(&f.s), Some(diagnostics));
+    let path = format!("/nodes/{}/system", node.node_id);
+    let operator = f.auth("operator");
+
+    // Nothing is known yet, so nothing can be asked.
+    let read = || server.send(Method::GET, &path, operator, None, None);
+    let none = read().await;
+    none.assert_status(200);
+    assert_eq!(none.json()["state"], "none");
+    assert!(none.json()["system"].is_null());
+    let boot = json!({"bootId": id(77)});
+    let ask = |what: &str, body: Value| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move {
+            let reply = server
+                .send(Method::POST, &path, operator, Some(body), None)
+                .await;
+            reply.assert_status(200);
+            reply.json()["outcome"].as_str().unwrap().to_owned()
+        }
+    };
+    assert_eq!(ask("restart", boot.clone()).await, "unsupported");
+    for wrong in [json!({}), json!({"bootId": id(77), "force": true})] {
+        server
+            .send(
+                Method::POST,
+                &format!("{path}/restart"),
+                operator,
+                Some(wrong),
+                None,
+            )
+            .await
+            .code(ErrorCode::InvalidRequest);
+    }
+
+    let system = System {
+        name: "Canaveral OS".into(),
+        version: "7".into(),
+        boot_id: id(77),
+        health: Health {
+            state: HealthState::Healthy,
+            message: None,
+        },
+        restarting: false,
+        updates: Some(serde_json::from_value(json!({"track": "dev", "state": "idle"})).unwrap()),
+    };
+    hub.record(node, system.clone(), time());
+    let current = read().await.json();
+    assert_eq!(current["state"], "current");
+    assert_eq!(current["system"]["version"], "7");
+    assert_eq!(current["system"]["bootId"], json!(id(77)));
+    assert_eq!(current["system"]["updates"]["track"], "dev");
+
+    // Each request reaches the machine once, with the start it names.
+    for (what, answer, outcome) in [
+        ("restart", Some(Answer::Accepted), "accepted"),
+        ("update", Some(Answer::Changed), "changed"),
+        ("update", Some(Answer::Busy), "busy"),
+        ("restart", Some(Answer::Refused), "refused"),
+        ("restart", None, "unknown"),
+    ] {
+        let (heard, ()) = tokio::join!(ask(what, boot.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let (Request::Restart(order) | Request::Update(order)) = job.request else {
+                panic!("a status was asked");
+            };
+            assert_eq!(
+                matches!(job.request, Request::Restart(_)),
+                what == "restart"
+            );
+            assert_eq!(order.boot_id, id(77));
+            if let Some(answer) = answer {
+                job.answer.send(answer).unwrap();
+            }
+        });
+        assert_eq!(heard, outcome);
+    }
+
+    // A silent machine keeps its last report, and is not asked.
+    hub.record(node, system, time() - 120);
+    let outdated = read().await.json();
+    assert_eq!(outdated["state"], "outdated");
+    assert_eq!(outdated["system"]["version"], "7");
+    assert_eq!(ask("update", boot).await, "unsupported");
     server.stop().await;
 }

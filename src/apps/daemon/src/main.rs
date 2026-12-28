@@ -56,6 +56,19 @@ fn main() -> ExitCode {
             }
         }
     }
+    // Canaveral OS starts this with rights that the daemon does not have. It
+    // reads no arguments, environment or configuration.
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().skip(1).eq(["--machine-control"]) {
+        use std::io::Write;
+        return match canaverald::node_system::serve_boundary() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                let _ = writeln!(std::io::stderr(), "refused a request: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // This installer probe must bypass CLI environment and config parsing.
     if std::env::args_os().skip(1).eq(["--state-format-version"]) {
         println!(

@@ -5,7 +5,7 @@ use canaveral_sdk::{
     types::{HostRoleV1, NodeBudgets, NodeRoles, NodeTenancy},
     Body, CredentialKind, JoinMaterial, JoinStringError, ListOptions, RemoveNodeOptions,
 };
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{
@@ -33,6 +33,17 @@ pub(super) enum Node {
     Usage {
         node_id: Uuid,
     },
+    /// Show the version, health and updates of a machine with Canaveral OS.
+    System {
+        node_id: Uuid,
+    },
+    /// Restart a machine with Canaveral OS. Work on it stops; drain it first
+    /// to move that away.
+    Restart(Machine),
+    /// Let a machine with Canaveral OS install the newest version of its
+    /// track now. It restarts when there is one.
+    UpdateSystem(Machine),
+    /// Change what a node is called, offers and serves.
     Update {
         node_id: Uuid,
         #[arg(long)]
@@ -75,6 +86,47 @@ pub(super) enum Node {
         #[arg(long)]
         version: u64,
     },
+}
+
+#[derive(Args)]
+pub(super) struct Machine {
+    node_id: Uuid,
+    /// The bootId that `node system` showed. Without it, the present start of
+    /// the machine is looked up first.
+    #[arg(long)]
+    boot_id: Option<Uuid>,
+}
+
+impl Machine {
+    /// Asks a machine for something that must not happen twice.
+    async fn ask(self, api: &Api, update: bool) -> Result<Value, Failure> {
+        let client = &api.client;
+        let boot_id = match self.boot_id {
+            Some(id) => id,
+            None => {
+                let report = api.send(client.get_node_system(self.node_id)).await?;
+                report["system"]["bootId"]
+                    .as_str()
+                    .filter(|_| report["state"] == "current")
+                    .and_then(|id| id.parse().ok())
+                    .ok_or(local(
+                        "this machine has not reported its operating system in the last minute, so nothing was sent. See: canaveral node system",
+                    ))?
+            }
+        };
+        let body = Body::raw(json!({ "bootId": boot_id }));
+        let call = if update {
+            client.update_node_system(self.node_id, body)
+        } else {
+            client.restart_node(self.node_id, body)
+        };
+        let receipt = api.send(call).await?;
+        if receipt["outcome"] == "accepted" {
+            Ok(receipt)
+        } else {
+            Err(Failure::Machine(receipt))
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -182,6 +234,9 @@ impl Node {
                 .untyped(),
             Self::Usage { node_id } => client.get_node_usage(node_id).untyped(),
             Self::Show { node_id } => client.get_node(node_id).untyped(),
+            Self::System { node_id } => client.get_node_system(node_id).untyped(),
+            Self::Restart(machine) => return machine.ask(api, false).await,
+            Self::UpdateSystem(machine) => return machine.ask(api, true).await,
             Self::Update {
                 node_id,
                 version,
@@ -307,5 +362,75 @@ impl Token {
             }
         };
         api.send(call).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::fake_api;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    const NODE: Uuid = Uuid::from_u128(1);
+    const BOOT: Uuid = Uuid::from_u128(2);
+
+    fn receipt(outcome: &str) -> FakeResponse {
+        FakeResponse::new(200, json!({"outcome": outcome, "message": "As it went."}))
+    }
+
+    #[tokio::test]
+    async fn a_restart_names_the_start_that_was_seen_and_fails_unless_accepted() {
+        for (outcome, exit) in [
+            ("accepted", None),
+            ("changed", Some(5)),
+            ("busy", Some(5)),
+            ("undelivered", Some(7)),
+            // Whoever retries this must know that it may have happened.
+            ("unknown", Some(8)),
+        ] {
+            let fake = FakeApi::new();
+            let directory = tempfile::tempdir().unwrap();
+            let api = fake_api(&fake, directory.path());
+            fake.reply(
+                "getNodeSystem",
+                FakeResponse::new(
+                    200,
+                    json!({"nodeId": NODE, "now": 1, "state": "current", "system": {"bootId": BOOT}}),
+                ),
+            );
+            fake.reply("restartNode", receipt(outcome));
+            let restart = Node::Restart(Machine {
+                node_id: NODE,
+                boot_id: None,
+            });
+            let result = restart.run(&api).await;
+            assert_eq!(result.err().map(|failure| failure.exit_code()), exit);
+            assert_eq!(fake.requests()[1].body, json!({"bootId": BOOT}));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_machine_without_a_current_report_is_not_restarted_by_guess() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        fake.reply(
+            "getNodeSystem",
+            FakeResponse::new(
+                200,
+                json!({"nodeId": NODE, "now": 99, "state": "outdated", "system": {"bootId": BOOT}}),
+            ),
+        );
+        let machine = |boot_id| Machine {
+            node_id: NODE,
+            boot_id,
+        };
+        assert!(Node::Restart(machine(None)).run(&api).await.is_err());
+        assert_eq!(fake.requests().len(), 1);
+
+        fake.reply("updateNodeSystem", receipt("accepted"));
+        let named = Node::UpdateSystem(machine(Some(BOOT)));
+        assert_eq!(named.run(&api).await.unwrap()["outcome"], "accepted");
+        assert_eq!(fake.requests().len(), 2);
     }
 }

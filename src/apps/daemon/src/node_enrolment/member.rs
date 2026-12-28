@@ -2027,6 +2027,43 @@ pub(super) async fn send_metrics(
         .min()
 }
 
+/// Reports the operating system of this machine to every control node, and
+/// carries out what an operator asked there. Answers whether one took it.
+pub(super) async fn report_system(
+    state: &MemberState,
+    socket: &Path,
+    system: &canaverald::node_system::System,
+) -> bool {
+    let Ok((_, key)) = state.local_identity() else {
+        return false;
+    };
+    let Phase::Active { certificate } = &state.phase else {
+        return false;
+    };
+    let calls = state.endpoints.iter().map(|endpoint| {
+        let key = &key;
+        tokio::time::timeout(DEADLINE, async move {
+            let mut stream = connect(
+                std::slice::from_ref(endpoint),
+                &state.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            pinned_voter(
+                &stream,
+                state.installation_id,
+                &state.authorities,
+                state.checkpoint.as_ref(),
+            )?;
+            super::system::exchange(&mut stream, socket, system).await
+        })
+    });
+    futures_util::future::join_all(calls)
+        .await
+        .into_iter()
+        .any(|call| matches!(call, Ok(Ok(()))))
+}
+
 #[cfg(target_os = "linux")]
 pub(super) async fn poll_output(
     state: &MemberState,

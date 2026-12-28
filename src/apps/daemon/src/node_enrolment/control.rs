@@ -549,6 +549,7 @@ pub(crate) struct Listener {
     local_placement_probe: Option<mesh::Probe>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
+    pub(crate) systems: Arc<canaverald::node_system::Hub>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -579,6 +580,7 @@ impl Listener {
             local_placement_probe: None,
             output: Arc::default(),
             metrics: Arc::default(),
+            systems: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -895,6 +897,7 @@ pub(crate) async fn listen(
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
                 let metrics = Arc::clone(&listener.metrics);
+                let systems = Arc::clone(&listener.systems);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -905,7 +908,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, systems: &systems, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1013,6 +1016,7 @@ struct Admission {
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
+    systems: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
@@ -1144,6 +1148,7 @@ impl Default for Admission {
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
             metrics: MemberWindow::new(8).into(),
+            systems: MemberWindow::new(8).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -1370,6 +1375,7 @@ struct Services<'a> {
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
     metrics: &'a canaverald::metrics::Hub,
+    systems: &'a canaverald::node_system::Hub,
     wrapping_key_file: &'a Path,
 }
 
@@ -1568,6 +1574,17 @@ async fn connection(
             now,
         )
         .await;
+    }
+    if let Request::SystemV1 { system } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        Admission::node_request(&limits.systems, subject.node_id)?;
+        return super::system::serve(&mut stream, services.systems, subject.actor(), *system).await;
     }
     if let Request::OutputPollV1 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
