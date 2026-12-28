@@ -13,6 +13,9 @@ struct Sample {
     report: ServiceProbeReport,
 }
 
+/// The newest result of each check. A result only counts in the boot that
+/// made it, and no execution outlives its executor, so neither this row nor
+/// [`Acknowledged`] is flushed to the disk.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Journal {
@@ -38,8 +41,7 @@ fn acknowledgements(
     intent: &Intent,
     boot: Uuid,
 ) -> Result<Option<Acknowledged>, Failure> {
-    let path = queue.path(intent.dispatch.work, "probe-acks");
-    let ack: Option<Acknowledged> = load(&path)?;
+    let ack: Option<Acknowledged> = queue.load_live(intent.dispatch.work, "probe-acks")?;
     match ack {
         Some(ack) if ack.work == intent.dispatch.work && ack.generation == intent.generation => {
             Ok((ack.boot == boot).then_some(ack))
@@ -51,7 +53,7 @@ fn acknowledgements(
 
 fn read_samples(queue: &Queue, intent: &Intent) -> Result<Journal, Failure> {
     let work = intent.dispatch.work;
-    match load::<Journal>(&queue.path(work, "probes"))? {
+    match queue.load_live::<Journal>(work, "probes")? {
         Some(saved) if saved.work == work && saved.generation == intent.generation => Ok(saved),
         None => Ok(Journal {
             work,
@@ -121,7 +123,7 @@ pub(super) fn observed(
             }
             _ => ack.after = now,
         }
-        save(&queue.path(work, "probe-acks"), &ack, true)?;
+        queue.save_live(work, "probe-acks", &ack)?;
     }
     if !started || uncommitted {
         return Ok(RemoteResult::Started);
@@ -362,11 +364,7 @@ mod linux {
                 check.pending = Some(ProbeTask { cancel, thread });
             }
             if changed {
-                save(
-                    &queue.path(intent.dispatch.work, "probes"),
-                    &self.journal,
-                    true,
-                )?;
+                queue.save_live(intent.dispatch.work, "probes", &self.journal)?;
             }
             Ok(())
         }
@@ -397,7 +395,9 @@ pub(super) fn record_test_sample(
 ) {
     let mut journal = read_samples(queue, intent).unwrap();
     journal.rows[usize::from(report.container)] = Some(Sample { boot, at, report });
-    save(&queue.path(intent.dispatch.work, "probes"), &journal, true).unwrap();
+    queue
+        .save_live(intent.dispatch.work, "probes", &journal)
+        .unwrap();
 }
 
 #[cfg(test)]
@@ -473,7 +473,7 @@ mod tests {
             at: Instant(3),
             report,
         });
-        save(&queue.path(work, "probes"), &samples, false).unwrap();
+        queue.save_live(work, "probes", &samples).unwrap();
         assert_eq!(
             observed(
                 &queue,
@@ -506,7 +506,7 @@ mod tests {
                 ..report
             },
         });
-        save(&queue.path(work, "probes"), &samples, true).unwrap();
+        queue.save_live(work, "probes", &samples).unwrap();
         for (sequence, previous) in [(4, RemoteResult::Unknown), (5, RemoteResult::Started)] {
             assert_eq!(
                 observed(
@@ -684,6 +684,58 @@ mod tests {
             Instant(now),
         )
         .unwrap()
+    }
+
+    /// A health check every few seconds must not cost an SD card a flushed
+    /// file for each result and each report of it.
+    #[test]
+    fn health_checks_leave_the_disk_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (_path, mut queue, intent) = checked(&[(5, 3)]);
+        let boot = Uuid::from_u128(37);
+        let files = |queue: &Queue| {
+            std::fs::read_dir(&queue.root)
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .map(|entry| (entry.file_name(), entry.metadata().unwrap().ino()))
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = files(&queue);
+        let flushed = private_file::flushes();
+        at(&queue, &intent, 1, RemoteResult::Accepted, SEC);
+        let mut previous = RemoteResult::Started;
+        for sequence in 1..50 {
+            let now = sequence * 5 * SEC;
+            record_test_sample(&queue, &intent, boot, Instant(now), sample(0, sequence));
+            let reported = at(&queue, &intent, sequence + 1, previous, now + 1);
+            assert_eq!(
+                reported,
+                RemoteResult::Probe {
+                    sample: sample(0, sequence)
+                }
+            );
+            previous = reported;
+        }
+        assert_eq!(files(&queue), before);
+        assert_eq!(private_file::flushes(), flushed);
+        // The memory-backed directory is gone. Results stay durable, and an
+        // older row in memory never hides them.
+        let gone = queue.live.clone();
+        queue.live = queue.path(intent.dispatch.work, "intent").join("live");
+        record_test_sample(&queue, &intent, boot, Instant(250 * SEC), sample(0, 50));
+        assert_ne!(files(&queue), before);
+        assert_eq!(
+            read_samples(&queue, &intent).unwrap().rows[0]
+                .unwrap()
+                .report,
+            sample(0, 50)
+        );
+        queue.live = gone;
+        let work = intent.dispatch.work;
+        let row = queue.live_path(work, "probes");
+        std::fs::remove_file(&row).unwrap();
+        std::fs::create_dir(&row).unwrap();
+        assert!(queue.save_live(work, "probes", &0).is_err());
     }
 
     #[test]
