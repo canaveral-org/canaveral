@@ -379,15 +379,17 @@ while [[ $serial == "$(jq -r .serial <<<"$first")" ]]; do
   sleep .5
 done
 [[ $(events issued www.example.com) == 2 ]] || fail 'the certificate changed without a renewal'
-# A busy disk may delay the next message, but the connection must stay.
-read -r before _ <"$scratch/hold"
+# Eight messages take two seconds, longer than the next refresh of the node.
+# A busy disk may delay them, but the connection must stay.
+read -r before slowest_before <"$scratch/hold"
 still_open() {
   read -r messages slowest <"$scratch/hold"
   [[ $messages != closed ]] || fail 'the renewal closed an open WebSocket'
-  [[ $messages -gt $before ]]
+  [[ $messages -ge $((before + 8)) ]]
 }
-wait_for 'the next message on the open WebSocket' 20 still_open
-printf '{"webSocketMessages":%s,"slowestReplyMs":%s}\n' "$messages" "$slowest"
+wait_for 'more messages on the open WebSocket' 20 still_open
+printf '{"webSocketMessages":%s,"slowestReplyMs":%s,"slowestReplyMsBefore":%s}\n' "$messages" "$slowest" "$slowest_before"
+[[ $slowest -le 5000 ]] || fail "the open WebSocket paused for $slowest ms"
 say renews_without_interruption
 
 # ---- a host restart reuses what it has ----------------------------------------------
