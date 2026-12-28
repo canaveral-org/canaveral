@@ -1,7 +1,9 @@
 //! Everything that a project's canvas shows, read as one: a canvas with only
 //! half of its answers would show lines and blocks as gone that are not.
 
-use canaveral_sdk::types::{PermanentRouteConfigListener, VolumeResource};
+use canaveral_sdk::types::{
+    CanvasPlace, PermanentRouteConfigListener, ProjectCanvas, VolumeResource,
+};
 use tokio::task::JoinSet;
 
 use super::*;
@@ -149,4 +151,33 @@ async fn each<R: 'static, T: Decode + Send + 'static>(
         found.extend(read?);
     }
     Ok(found)
+}
+
+/// Where the blocks of a project's canvas stand: `getProjectCanvas`. A cluster
+/// from before that call answers that it is not there, and keeps no places.
+pub(in crate::api) async fn read_places(
+    client: &CanaveralClient,
+    organisation: Id,
+    project: Id,
+) -> Result<Option<Vec<CanvasPlace>>, Error> {
+    match client.get_project_canvas(organisation, project).await {
+        Ok(response) => serde_json::from_value::<ProjectCanvas>(response.data)
+            .map(|canvas| Some(canvas.places))
+            .map_err(|_| invalid(response.status)),
+        Err(error) if error.code() == Some(&ErrorCode::NotFound) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// The same, for a canvas that is on screen.
+pub fn project_places(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Option<Vec<CanvasPlace>>>> {
+    let read: Read<Option<Vec<CanvasPlace>>> = Arc::new(move |client| {
+        let client = client.clone();
+        Box::pin(async move { read_places(&client, organisation, project).await })
+    });
+    cx.new(|cx| Live::new(read, |_| false, cx))
 }

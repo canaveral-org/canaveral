@@ -45,7 +45,9 @@ impl Mac {
         }
     }
 
+    /// The daemon with these settings of the owner.
     fn open(world: &Arc<World>, state: &Path, settings: &Settings) -> Arc<Host> {
+        settings.write(state).unwrap();
         let host = Host::open(state, settings, world.clone(), world.clone());
         Arc::new(host.unwrap())
     }
@@ -267,6 +269,43 @@ fn turning_simulators_off_ends_the_borrowed_ones() {
     assert!(!mac.device_set(&next).exists());
 }
 
+/// The owner turns them off while a turn of the worker already waits for control.
+#[test]
+fn a_grant_that_arrives_after_turning_them_off_starts_nothing() {
+    let mut mac = Mac::new();
+    // The same while the folder moves: only a daemon with the new one may start it.
+    let moved = Settings {
+        storage: mac.world.root.join("moved"),
+        ..mac.settings.clone()
+    };
+    moved.write(mac.state.path()).unwrap();
+    let early = request();
+    assert_eq!(mac.step(&early), None);
+    assert!(!mac.device_set(&early).exists());
+    std::fs::remove_file(mac.host.record(early.lease.unwrap().id)).unwrap();
+
+    mac.settings.enabled = false;
+    mac.settings.write(mac.state.path()).unwrap();
+    assert_eq!(mac.host.withdraw(), []);
+    let granted = request();
+    assert_eq!(mac.step(&granted), None);
+    assert!(!mac.device_set(&granted).exists());
+    assert_eq!(mac.host.withdraw(), []);
+    assert_eq!(mac.settled(&granted), LeaseOutcome::Failed);
+    assert!(!mac.device_set(&granted).exists());
+}
+
+#[test]
+fn the_simulators_move_only_while_they_are_off_and_gone() {
+    let mut settings = Mac::new().settings;
+    let (here, there) = (settings.storage.clone(), Path::new("/elsewhere"));
+    assert!(command::may_move(&settings, &here, true).is_ok());
+    assert!(command::may_move(&settings, there, false).is_err());
+    settings.enabled = false;
+    assert!(command::may_move(&settings, there, true).is_err());
+    assert!(command::may_move(&settings, there, false).is_ok());
+}
+
 /// Control is away, and so is the daemon when only the command runs.
 #[tokio::test]
 async fn turning_simulators_off_needs_no_answer_from_control() {
@@ -276,7 +315,6 @@ async fn turning_simulators_off_needs_no_answer_from_control() {
         mac.ready(&first);
         mac.ready(&second);
         mac.settings.enabled = false;
-        mac.settings.write(mac.state.path()).unwrap();
         mac.restart();
         let mut worker = mac.worker(NODE);
         // Nobody may read the record of the third, so nothing is known about it.
@@ -309,8 +347,7 @@ async fn turning_simulators_off_needs_no_answer_from_control() {
 fn a_mac_that_lends_does_not_become_a_control_node() {
     let mut mac = Mac::new();
     let state = mac.state.path().to_owned();
-    refuse_control(&state).unwrap();
-    mac.settings.write(&state).unwrap();
+    refuse_control(private_scratch().path()).unwrap();
     assert!(refuse_control(&state).is_err());
     mac.settings.enabled = false;
     mac.settings.write(&state).unwrap();
@@ -343,10 +380,11 @@ async fn a_failed_listing_does_not_hide_what_the_mac_lends() {
     assert_eq!(listed(&mut worker).await, BTreeSet::new());
 }
 
-/// Control with one project, on the node that also lends.
+/// Control with one project, and the Mac that lends to it.
 struct Control {
     store: Arc<canaveral_store::SqliteStore>,
     operator: Actor,
+    controller: NodeActor,
     node: NodeActor,
     offers: Offers,
     _directory: tempfile::TempDir,
@@ -356,14 +394,12 @@ impl Control {
     async fn new() -> Self {
         let directory = private_scratch();
         let path = directory.path().join("store.sqlite3");
-        let (store, operator) = control::tests::fixture(directory.path(), &path).await;
-        let node = NodeActor {
-            node_id: store.identity().node_id,
-            incarnation: 1,
-        };
+        let (store, operator, [controller, node]) =
+            control::tests::fixture_with_mac(directory.path(), &path, HostRole::MobileDevice).await;
         let this = Self {
             store,
             operator,
+            controller,
             node,
             offers: Offers::default(),
             _directory: directory,
@@ -382,7 +418,7 @@ impl Control {
             first_owner_id: Uuid::new_v4(),
         })
         .await;
-        let View::Resource(Resource::Node(local)) = this
+        let View::Resource(Resource::Node(mac)) = this
             .read(
                 Actor::Internal,
                 QueryKind::LocalNode {
@@ -396,10 +432,7 @@ impl Control {
         let configure = Mutation::ConfigureNode {
             node,
             name: None,
-            roles: Some(NodeRoles {
-                control: true,
-                host: [HostRole::MobileDevice].into(),
-            }),
+            roles: None,
             budgets: Some(NodeBudgets {
                 ephemeral: SIMULATOR_RESOURCES,
                 ..NodeBudgets::default()
@@ -408,7 +441,7 @@ impl Control {
                 organisation_id: project.organisation_id,
             }),
         };
-        this.change_at(configure, Some(local.version)).await;
+        this.change_at(configure, Some(mac.version)).await;
         this
     }
 
@@ -463,7 +496,8 @@ impl Control {
             let Request::SimulatorsV1 { poll } = request else {
                 panic!("another request")
             };
-            answer(&self.store, None, &self.offers, self.node, self.node, poll).await
+            let (controller, node) = (self.controller, self.node);
+            answer(&self.store, None, &self.offers, controller, node, poll).await
         };
         worker.turn(answer).await.unwrap();
     }
@@ -472,7 +506,6 @@ impl Control {
 #[tokio::test]
 async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal() {
     let mac = Mac::new();
-    mac.settings.write(mac.state.path()).unwrap();
     let control = Control::new().await;
     let mut worker = mac.worker(control.node);
     let mut asked = request();
@@ -523,7 +556,7 @@ async fn control_and_a_worker_take_a_simulator_from_its_request_to_its_removal()
     };
     tokio::select! {
         () = lifecycle => {}
-        () = crate::microvm_scheduler::run(&control.store, control.node, false, &control.offers, None) => {}
+        () = crate::microvm_scheduler::run(&control.store, control.controller, false, &control.offers, None) => {}
         () = tokio::time::sleep(Duration::from_secs(120)) => panic!("the lease never settled"),
     }
 }
@@ -556,9 +589,8 @@ fn a_lease_without_its_simulator_or_a_known_device_fails() {
 #[test]
 fn simulators_are_off_until_the_owner_turns_them_on() {
     let mac = Mac::new();
+    assert!(Settings::read(private_scratch().path()).unwrap().is_none());
     let state = mac.state.path();
-    assert!(Settings::read(state).unwrap().is_none());
-    mac.settings.write(state).unwrap();
     assert_eq!(Settings::read(state).unwrap().unwrap(), mac.settings);
     // Settings that another account could have written are refused.
     use std::os::unix::fs::PermissionsExt;
@@ -608,7 +640,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;
     use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
-    use canaverald::TargetConnector;
+    use canaverald::{RefusingConnector, TargetConnector};
     use serde_json::{json, Value};
 
     let mac = Mac::new();
@@ -618,7 +650,10 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let id = lease.lease.unwrap().id;
     let host = Mac::open(&mac.world, mac.state.path(), &mac.settings);
     let targets = Arc::new(CarriedTargets::default());
-    let connector = CarriedConnector(Arc::clone(&targets));
+    let connector = CarriedConnector {
+        targets: Arc::clone(&targets),
+        others: Arc::new(RefusingConnector),
+    };
     let target = LeaseTarget {
         scope: LeaseScope {
             project: lease.project,
@@ -631,7 +666,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
         .carry(
             NODE,
             id,
-            canaveral_mobile::SimulatorControl::advertisement(),
+            canaveral_mobile_control::SimulatorControl::advertisement(),
         )
         .unwrap();
     // Small, so that a file does not pass in one piece.
@@ -640,7 +675,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let control = host.control(id).unwrap();
     let carrying = tokio::spawn(line::carry(far, control, Arc::clone(&host), id));
 
-    assert!(connector.reaches(target));
+    assert!(connector.reaches(NODE));
     let simulator = targets.provider();
     let channel = Uuid::from_u128(8);
     let ask = async |operation, mutation, arguments: Value| {
@@ -692,7 +727,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     // Without its Mac the simulator is out of reach.
     carrying.abort();
     serving.await.unwrap();
-    assert!(!connector.reaches(target));
+    assert!(!connector.reaches(NODE));
     assert_eq!(
         ask(Operation::AppsList, None, list).await,
         Err(ErrorCode::CapabilityUnavailable)

@@ -21,6 +21,12 @@ pub(crate) struct Install {
     network_config: Option<String>,
     #[arg(
         long,
+        requires = "mode",
+        help = "Set up the mesh network and its worker on this Linux machine too"
+    )]
+    managed_mesh: bool,
+    #[arg(
+        long,
         help = "Prepare a joining service without enabling or starting it"
     )]
     stage: bool,
@@ -62,6 +68,14 @@ pub(crate) enum ServiceCommand {
 
 #[cfg(feature = "installer")]
 impl ServiceCommand {
+    #[cfg_attr(
+        test,
+        allow(dead_code, reason = "The installer test runs no command line")
+    )]
+    pub(crate) fn manages_mesh(&self) -> bool {
+        matches!(self, Self::Install(args) if args.managed_mesh)
+    }
+
     pub(crate) fn run(&self) -> canaveral_install::Result<Option<serde_json::Value>> {
         self.run_with(
             |version, options| {
@@ -112,6 +126,7 @@ impl ServiceCommand {
                                 Mode::ControlJoin => InstallMode::ControlJoin,
                             },
                             network,
+                            managed_mesh: args.managed_mesh,
                         })
                     })
                     .transpose()?;
@@ -244,6 +259,7 @@ mod tests {
             "--mode",
             "control-join",
             "--stage",
+            "--managed-mesh",
             "--network-config",
             r#"{"replication_bind":"127.0.0.1:8081"}"#,
         ])
@@ -255,6 +271,7 @@ mod tests {
                     // Only a build with the lab Raft fault hook may install lab settings.
                     assert_eq!(options.lab_hooks, cfg!(feature = "lab-raft-faults"));
                     let deployment = options.deployment.unwrap();
+                    assert!(deployment.managed_mesh);
                     assert_eq!(deployment.mode, canaveral_install::InstallMode::ControlJoin);
                     assert_eq!(
                         deployment.network.replication_bind,

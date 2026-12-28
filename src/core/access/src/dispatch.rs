@@ -73,7 +73,7 @@ impl LocalCapabilityHop {
 
     pub(super) async fn check(&self, caller: TargetGrant) -> CapabilityResult<()> {
         self.authority.revalidate(caller).await?;
-        self.check_reach(caller.target)
+        self.check_target(caller.target)
     }
 }
 

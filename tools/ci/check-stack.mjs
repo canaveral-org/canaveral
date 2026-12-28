@@ -49,6 +49,8 @@ const portableTests = new Map([
   ['canaveral-network', ['--lib']],
   ['canaverald', ['--', '--skip', 'display_qemu_software_smoke', '--skip', 'ssh_openssh_unprivileged_smoke']],
 ]);
+// Each of these needs a step of its own in local-suites.yaml.
+export const skippedTests = [...portableTests.values()].flatMap(args => args.filter((_, index) => args[index - 1] === '--skip'));
 const featureFlags = new Map([
   ['canaveral-api', ['--features', 'server']],
   ['canaveral-image-cache', ['--all-features']],

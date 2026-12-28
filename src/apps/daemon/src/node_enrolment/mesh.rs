@@ -817,6 +817,11 @@ pub(super) struct Status {
     /// A condition only an operator can clear, by its log name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     needs_operator: Option<String>,
+    /// Whether the worker's gate admits the node's internet link. A worker
+    /// that does not know the link closes the mesh when it finds one. Absent
+    /// while no worker answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    internet_link: Option<bool>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -845,6 +850,7 @@ impl Status {
             grant_revision: None,
             grant_replicated: false,
             needs_operator: None,
+            internet_link: None,
         }
     }
 }
@@ -880,6 +886,7 @@ pub(crate) fn status(runtime: &Path, state: &Path, live: bool) -> serde_json::Va
     let deadline = status.kernel_deadline.take();
     status.grant_revision = None;
     status.grant_replicated = false;
+    status.internet_link = None;
     #[cfg(target_os = "linux")]
     if matches!(status.gate, GateState::Open) {
         let clock = canaveral_mesh::linux::LinuxClock::open().ok();
@@ -948,6 +955,55 @@ fn installed_project_prefixes_at(
         .collect()
 }
 
+/// What the mesh reports about the node's internet link.
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum InternetLink {
+    /// No fresh report from a worker: leave the link as it is.
+    Unknown,
+    /// This worker closes the mesh when it finds the link.
+    Refused,
+    /// The link may exist. The addresses of the other nodes are absent until
+    /// a plan is enforced.
+    Admitted(Option<BTreeSet<std::net::Ipv4Addr>>),
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn internet_link(runtime: &Path, state: &Path, daemon: u32) -> InternetLink {
+    canaveral_mesh::linux::LinuxClock::open().map_or(InternetLink::Unknown, |clock| {
+        internet_link_at(runtime, state, daemon, &clock)
+    })
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn internet_link_at(
+    runtime: &Path,
+    state: &Path,
+    daemon: u32,
+    clock: &impl ContinuousClock,
+) -> InternetLink {
+    let Some(status) = fresh_report(runtime, state, daemon, clock).map(|report| report.status)
+    else {
+        return InternetLink::Unknown;
+    };
+    match status.internet_link {
+        None => InternetLink::Unknown,
+        Some(false) => InternetLink::Refused,
+        Some(true) => {
+            InternetLink::Admitted((status.condition == Condition::MeshEnforced).then(|| {
+                status
+                    .peers
+                    .iter()
+                    .filter_map(|peer| match peer.endpoint?.ip() {
+                        IpAddr::V4(address) => Some(address),
+                        IpAddr::V6(_) => None,
+                    })
+                    .collect()
+            }))
+        }
+    }
+}
+
 pub(crate) fn clear_status(runtime: &Path) -> Result<(), Failure> {
     private_file::remove(&runtime.join(STATUS_FILE))
         .map_err(|_| local("could not clear the previous mesh status report"))
@@ -964,7 +1020,11 @@ fn fresh_report(
     clock: &impl ContinuousClock,
 ) -> Option<StatusReport> {
     let report = load_from::<StatusReport>(&runtime.join(STATUS_FILE), daemon).ok()??;
+    // The daemon may be hostile. No report outlives its refresh, whatever
+    // bound it names.
+    let (_, until) = report.fresh_until?;
     (ahead(clock, report.fresh_until)
+        && until <= clock.now().checked_add(REPORT_FRESHNESS)?
         && state
             .canonicalize()
             .is_ok_and(|state| report.state_directory == state))
@@ -1501,7 +1561,7 @@ fn write_report(
         status,
     };
     if let Ok(bytes) = serde_json::to_vec(&report) {
-        let _ = private_file::write(&runtime.join(STATUS_FILE), &bytes, true);
+        let _ = private_file::write_report(&runtime.join(STATUS_FILE), &bytes);
     }
 }
 

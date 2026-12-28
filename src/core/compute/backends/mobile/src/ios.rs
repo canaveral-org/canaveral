@@ -6,7 +6,6 @@
 //! operator's explicit opt-in per image, and why it is for trusted code only.
 use crate::android::{no_grant, removed, text_output, PENDING, WORKING};
 use crate::assignment::{offered, Desired, Device, Ended, Offer, Phase, Report};
-use crate::control::{SimulatorControl, Tools};
 use crate::error::refuse;
 use crate::host::{
     ClockSample, Command, CommandRunner, Host, Platform, SupervisorState, SupervisorStatus,
@@ -86,6 +85,32 @@ pub struct SimulatorTarget {
     pub udid: String,
     pub device_set: PathBuf,
     pub companion: PathBuf,
+}
+
+/// This Mac's own tools, for the borrower of one simulator.
+#[derive(Clone)]
+pub struct SimulatorTools {
+    pub commands: Arc<dyn CommandRunner>,
+    /// `simctl` with the lease's device set. The device and what to do come after it.
+    pub simctl: Command,
+    /// Where macOS keeps the reports about crashes.
+    pub home: Option<PathBuf>,
+    pub home_button: bool,
+}
+
+impl SimulatorTools {
+    pub fn simctl(&self, arguments: Vec<String>) -> Result<String> {
+        let mut command = self.simctl.clone();
+        command.argv.extend(arguments);
+        text_output(self.commands.run(&command))
+    }
+
+    /// What macOS reported about the crashed processes of this simulator, and of no other.
+    /// `None` when nobody knows where it keeps that.
+    pub fn crash_reports(&self, udid: &str) -> Option<Vec<Value>> {
+        let reports = traces::crash_reports(self.home.as_deref()?, udid);
+        Some(reports.into_iter().map(|(_, report)| report).collect())
+    }
 }
 
 pub struct IosDriver {
@@ -1154,19 +1179,17 @@ impl IosDriver {
         })
     }
 
-    /// What the lease's borrower does with a ready simulator, in the terms of
-    /// [`Self::target`]. Ask [`Self::lent`] before every use.
-    pub fn control(&self, machine: &Machine) -> Result<SimulatorControl> {
-        let target = self.target(machine)?;
+    /// What this Mac's own tools do for the borrower of a ready simulator, in the terms
+    /// of [`Self::target`].
+    pub fn tools(&self, machine: &Machine, target: &SimulatorTarget) -> Result<SimulatorTools> {
         let mut argv = self.simctl_tool();
         argv.extend(["--set".into(), target.device_set.to_string_lossy().into()]);
-        let tools = Tools {
+        Ok(SimulatorTools {
             commands: Arc::clone(&self.commands),
             simctl: self.command(argv, CONTROL),
             home: self.config.environment.get("HOME").map(PathBuf::from),
             home_button: self.has_home_button(&machine.device)?,
-        };
-        Ok(SimulatorControl::new(target, tools))
+        })
     }
 
     /// Xcode describes each device type in a bundle. 2 is a device without the button.

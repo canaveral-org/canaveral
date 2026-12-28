@@ -4,7 +4,8 @@
 use super::rfb::{DisplayStream, View};
 use super::{
     AgentConnection, CapabilityFuture, CapabilityProvider, CapabilityResult,
-    HostCapabilityProvider, ProviderBindings, TargetConnector, CAPABILITY_QUEUE_DEPTH,
+    HostCapabilityProvider, LifecycleProvider, ProviderBindings, TargetConnector,
+    CAPABILITY_QUEUE_DEPTH,
 };
 use canaveral_capability::{
     Advertisement, DisplayFrames, DisplayOpen, Empty, Operation, Reply, Request, ViewId,
@@ -12,6 +13,7 @@ use canaveral_capability::{
 use canaveral_domain_environment::LeaseTarget;
 use canaveral_domain_foundation::{ErrorCode, NodeActor};
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
@@ -219,20 +221,36 @@ impl CarriedTargets {
 }
 
 /// What the capability API uses for the targets that other nodes carry.
-pub struct CarriedConnector(pub Arc<CarriedTargets>);
+pub struct CarriedConnector {
+    pub targets: Arc<CarriedTargets>,
+    /// Serves every target that has no line here.
+    pub others: Arc<dyn TargetConnector>,
+}
 
 impl TargetConnector for CarriedConnector {
-    fn connect(&self, _: LeaseTarget) -> CapabilityFuture<'_, AgentConnection> {
-        Box::pin(async { Err(ErrorCode::CapabilityUnavailable) })
+    fn connect(&self, target: LeaseTarget) -> CapabilityFuture<'_, AgentConnection> {
+        self.others.connect(target)
     }
 
-    fn reaches(&self, target: LeaseTarget) -> bool {
-        self.0.lines().contains_key(&place(target))
+    fn reaches(&self, node: NodeActor) -> bool {
+        let carries = self.targets.lines().keys().any(|(other, _)| *other == node);
+        carries || self.others.reaches(node)
+    }
+
+    fn managed_agent_generation(&self, target: LeaseTarget) -> Option<NonZeroU64> {
+        self.others.managed_agent_generation(target)
+    }
+
+    fn lifecycle(&self, target: LeaseTarget) -> Option<Arc<LifecycleProvider>> {
+        self.others.lifecycle(target)
     }
 
     fn providers(&self, target: LeaseTarget) -> ProviderBindings {
+        if !self.targets.lines().contains_key(&place(target)) {
+            return self.others.providers(target);
+        }
         let mut bindings = ProviderBindings::default();
-        let provider = self.0.provider();
+        let provider = self.targets.provider();
         for operation in provider.advertisement(target).operations {
             bindings.bind(operation, Some(CapabilityProvider::Host(provider.clone())));
         }
@@ -374,15 +392,26 @@ mod tests {
     #[tokio::test]
     async fn a_line_serves_only_the_lease_of_its_own_node() {
         let targets = Arc::new(CarriedTargets::default());
-        let connector = CarriedConnector(Arc::clone(&targets));
+        let connector = CarriedConnector {
+            targets: Arc::clone(&targets),
+            others: Arc::new(crate::RefusingConnector),
+        };
         let (own, foreign) = (target(1, 5), target(9, 5));
-        assert!(!connector.reaches(own));
+        assert!(!connector.reaches(own.node));
         let mut first = carry(&targets, own).unwrap();
         // Another node that names the same lease takes nothing over.
         let intruder = carry(&targets, foreign).unwrap();
-        assert!(connector.reaches(own));
-        assert!(!connector.reaches(target(1, 6)));
+        assert!(connector.reaches(own.node));
+        // Only the lease with a line is served over it.
+        assert!(!connector.providers(own).uses_guest());
+        let other = target(1, 6);
+        assert!(connector.providers(other).uses_guest());
+        assert!(matches!(
+            connector.connect(other).await,
+            Err(ErrorCode::CapabilityUnavailable)
+        ));
         drop(intruder);
+        assert!(!connector.reaches(foreign.node));
         let answered = async {
             let job = first.next().await.unwrap();
             assert!(matches!(
@@ -406,9 +435,9 @@ mod tests {
         // nothing away.
         let second = carry(&targets, own).unwrap();
         drop(first);
-        assert!(connector.reaches(own));
+        assert!(connector.reaches(own.node));
         drop(second);
-        assert!(!connector.reaches(own));
+        assert!(!connector.reaches(own.node));
         assert!(matches!(
             targets.picture(own, Uuid::from_u128(8), (7, 8)).await,
             Err(ErrorCode::CapabilityUnavailable)

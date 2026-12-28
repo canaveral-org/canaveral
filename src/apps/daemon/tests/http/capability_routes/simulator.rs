@@ -9,44 +9,27 @@ use canaverald::{
 
 const PHONE: &str = "iPhone-17e@iOS-27-3";
 
-/// The fixture's node lends its simulators to one organisation.
-async fn lend(f: &Fixture, organisation_id: Uuid, offers: &Offers) {
-    let local = async || {
-        let kind = QueryKind::LocalNode { node_id: f.node };
-        let query = Query {
-            actor: Actor::Internal,
-            at: time(),
-            kind,
-        };
-        match f.s.read(query).await.unwrap().unwrap().value {
-            View::Resource(Resource::Node(local)) => local,
-            _ => panic!("missing local node"),
-        }
-    };
-    let mut inventory = local().await.inventory;
-    // The fixture's own node is too small for a simulator.
+/// A Mac joins the fixture's cluster, whatever these tests run on.
+async fn mac(f: &Fixture) -> Uuid {
+    let mut inventory = volume_matrix_node(f, f.node).await.inventory;
+    inventory.platform = HostPlatform::Macos;
+    inventory.architecture = "aarch64".into();
     inventory.memory_bytes = 64 << 30;
     inventory.disk = Some(DiskInventory {
         total_bytes: 64 << 30,
         available_bytes: 64 << 30,
     });
-    inventory.reported_at += 1;
+    seed_host(f, id(6100), HostRole::MobileDevice, inventory)
+        .await
+        .id
+}
+
+/// The Mac lends its simulators to one organisation.
+async fn lend(f: &Fixture, mac: Uuid, organisation_id: Uuid, offers: &Offers) {
     let node = NodeActor {
-        node_id: f.node,
-        incarnation: local().await.cluster.incarnation,
+        node_id: mac,
+        incarnation: 1,
     };
-    proposal(
-        &f.s,
-        Actor::Node(node),
-        Mutation::ReportInventory {
-            node_id: node.node_id,
-            incarnation: node.incarnation,
-            inventory,
-        },
-        None,
-        time(),
-    )
-    .await;
     proposal(
         &f.s,
         f.operator,
@@ -54,16 +37,13 @@ async fn lend(f: &Fixture, organisation_id: Uuid, offers: &Offers) {
             node,
             name: None,
             tenancy: Some(NodeTenancy::Dedicated { organisation_id }),
-            roles: Some(NodeRoles {
-                control: true,
-                host: [HostRole::MobileDevice].into(),
-            }),
+            roles: None,
             budgets: Some(NodeBudgets {
                 ephemeral: SIMULATOR_RESOURCES,
                 ..Default::default()
             }),
         },
-        Some(local().await.version),
+        Some(volume_matrix_node(f, mac).await.version),
         time(),
     )
     .await;
@@ -88,7 +68,8 @@ async fn lend(f: &Fixture, organisation_id: Uuid, offers: &Offers) {
 async fn a_project_borrows_a_simulator_with_the_api_the_client_and_an_agent() {
     let f = Fixture::build().await;
     let offers = Arc::new(Offers::default());
-    lend(&f, f.org, &offers).await;
+    let mac = mac(&f).await;
+    lend(&f, mac, f.org, &offers).await;
     let mut diagnostics = Server::fixture_diagnostics::<_, false>(
         f.s.as_ref(),
         Arc::new(hostname_cases::TxtFixture::default()),
@@ -187,7 +168,7 @@ async fn a_project_borrows_a_simulator_with_the_api_the_client_and_an_agent() {
     agent.finish(&[key]).await;
 
     // A Mac that lends to another organisation is not there for this one.
-    lend(&f, f.foreign_org, &offers).await;
+    lend(&f, mac, f.foreign_org, &offers).await;
     assert_eq!(read("project_key").await.json()["items"], json!([]));
     server.stop().await;
 }
@@ -284,7 +265,10 @@ impl Borrower {
         reserve(&f, 6200, 6201, 1).await;
         let targets = Arc::new(CarriedTargets::default());
         // The API runs on a node that does not hold the lease.
-        let connector = Arc::new(CarriedConnector(Arc::clone(&targets)));
+        let connector = Arc::new(CarriedConnector {
+            targets: Arc::clone(&targets),
+            others: Arc::new(canaverald::RefusingConnector),
+        });
         let server = start(f.s.clone(), id(6299), connector, ChangeSignal::default()).await;
         let agent = Peer::new(&server.base, f.project, &f.key);
         Self {

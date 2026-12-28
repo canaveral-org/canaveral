@@ -23,7 +23,7 @@ use std::{
 };
 use tokio::{
     sync::{watch, OwnedSemaphorePermit, Semaphore},
-    time::{interval_at, timeout, Instant, MissedTickBehavior},
+    time::{interval_at, timeout, timeout_at, Instant, MissedTickBehavior},
 };
 use uuid::Uuid;
 
@@ -167,7 +167,7 @@ fn request_scope(query: Option<&str>) -> ApiResult<(WatchScope, Option<String>)>
     Ok((scope, input.cursor))
 }
 
-fn check_host(parts: &Parts, origin: &str, secure: bool) -> ApiResult<()> {
+pub(crate) fn check_host(parts: &Parts, origin: &str, secure: bool) -> ApiResult<()> {
     let bad = ErrorCode::OriginRejected;
     let host = auth::single_header(&parts.headers, header::HOST.as_str(), bad)?
         .and_then(|host| host.parse::<Authority>().ok())
@@ -238,13 +238,15 @@ pub(crate) async fn upgrade<S: Store + 'static>(
     let pending = state.watch_limits.handshake()?;
     let actor = auth::authenticate(&parts.headers)
         .map_or(Actor::Anonymous, |credentials| credentials.actor);
+    // When the store does not answer in time, the stream says so itself.
+    let deadline = Instant::now() + READ_LIMIT.min(state.config.limits.request_timeout / 2);
+    let source = crate::api::source(&parts.extensions);
+    let known = state.unknown_callers.check(&state, source, actor);
+    if let Ok(known) = timeout_at(deadline, known).await {
+        known?;
+    }
     let changes = state.config.change_signal.subscribe();
-    let access = match timeout(
-        READ_LIMIT.min(state.config.limits.request_timeout / 2),
-        prepare_access(&state, actor, scope, cursor),
-    )
-    .await
-    {
+    let access = match timeout_at(deadline, prepare_access(&state, actor, scope, cursor)).await {
         Ok(access) => access,
         Err(_) => Err(WatchRefusal::StoreUnavailable),
     };
@@ -304,7 +306,7 @@ fn refusal(code: ErrorCode, established: bool) -> WatchRefusal {
     }
 }
 
-async fn stopped(stop: Option<watch::Receiver<()>>) {
+pub(crate) async fn stopped(stop: Option<watch::Receiver<()>>) {
     if let Some(mut stop) = stop {
         let _ = stop.changed().await;
     } else {
@@ -401,7 +403,7 @@ async fn serve_watch<S: Store>(
                 if at >= expires_at {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(expires_at - at)).await;
+                tokio::time::sleep(committed_seconds(expires_at - at)).await;
             }
         } else {
             std::future::pending::<()>().await;

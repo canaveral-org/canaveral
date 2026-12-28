@@ -9,9 +9,10 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context,
+    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use crate::{
@@ -21,17 +22,26 @@ use crate::{
         errors,
         forms::{self, BudgetForm},
         route::Route,
-        text::{self, cluster, nodes as words},
+        text::{
+            self, cluster,
+            nodes::{self as words, Names},
+        },
     },
 };
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, FieldSpec},
-    map::{self, MapView},
+    map::{self, At, MapView},
     node::NodeScreen,
     secret_dialog::{self, SecretDialog},
     Navigate,
 };
+
+/// The names of the machines read, for a record that has only their IDs.
+pub(super) fn names(nodes: &Entity<Live<Vec<Node>>>, cx: &App) -> Names {
+    let nodes = nodes.read(cx).state().loaded().into_iter().flatten();
+    nodes.map(|node| (node.id, node.name.clone())).collect()
+}
 
 /// The reads, made once an operator is signed in.
 struct Reads {
@@ -142,8 +152,20 @@ impl NodesScreen {
 
     /// Opens `node` beside the map, or closes what is there. The caller is
     /// about to draw this screen.
-    pub fn show(&mut self, node: Option<(Id, Entity<NodeScreen>)>) {
+    pub fn show(&mut self, node: Option<(Id, Entity<NodeScreen>)>, cx: &mut Context<Self>) {
+        let id = |open: &Option<(Id, _)>| open.as_ref().map(|(id, _)| *id);
+        if id(&self.open) != id(&node) {
+            self.leave(cx);
+        }
         self.open = node;
+    }
+
+    /// Another screen takes the place of this one, or another panel that of
+    /// the one beside the map. So nothing in it is pointed at any more.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if let Some(reads) = &self.reads {
+            reads.map.update(cx, |map, cx| map.unpoint(cx));
+        }
     }
 
     /// Draws nothing. Back, Forward and a link leave the focus with all of the
@@ -171,11 +193,20 @@ impl NodesScreen {
     /// The panel beside the map, while a node is open.
     fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, node) = self.open.clone()?;
+        // Before the map itself is drawn, or the panel would start with what
+        // was known when it was last on screen.
+        reads.map.update(cx, |map, cx| map.seen(cx));
         let machine = reads.map.read(cx).machine(id, cx);
         // Its own read is the first to know of a new name.
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
-        node.update(cx, |node, _| node.machine = machine);
+        let lit = reads.map.downgrade();
+        node.update(cx, |node, cx| {
+            node.show(machine, cx);
+            node.point = Some(Rc::new(move |app, on, cx| {
+                let _ = lit.update(cx, |map, cx| map.point(At::Panel, app, on, cx));
+            }));
+        });
         let name = SharedString::from(name.unwrap_or_else(|| Route::Node(id).title().into()));
         let map = reads.map.clone();
         let navigate = self.navigate.clone();
@@ -291,6 +322,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -324,6 +356,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         let screen = cx.entity().downgrade();
         let shown: change_dialog::Done = Box::new(move |window, cx| {
@@ -337,7 +370,8 @@ impl NodesScreen {
     }
 
     /// Opens the dialog that revokes a join token.
-    pub fn revoke(&mut self, id: Id, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn revoke(&mut self, token: &JoinToken, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, version) = (token.id, token.version);
         let Some(tokens) = self.tokens().cloned() else {
             return;
         };
@@ -349,8 +383,10 @@ impl NodesScreen {
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
+        change_dialog::takes_away(&self.dialog, cluster::token_name(token), cx);
     }
 
     /// Opens the dialog of a step of a control membership change.
@@ -408,6 +444,7 @@ impl NodesScreen {
                 }
             },
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -472,6 +509,7 @@ impl NodesScreen {
             cx,
         );
         let tokens = reads.tokens.clone();
+        let names = names(&reads.nodes, cx);
         let list = kit::live(
             "tokens-data",
             reads.tokens.read(cx).state(),
@@ -481,10 +519,10 @@ impl NodesScreen {
             },
             move |_, _, cx| tokens.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
+                let rows = cluster::tokens_in_order(items)
+                    .into_iter()
                     .map(|token| {
-                        let (id, version) = (token.id, token.version);
+                        let (id, revoked) = (token.id, token.clone());
                         let actions = if token.state == JoinTokenState::Available {
                             vec![kit::action(
                                 ElementId::Name(format!("revoke-{id}").into()),
@@ -492,7 +530,7 @@ impl NodesScreen {
                                 Some(cluster::revoke(token)),
                                 true,
                                 cx.listener(move |this, _, window, cx| {
-                                    this.revoke(id, version, window, cx)
+                                    this.revoke(&revoked, window, cx)
                                 }),
                             )
                             .into_any_element()]
@@ -501,8 +539,8 @@ impl NodesScreen {
                         };
                         ListRow {
                             main: cluster::token_name(token),
-                            beside: cluster::token_detail(token),
-                            name: cluster::token_row_name(token),
+                            beside: cluster::token_detail(token, &names),
+                            name: cluster::token_row_name(token, &names),
                             current: false,
                             actions,
                         }
@@ -530,6 +568,7 @@ impl NodesScreen {
 
     fn control_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let control = reads.control.clone();
+        let names = names(&reads.nodes, cx);
         kit::live(
             "control-data",
             reads.control.read(cx).state(),
@@ -551,7 +590,7 @@ impl NodesScreen {
                     )
                     .into_any_element()
                 };
-                let pending = match cluster::pending(report) {
+                let pending = match cluster::pending(report, &names) {
                     None => div()
                         .flex()
                         .flex_col()
@@ -587,7 +626,7 @@ impl NodesScreen {
                     .awaiting_confirmation
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::awaiting(item);
+                        let (node, detail) = cluster::awaiting(item, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -601,7 +640,7 @@ impl NodesScreen {
                     .progress
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::progress(item);
+                        let (node, detail) = cluster::progress(item, report.current.leader, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -622,7 +661,7 @@ impl NodesScreen {
                     ))
                     .child(kit::fields(
                         "control-fields",
-                        cluster::committed(report),
+                        cluster::committed(report, &names),
                         cx,
                     ))
                     .child(kit::section(

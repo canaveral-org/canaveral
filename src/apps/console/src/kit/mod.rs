@@ -2,6 +2,7 @@
 //! one that names GPUI Kit's component library, so the library can be changed
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
+pub mod app_menu;
 mod bars;
 pub mod card;
 mod cards;
@@ -14,15 +15,17 @@ pub mod machine;
 pub mod mark;
 pub mod menu;
 pub mod meter;
+mod miniature;
 mod paint;
 pub mod ring;
+mod said;
 pub mod screen;
 pub mod search;
 pub mod theme;
 pub mod tile;
 pub mod timeline;
 
-use std::rc::Rc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{
     base::{actions::Cancel, A11yDisabledExt as _},
@@ -32,31 +35,31 @@ use gpui_kit::{
         clipboard::Clipboard,
         input::{Input, InputEvent, InputState},
         label::Label,
-        live_region::LiveRegion,
-        menu::{DropdownMenu as _, PopupMenuItem},
         radio::{Radio, RadioGroup},
         scroll::ScrollableElement as _,
-        ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, StyledExt as _,
-        TitleBar, WindowExt as _,
+        ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, WindowExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, Anchor, AnyElement, App, AppContext as _, ClickEvent, Context, Decorations, Div, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
-    Pixels, RenderOnce, Role, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, TestSupportExt as _, Toggled, Window,
+    px, AnyElement, App, AppContext as _, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Pixels, RenderOnce, Role,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription,
+    TestSupportExt as _, Toggled, Window,
 };
 
 use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
+    side_panel, side_panel_of, small_cards, spoken, technical, uneven_cards,
 };
-pub use charts::{chip, copies, joined, meter, ring, sparkline};
+pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
-pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
+pub use menu::{more, pick, pick_field, Pick};
+pub use miniature::{miniature, Picture};
+pub use said::{announce, announced, announcement, problem, Announced};
 
 pub use colors::colors;
 
@@ -66,13 +69,6 @@ pub fn init(cx: &mut App) {
     // Tab would leave a menu open behind it, where Escape no longer closes it.
     cx.bind_keys(["tab", "shift-tab"].map(|key| KeyBinding::new(key, Cancel, Some("PopupMenu"))));
     theme::init(cx);
-}
-
-/// The top of the window, with its title and buttons, where the desktop leaves
-/// that to the application, as GNOME does on Wayland. It also moves the window.
-pub fn title_bar(title: &'static str, window: &Window) -> Option<impl IntoElement> {
-    matches!(window.window_decorations(), Decorations::Client { .. })
-        .then(|| TitleBar::new().child(Label::new(title).id("title").text_sm()))
 }
 
 pub type OnSelect = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -130,7 +126,16 @@ impl RenderOnce for Tool {
 /// control that the keyboard moves to into view. `id` keeps the place in one
 /// screen apart from the place in another.
 pub fn scrolling(id: impl Into<ElementId>, area: Div) -> impl IntoElement {
-    area.flex_1().min_h_0().overflow_y_scrollbar().id(id)
+    let area = area.flex_1().min_h_0().overflow_y_scrollbar().id(id);
+    div()
+        .id("scroll-area")
+        // The tests compare the place of the focus with this.
+        .test_support()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .child(area)
 }
 
 /// Shows around `view` that the keyboard works in it. This is for one that
@@ -271,32 +276,20 @@ pub fn named_main_action(
     )
 }
 
-/// Three dots that open a menu of what is seldom done, such as removing.
-/// `name` says what the menu is about.
-pub fn more(
+/// The [`main_action`] of a form that takes something away for good.
+pub fn danger_action(
     id: impl Into<ElementId>,
-    name: String,
+    label: &'static str,
     enabled: bool,
-    entries: Vec<(String, OnSelect)>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
-    let title = name.clone();
-    Button::new(id)
-        .ghost()
-        .icon(Icon::Ellipsis)
-        .accessibility_label(name)
-        .disabled(!enabled)
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-            entries.iter().fold(
-                menu.accessibility_label(title.clone()),
-                |menu, (label, on_select)| {
-                    let on_select = on_select.clone();
-                    menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .on_click(move |_, window, cx| on_select(window, cx)),
-                    )
-                },
-            )
-        })
+    div().flex().child(
+        Button::new(id)
+            .danger()
+            .label(label)
+            .disabled(!enabled)
+            .on_click(on_click),
+    )
 }
 
 /// A one-line text field with a visible label, which is also its name for a
@@ -424,6 +417,7 @@ pub fn pressable(
         surface,
         expanded: None,
         focus: None,
+        on_point: None,
         chosen: None,
         on_press: Box::new(on_press),
     }
@@ -438,11 +432,21 @@ pub struct Pressable {
     surface: Div,
     expanded: Option<bool>,
     focus: Option<FocusHandle>,
+    on_point: Option<OnPoint>,
     chosen: Option<bool>,
     on_press: OnPress,
 }
 
+/// Hears whether the pointer or the keyboard is on something.
+type OnPoint = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
 impl Pressable {
+    /// Hears when the pointer or the keyboard comes to the button or leaves it.
+    pub fn on_point(mut self, on_point: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_point = Some(Rc::new(on_point));
+        self
+    }
+
     /// Says whether what the button shows and hides is there now.
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.expanded = Some(expanded);
@@ -468,9 +472,22 @@ impl RenderOnce for Pressable {
         let focus = self.focus.unwrap_or_else(|| own.read(cx).clone());
         let focus = focus.tab_index(0).tab_stop(true);
         let ring = cx.theme().ring;
+        if let Some(on_point) = self.on_point.clone() {
+            // The window draws again whenever the focus moves.
+            let id = ElementId::NamedChild(Arc::new(self.id.clone()), "pointed".into());
+            let was = window.use_keyed_state(id, cx, |_, _| false);
+            let is = focus.is_focused(window);
+            if *was.read(cx) != is {
+                was.update(cx, |was, _| *was = is);
+                window.defer(cx, move |window, cx| on_point(is, window, cx));
+            }
+        }
         self.surface
             .id(self.id)
             .test_support()
+            .when_some(self.on_point, |this, on_point| {
+                this.on_hover(move |over, window, cx| on_point(*over, window, cx))
+            })
             .role(match self.chosen {
                 Some(_) => Role::RadioButton,
                 None => Role::Button,
@@ -492,6 +509,16 @@ impl RenderOnce for Pressable {
     }
 }
 
+/// A button that is in use, with the surface that a tab in use has.
+#[derive(IntoElement)]
+struct Chosen(Button);
+
+impl RenderOnce for Chosen {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        self.0.bg(look::hsla(palette(cx).tile))
+    }
+}
+
 /// Ways to look at the same thing, side by side, of which one is in use.
 pub fn views<const N: usize>(
     id: &'static str,
@@ -504,14 +531,15 @@ pub fn views<const N: usize>(
     let buttons = labels.into_iter().enumerate().map(|(index, label)| {
         let on_change = on_change.clone();
         let button = Button::new(label).label(label);
-        let button = if index == chosen {
-            button
-                .selected(true)
-                .accessibility_label(format!("{label}, shown now"))
+        let button = button
+            .ghost()
+            .on_click(move |_, window, cx| on_change(&index, window, cx));
+        if index == chosen {
+            let name = format!("{label}, shown now");
+            Chosen(button.accessibility_label(name)).into_any_element()
         } else {
-            button.ghost()
-        };
-        button.on_click(move |_, window, cx| on_change(&index, window, cx))
+            button.into_any_element()
+        }
     });
     div()
         .id(id)
@@ -520,86 +548,6 @@ pub fn views<const N: usize>(
         .flex()
         .gap_1()
         .children(buttons)
-}
-
-/// One thing to choose in a [`pick`].
-pub struct Pick {
-    pub label: String,
-    /// Why it cannot be chosen, if it cannot.
-    pub refused: Option<&'static str>,
-}
-
-/// A small menu that shows what is chosen, such as "Example Lab", and lists the
-/// others when it opens. What cannot be chosen comes last and says why.
-pub fn pick(
-    id: &'static str,
-    name: &'static str,
-    options: Vec<Pick>,
-    selected: Option<usize>,
-    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let shown = selected
-        .and_then(|selected| options.get(selected))
-        .map_or(name.into(), |option| {
-            SharedString::from(option.label.clone())
-        });
-    let options: Rc<Vec<_>> = Rc::new(options);
-    let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
-        .min_w_0()
-        .accessibility_label(format!("{name}, {shown}"))
-        // Not `label`, which does not cut off a name that has no room.
-        .child(div().min_w_0().truncate().child(shown))
-        .dropdown_caret(true)
-        .dropdown_menu(move |menu, _, _| {
-            let (open, refused): (Vec<_>, Vec<_>) = options
-                .iter()
-                .enumerate()
-                .partition(|(_, option)| option.refused.is_none());
-            let mut menu = menu.accessibility_label(name).scrollable(true);
-            for (index, option) in open {
-                let on_change = on_change.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(option.label.clone())
-                        .checked(selected == Some(index))
-                        .on_click(move |_, window, cx| on_change(index, window, cx)),
-                );
-            }
-            if !refused.is_empty() {
-                menu = menu.separator();
-            }
-            for (_, option) in refused {
-                let why = option.refused.unwrap_or_default();
-                let label = SharedString::from(option.label.clone());
-                menu = menu.item(
-                    PopupMenuItem::element({
-                        let label = label.clone();
-                        move |_, _| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .py_1()
-                                .child(label.clone())
-                                .child(div().text_xs().child(why))
-                        }
-                    })
-                    .accessibility_label(format!("{label}. {why}"))
-                    .disabled(true),
-                );
-            }
-            menu
-        });
-    div()
-        .id(SharedString::from(format!("{id}-group")))
-        .role(Role::Group)
-        .test_support()
-        .aria_label(name)
-        // Not a flex box: the library puts a box around the button that would
-        // stay as wide as the whole name in one.
-        .min_w_0()
-        .max_w_64()
-        .child(menu)
 }
 
 /// A box to tick, with its words as its name.
@@ -805,14 +753,6 @@ pub fn rows(
         .children(rows)
 }
 
-/// Text that is only read out, each time it changes.
-pub fn announcement(id: &'static str, text: impl Into<SharedString>) -> impl IntoElement {
-    LiveRegion::new(id, text)
-        .absolute()
-        .size_0()
-        .overflow_hidden()
-}
-
 /// What a screen shows for data it reads, in every state but
 /// [`LiveState::Loaded`], which `loaded` draws. A screen shows its own
 /// signed-out form, with [`signed_out`], before it gets here.
@@ -844,11 +784,7 @@ pub fn live<T>(
             .flex()
             .flex_col()
             .gap_3()
-            .child(paragraphs(
-                "failed",
-                vec![wording.what.to_string(), wording.then.to_string()],
-                cx,
-            ))
+            .child(problem("failed", wording, cx))
             .child(button("reload", TRY_AGAIN, reload))
             .into_any_element(),
         LiveState::Loaded(value) => loaded(value),
@@ -860,8 +796,8 @@ pub fn live<T>(
 /// why, and Try again when connecting again could help.
 pub fn signed_out(
     texts: Vec<String>,
-    can_retry: bool,
-    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    action: Option<&'static str>,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     cx: &App,
 ) -> impl IntoElement {
     div()
@@ -869,8 +805,8 @@ pub fn signed_out(
         .flex_col()
         .gap_4()
         .child(paragraphs("unavailable", texts, cx))
-        .when(can_retry, move |this| {
-            this.child(button("try-again", TRY_AGAIN, retry))
+        .when_some(action, move |this, label| {
+            this.child(button("try-again", label, on_click))
         })
 }
 
@@ -906,9 +842,13 @@ pub fn open_dialog_while(
             .close_button(dismissable)
             .keyboard(dismissable)
             .overlay_closable(dismissable)
-            // Enter is for what has the focus. From a choice, which does
-            // nothing with it, it would close the dialog without an answer.
-            .on_ok(|_, _, _| false)
+            // Enter is for what has the focus, so it goes on to a button.
+            // From a choice, which does nothing with it, it would close the
+            // dialog without an answer.
+            .on_ok(|_, _, cx| {
+                cx.propagate();
+                false
+            })
             .child(content.clone())
     });
 }

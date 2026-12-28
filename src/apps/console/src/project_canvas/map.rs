@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use canaveral_sdk::types::{
     HostnameStatus, Id, IngressStatus, Node, PermanentManager, PermanentRouteConfigBackend,
     PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumePlacement,
-    VolumeResource, VolumeState,
+    VolumeResource,
 };
 
 use super::text;
 use crate::{
     canvas::{BlockRow, BlockState, BlockVisual, Tone},
-    model::services,
+    model::services::{self, Rest},
 };
 
 /// One thing of a project, by what it is and its ID.
@@ -22,6 +22,9 @@ pub enum Thing {
     Route(Id),
     Service(Id),
     Volume(Id),
+    /// The service that the form beside the canvas is about to make. It is not
+    /// in the project yet.
+    New,
 }
 
 /// A line that exists: what is at its start uses what is at its end.
@@ -47,6 +50,29 @@ pub struct Answers<'a> {
     pub nodes: &'a [Node],
 }
 
+/// An address as it is read, and as it is used elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Address {
+    pub shown: String,
+    pub copied: String,
+}
+
+impl Address {
+    fn of(route: &RouteResource) -> Self {
+        match &route.spec.workload.config.listener {
+            PermanentRouteConfigListener::Https(https) => {
+                let shown = format!("https://{}", https.hostname);
+                let copied = shown.clone();
+                Self { shown, copied }
+            }
+            PermanentRouteConfigListener::Tcp(tcp) => Self {
+                shown: text::tcp_port(tcp.port),
+                copied: tcp.port.to_string(),
+            },
+        }
+    }
+}
+
 /// Something known of a thing: its name and its value.
 pub type Fact = (&'static str, String);
 
@@ -58,6 +84,8 @@ pub struct Map {
     /// room for it. A service has a panel that reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
+    /// What there is to copy of each public address.
+    pub addresses: BTreeMap<Thing, Address>,
 }
 
 /// The block of a service that is not made yet: what it will be called, the
@@ -84,6 +112,8 @@ impl Map {
             map.volume(volume, &answers);
         }
         for route in answers.routes {
+            let address = Address::of(route);
+            map.addresses.insert(Thing::Route(route.id), address);
             map.route(route, &answers);
         }
         map
@@ -94,6 +124,13 @@ impl Map {
         let copies = services::copies(service);
         let nodes: BTreeSet<_> = copies.iter().filter_map(|copy| copy.node).collect();
         let nodes = text::nodes(&nodes, answers.nodes);
+        let containers = &service.spec.workload.config.containers;
+        let image = containers
+            .first()
+            .and_then(|first| text::image(&first.image, containers.len() - 1));
+        let detail = image
+            .or(nodes.map(text::on))
+            .unwrap_or_else(|| text::what(thing).into());
         let mut missing = false;
         for volume in used_volumes(service) {
             if answers.volumes.iter().any(|known| known.id == volume) {
@@ -105,7 +142,7 @@ impl Map {
                 missing = true;
             }
         }
-        let mut state = text::service_state(service, &copies);
+        let (mut state, copies) = text::service_state(service, copies);
         if missing && state.tone != Tone::Danger && service.state == PermanentState::Desired {
             state = BlockState {
                 tone: Tone::Danger,
@@ -116,9 +153,9 @@ impl Map {
             thing,
             BlockVisual {
                 label: service.spec.name.clone(),
-                detail: Some(nodes.map_or_else(|| text::what(thing).into(), text::on)),
+                detail: Some(detail),
                 state: Some(state),
-                copies: text::copies(&copies),
+                copies,
                 ..Default::default()
             },
         );
@@ -149,11 +186,7 @@ impl Map {
             let node = BTreeSet::from([local.node_id]);
             facts.extend(text::nodes(&node, answers.nodes).map(|node| (text::NODE, node)));
         }
-        let state = if volume.state == VolumeState::Deleting {
-            text::removing()
-        } else {
-            text::volume_state(volume, !users.is_empty())
-        };
+        let state = text::volume_state(volume, !users.is_empty());
         self.blocks.insert(
             thing,
             BlockVisual {
@@ -180,6 +213,7 @@ impl Map {
         let mut rows = Vec::new();
         let mut facts = vec![(text::AUDIENCE, text::audience(&config.audience))];
         let mut gone = None;
+        let mut stopped = false;
         let mut published: Option<&[IngressStatus]> = None;
         match &config.backend {
             PermanentRouteConfigBackend::Service(backend) => {
@@ -192,6 +226,7 @@ impl Map {
                             from: thing,
                             to: Thing::Service(service.id),
                         });
+                        stopped = matches!(services::rest(service), Some(Rest::Stopped(_)));
                         // A service without published ports answers without a list.
                         published = Some(service.ingress_routes.as_deref().unwrap_or_default());
                     }
@@ -216,10 +251,12 @@ impl Map {
             // Only a TCP port is published. How a hostname does is in its claim.
             _ => match &config.listener {
                 PermanentRouteConfigListener::Tcp(_) => published.map(|published| {
-                    text::port_state(published.iter().find(|status| status.route_id == route.id))
+                    let status = published.iter().find(|status| status.route_id == route.id);
+                    text::port_state(status, stopped)
                 }),
                 PermanentRouteConfigListener::Https(_) => answers.hostnames.map(|claims| {
-                    text::hostname_state(claims.iter().find(|claim| claim.route_id == route.id))
+                    let claim = claims.iter().find(|claim| claim.route_id == route.id);
+                    text::hostname_state(claim, stopped)
                 }),
             },
         };

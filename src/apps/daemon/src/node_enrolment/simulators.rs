@@ -325,7 +325,7 @@ impl<'a> Worker<'a> {
     }
 
     fn start_steps(&mut self, host: &Arc<Host>, answer: Leases, sampled: Duration) {
-        let Leases { at, leases } = answer;
+        let Leases { at, leases, .. } = answer;
         let node = self.subject.actor();
         let held: BTreeSet<_> = leases
             .iter()

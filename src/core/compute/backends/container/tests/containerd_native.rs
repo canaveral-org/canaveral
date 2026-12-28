@@ -5,6 +5,9 @@ mod native_directories;
 #[path = "support/native_registry.rs"]
 mod native_registry;
 #[cfg(target_os = "linux")]
+#[path = "support/native_reuse.rs"]
+mod native_reuse;
+#[cfg(target_os = "linux")]
 #[path = "support/registry.rs"]
 mod registry_fixture;
 
@@ -29,7 +32,7 @@ mod linux {
     const DEADLINE_CASE: &str = "containerd_cgroup_watchdog_stops_without_engine_call";
     const FIXTURE: &str = "CNV_CONTAINER_FIXTURE";
     const IMAGE: &str =
-        "registry-1.docker.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
+        "mirror.gcr.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
     const NAMESPACE: &str = "org-00000000000000000000000000000001";
 
     pub(super) fn require_started(root: &Path, outcome: Result<Outcome, Error>) {
@@ -302,6 +305,8 @@ mod linux {
         if arguments.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
             println!("{REGISTRY_CASE}: test");
+            println!("{}: test", crate::native_reuse::CASE);
+            println!("{}: test", crate::native_reuse::REBOOT_CASE);
             println!("{NETWORK_CASE}: test");
             println!("{DEADLINE_CASE}: test");
             println!("{}: test", crate::native_directories::CASE);
@@ -321,28 +326,30 @@ mod linux {
         let root = PathBuf::from(root);
         let registry_only = arguments.iter().any(|arg| arg == "--registry-only");
         let directories_only = arguments.iter().any(|arg| arg == "--directories-only");
+        let reuse_only = arguments.iter().any(|arg| arg == "--reuse-only");
+        let after_reboot = arguments.iter().any(|arg| arg == "--after-reboot");
         if !arguments.iter().any(|arg| arg == "--privileged") {
-            for registry in [true, false] {
-                if directories_only && !registry {
-                    continue;
-                }
+            // The reuse case goes last: it leaves its image for the reboot case.
+            let passes: &[&[&str]] = if directories_only {
+                &[&["--registry-only", "--directories-only"]]
+            } else if after_reboot {
+                &[&["--registry-only", "--after-reboot"]]
+            } else {
+                &[&["--registry-only"], &[], &["--reuse-only"]]
+            };
+            for pass in passes {
                 let mut child = Command::new("sudo");
                 child
                     .args(["-n", "env"])
                     .arg(format!("{FIXTURE}={}", root.display()));
-                if registry {
+                if !pass.is_empty() {
                     child.arg(format!(
                         "SSL_CERT_FILE={}",
                         root.join("registry-ca.pem").display()
                     ));
                 }
                 child.arg(env::current_exe().unwrap()).arg("--privileged");
-                if registry {
-                    child.arg("--registry-only");
-                }
-                if directories_only {
-                    child.arg("--directories-only");
-                }
+                child.args(*pass);
                 assert!(
                     child.status().unwrap().success(),
                     "native containerd acceptance failed"
@@ -408,6 +415,19 @@ mod linux {
             organisation: id(1),
             project: id(8),
         };
+        let reuse_request = |operation| {
+            let mut request = request(operation, 1);
+            request.execution.workload = id(11);
+            request
+        };
+        if after_reboot {
+            crate::native_reuse::after_reboot(&root, project, &reuse_request, open, &floors);
+            return;
+        }
+        if reuse_only {
+            crate::native_reuse::run(&root, project, &reuse_request, open, &floors);
+            return;
+        }
         if registry_only || directories_only {
             let directory_request = |operation| {
                 let mut request = request(operation, 1);
@@ -654,6 +674,7 @@ mod linux {
                 println!("native in-task x86-64 fork, creat and open syscalls confirmed");
                 println!("native shell writes to stdout and stderr under set -e");
                 println!("native libc positional writes and sendfile response bytes confirmed");
+                println!("native port 80 without a capability confirmed");
                 println!("native preadv2, pwritev2 and clone3 syscalls return ENOSYS");
                 for name in [
                     "unshare",
@@ -664,6 +685,7 @@ mod linux {
                     "mknod",
                     "PID limit",
                     "tmpfs limit",
+                    "/run tmpfs limit",
                     "unprivileged socket(AF_NETLINK, NETLINK_ROUTE)",
                     "/proc/uptime mask",
                 ] {
@@ -824,7 +846,7 @@ mod linux {
         // A fresh journal against the same engine, as on a re-joined host,
         // reads the namespace the first journal labelled as another journal's.
         assert_eq!(
-            runtime.namespace_claim(request(1206, 3).execution).unwrap(),
+            runtime.namespace_claim().unwrap(),
             NamespaceClaim::ThisJournal
         );
         drop(runtime);
@@ -833,19 +855,14 @@ mod linux {
         std::fs::create_dir(&rejoined).unwrap();
         std::fs::set_permissions(&rejoined, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut fresh = open_at(&rejoined);
-        let NamespaceClaim::OtherJournal(previous) =
-            fresh.namespace_claim(request(1206, 3).execution).unwrap()
-        else {
+        let NamespaceClaim::OtherJournal(previous) = fresh.namespace_claim().unwrap() else {
             panic!("a fresh journal did not read the namespace as another journal's");
         };
         println!("a fresh journal reads the namespace as another journal's");
         // The operator's clear removes the emptied namespace and its images.
         let cleared = fresh.clear_foreign_namespace(previous).unwrap();
         assert!(cleared.is_ok(), "namespace clear refused: {cleared:?}");
-        assert_eq!(
-            fresh.namespace_claim(request(1206, 3).execution).unwrap(),
-            NamespaceClaim::Absent
-        );
+        assert_eq!(fresh.namespace_claim().unwrap(), NamespaceClaim::Absent);
         assert!(ctr(&root, &["namespaces", "list", "--quiet"])
             .lines()
             .all(|name| name != NAMESPACE));

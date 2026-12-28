@@ -154,6 +154,18 @@ impl Settings {
     }
 }
 
+/// The folder of the simulators changes only while lending is off and nothing is
+/// left. The daemon could otherwise start one in the old folder and look for it in
+/// the new one.
+pub(super) fn may_move(known: &Settings, storage: &Path, borrowed: bool) -> Result<(), Failure> {
+    if known.storage != storage && (known.enabled || borrowed) {
+        return Err(local(
+            "to move the simulators, first run `canaverald simulators disable` and wait until `canaverald simulators status` says that none is borrowed",
+        ));
+    }
+    Ok(())
+}
+
 fn default_storage() -> Result<PathBuf, Failure> {
     std::env::home_dir()
         .map(|home| home.join(".canaveral/simulators"))
@@ -177,11 +189,8 @@ impl Enable {
             devices: BTreeSet::new(),
         };
         let host = Host::native(state, &settings)?;
-        if known.is_some_and(|known| known.storage != settings.storage) && !host.leases().is_empty()
-        {
-            return Err(local(
-                "simulators are still borrowed; disable them and wait until they are gone before you move them",
-            ));
+        if let Some(known) = known {
+            may_move(&known, &settings.storage, !host.leases().is_empty())?;
         }
         let installed = host.installed()?;
         let devices = if self.only.is_empty() {

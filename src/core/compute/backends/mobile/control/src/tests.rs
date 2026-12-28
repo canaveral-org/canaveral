@@ -1,8 +1,8 @@
 //! The borrower's requests against a stand-in for the companion that speaks its protocol.
 
 use super::*;
-use crate::{Command, CommandOutput, CommandRunner, RunFailure};
 use canaveral_capability::{AppCrash, AppLogLine, ByteRange, Manifest};
+use canaveral_mobile::{Command, CommandOutput, CommandRunner, RunFailure};
 use hyper::body::{Bytes, Frame};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo};
@@ -141,7 +141,7 @@ impl Fake {
             }
         });
         let simctl = Arc::new(Simctl::default());
-        let tools = Tools {
+        let tools = SimulatorTools {
             commands: Arc::clone(&simctl) as _,
             simctl: Command {
                 argv: vec!["simctl".into(), "--set".into(), "own".into()],

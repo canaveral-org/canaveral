@@ -13,7 +13,6 @@ use crate::model::format;
 
 pub const INSTALLATION_SECTION: &str = "Installation queue";
 pub const QUEUE_LOADING: &str = "Loading the installation's queue…";
-pub const OPERATOR_ONLY: &str = "Only an operator of the installation sees how many requests wait in it. The requests of a project are below.";
 
 pub const LIST: &str = "Ephemeral requests";
 pub const LOADING: &str = "Loading ephemeral requests…";
@@ -86,7 +85,7 @@ pub const FENCED: &str = "Fenced";
 pub const ENDED: &str = "Ended";
 
 pub const WAITING: &str = "Waiting requests";
-pub const HELD: &str = "Held requests";
+pub const HELD: &str = "Running requests";
 pub const MAX_SIZE: &str = "Largest request";
 pub const MAX_LIFETIME: &str = "Longest lease";
 pub const MAX_QUEUE: &str = "Longest wait";
@@ -192,7 +191,7 @@ fn refusal(refusal: &EphemeralRequestRefusal) -> String {
         EphemeralRequestRefusal::EphemeralQuota => "the project's quota is used up".into(),
         EphemeralRequestRefusal::EphemeralPolicyDenied => "the policy does not allow it".into(),
         EphemeralRequestRefusal::EphemeralUnsatisfiable => {
-            "no node of the installation could ever take it".into()
+            "no machine of the installation could ever take it".into()
         }
         EphemeralRequestRefusal::Unknown(other) => {
             format!("a reason this Console does not know ({other})")
@@ -297,7 +296,7 @@ pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
             "It waits because the project's or the organisation's quota is used up.".into()
         }
         Some(EphemeralPlacementReason::Unavailable) => {
-            "It waits because no node can take it now.".into()
+            "It waits because no machine can take it now.".into()
         }
         Some(EphemeralPlacementReason::Unknown(other)) => {
             format!("It waits for a reason this Console does not know ({other}).")
@@ -307,11 +306,11 @@ pub fn placement(placement: &EphemeralPlacement) -> Vec<String> {
 }
 
 fn capacity(capacity: &EphemeralCapacity) -> String {
-    format!(
-        "{} at most, {} in all",
-        capacity.count,
-        nodes::amounts(&capacity.resources)
-    )
+    let amounts = nodes::amounts(&capacity.resources);
+    if amounts == nodes::NO_LIMIT {
+        return format!("{} at most", capacity.count);
+    }
+    format!("{} at most, {amounts} in all", capacity.count)
 }
 
 /// A policy, under plain labels.

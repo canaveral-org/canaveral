@@ -350,6 +350,33 @@ fn a_start_that_can_never_succeed_fails_and_a_passing_refusal_is_retried() {
 }
 
 #[test]
+fn a_start_that_keeps_failing_is_given_up_after_its_limit() {
+    let mut fx = Fixture::new();
+    let lease = fx.request.lease.as_mut().unwrap();
+    lease.deadline = 10 + 10 * PREPARE_LIMIT.as_secs();
+    lease.max_deadline = lease.deadline;
+    let code = ErrorCode::CannotStageInstanceDiskOrBootFiles;
+    let fail = |at| {
+        let failure = DriverError::Failed(code);
+        fx.provider
+            .engine
+            .inject(Operation::Prepare, Injection::Before, failure);
+        apply(&fx.runtime(), &fx.request, at)
+    };
+    let second = Duration::from_secs(1);
+    assert!(matches!(fail(10), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(PREPARE_LIMIT - second);
+    let last = 10 + PREPARE_LIMIT.as_secs();
+    assert!(matches!(fail(last - 1), Err(LeaseError::Driver(_))));
+    fx.provider.engine.advance(second);
+    assert!(matches!(fail(last), Err(LeaseError::Unstartable(found)) if found == code));
+    assert_eq!(
+        apply(&fx.runtime(), &fx.request, last).unwrap(),
+        LeaseProgress::Failed
+    );
+}
+
+#[test]
 fn a_guest_is_ready_only_once_its_agent_answers() {
     let fx = Fixture::new();
     let runtime = fx.runtime();

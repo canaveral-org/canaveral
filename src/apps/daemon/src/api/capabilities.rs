@@ -119,7 +119,19 @@ async fn lease_grant<S: Store>(
     scope: LeaseScope,
 ) -> ApiResult<TargetGrant> {
     let verifier = bearer(&parts.headers)?;
-    Ok(state.access_authority.authorise(scope, verifier).await?)
+    let lookup = state
+        .unknown_callers
+        .count(super::source(&parts.extensions), verifier)?;
+    let grant = state.access_authority.authorise(scope, verifier).await;
+    let accepted = match &grant {
+        Ok(_) => Some(true),
+        Err(ErrorCode::NotFound) => Some(false),
+        Err(_) => None,
+    };
+    if let Some(lookup) = lookup {
+        lookup.settle(accepted);
+    }
+    Ok(grant?)
 }
 
 /// getCapabilities.
@@ -295,7 +307,7 @@ async fn upgrade<S: Store + 'static>(
     mut parts: Parts,
     caller: TargetGrant,
 ) -> ApiResult<Response> {
-    let remote = match state.capabilities.check_reach(caller.target) {
+    let remote = match state.capability_local.check_target(caller.target) {
         Ok(()) => false,
         Err(ErrorCode::CapabilityRemote) if state.capability_remote_files => true,
         Err(error) => return Err(error.into()),
@@ -584,7 +596,7 @@ mod tests {
         assert_eq!(authority.calls(), 1);
         assert_eq!(
             response.status(),
-            crate::ApiError(ErrorCode::CapabilityLeaseEnded)
+            crate::ApiError::from(ErrorCode::CapabilityLeaseEnded)
                 .into_response()
                 .status()
         );

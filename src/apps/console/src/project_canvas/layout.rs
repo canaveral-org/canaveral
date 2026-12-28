@@ -10,7 +10,7 @@ use super::map::{Map, Thing};
 use crate::canvas::{BlockPosition, BlockVisual};
 
 /// Between the left edges of two blocks that a line joins.
-const STEP: f32 = 340.;
+pub(super) const STEP: f32 = 340.;
 /// The width of a block, and the space to a block beside it without a line.
 const WIDTH: f32 = 240.;
 const BESIDE: f32 = STEP - WIDTH;
@@ -24,13 +24,13 @@ const SHAPE: f32 = 1.5;
 fn rank(thing: Thing) -> usize {
     match thing {
         Thing::Route(_) => 0,
-        Thing::Service(_) => 1,
+        Thing::Service(_) | Thing::New => 1,
         Thing::Volume(_) => 2,
     }
 }
 
 /// About how tall a block is drawn, on the grid of the canvas.
-fn height(block: &BlockVisual) -> f32 {
+pub(super) fn height(block: &BlockVisual) -> f32 {
     70. + 20. * block.rows.len() as f32 + if block.state.is_some() { 30. } else { 0. }
 }
 
@@ -220,7 +220,7 @@ pub fn arrange(
     let mut rest = Map {
         blocks: map.blocks.clone(),
         lines: map.lines.clone(),
-        facts: BTreeMap::new(),
+        ..Map::default()
     };
     // Each block that gets a place may be what the next one is joined to.
     loop {
@@ -275,16 +275,35 @@ fn free(
     thing: Thing,
     start: BlockPosition,
 ) -> BlockPosition {
-    let tall = height(&map.blocks[&thing]);
     let mut place = start;
-    while let Some(bottom) = places
-        .iter()
-        .filter(|(_, at)| (at.x - place.x).abs() < WIDTH)
-        .map(|(other, at)| (at.y, at.y + height(&map.blocks[other])))
-        .find(|(top, bottom)| *top < place.y + tall && place.y < *bottom)
-        .map(|(_, bottom)| bottom)
-    {
+    while let Some(bottom) = covered(map, places, thing, place) {
         place.y = bottom + BELOW;
     }
     place
+}
+
+/// Whether the block would cover one of `places` at `at`.
+pub fn covers(
+    map: &Map,
+    places: &BTreeMap<Thing, BlockPosition>,
+    thing: Thing,
+    at: BlockPosition,
+) -> bool {
+    covered(map, places, thing, at).is_some()
+}
+
+/// The bottom of a block in `places` that this one would cover at `place`.
+fn covered(
+    map: &Map,
+    places: &BTreeMap<Thing, BlockPosition>,
+    thing: Thing,
+    place: BlockPosition,
+) -> Option<f32> {
+    let tall = height(map.blocks.get(&thing)?);
+    places
+        .iter()
+        .filter(|(_, at)| (at.x - place.x).abs() < WIDTH)
+        .filter_map(|(other, at)| Some((at.y, at.y + height(map.blocks.get(other)?))))
+        .find(|(top, bottom)| *top < place.y + tall && place.y < *bottom)
+        .map(|(_, bottom)| bottom)
 }
