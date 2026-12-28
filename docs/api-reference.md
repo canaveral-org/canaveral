@@ -6,7 +6,7 @@
 
 Every operation of the API, from [the contract](../src/core/api/openapi.yaml), with the SDK entry point that calls it (see [the SDK](../src/sdk/rust/README.md)). Operations are sorted by operation ID. Types are in `canaveral_sdk::types`; the schema index at the end names the type of each schema. A request that changes something carries an `Operation-Id` header when the contract lists it, and a versioned one an `If-Match` header with the resource's version.
 
-There are 150 operations.
+There are 153 operations.
 
 ## Operations
 
@@ -2569,6 +2569,37 @@ Query parameters:
 Success: `200`: `NodeMetrics`.
 
 SDK response type: `canaveral_sdk::types::NodeMetrics`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
+### `getNodeSystem`
+
+Read the operating system of one machine
+
+`GET /nodes/{nodeId}/system`
+
+SDK: `CanaveralClient::get_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Success: `200`: `NodeSystem`.
+
+SDK response type: `canaveral_sdk::types::NodeSystem`.
 
 Errors:
 
@@ -5265,6 +5296,48 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `restartNode`
+
+Restart one machine
+
+`POST /nodes/{nodeId}/system/restart`
+
+SDK: `CanaveralClient::restart_node`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeSystemRequest`. SDK type: `canaveral_sdk::types::NodeSystemRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `revokeJoinToken`
 
 Revoke a join token
@@ -6114,6 +6187,48 @@ Errors:
 
 Messages: to the API none, from the API none.
 
+### `updateNodeSystem`
+
+Install the newest version on one machine now
+
+`POST /nodes/{nodeId}/system/update`
+
+SDK: `CanaveralClient::update_node_system`.
+
+Path parameters:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `nodeId` | `Id` | yes |  |
+
+Headers:
+
+| Name | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `Operation-Id` | `Id` | yes | Client-chosen operation UUID. Preserve it when retrying the same intent. |
+
+Request body (required): `NodeSystemRequest`. SDK type: `canaveral_sdk::types::NodeSystemRequest`.
+
+Success: `200`: `NodeSystemReceipt`.
+
+SDK response type: `canaveral_sdk::types::NodeSystemReceipt`.
+
+Errors:
+
+| Status | Error codes |
+| --- | --- |
+| `400` | `hostname_invalid`, `hostname_reserved`, `image_name_invalid`, `ingress_address_denied`, `ingress_invalid`, `ingress_loopback_address`, `ingress_mesh_address`, `ingress_project_address`, `ingress_refresh_rate_too_low`, `ingress_wildcard_address`, `invalid_path`, `invalid_request`, `volume_size_invalid` |
+| `401` | `invalid_credentials`, `unauthenticated` |
+| `403` | `certificate_change_forbidden`, `client_port_closed`, `forbidden`, `ingress_port_not_delegated`, `origin_rejected`, `permission_denied`, `recovery_key_signature_invalid`, `volume_report_authority` |
+| `404` | `capability_not_found`, `image_not_found`, `model_not_found`, `not_found` |
+| `405` | `method_not_allowed` |
+| `408` | `request_timeout` |
+| `413` | `payload_too_large` |
+| `500` | `internal` |
+| `503` | `capability_channel_lost`, `capability_publish_uncertain`, `capability_remote`, `capability_unavailable`, `client_copy_lost`, `client_host_unreachable`, `client_no_healthy_copy`, `control_leader_address_unavailable`, `control_leader_required`, `control_quorum_unavailable`, `ephemeral_clock_unavailable`, `hostname_wrapping_key_unavailable`, `image_registry_unavailable`, `lease_key_claim_raced`, `loss_retention_full`, `mesh_fence_capacity`, `model_publisher_unavailable`, `service_clock_unavailable`, `unavailable`, `voter_required` |
+
+Messages: to the API none, from the API none.
+
 ### `verifyHostname`
 
 Verify the TXT record at _canaveral.<hostname> and commit the result
@@ -6481,6 +6596,11 @@ Messages: to the API none, from the API none.
 | `NodePlacementPut` | `canaveral_sdk::types::NodePlacementPut` |
 | `NodeRoles` | `canaveral_sdk::types::NodeRoles` |
 | `NodeState` | `canaveral_sdk::types::NodeState` |
+| `NodeSystem` | `canaveral_sdk::types::NodeSystem` |
+| `NodeSystemReceipt` | `canaveral_sdk::types::NodeSystemReceipt` |
+| `NodeSystemReport` | `canaveral_sdk::types::NodeSystemReport` |
+| `NodeSystemRequest` | `canaveral_sdk::types::NodeSystemRequest` |
+| `NodeSystemUpdates` | `canaveral_sdk::types::NodeSystemUpdates` |
 | `NodeTenancy` | `canaveral_sdk::types::NodeTenancy` |
 | `NodeUsage` | `canaveral_sdk::types::NodeUsage` |
 | `Operator` | `canaveral_sdk::types::Operator` |
