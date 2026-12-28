@@ -71,6 +71,10 @@ static int serve(void) {
                 if (strstr(request, "\r\n\r\n") != NULL) {
                     if (received >= 6 && !memcmp(request, "GET / ", 6))
                         served = write_all(client, response, sizeof response - 1);
+                    // A client connection's check. It leaves the listener up.
+                    else if (received >= 7 && !memcmp(request, "HEAD / ", 7))
+                        (void)write_all(client, response,
+                                        (size_t)(strstr(response, "\r\n\r\n") - response) + 4);
                     break;
                 }
             }
@@ -265,7 +269,7 @@ static int fail_with_output(void) {
 }
 
 /* Start once, then require a fresh execution to reopen the same copy. */
-/* With `hold`, the first run keeps the volume busy until it is killed. */
+/* With `hold`, the first run keeps writing to the volume until it is killed. */
 static int persist(int hold) {
     const char *greeting = getenv("FIXTURE_GREETING");
     if (greeting == NULL || strcmp(greeting, "hello from the service")) return 85;
@@ -275,7 +279,12 @@ static int persist(int hold) {
     int fd = openat(directory, "marker", O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0600);
     if (fd >= 0) {
         if (!write_stdio(fd, value, sizeof value - 1) || fsync(fd) || fsync(directory)) return 81;
-        while (hold) (void)pause();
+        const struct timespec between = { .tv_nsec = 20000000 };
+        int busy = hold ? openat(directory, "busy", O_CREAT | O_WRONLY | O_NOFOLLOW, 0600) : -1;
+        while (hold) {
+            if (busy < 0 || pwrite(busy, value, sizeof value, 0) < 0 || fsync(busy)) return 86;
+            (void)nanosleep(&between, NULL);
+        }
         if (close(fd) || close(directory)) return 81;
         return 42;
     }

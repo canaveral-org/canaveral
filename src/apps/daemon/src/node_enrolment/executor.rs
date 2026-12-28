@@ -1173,6 +1173,8 @@ pub(super) use project_endpoints::ReadingHost;
 #[cfg(any(target_os = "linux", test))]
 mod recovery;
 #[cfg(any(target_os = "linux", test))]
+mod settled;
+#[cfg(any(target_os = "linux", test))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod socket;
 #[cfg(any(target_os = "linux", test))]
@@ -1856,6 +1858,7 @@ pub(super) mod tests {
                         architecture: "aarch64".into(),
                         containers: vec![],
                         replicas: 1,
+                        engine: None,
                         stopped: false,
                     }),
                 },

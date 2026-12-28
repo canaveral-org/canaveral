@@ -229,9 +229,10 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::ACCOUNT_ID,
             text::PASSWORD,
             text::SIGN_IN,
-            text::TRY_AGAIN,
-            text::ADD_PROFILE,
             text::SETUP_SECTION,
+            text::start::CREATE,
+            text::start::CONNECT,
+            text::ADD_PROFILE,
         ];
         for expected in screen
             .iter()
@@ -351,7 +352,7 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             let session = session.read(cx);
             let state = session.state();
             let mut expected = match route {
-                Route::Connection => text::connection(state, session.address(), session.profile()),
+                Route::Connection => text::connection(state, session.title(), session.profile()),
                 Route::Account => text::account_unavailable(state),
                 // Every other screen reads from the API, so it says how to
                 // sign in.
@@ -395,12 +396,12 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::CA_CERTIFICATE_FILE,
             text::SAVE_PROFILE,
             text::CANCEL,
-            text::SETUP_SECTION,
+            "Account",
         ] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
         }
-        press(window, cx, &["enter"]);
+        window.click("open-setup", cx);
         window.render_frame(cx);
         assert_eq!(focus(window), text::SETUP_CREDENTIAL);
         for expected in [
@@ -409,7 +410,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::REPEAT_PASSWORD,
             text::SET_UP,
             text::CANCEL,
-            "Account",
+            text::start::CREATE,
         ] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
@@ -424,10 +425,11 @@ async fn a_screen_reader_gets_every_control_of_the_connection_screen(cx: &mut Te
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("add-profile", cx);
-        window.click("open-setup", cx);
     })
     .unwrap();
-    let tree = common::spoken(cx, window);
+    let signing_in = common::spoken(cx, window);
+    common::click(cx, window, "open-setup");
+    let tree = signing_in.clone() + &common::spoken(cx, window);
     for name in [
         text::ACCOUNT_ID,
         text::PASSWORD,

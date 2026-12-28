@@ -353,6 +353,33 @@ async fn a_project_at_its_own_limit_removes_nothing_of_others() {
     assert_eq!(fixture.requests(), 5, "nothing had to come again");
 }
 
+#[tokio::test]
+async fn an_unused_image_that_cannot_go_yet_is_passed_over() {
+    let fixture = Fixture::new(vec![plain(1), plain(2), plain(3)]).await;
+    let [first, second, third] = [0, 1, 2].map(|index| fixture.add(index, None, Packing::Plain));
+    let images = fixture.open(Limits {
+        total_bytes: 2 * DISK,
+        ..Limits::default()
+    });
+    assert_eq!(settle(&images, PROJECT, first).await, ImageState::Ready);
+    // Its hold ended, but someone still has the file open.
+    let _open = hold(&images, first, VM).unwrap();
+    images.release(PROJECT, first, VM).unwrap();
+    for image in [second, third] {
+        assert_eq!(settle(&images, PROJECT, image).await, ImageState::Ready);
+    }
+    assert!(matches!(
+        hold(&images, second, VM),
+        Err(ImageProblem::NotReady)
+    ));
+
+    // With nothing else to remove, the new image is refused.
+    drop(hold(&images, third, VM).unwrap());
+    let full = ImageState::Failed(ImageProblem::Storage(Error::Quota));
+    assert_eq!(settle(&images, PROJECT, second).await, full);
+    assert_eq!(images.stored().unwrap().len(), 2);
+}
+
 fn row(scope: Uuid, at: u64, size: u64, held: bool) -> Row {
     let id = ImageId::new(scope, Digest([at as u8; 32])).unwrap();
     let stored = Stored {
@@ -392,7 +419,7 @@ fn room_is_made_oldest_first_and_only_when_it_is_enough() {
             disk,
         };
         room::choose(need, &limits, &usage, available, &rows)
-            .map(|chosen| chosen.iter().map(|row| row.checksum).collect::<Vec<_>>())
+            .map(|chosen| chosen.iter().map(|row| row.2.checksum).collect::<Vec<_>>())
     };
     let at = |at: u8| Checksum::Sha256([at; 32]);
     assert_eq!(choose(20, 10, 10), Ok(vec![]));

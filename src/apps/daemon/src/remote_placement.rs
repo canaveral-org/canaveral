@@ -1292,6 +1292,7 @@ mod tests {
         let spec = ServiceSpec {
             architecture: "aarch64".into(),
             replicas: 1,
+            engine: None,
             containers: vec![ServiceContainer {
                 name: "web".into(),
                 image: imported,

@@ -180,41 +180,47 @@ fn a_linux_vm_looks_up_the_names_of_its_project() {
 fn a_host_that_runs_only_vms_joins_the_network_of_its_project() {
     let (mut f, _) = running_vm();
     let project = f.service.collection.project().unwrap();
-    let mut node = fixture_node(&f.tx, SECOND);
-    node.cluster.roles.host.remove(&HostRole::Container);
-    put_node(&mut f.tx, node);
-    let slice = committed_project_network(&f.tx, project)
-        .unwrap()
-        .unwrap()
-        .slices()
-        .find(|slice| slice.node == SECOND)
-        .unwrap();
-    let action = RemotePlacement::ActivateNetwork {
-        project,
-        node: SECOND,
-        generation: slice.generation,
-        range_base: "10.161.0.0".parse().unwrap(),
-        range_prefix: 24,
+    // HOST holds an address there that belongs to no VM.
+    let mut plan = Plan::new(Applied::Empty);
+    assert!(project_network::reserve(&mut plan, &f.tx, project, HOST, id(1_405)).is_ok());
+    for (key, value) in plan.writes {
+        f.tx.put(key, value).unwrap();
+    }
+    for host in [HOST, SECOND] {
+        let mut node = fixture_node(&f.tx, host);
+        assert!(node.cluster.roles.host.remove(&HostRole::Container));
+        put_node(&mut f.tx, node);
+    }
+    let network = committed_project_network(&f.tx, project).unwrap().unwrap();
+    let mut activate = |node| {
+        let slice = network.slices().find(|slice| slice.node == node).unwrap();
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::RemotePlacement {
+                controller: CONTROL,
+                time: SAMPLE,
+                action: Box::new(RemotePlacement::ActivateNetwork {
+                    project,
+                    node,
+                    generation: slice.generation,
+                    range_base: "10.161.0.0".parse().unwrap(),
+                    range_prefix: 24,
+                }),
+            },
+        });
+        // The log applies a leader's command under these rules.
+        let Outcome::V1(outcome) =
+            apply_under(&mut f.tx, command, CommandRules::OwnersBuild).unwrap();
+        outcome
     };
-    // An entry logged before this schema keeps its refusal.
-    let old = Command::V2(CommandV2 {
-        actor: Actor::Internal,
-        at: 0,
-        operation: None,
-        if_match: None,
-        mutation: Mutation::RemotePlacement {
-            controller: CONTROL,
-            time: SAMPLE,
-            action: Box::new(action.clone()),
-        },
-    });
-    let Outcome::V1(outcome) =
-        apply_under(&mut f.tx.clone(), old, CommandRules::ServiceStop).unwrap();
     assert_eq!(
-        outcome,
+        activate(HOST),
         Applied::Rejected(ErrorCode::PermanentReportAuthority)
     );
-    assert_eq!(remote(&mut f.tx, CONTROL, action), Applied::Empty);
+    assert_eq!(activate(SECOND), Applied::Empty);
 }
 
 #[test]

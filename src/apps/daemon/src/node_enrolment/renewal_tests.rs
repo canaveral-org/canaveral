@@ -2316,6 +2316,7 @@ async fn ingress_snapshot_uses_authenticated_ingress_node_over_mtls() {
                     nonce,
                     observations: IngressObservations::default(),
                     challenge_ack: None,
+                    serves_https: false,
                 },
             )
             .await
@@ -2367,6 +2368,9 @@ mod hostname_challenge_tests;
 
 #[path = "project_endpoint_tests.rs"]
 mod project_endpoint_tests;
+
+#[path = "client_stream_tests.rs"]
+mod client_stream_tests;
 
 #[path = "vm_placement_tests.rs"]
 pub(in crate::node_enrolment) mod vm_placement_tests;

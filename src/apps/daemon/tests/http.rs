@@ -84,6 +84,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/secrets.rs"]
+mod secret_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -371,6 +373,8 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            clients: None,
+            secrets: Some(Arc::new(secret_cases::FixtureCustody::default())),
             metrics: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
             models: Some(model_publisher().await),
@@ -527,6 +531,18 @@ impl Server {
         if let Some(origin) = origin {
             request = request.header("Origin", origin);
         }
+        self.checked(request, Method::GET, path).await
+    }
+
+    /// Asks for a connection to a service port that the API will refuse.
+    async fn connect_request(&self, path: &str, auth: &Auth) -> Reply {
+        let request = self
+            .request(Method::GET, path, auth)
+            .header("Connection", "upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
         self.checked(request, Method::GET, path).await
     }
 
@@ -1643,6 +1659,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
@@ -1652,11 +1669,13 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 args: None,
                 environment: None,
             }],
+            engine: None,
             stopped: false,
         }),
         PermanentKind::Route => PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "app.example.com".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id(991),
@@ -1681,6 +1700,10 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
     let owner = session_actor(f.auth("project_admin"));
     let project_token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     f.auth.insert("permanent_key", Auth::key(&project_token));
+    let mut spec = permanent_spec(kind);
+    if let PermanentConfig::Service(service) = &mut spec.workload {
+        service.containers[0].ports[0].clients = Some(true);
+    }
     proposal(
         &f.s,
         owner,
@@ -1692,7 +1715,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
                 },
                 id: id(995),
             },
-            spec: Box::new(permanent_spec(kind)),
+            spec: Box::new(spec),
             manager: PermanentManager::Direct,
         },
         None,
@@ -1704,7 +1727,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
 fn volume_actor_id(actor: &str) -> Uuid {
     id(match actor {
         "member" => 996,
-        "permanent_key" => 997,
+        "permanent_key" | "secret_key" => 997,
         "multi_org_member" => 998,
         _ => 995,
     })
@@ -1770,14 +1793,47 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
+        "addModel" => {
+            ids.insert("modelId", model_actor_id(actor));
+            Some(model_body(f.node))
+        }
+        "setModelNodes" => {
+            ids.insert("modelId", model_actor_id(actor));
+            Some(json!({"nodes": [f.node]}))
+        }
+        "getModel" | "removeModel" => {
+            ids.insert("modelId", model_actor_id(actor));
+            None
+        }
         "createDatabase" => {
             let resource = volume_actor_id(actor);
             ids.insert("resourceId", resource);
-            Some(json!({"name":format!("db-{resource}"),"engine":"postgresql"}))
+            Some(json!({"name":format!("db-{resource}"),"engine":"sqlite"}))
+        }
+        "setDatabaseRunning" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"running":false}))
+        }
+        "deleteDatabase" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
         }
         "bindDatabase" => {
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"serviceId":id(995)}))
+        }
+        "createSecret" => {
+            let resource = volume_actor_id(actor);
+            ids.insert("resourceId", resource);
+            Some(secret_cases::body(&format!("secret-{resource}")))
+        }
+        "replaceSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            Some(json!({"valueBase64": "YW5vdGhlcg=="}))
+        }
+        "deleteSecret" => {
+            ids.insert("resourceId", volume_actor_id(actor));
+            None
         }
         "createVolume" => {
             ids.insert("resourceId", volume_actor_id(actor));
@@ -1897,6 +1953,9 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "cancelEphemeral" | "releaseEphemeral" => {
             Some(json!({"generation": ephemeral_generation(actor)}))
         }
+        "placeCanvasBlocks" => Some(json!({
+            "places": [{"kind": "service", "id": id(990), "x": 340, "y": -120}]
+        })),
         "setOrganisationEphemeralPolicy"
         | "setProjectEphemeralPolicy"
         | "setOrganisationEphemeralCeiling" => Some(json!(EphemeralPolicy::default())),
@@ -1929,7 +1988,13 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             segment
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
-                .map_or_else(|| segment.to_owned(), |id| ids[id].to_string())
+                .map_or_else(
+                    || segment.to_owned(),
+                    |id| match id {
+                        "portName" => "http".into(),
+                        _ => ids[id].to_string(),
+                    },
+                )
         })
         .collect::<Vec<_>>()
         .join("/");
@@ -2439,6 +2504,27 @@ async fn tenant_matrix() {
         } else if let Some(kind) = kind {
             seed_permanent_matrix(&mut f, kind).await;
         }
+        if template.starts_with("/models/") && name != "addModel" {
+            for actor in ["operator", "operator_member"] {
+                proposal(
+                    &f.s,
+                    f.operator,
+                    Mutation::AddModel {
+                        id: model_actor_id(actor),
+                        spec: Box::new(model_spec()),
+                        nodes: vec![f.node],
+                    },
+                    None,
+                    time(),
+                )
+                .await;
+            }
+        }
+        if name == "connectService" {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 996, vec![KeyAction::ClientConnect]).await;
+            f.auth.insert("client_key", Auth::key(&token));
+        }
         let databases = template.contains("/databases");
         if databases {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2452,7 +2538,9 @@ async fn tenant_matrix() {
                             spec: DatabaseSpec {
                                 name: format!("database-{number}"),
                                 engine: DatabaseEngine::Sqlite,
+                                server: None,
                             },
+                            launch: None,
                         },
                         None,
                         time(),
@@ -2460,6 +2548,10 @@ async fn tenant_matrix() {
                     .await;
                 }
             }
+        }
+        let secrets = template.contains("/secrets");
+        if secrets {
+            secret_cases::seed_matrix(&mut f, name == "createSecret").await;
         }
         let volumes = template.contains("/volumes");
         if volumes {
@@ -2636,6 +2728,21 @@ async fn tenant_matrix() {
                     }
                     continue;
                 }
+                if name == "connectService" {
+                    let reply = server.connect_request(&case.path, f.auth(actor)).await;
+                    if is_allowed(actor) {
+                        // The port is open and no copy runs.
+                        reply.code(ErrorCode::ClientNoHealthyCopy);
+                    } else {
+                        assert!(
+                            matches!(reply.status, 401 | 403 | 404),
+                            "{actor}: {}",
+                            reply.status
+                        );
+                        assert_ne!(reply.json()["code"], "client_port_closed", "{actor}");
+                    }
+                    continue;
+                }
                 if name == "verifyHostname" {
                     case.version = Some(1);
                     if is_allowed(actor) {
@@ -2653,19 +2760,21 @@ async fn tenant_matrix() {
                     }
                 }
                 if (matches!(method, Method::PATCH | Method::DELETE) && name != "signOut")
-                    || name == "setNodePlacement"
+                    || matches!(name, "setNodePlacement" | "setDatabaseRunning")
                 {
                     // Confirm the current version independently using the correct
                     // actor to avoid baking state changes into the matrix.
                     let reader = match name {
                         "editInstallation" | "editNode" | "editOrganisation" | "removeNode"
                         | "removeOperator" | "rotateNodeIdentity" | "setNodePlacement"
-                        | "setNodeDefaults" => f.auth("operator"),
+                        | "setNodeDefaults" | "setModelNodes" | "removeModel" => f.auth("operator"),
                         "editProjectMember" | "deleteProjectMember" | "deleteProjectKey" => {
                             f.auth("project_admin")
                         }
                         "editMe" => f.auth(actor),
-                        _ if kind.is_some() || volumes || databases => f.auth("project_admin"),
+                        _ if kind.is_some() || volumes || databases || secrets => {
+                            f.auth("project_admin")
+                        }
                         _ => f.auth("organisation_owner"),
                     };
                     if name == "revokeJoinToken" {
@@ -2675,6 +2784,7 @@ async fn tenant_matrix() {
                             .path
                             .strip_suffix("/identity")
                             .or_else(|| case.path.strip_suffix("/placement"))
+                            .or_else(|| case.path.strip_suffix("/running"))
                             .unwrap_or(&case.path);
                         let current = server
                             .send(Method::GET, current_path, reader, None, None)
@@ -5693,6 +5803,23 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 );
             }
         }
+        if kind == PermanentKind::Vm {
+            // A VM waits for a host at once: there is no image to resolve first.
+            let steps = shown.as_object_mut().unwrap().remove("replicaSteps");
+            assert_eq!(
+                steps,
+                Some(json!([{"replica":0,"remotePlacement":
+                    {"state":"blocked","reason":"no_eligible_host"}}]))
+            );
+            let waits = shown["conditions"].as_array_mut().unwrap().pop();
+            assert_eq!(
+                waits,
+                Some(
+                    json!({"type":"placement_blocked","reason":"no_eligible_host",
+                    "message":"Replica 0"})
+                )
+            );
+        }
         assert_eq!(shown, created);
         let stack = id(999).to_string();
         let adopt = call(&["adopt", object, "--version", "1", "--stack", &stack]);
@@ -6760,6 +6887,35 @@ mod reconcile_cases;
 mod reconcile_dispatch;
 
 #[tokio::test]
+async fn a_canvas_takes_the_places_of_a_thousand_blocks_at_once() {
+    let mut f = Fixture::build().await;
+    seed_permanent_matrix(&mut f, PermanentKind::Service).await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/canvas", f.project_path());
+    let place = |id: Uuid| json!({"kind": "service", "id": id, "x": -999_999, "y": -999_999});
+    let mut places: Vec<_> = (1..1_000)
+        .map(|number| place(id(700_000 + number)))
+        .collect();
+    places.push(place(id(995)));
+    let put = |places: &[Value]| {
+        server.send(
+            Method::PUT,
+            &path,
+            owner,
+            Some(json!({ "places": places })),
+            None,
+        )
+    };
+    put(&places).await.assert_status(204);
+    let kept = server.send(Method::GET, &path, owner, None, None).await;
+    assert_eq!(kept.json(), json!({"places": [place(id(995))]}));
+    places.push(place(id(996)));
+    put(&places).await.code(ErrorCode::InvalidRequest);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn database_http_replay_scope_and_binding_versions() {
     let mut f = Fixture::build().await;
     seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -6772,7 +6928,7 @@ async fn database_http_replay_scope_and_binding_versions() {
             Method::PUT,
             &path,
             owner,
-            Some(json!({"name":"library","engine":"postgresql"})),
+            Some(json!({"name":"library","engine":"sqlite"})),
             None,
             id(6061),
         )
@@ -6786,7 +6942,9 @@ async fn database_http_replay_scope_and_binding_versions() {
         .send(Method::GET, &base, f.auth("viewer"), None, None)
         .await
         .json();
-    assert_eq!(list["items"][0], result.json());
+    let mut read = result.json();
+    read["status"] = json!({"phase":"declared"});
+    assert_eq!(list["items"][0], read);
     for candidate in [&path, &format!("{base}/{}", id(6062))] {
         server
             .send(
@@ -6830,6 +6988,159 @@ async fn database_http_replay_scope_and_binding_versions() {
 }
 
 const MODEL_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+fn model_actor_id(actor: &str) -> Uuid {
+    id(if actor == "operator_member" { 941 } else { 940 })
+}
+
+fn model_spec() -> ModelSpec {
+    ModelSpec {
+        repository: "example/tiny".into(),
+        revision: MODEL_COMMIT.into(),
+        license: Some("apache-2.0".into()),
+        files: vec![ModelFile {
+            path: "tiny-q4.gguf".into(),
+            size_bytes: 4096,
+            sha256: "ab".repeat(32),
+        }],
+    }
+}
+
+fn model_body(node: Uuid) -> Value {
+    let mut body = json!(model_spec());
+    body["nodes"] = json!([node]);
+    body
+}
+
+/// The whole life of a model as an operator sees it, with the node's reports
+/// in between.
+#[tokio::test]
+async fn model_cli_adds_follows_and_removes_a_model() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let model = id(940).to_string();
+    let node = f.node.to_string();
+    let added = cli(
+        &server,
+        &session,
+        &[
+            "model",
+            "add",
+            &model,
+            "example/tiny",
+            "--revision",
+            MODEL_COMMIT,
+            "--license",
+            "apache-2.0",
+            "--file",
+            "tiny-q4.gguf",
+            "--node",
+            &node,
+        ],
+    )
+    .await;
+    assert_eq!(added["spec"], json!(model_spec()));
+    assert_eq!(
+        added["copies"],
+        json!([{
+            "nodeId": f.node, "progress": {"status": "waiting"}, "inUse": false, "removing": false,
+        }])
+    );
+    assert_eq!(
+        cli(&server, &session, &["model", "show", &model]).await,
+        added
+    );
+
+    let report = async |report| {
+        let node = NodeActor {
+            node_id: f.node,
+            incarnation: 1,
+        };
+        let command = Command::V2(CommandV2 {
+            actor: Actor::Node(node),
+            at: time(),
+            operation: None,
+            if_match: None,
+            mutation: Mutation::ReportModel {
+                node,
+                id: id(940),
+                report,
+            },
+        });
+        assert_eq!(f.s.propose(command).await.unwrap(), Applied::Empty.into());
+    };
+    report(ModelReport::Held {
+        progress: ModelProgress::Ready,
+        in_use: true,
+    })
+    .await;
+    let listed = cli(&server, &session, &["model", "list"]).await;
+    assert_eq!(
+        listed["items"][0]["copies"][0]["progress"]["status"],
+        "ready"
+    );
+    let path = format!("/models/{model}");
+    server
+        .send(Method::DELETE, &path, f.auth("operator"), None, Some(2))
+        .await
+        .code(ErrorCode::ModelInUse);
+
+    report(ModelReport::Held {
+        progress: ModelProgress::Ready,
+        in_use: false,
+    })
+    .await;
+    let kept = cli(
+        &server,
+        &session,
+        &[
+            "model",
+            "set-nodes",
+            &model,
+            "--version",
+            "3",
+            "--node",
+            &node,
+        ],
+    )
+    .await;
+    assert_eq!(kept["version"], 4);
+    cli(
+        &server,
+        &session,
+        &["model", "remove", &model, "--version", "4"],
+    )
+    .await;
+    let removing = cli(&server, &session, &["model", "show", &model]).await;
+    assert_eq!(removing["removing"], true);
+    report(ModelReport::Gone).await;
+    server
+        .send(Method::GET, &path, f.auth("operator"), None, None)
+        .await
+        .code(ErrorCode::NotFound);
+
+    let mut unstated = model_body(f.node);
+    unstated.as_object_mut().unwrap().remove("license");
+    server
+        .send(
+            Method::PUT,
+            &format!("/models/{}", id(942)),
+            f.auth("operator"),
+            Some(unstated),
+            None,
+        )
+        .await
+        .code(ErrorCode::InvalidRequest);
+    server.stop().await;
+}
 
 /// A publisher on this machine that offers one model without any file bytes.
 async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
@@ -6892,6 +7203,7 @@ async fn a_model_is_looked_up_before_anything_is_downloaded() {
             "files": [
                 {"path": "tiny-q4.gguf", "sizeBytes": 4096, "sha256": "ab".repeat(32)},
             ],
+            "omittedFiles": 0,
         })
     );
     for (query, code) in [
@@ -6984,8 +7296,10 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     ]))
     .await;
     assert_eq!(created["spec"]["engine"], "sqlite");
-    assert_eq!(invoke(call(&["show", &object])).await, created);
-    assert_eq!(invoke(call(&["list"])).await["items"][0], created);
+    let mut read = created.clone();
+    read["status"] = json!({"phase":"declared"});
+    assert_eq!(invoke(call(&["show", &object])).await, read);
+    assert_eq!(invoke(call(&["list"])).await["items"][0], read);
     let service = id(995).to_string();
     let connected = invoke(call(&[
         "connect",
@@ -7000,6 +7314,223 @@ async fn database_cli_connects_and_disconnects_the_project_service() {
     let disconnected = invoke(call(&["disconnect", &object, "--version", "2"])).await;
     assert_eq!(disconnected["version"], 3);
     assert_eq!(disconnected["serviceId"], Value::Null);
+
+    // A PostgreSQL database gets a server on a node that can hold it.
+    let host = seed_database_host(&f).await.node_id.to_string();
+    let object = id(6021).to_string();
+    let created = invoke(call(&[
+        "create",
+        &object,
+        "--name",
+        "orders",
+        "--engine",
+        "postgresql",
+        "--disk-mib",
+        "1024",
+        "--memory-mib",
+        "256",
+        "--node",
+        &host,
+    ]))
+    .await;
+    assert_eq!(
+        created["spec"]["server"],
+        json!({"sizeBytes":1_073_741_824_u64,"memoryBytes":268_435_456,"cpuMillicores":500,"nodeId":host})
+    );
+    assert_eq!(created["runtime"]["nodeId"], json!(host));
+    let stopped = invoke(call(&["stop", &object, "--version", "1"])).await;
+    assert_eq!(stopped["runtime"]["state"], "stopped");
+    let deleting = invoke(call(&["delete", &object, "--version", "2"])).await;
+    assert_eq!(deleting["runtime"]["state"], "deleting");
+    server.stop().await;
+}
+
+/// A host whose offered memory and disk hold a small database.
+async fn seed_database_host(f: &Fixture) -> NodeActor {
+    let local = volume_matrix_node(f, f.node).await;
+    let control = NodeActor {
+        node_id: f.node,
+        incarnation: local.cluster.incarnation,
+    };
+    let ca = local.cluster.control_ca.expect("fixture control CA");
+    let token = verifier(CredentialKind::Join, &credential(CredentialKind::Join));
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::CreateJoinToken {
+            id: id(9050),
+            verifier: token,
+            ttl_seconds: None,
+            name: None,
+            roles: Some(NodeRoles {
+                control: false,
+                host: [HostRole::Container, HostRole::Volume]
+                    .into_iter()
+                    .collect(),
+            }),
+        },
+        None,
+        time(),
+    )
+    .await;
+    let host = NodeActor {
+        node_id: id(9051),
+        incarnation: 1,
+    };
+    proposal(
+        &f.s,
+        Actor::Join(token),
+        Mutation::EnrolNode {
+            node_id: host.node_id,
+            previous_incarnation: None,
+            name: "Fixture database host".into(),
+            inventory: NodeInventory {
+                platform: HostPlatform::Linux,
+                architecture: "aarch64".into(),
+                logical_cpus: 8,
+                memory_bytes: 8 << 30,
+                disk: Some(DiskInventory {
+                    total_bytes: 64 << 30,
+                    available_bytes: 64 << 30,
+                }),
+                features: SERVICE_FEATURES.map(String::from).into(),
+                ..local.inventory
+            },
+            mesh_public_key: "database-fixture-key".into(),
+            enrolment_public_key: Some("database-fixture-host".into()),
+            endpoints: vec![],
+        },
+        None,
+        time(),
+    )
+    .await;
+    let Applied::Resource(Resource::Node(active)) = proposal(
+        &f.s,
+        Actor::Node(control),
+        Mutation::ActivateNode {
+            node: host,
+            certificate_fingerprint: "database-fixture-cert".into(),
+            certificate_issuer: ControlCaIssuer {
+                node_id: f.node,
+                ca_fingerprint: ca.fingerprint().to_owned(),
+            },
+            control_ca: None,
+        },
+        None,
+        time(),
+    )
+    .await
+    else {
+        panic!("host did not activate")
+    };
+    proposal(
+        &f.s,
+        f.operator,
+        Mutation::ConfigureNode {
+            node: host,
+            name: None,
+            roles: None,
+            budgets: Some(NodeBudgets {
+                permanent: Resources {
+                    cpu_millicores: 4_000,
+                    memory_bytes: 4 << 30,
+                    ..Resources::default()
+                },
+                volume_bytes: 32 << 30,
+                ..NodeBudgets::default()
+            }),
+            tenancy: Some(NodeTenancy::Dedicated {
+                organisation_id: f.org,
+            }),
+        },
+        Some(active.version),
+        time(),
+    )
+    .await;
+    host
+}
+
+#[tokio::test]
+async fn database_http_creates_starts_stops_and_deletes_a_server() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let owner = f.auth("project_admin");
+    let path = format!("{}/databases/{}", f.project_path(), id(6070));
+    let running = format!("{path}/running");
+    let create = json!({"name":"orders","engine":"postgresql"});
+    let put = |body: &Value| server.send(Method::PUT, &path, owner, Some(body.clone()), None);
+    put(&create).await.code(ErrorCode::NoEligibleNode);
+    server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .code(ErrorCode::NotFound);
+
+    let host = seed_database_host(&f).await;
+    for server in [
+        json!({"sizeBytes":4096,"cpuMillicores":500,"memoryBytes":536_870_912}),
+        json!({"sizeBytes":1_073_741_824,"cpuMillicores":500,"memoryBytes":4096}),
+        json!({"sizeBytes":1_073_741_824}),
+    ] {
+        let mut bad = create.clone();
+        bad["server"] = server;
+        put(&bad).await.code(ErrorCode::InvalidRequest);
+    }
+    let mut sqlite = create.clone();
+    sqlite["engine"] = json!("sqlite");
+    sqlite["server"] =
+        json!({"sizeBytes":1_073_741_824,"cpuMillicores":500,"memoryBytes":536_870_912});
+    put(&sqlite).await.code(ErrorCode::InvalidRequest);
+
+    // Absent settings become the ordinary size, and the reply shows them.
+    let created = put(&create).await;
+    created.assert_status(201);
+    let created = created.json();
+    assert_eq!(
+        created["spec"]["server"],
+        json!({"sizeBytes":10_737_418_240_u64,"cpuMillicores":500,"memoryBytes":536_870_912})
+    );
+    assert_eq!(created["runtime"]["nodeId"], json!(host.node_id));
+    let read = || async {
+        let reply = server.send(Method::GET, &path, owner, None, None).await;
+        reply.assert_status(200);
+        reply.json()
+    };
+    let now = read().await;
+    assert_eq!(now["status"]["phase"], "starting");
+    assert_eq!(now["status"]["address"], "orders-db.cvl");
+    let service = |database: &Value| {
+        let id = database["runtime"]["serviceId"].as_str().unwrap();
+        format!("{}/services/{id}", f.project_path())
+    };
+    let shown = server
+        .send(Method::GET, &service(&created), owner, None, None)
+        .await;
+    let config = &shown.json()["spec"]["workload"]["config"];
+    assert_eq!(config["engine"], "postgresql");
+    server
+        .send(Method::DELETE, &service(&created), owner, None, Some(1))
+        .await
+        .code(ErrorCode::PermanentManagementConflict);
+
+    let set = |on: bool, version| {
+        let body = json!({"running": on});
+        server.send(Method::PUT, &running, owner, Some(body), version)
+    };
+    set(false, None).await.code(ErrorCode::PreconditionRequired);
+    set(false, Some(9)).await.code(ErrorCode::VersionConflict);
+    let stopped = set(false, Some(1)).await;
+    stopped.assert_status(200);
+    assert_eq!(stopped.json()["runtime"]["state"], "stopped");
+    assert_eq!(read().await["status"]["phase"], "stopping");
+    let started = set(true, Some(2)).await;
+    started.assert_status(200);
+    assert_eq!(started.json()["runtime"], created["runtime"]);
+    let deleting = server
+        .send(Method::DELETE, &path, owner, None, Some(3))
+        .await;
+    deleting.assert_status(200);
+    assert_eq!(deleting.json()["runtime"]["state"], "deleting");
+    assert_eq!(read().await["status"]["phase"], "deleting");
     server.stop().await;
 }
 

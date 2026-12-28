@@ -532,10 +532,16 @@ impl NodeImages {
             let Some(observed) = seen.iter().find(|row| row.image == Some(id)) else {
                 continue;
             };
+            let touched = match entry.metadata() {
+                Ok(note) => note.modified()?,
+                // The image was removed in the meantime.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             let used = fs::symlink_metadata(self.0.library.join(&observed.name))
                 .map_or(0, |file| file.blocks() * 512);
             rows.push((
-                entry.metadata()?.modified()?,
+                touched,
                 id,
                 Stored {
                     checksum: key.1,
@@ -616,9 +622,10 @@ impl NodeImages {
     }
 
     /// Removes unused images until `need` fits. Removes nothing when it cannot
-    /// fit.
+    /// fit. An image that turns out to be in use is passed over.
     async fn make_room(&self, mut need: Need) -> Result<(), ImageProblem> {
         let images = self.clone();
+        let mut refused = BTreeSet::new();
         tokio::task::spawn_blocking(move || loop {
             let seen = images.0.cache.inspect()?;
             // The cache already counts an image that it knows.
@@ -635,12 +642,16 @@ impl NodeImages {
                     return Ok(());
                 }
             }
-            let rows = images.entries()?;
+            let mut rows = images.entries()?;
+            rows.retain(|(_, id, _)| !refused.contains(id));
             let free = room::available(&images.0.library, images.0.keep_free)?;
             let chosen = room::choose(need, &images.0.limits, &seen.projects, free, &rows)?;
             let mut complete = true;
-            for row in chosen {
-                complete &= images.try_remove(row)?;
+            for (_, id, row) in chosen {
+                if !images.try_remove(row)? {
+                    refused.insert(*id);
+                    complete = false;
+                }
             }
             if complete {
                 return Ok(());

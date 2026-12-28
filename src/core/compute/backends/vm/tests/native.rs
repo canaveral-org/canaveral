@@ -420,12 +420,15 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
     );
     let guest = Uuid::new_v4();
     let mut identity = None;
-    for (round, address, gibibytes) in [(0, 9, 4), (1, 23, 7)] {
+    let mut last = 0;
+    for (round, address, gibibytes) in [(0, 9, 4), (1, 23, 5)] {
         let address = Ipv4Addr::new(10, 99, 0, address);
         let image = || fs::File::open(&plain);
         let provisioned = driver.provision(&boot, gibibytes << 30, image).unwrap();
         let expected = [LastingDisk::Created, LastingDisk::Kept][round];
         assert_eq!(provisioned, expected);
+        // Only a new disk needs the image, and a host has little room.
+        let _ = fs::remove_file(&plain);
         let settings = FirstBoot {
             instance: guest,
             host_name: "lasting".into(),
@@ -486,7 +489,12 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
         }
         let ssh = |command: &str| link.ssh(&key, address, command).unwrap();
         let size: u64 = ssh("df --output=size -B1 / | tail -1").parse().unwrap();
+        assert!(
+            size > last + (512 << 20),
+            "root file system: {size}, was {last}"
+        );
         assert!(size > (gibibytes - 2) << 30, "root file system: {size}");
+        last = size;
         assert_eq!(ssh("hostname"), "lasting");
         assert!(ssh("resolvectl dns").contains(&GATEWAY.to_string()));
         let seen = ssh("cat /etc/machine-id; cat /etc/ssh/ssh_host_ed25519_key.pub");
@@ -503,7 +511,13 @@ fn real_ubuntu_keeps_its_disk_across_instances() {
 
         driver.system_powerdown(&started).unwrap();
         let limit = Instant::now() + Duration::from_secs(180);
-        while driver.observe(&vm.1).unwrap().state == VmState::Running {
+        loop {
+            match driver.observe(&vm.1) {
+                // A process that is ending may not answer. Look again.
+                Err(DriverError::OutcomeUnknown(_)) => {}
+                seen if seen.as_ref().unwrap().state == VmState::Running => {}
+                _ => break,
+            }
             assert!(Instant::now() < limit, "the guest did not power off");
             thread::sleep(Duration::from_millis(250));
         }

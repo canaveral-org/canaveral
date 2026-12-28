@@ -206,6 +206,13 @@ pub fn check_snapshot_row(
             && !id.is_nil()
             && database.version > 0
             && database.service_id.is_none_or(|id| !id.is_nil())
+            && database.status.is_none()
+            && database.runtime.as_ref().is_none_or(|runtime| {
+                database.spec.server.is_some()
+                    && !runtime.node_id.is_nil()
+                    && runtime.service_id
+                        == crate::database_service_id(crate::database_object(*project, *id))
+            })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
@@ -216,6 +223,30 @@ pub fn check_snapshot_row(
         )
         | (_, Record::Resource(Resource::Database(_))) => {
             return Err("invalid database row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                id,
+            })),
+            Record::Resource(Resource::Model(model)),
+        ) if *id == model.id && model.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Model(_))) => {
+            return Err("invalid model row in snapshot");
         }
         (RecordKey::DatabaseName(_, name), Record::DatabaseName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
@@ -235,6 +266,66 @@ pub fn check_snapshot_row(
         ) if !id.is_nil() && *count > 0 => {}
         (RecordKey::DatabaseService(_), _) | (_, Record::DatabaseServiceCount(_)) => {
             return Err("invalid database binding row in snapshot");
+        }
+        (RecordKey::ProjectCanvas(_), Record::ProjectCanvas(canvas)) if canvas.valid() => {}
+        (RecordKey::ProjectCanvas(_), _) | (_, Record::ProjectCanvas(_)) => {
+            return Err("invalid project canvas row in snapshot");
+        }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { project },
+                id,
+            })),
+            Record::Resource(Resource::Secret(secret)),
+        ) if *project == secret.project
+            && *id == secret.id
+            && !id.is_nil()
+            && secret.version > 0
+            && canaveral_domain_foundation::label(&secret.name) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Secrets { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Secret(_))) => {
+            return Err("invalid secret row in snapshot");
+        }
+        (
+            RecordKey::SecretValue(Object {
+                collection: Collection::Secrets { .. },
+                id,
+            }),
+            Record::SecretValue { revision, .. },
+        ) if !id.is_nil() && *revision > 0 => {}
+        (RecordKey::SecretName(_, name), Record::SecretName(id))
+            if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
+        (RecordKey::SecretCount(_), Record::SecretCount(count))
+            if (1..=crate::MAX_PROJECT_SECRETS).contains(count) => {}
+        (RecordKey::SecretsKey, Record::SecretsKey(_)) => {}
+        (
+            RecordKey::SecretValue(_)
+            | RecordKey::SecretName(..)
+            | RecordKey::SecretCount(_)
+            | RecordKey::SecretsKey,
+            _,
+        )
+        | (
+            _,
+            Record::SecretValue { .. }
+            | Record::SecretName(_)
+            | Record::SecretCount(_)
+            | Record::SecretsKey(_),
+        ) => {
+            return Err("invalid secret custody row in snapshot");
         }
         (RecordKey::MeshFences, Record::MeshFences(fences)) if fences.valid() => {}
         (RecordKey::MeshFences, _) | (_, Record::MeshFences(_)) => {

@@ -75,6 +75,8 @@ struct Field {
     absent_or_null: bool,
     /// The value the contract fixes, as JSON.
     constant: Option<Value>,
+    /// The API only takes it and never returns it: a password, token or secret.
+    write_only: bool,
 }
 
 enum Item {
@@ -549,7 +551,9 @@ impl Emitter<'_> {
                 || matches!(&ty, Ty::Named(n) if self.nullable.contains(n));
             let optional = !shape.required.contains(wire);
             let constant = schemas.iter().rev().find_map(|s| s.get("const")).cloned();
+            let write_only = schemas.iter().any(|s| self.write_only(s, 0));
             fields.push(Field {
+                write_only,
                 wire: wire.clone(),
                 ident,
                 absent_or_null: optional && nullable,
@@ -559,6 +563,14 @@ impl Emitter<'_> {
             });
         }
         fields
+    }
+
+    fn write_only(&self, schema: &Value, depth: usize) -> bool {
+        schema.get("writeOnly") == Some(&Value::Bool(true))
+            || (depth <= 16
+                && ref_name(schema)
+                    .and_then(|name| self.schemas.get(name))
+                    .is_some_and(|target| self.write_only(target, depth + 1)))
     }
 
     fn structure(&mut self, name: &str, shape: &Shape) {
@@ -677,9 +689,11 @@ pub(crate) fn render_enum(out: &mut String, name: &str, values: &[String]) {
 }
 
 fn render_struct(out: &mut String, name: &str, fields: &[Field], extra: bool) {
+    let redacted = fields.iter().any(|field| field.write_only);
+    let debug = if redacted { "" } else { "Debug, " };
     let _ = writeln!(
         out,
-        "#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]\npub struct {name} {{"
+        "#[derive(Clone, {debug}PartialEq, Serialize, Deserialize)]\npub struct {name} {{"
     );
     for field in fields {
         let mut attributes = vec![format!("rename = {:?}", field.wire)];
@@ -702,9 +716,13 @@ fn render_struct(out: &mut String, name: &str, fields: &[Field], extra: bool) {
             "    /// Fields the contract allows but does not name.\n    #[serde(flatten)]\n    pub extra: std::collections::BTreeMap<String, serde_json::Value>,"
         );
     }
+    out.push_str("}\n\n");
+    if redacted {
+        render_redacted_debug(out, name, fields, extra);
+    }
     let _ = writeln!(
         out,
-        "}}\n\nimpl Fits for {name} {{\n    fn fits(&self) -> bool {{\n        true"
+        "impl Fits for {name} {{\n    fn fits(&self) -> bool {{\n        true"
     );
     for field in fields {
         match (&field.constant, field.optional) {
@@ -730,6 +748,27 @@ fn render_struct(out: &mut String, name: &str, fields: &[Field], extra: bool) {
         }
     }
     let _ = writeln!(out, "    }}\n}}");
+}
+
+/// A `Debug` that names a write-only field and leaves its value out.
+fn render_redacted_debug(out: &mut String, name: &str, fields: &[Field], extra: bool) {
+    let _ = writeln!(
+        out,
+        "impl std::fmt::Debug for {name} {{\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {{\n        f.debug_struct({name:?})"
+    );
+    for field in fields {
+        let value = if field.write_only {
+            "\"[redacted]\"".to_owned()
+        } else {
+            format!("self.{}", field.ident)
+        };
+        let label = field.ident.trim_start_matches("r#");
+        let _ = writeln!(out, "            .field({label:?}, &{value})");
+    }
+    if extra {
+        out.push_str("            .field(\"extra\", &self.extra)\n");
+    }
+    out.push_str("            .finish()\n    }\n}\n\n");
 }
 
 fn render_union(out: &mut String, name: &str, members: &[(String, Ty)]) {

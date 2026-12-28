@@ -59,12 +59,12 @@ pub use canaveral_domain_environment::{
     EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
-    authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Operator, OperatorState, Organisation, OrganisationMember, OrganisationProjection,
-    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey,
-    ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier,
-    Visibility, MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME,
-    OPERATOR_ORGANISATION_FIELDS,
+    authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
+    CredentialKind, KeyAction, Operator, OperatorState, Organisation, OrganisationMember,
+    OrganisationProjection, OrganisationRole, OrganisationState, OwnerSetup, PasswordHash,
+    Principal, Project, ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules,
+    Session, SetupAudit, SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES,
+    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,
@@ -77,19 +77,24 @@ pub use canaveral_domain_network::{
     HostnameWrappingKeyStatus, IngressBackend, IngressBind, IngressLimits, IngressObservations,
     IngressPortRange, IngressPreparation, IngressProjection, IngressPublication, IngressQuery,
     IngressReason, IngressRetirement, IngressRuntimeState, IngressState, IngressStatus,
-    SharedWebListeners, WrappedHostnameKey, HOSTNAME_CHALLENGE_FRESH_SECONDS,
-    HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS, HOSTNAME_PROOF_MAX_AGE,
-    INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_FASTEST_REFRESH_MILLIS,
-    INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION, INGRESS_REFRESH_WINDOW_MILLIS,
-    MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY, MAX_HOSTNAME_PRIVATE_KEY_BYTES,
-    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
+    SharedWebListeners, WrappedHostnameKey, EARLIEST_CERTIFICATE_DATE,
+    HOSTNAME_CHALLENGE_FRESH_SECONDS, HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS,
+    HOSTNAME_PROOF_MAX_AGE, INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS,
+    INGRESS_FASTEST_REFRESH_MILLIS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
+    INGRESS_REFRESH_WINDOW_MILLIS, MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY,
+    MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
-    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    database_object, database_service_id, secret_object, volume_consumer_id,
+    volume_detach_proof_id, volume_engine_id, volume_object, Database, DatabaseEngine,
+    DatabasePhase, DatabaseRuntime, DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus,
+    Model, ModelCopy, ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret,
+    Secret, SecretsKeyId, Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch,
+    VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation,
+    VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport,
+    VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, MAX_SERVED_DATABASE_NAME, MIN_DATABASE_BYTES,
+    SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -99,10 +104,11 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
-    plan_visit, process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    slot_withdrawing, start_arguments_valid, EnvironmentVariable, HealthCheck, ImageName,
-    RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository,
-    RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage,
+    plan_visit, postgresql_launch, process_arguments_valid, process_items_valid,
+    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
+    ClientTarget, DatabaseLaunch, EnvironmentVariable, HealthCheck, ImageName, RegistryBlob,
+    RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
+    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceEngine,
     ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef,
     VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES,
     MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS,
@@ -111,9 +117,9 @@ pub use container::{
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode, Fingerprint, Mutation,
-    Object, Operation, Outcome, Problem, ProjectRoleChange, ProjectRoleChangeActor, ProjectScope,
-    Resource, Timestamp, Version, CLOCK_TICK_CAP,
+    issuer_deadline, Applied, Collection, Command, CommandV2, DatabaseStart, ErrorCode,
+    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
+    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,
@@ -139,6 +145,7 @@ pub use remote_service::{
     RemoteVolumeWork, ServiceVolumeCopy,
 };
 pub use store::LocalVolumeCursor;
+pub use store::MAX_OPEN_PERMITS;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
     EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,
