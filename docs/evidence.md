@@ -66,7 +66,7 @@ check. Each job has one owning family.
 | `macos-mesh` | macOS mesh | `mesh-macos-operation:`, `feature:macos-mesh-` | `core/macos-mesh-wire` |
 | `project-network` | Project networks | `network-command:`, `network-effect:`, `network-egress:`, `network-endpoint:`, `network-error:`, `network-outcome:`, `network-refusal:`, `feature:project-network-`, `feature:committed-project-`, `feature:cross-` | `core/project-network`, `core/project-network-native` |
 | `ingress` | Ingress (published TCP ports) | `feature:ingress-` | |
-| `hostname` | Hostnames and ACME certificates | `feature:hostname-`, `feature:ingress-acme-`, `feature:ingress-certificate-`, `feature:committed-leaf-` | |
+| `hostname` | Hostnames and ACME certificates | `feature:hostname-`, `feature:ingress-acme-`, `feature:ingress-certificate-`, `feature:committed-leaf-`, `feature:lab-acme-` | `core/linux-https-wire` |
 | `container` | Containers, services and registry | `container-effect:`, `container-error:`, `container-lifecycle:`, `container-limit:`, `container-operation:`, `container-outcome:`, `container-readiness:`, `container-refusal:`, `registry-error:`, `registry-limit:`, `registry-operation:`, `feature:container-`, `feature:containerd-`, `feature:registry-`, `feature:service-`, `feature:remote-service-`, `feature:host-executor-` | `core/container`, `core/container-native`, `core/host-executor-native` |
 | `vm-qemu` | VM driver contract and QEMU | `feature:vm-`, `feature:vm-linux-`, `feature:linux-vm-` | `core/vm-driver`, `core/vm-linux`, `core/host-executor-vm` |
 | `firecracker` | Firecracker sandboxes | `feature:firecracker-`, `feature:linux-microvm-` | `core/vm-firecracker`, `core/microvm-native` |
