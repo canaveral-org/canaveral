@@ -126,9 +126,27 @@ fn parent(path: &Path) -> &Path {
         .unwrap_or(Path::new("."))
 }
 
+#[cfg(test)]
+thread_local! {
+    static FLUSHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread has flushed a file or a directory here. A test that
+/// compares files misses one that was written and removed in between.
+#[cfg(test)]
+pub fn flushes() -> u64 {
+    FLUSHES.get()
+}
+
+fn flush(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    FLUSHES.set(FLUSHES.get() + 1);
+    file.sync_all()
+}
+
 pub fn write_durable(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     write(path, contents, replace)?;
-    File::open(parent(path))?.sync_all()
+    flush(&File::open(parent(path))?)
 }
 
 /// Replaces a file that only describes the current boot. Readers never see a
@@ -146,7 +164,7 @@ pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
     private_dir(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(contents)?;
-    file.as_file().sync_all()?;
+    flush(file.as_file())?;
     if replace {
         file.persist(path)?;
     } else {
@@ -157,7 +175,7 @@ pub fn write(path: &Path, contents: &[u8], replace: bool) -> io::Result<()> {
 
 pub fn remove_durable(path: &Path) -> io::Result<()> {
     remove(path)?;
-    File::open(parent(path))?.sync_all()
+    flush(&File::open(parent(path))?)
 }
 
 pub fn remove(path: &Path) -> io::Result<()> {

@@ -1450,7 +1450,7 @@ mod tests {
             .await
             .unwrap();
         let mut member = reopened;
-        let settled = files();
+        let settled = (files(), private_file::flushes());
         for _ in 0..50 {
             for _ in 0..2 {
                 member
@@ -1458,7 +1458,7 @@ mod tests {
                     .await
                     .unwrap();
             }
-            assert_eq!(files(), settled);
+            assert_eq!((files(), private_file::flushes()), settled);
         }
         let reported = current.borrow().unwrap().sequence;
         assert_eq!(reported, 52);
