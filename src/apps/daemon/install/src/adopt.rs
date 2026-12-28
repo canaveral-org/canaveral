@@ -139,6 +139,73 @@ impl<H: Host> Installer<'_, H> {
         Ok(())
     }
 
+    /// What an interrupted takeover still has to move: from, and to.
+    pub fn unfinished_takeover(&self) -> Result<Vec<(String, String)>> {
+        let Some(adoption) = self.load()?.and_then(|manifest| manifest.adoption) else {
+            return Ok(Vec::new());
+        };
+        let mut left = Vec::new();
+        for step in adoption.moves {
+            if !adoption.returning && self.host.entry(&step.to)?.is_none() {
+                left.push((step.from, step.to));
+            }
+        }
+        Ok(left)
+    }
+
+    pub(crate) fn returning(manifest: &Manifest) -> bool {
+        manifest.adoption.as_ref().is_some_and(|data| data.returning)
+    }
+
+    /// Stop what makes containers and volumes, and only then look for any that
+    /// the earlier setup could not continue. If there are some, the node goes
+    /// on as it was.
+    pub(crate) fn hold_for_return(&self, manifest: &Manifest) -> Result<()> {
+        if manifest.deployment.runtime.is_none() {
+            return Ok(());
+        }
+        let held = self
+            .stop_workers(&manifest.deployment)
+            .and_then(|()| self.returnable(manifest));
+        if held.is_err() && manifest.active {
+            // The first problem is the one to report.
+            let _ = self.start_companions(&manifest.deployment);
+        }
+        held
+    }
+
+    fn returnable(&self, manifest: &Manifest) -> Result<()> {
+        let binary = self.layout.binary;
+        // Without the program, nothing on this node ever made a container.
+        if self.host.entry(binary)?.is_some()
+            && !self.host.run(binary, &["host-runtime", "vacant"])?.success()
+        {
+            return Err(Error::Invalid(
+                "this node still has containers; run `uninstall --give-back` again to see them",
+            ));
+        }
+        let volumes = format!("{CONTAINERS}/data/volumes");
+        let moved = manifest
+            .adoption
+            .iter()
+            .flat_map(|adoption| &adoption.moves)
+            .any(|step| step.to == volumes);
+        if !moved
+            && self.host.entry(&volumes)?.is_some()
+            && self
+                .host
+                .children(&volumes)?
+                .iter()
+                .any(|name| name.starts_with("volume-"))
+        {
+            return Err(Error::Invalid(
+                "the earlier setup had no volumes, so it has no place for the ones in \
+                 /var/lib/canaveral-containers/data/volumes; delete those volumes first",
+            ));
+        }
+        Ok(())
+    }
+
     /// Record that this removal gives the data back. Refuses while nothing
     /// has changed yet if a path is taken again.
     pub(crate) fn plan_return(&self, manifest: &mut Manifest) -> Result<()> {

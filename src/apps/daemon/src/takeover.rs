@@ -44,14 +44,11 @@ pub(crate) fn plan(json: &str) -> Result<Takeover, Failure> {
         std::fs::read(path)
             .map_err(|error| refused(format!("cannot read {}: {error}", path.display())))
     })?;
-    // First, because only the programs that run now can end these containers.
-    if let Some((queue, _)) = takeover.containers.first() {
-        without_containers(Path::new(queue), Turn::TakeOver)?;
-    }
-    let from = std::iter::once(&takeover.state)
-        .chain(takeover.containers.iter().map(|(from, _)| from))
-        .map(PathBuf::from)
+    let moves = std::iter::once((takeover.state.clone(), String::new()))
+        .chain(takeover.containers.iter().cloned())
         .collect::<Vec<_>>();
+    unused(&moves)?;
+    let from: Vec<_> = moves.iter().map(|(from, _)| PathBuf::from(from)).collect();
     let new = Path::new("/var/lib");
     if let Some(path) = elsewhere(&from, new) {
         return Err(refused(format!(
@@ -61,8 +58,19 @@ pub(crate) fn plan(json: &str) -> Result<Takeover, Failure> {
             new.display()
         )));
     }
+    Ok(takeover)
+}
+
+/// Refuse while something still uses data that is about to move. Each move is
+/// a path of the earlier setup and its new place.
+pub(crate) fn unused(moves: &[(String, String)]) -> Result<(), Failure> {
+    // First, because only the programs that run now can end these containers.
+    if let Some((queue, _)) = moves.iter().find(|(_, place)| place.ends_with("queue")) {
+        without_containers(Path::new(queue), Turn::TakeOver)?;
+    }
+    let from: Vec<_> = moves.iter().map(|(from, _)| PathBuf::from(from)).collect();
     match user_of(&from) {
-        None => Ok(takeover),
+        None => Ok(()),
         Some((user, path)) => Err(refused(format!(
             "{user} still uses {}. Stop and disable the services of the earlier setup, restart \
              this machine, and run this command again.",
@@ -71,8 +79,16 @@ pub(crate) fn plan(json: &str) -> Result<Takeover, Failure> {
     }
 }
 
+/// Refuse to give this node back while it has containers.
+pub(crate) fn vacant() -> Result<(), Failure> {
+    without_containers(
+        &Path::new(crate::host_runtime::STATE).join("queue"),
+        Turn::GiveBack,
+    )
+}
+
 #[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Turn {
+enum Turn {
     TakeOver,
     GiveBack,
 }
@@ -80,7 +96,7 @@ pub(crate) enum Turn {
 /// An executor recognises a container by the program that made it, and takes
 /// one of another setup for somebody else's. It would never stop that
 /// container, so the data changes hands without any.
-pub(crate) fn without_containers(queue: &Path, turn: Turn) -> Result<(), Failure> {
+fn without_containers(queue: &Path, turn: Turn) -> Result<(), Failure> {
     let held = held(queue)
         .map_err(|error| refused(format!("cannot read {}: {error}", queue.display())))?;
     if held.is_empty() {

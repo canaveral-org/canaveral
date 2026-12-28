@@ -889,3 +889,7 @@ ip -n "$a" -o link show | awk -F ': ' '$2 == "mesh-wg" { print "Owned WireGuard 
 stage "a link created from the host keeps its socket there"
 "$fixture" --exact linux::host_link::tests::host_socket_mesh_reaches_its_peer_and_drops_what_an_ended_grant_left_queued \
   --ignored --nocapture
+
+stage "a bridge filter that another program turned on goes off again"
+"$fixture" --exact linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again \
+  --ignored --nocapture

@@ -29,7 +29,7 @@ pub(crate) const SUPERVISOR_ENABLED: &str =
 pub(crate) const NETWORK_UNIT: &str = "canaveral-network.service";
 const NETWORK_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-network.service";
-const MESH_UNIT: &str = "canaveral-mesh.service";
+pub(crate) const MESH_UNIT: &str = "canaveral-mesh.service";
 const MESH_ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral-mesh.service";
 pub(crate) const CONTAINERD_UNIT: &str = "canaveral-containerd.service";
 const CONTAINERD_ENABLED: &str =
@@ -142,7 +142,7 @@ impl Layout {
                     ..self
                 },
                 format!(
-                    "[Unit]\nDescription=Canaveral container runtime\nWants=network-online.target\n\
+                    "[Unit]\nDescription=Canaveral container runtime\nWants=network-online.target {EXECUTOR_UNIT}\n\
                      After=local-fs.target network-online.target\nStartLimitIntervalSec=0\n\n\
                      [Service]\nType=notify\nExecStart={} host-runtime run\n\
                      ExecStartPost=/bin/chmod 0600 /run/canaveral-containerd/containerd.sock\n\
@@ -185,16 +185,22 @@ impl Layout {
 
     /// Root sets the network up for each boot. The worker inside it has the
     /// daemon's account and may only configure that network.
+    ///
+    /// The network wants what needs it, and so does containerd: one that only
+    /// comes up at its second attempt has already cancelled their first start.
     fn mesh_units(self, containers: bool) -> [(Self, String); 2] {
         let network = format!(
             "{} host-network %s --state-dir {} --daemon-account {}",
             self.binary, self.state, self.account
         );
         let network = |action| network.replace("%s", action);
-        let guard = if containers {
-            format!(" --project-guard {EXECUTOR_RUNTIME}/project-guard.json")
+        let (guard, executor) = if containers {
+            (
+                format!(" --project-guard {EXECUTOR_RUNTIME}/project-guard.json"),
+                format!(" {EXECUTOR_UNIT}"),
+            )
         } else {
-            String::new()
+            Default::default()
         };
         [
             (
@@ -204,7 +210,7 @@ impl Layout {
                     ..self
                 },
                 format!(
-                    "[Unit]\nDescription=Canaveral mesh and project network\nWants=network-online.target\n\
+                    "[Unit]\nDescription=Canaveral mesh and project network\nWants=network-online.target {MESH_UNIT}{executor}\n\
                      After=network-online.target\nStartLimitIntervalSec=0\n\n\
                      [Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}\nExecReload={}\nExecStop={}\n\
                      Restart=on-failure\nRestartSec=5s\nUMask=0022\nLimitCORE=0\n\
@@ -232,7 +238,7 @@ impl Layout {
                      AmbientCapabilities=CAP_NET_ADMIN CAP_BPF\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF\n\
                      NoNewPrivileges=yes\nProtectSystem=strict\nReadWritePaths={} /run/canaveral-network/bpf\n\
                      ProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\n\
-                     ProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\n\
+                     ProtectKernelModules=yes\nProtectControlGroups=yes\nInaccessiblePaths=/sys/fs/cgroup\nRestrictSUIDSGID=yes\n\
                      RestrictNamespaces=yes\nLimitCORE=0\n\
                      RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n\n\
                      [Install]\nWantedBy=multi-user.target\n",

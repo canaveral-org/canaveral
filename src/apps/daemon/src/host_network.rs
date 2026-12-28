@@ -59,7 +59,9 @@ impl HostNetwork {
         let failed = |error: std::io::Error| Failure::Startup(format!("host network: {error}"));
         let pins = self.runtime_dir.join("bpf");
         let _alone = match self.action {
-            Action::Check => None,
+            // Nothing may keep a link up whose worker has stopped, and any local
+            // user can hold the lock. Taking it down twice does no harm.
+            Action::Check | Action::Close => None,
             _ => Some(lock_namespaces(&self.namespace).map_err(failed)?),
         };
         let there = namespace_exists(&self.namespace).map_err(failed)?;

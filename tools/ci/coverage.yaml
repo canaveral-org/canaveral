@@ -6662,6 +6662,13 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
+          - canaverald-bin::install_cli::tests::an_upgrade_without_flags_prepares_the_runtime_of_the_node
+  - capabilities:
+      - feature:host-executor-keeps-project-bridges-unfiltered
+    checks:
+      - job: core/linux-mesh-wire
+        tests:
+          - canaveral_mesh::linux::host_link::tests::a_bridge_filter_that_another_program_turned_on_goes_off_again
   - capabilities:
       - installer-cli:install --adopt
       - installer-cli:uninstall --give-back
@@ -6674,6 +6681,9 @@ coverage:
         tests:
           - canaveral_install::tests::takeover::an_interrupted_takeover_goes_on_or_gives_everything_back
           - canaveral_install::tests::takeover::a_takeover_is_refused_before_anything_changes
+          - canaveral_install::tests::takeover::a_node_keeps_what_the_earlier_setup_could_not_continue
+          - canaveral_install::tests::takeover::an_interrupted_takeover_names_what_it_still_moves
+          - canaveral_install::host::native::tests::a_second_name_of_somebody_elses_file_is_never_given_away
           - canaveral_install::host::native::tests::native_moves_replace_nothing_and_follow_no_links
       - job: core/foundation
         tests:
@@ -6706,7 +6716,7 @@ coverage:
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
           - canaveral_container::pinned::tests::only_the_pinned_files_are_installed
-          - canaveral_container::pinned::tests::the_set_of_the_release_before_stays
+          - canaveral_container::pinned::tests::the_set_that_ran_before_stays
   - capabilities:
       - feature:installer-managed-mesh
     checks:

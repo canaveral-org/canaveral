@@ -370,7 +370,17 @@ fn remove_contents(directory: &OwnedFd, mount: Mount, depth: usize) -> Result<()
     ))
 }
 
-fn own(parent: &OwnedFd, name: &CStr, mount: Mount, owner: (u32, u32), depth: usize) -> Result<()> {
+/// Gives a tree another owner. A file with a second name outside the tree is
+/// refused unless it belongs to `known`: the name may have been made to get
+/// somebody else's file.
+fn own(
+    parent: &OwnedFd,
+    name: &CStr,
+    mount: Mount,
+    owner: (u32, u32),
+    known: u32,
+    depth: usize,
+) -> Result<()> {
     if depth > MAX_DEPTH {
         return Err(Error::Invalid("managed directory tree is too deep"));
     }
@@ -378,19 +388,32 @@ fn own(parent: &OwnedFd, name: &CStr, mount: Mount, owner: (u32, u32), depth: us
     match open_child(parent, name, mount)? {
         Node::Directory(directory) => {
             for entry in names(&directory)? {
-                own(&directory, &entry, mount, owner, depth + 1)?;
+                own(&directory, &entry, mount, owner, known, depth + 1)?;
             }
             sys::fchown(&directory, owner_ids.0, owner_ids.1).map_err(errno)?;
             sys::fsync(&directory).map_err(errno)
         }
-        Node::Other => sys::chownat(
-            parent,
-            name,
-            owner_ids.0,
-            owner_ids.1,
-            AtFlags::SYMLINK_NOFOLLOW,
-        )
-        .map_err(errno),
+        Node::Other => {
+            let stat = sys::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW).map_err(errno)?;
+            if FileType::from_raw_mode(stat.st_mode as _) != FileType::RegularFile {
+                return sys::chownat(
+                    parent,
+                    name,
+                    owner_ids.0,
+                    owner_ids.1,
+                    AtFlags::SYMLINK_NOFOLLOW,
+                )
+                .map_err(errno);
+            }
+            let file = sys::openat(parent, name, open_flags(), Mode::empty()).map_err(errno)?;
+            let stat = sys::fstat(&file).map_err(errno)?;
+            if FileType::from_raw_mode(stat.st_mode as _) != FileType::RegularFile
+                || (stat.st_nlink > 1 && stat.st_uid != known && stat.st_uid != owner.0)
+            {
+                return Err(Error::Foreign(name.to_string_lossy().into_owned()));
+            }
+            sys::fchown(&file, owner_ids.0, owner_ids.1).map_err(errno)
+        }
         Node::Missing => Ok(()),
     }
 }
@@ -760,7 +783,10 @@ impl Host for NativeHost {
     fn own_tree(&self, logical: &str, owner: (u32, u32)) -> Result<()> {
         let (parent, leaf) = self.required_parent(logical)?;
         let name = CString::new(leaf).map_err(|_| Error::Foreign(logical.into()))?;
-        own(&parent, &name, mount_of(&parent)?, owner, 0)?;
+        let known = sys::statat(&parent, &name, AtFlags::SYMLINK_NOFOLLOW)
+            .map_err(errno)?
+            .st_uid;
+        own(&parent, &name, mount_of(&parent)?, owner, known, 0)?;
         sys::fsync(&parent).map_err(errno)
     }
 
@@ -1406,6 +1432,32 @@ mod tests {
         if !geteuid().is_root() {
             assert!(host.own_tree("/moved", (0, 0)).is_err());
         }
+    }
+
+    #[test]
+    fn a_second_name_of_somebody_elses_file_is_never_given_away() {
+        let (_temp, host) = fixture();
+        host.create_directory("/by-hand").unwrap();
+        host.atomic_write("/secret", b"secret", 0o600).unwrap();
+        fs::hard_link(host.path("/secret"), host.path("/by-hand/link")).unwrap();
+        // The file belongs to neither the earlier owner nor the next one.
+        let (parent, _) = host.required_parent("/by-hand").unwrap();
+        let own = |known| {
+            let other = (host.owner.0 + 1, host.owner.1);
+            let mount = mount_of(&parent).unwrap();
+            super::own(&parent, c"by-hand", mount, other, known, 0)
+        };
+        assert!(matches!(
+            own(host.owner.0 + 1),
+            Err(Error::Foreign(name)) if name == "link"
+        ));
+        assert_eq!(
+            fs::metadata(host.path("/secret")).unwrap().uid(),
+            host.owner.0
+        );
+        // The earlier owner's own files may have several names.
+        host.own_tree("/by-hand", host.owner).unwrap();
+        assert!(!matches!(own(host.owner.0), Err(Error::Foreign(_))));
     }
 
     #[test]

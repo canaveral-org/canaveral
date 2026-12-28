@@ -183,22 +183,35 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             // An earlier setup that still runs also keeps the network busy.
             #[cfg(target_os = "linux")]
             let takeover = command.adopts().map(crate::takeover::plan).transpose()?;
+            // A retry without the option goes on with what the first run recorded.
+            #[cfg(target_os = "linux")]
+            let resumes = takeover.is_none()
+                && command.installs()
+                && rustix::process::geteuid().is_root()
+                && {
+                    let moves = canaveral_install::unfinished_takeover()
+                        .map_err(|error| Failure::Startup(error.to_string()))?;
+                    crate::takeover::unused(&moves)?;
+                    !moves.is_empty()
+                };
             #[cfg(target_os = "linux")]
             if command.gives_back() {
-                crate::takeover::without_containers(
-                    &std::path::Path::new(crate::host_runtime::STATE).join("queue"),
-                    crate::takeover::Turn::GiveBack,
-                )?;
+                crate::takeover::vacant()?;
             }
             #[cfg(not(target_os = "linux"))]
             let takeover = None;
             // Say what this machine lacks before anything changes.
-            if command.manages_mesh() {
+            // The installer itself refuses anybody but root.
+            if command.manages_mesh() && rustix::process::geteuid().is_root() {
                 crate::host_network::suitable()?;
             }
             #[cfg(target_os = "linux")]
-            if command.runs_containers() {
-                crate::host_runtime::suitable(takeover.is_some())?;
+            if rustix::process::geteuid().is_root()
+                && command
+                    .runs_containers(canaveral_install::installed_runtime)
+                    .map_err(|error| Failure::Startup(error.to_string()))?
+            {
+                crate::host_runtime::suitable(takeover.is_some() || resumes)?;
             }
             command
                 .run(takeover)

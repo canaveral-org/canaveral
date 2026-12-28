@@ -53,6 +53,9 @@ impl Settings {
             let parent = self.project_guard.parent().ok_or_else(crypto_error)?;
             private_file::private_state_dir(parent).map_err(engine_unavailable)?;
         }
+        // The engine refuses filtered bridges, and Docker may have turned the
+        // filter on after the network was prepared.
+        restore_bridge_filter(&self.namespace);
         network::NetNamespace::new(File::open(&self.namespace).map_err(engine_unavailable)?)
             .map_err(engine_unavailable)
     }
@@ -62,6 +65,21 @@ impl Settings {
 /// project containers on one bridge then lose each other.
 const BRIDGE_FILTER_CHECK: std::time::Duration = std::time::Duration::from_secs(5);
 
+fn restore_bridge_filter(namespace: &std::path::Path) {
+    match canaveral_mesh::linux::restore_bridge_filter(namespace) {
+        Ok(true) => tracing::warn!(
+            condition = "host_executor_bridge_filter_restored",
+            "another program turned on filtering for project bridges; it is off again"
+        ),
+        Ok(false) => {}
+        Err(error) => tracing::warn!(
+            condition = "host_executor_bridge_filter_unknown",
+            %error,
+            "cannot check the filter for project bridges"
+        ),
+    }
+}
+
 impl Settings {
     pub(super) fn keep_bridges_unfiltered(&self) -> Result<(), Failure> {
         let namespace = self.namespace.clone();
@@ -69,18 +87,7 @@ impl Settings {
             .name("bridge-filter".into())
             .spawn(move || loop {
                 std::thread::sleep(BRIDGE_FILTER_CHECK);
-                match canaveral_mesh::linux::restore_bridge_filter(&namespace) {
-                    Ok(true) => tracing::warn!(
-                        condition = "host_executor_bridge_filter_restored",
-                        "another program turned on filtering for project bridges; it is off again"
-                    ),
-                    Ok(false) => {}
-                    Err(error) => tracing::warn!(
-                        condition = "host_executor_bridge_filter_unknown",
-                        %error,
-                        "cannot check the filter for project bridges"
-                    ),
-                }
+                restore_bridge_filter(&namespace);
             })
             .map(|_| ())
             .map_err(engine_unavailable)
