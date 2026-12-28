@@ -59,6 +59,16 @@ pub struct CheckSpec {
 /// Help shown for the current choice selections, when relevant.
 pub type ChoiceHelp = fn(&[ChoiceSpec], &App) -> Option<AnyElement>;
 
+/// Draws a part of the form, told whether it can be changed now.
+pub type Draw = Rc<dyn Fn(bool, &mut App) -> AnyElement>;
+
+/// A part of the form that draws itself.
+/// `send` reads what it holds. Enter in one of `fields` sends the form.
+pub struct Content {
+    pub fields: Vec<Field>,
+    pub draw: Draw,
+}
+
 /// What a form has besides its text fields: choices, and boxes to tick under
 /// a name. A note under the introduction says what the change is of, such as a
 /// name, or what is lost with it.
@@ -68,6 +78,7 @@ pub struct Form {
     pub choices: Vec<ChoiceSpec>,
     pub checks: (&'static str, Vec<CheckSpec>),
     pub choice_help: Option<ChoiceHelp>,
+    pub content: Option<Content>,
 }
 
 /// What the form holds when it is sent: what the fields hold, in order, which
@@ -150,6 +161,7 @@ pub struct ChangeDialog {
     fields: Vec<Field>,
     choices: Vec<ChoiceSpec>,
     choice_help: Option<ChoiceHelp>,
+    content: Option<Content>,
     checks: (&'static str, Vec<CheckSpec>),
     note: Vec<String>,
     stage: Stage,
@@ -249,8 +261,10 @@ impl ChangeDialog {
                 field
             })
             .collect();
+        let inside = form.content.iter().flat_map(|content| &content.fields);
         let mut subscriptions: Vec<_> = fields
             .iter()
+            .chain(inside)
             .map(|field| field.on_submit(window, cx, |this, window, cx| this.submit(window, cx)))
             .collect();
         let mutations = Mutations::global(cx);
@@ -272,6 +286,7 @@ impl ChangeDialog {
             fields,
             choices: form.choices,
             choice_help: form.choice_help,
+            content: form.content,
             checks: form.checks,
             note: form.note,
             stage: Stage::Editing(None),
@@ -327,6 +342,12 @@ impl ChangeDialog {
 
     pub fn fields(&self) -> &[Field] {
         &self.fields
+    }
+
+    /// The fields of the part that draws itself.
+    pub fn inside(&self) -> &[Field] {
+        let content = self.content.as_ref();
+        content.map_or(&[], |content| content.fields.as_slice())
     }
 
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -485,6 +506,9 @@ impl Render for ChangeDialog {
             }),
         )
         .into_any_element();
+        let editing = matches!(self.stage, Stage::Editing(_));
+        let content = self.content.as_ref().map(|content| content.draw.clone());
+        let content = content.map(|draw| draw(editing, cx));
         let entity = cx.entity().downgrade();
         let choices: Vec<_> = self
             .choices
@@ -527,6 +551,7 @@ impl Render for ChangeDialog {
                 this.child(kit::note("note", self.note.clone(), cx))
             })
             .children(self.fields.iter().map(|field| field.render(cx)))
+            .children(content)
             .children(choices)
             .children(self.choice_help.and_then(|help| help(&self.choices, cx)))
             .when(!checks.is_empty(), |this| {

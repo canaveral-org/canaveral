@@ -468,6 +468,7 @@ mod tests {
                 membership: None,
                 output: Some(relay.clone()),
                 clients: None,
+                secrets: None,
                 metrics: Arc::default(),
                 offers: Arc::default(),
                 images: None,
