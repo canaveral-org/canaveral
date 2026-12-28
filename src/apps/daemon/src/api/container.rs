@@ -1,7 +1,7 @@
 //! Container's HTTP adapter: the operations of `src/core/compute/backends/container/domain/api/container.yaml`.
 //!
-//! The six service operations, the service output and metrics reads and the
-//! image lookup. The service operations run on the
+//! The six service operations, a restart, the service output and metrics reads
+//! and the image lookup. The service operations run on the
 //! shared permanent resource code in `api.rs` and `input.rs`, bound here for
 //! `PermanentKind::Service`; `output` answers getService when the caller asks
 //! for a replica's output. The node-protocol output messages
@@ -10,9 +10,11 @@
 mod image;
 mod metrics;
 mod output;
+mod restart;
 
 pub(super) use image::Lookups as ImageLookups;
 pub use image::{ImageInspection, ImageRegistry};
+pub(super) use restart::post as restart;
 
 use super::{input::Decoded, Binding, Endpoint, Ids, Read, State};
 use crate::ApiResult;
@@ -46,12 +48,13 @@ pub(super) const BINDINGS: &[Binding] = &[
         Endpoint::PermanentManagement(PermanentKind::Service),
     ),
     (OperationId::GetServiceMetrics, Endpoint::ServiceMetrics),
+    (OperationId::RestartService, Endpoint::ServiceRestart),
     (OperationId::LookupImage, Endpoint::ImageLookup),
 ];
 
-/// Endpoints served outside `query` and `mutation`: none.
+/// Endpoints served outside `query` and `mutation`: a restart is two commands.
 #[cfg(test)]
-pub(super) const SPECIAL: &[Endpoint] = &[];
+pub(super) const SPECIAL: &[Endpoint] = &[Endpoint::ServiceRestart];
 
 /// Container's reads. `None` for an endpoint Container does not read.
 pub(super) async fn query<S: Store>(

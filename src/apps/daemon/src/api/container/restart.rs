@@ -1,0 +1,144 @@
+//! restartService: replaces every copy of a service with its settings as they
+//! are.
+//!
+//! A restart is the stop and the start that a person could ask for one after
+//! the other, as two ordinary edits. A start that follows a stop makes new
+//! copies, and a slot is not used again before its old copy has ended.
+//!
+//! Every machine report raises the version of a service. An edit that meets
+//! such a change is tried again under the next operation ID of a row that
+//! follows from the caller's ID. So a caller that repeats its request walks
+//! the same row, gets the edits that were already made as they were, and makes
+//! only what is missing. This also finishes a restart that ended between its
+//! two edits.
+
+use crate::api::*;
+use std::time::Duration;
+
+/// How often an edit is tried while the service changes underneath it.
+const ATTEMPTS: u8 = 16;
+/// How often an edit is tried again while this node cannot reach the store. By
+/// then the service may be stopped, also when the stop got no answer.
+const UNREACHABLE: u8 = 20;
+const PAUSE: Duration = Duration::from_millis(500);
+
+pub(in crate::api) async fn post<S: Store + 'static>(
+    state: &Arc<State<S>>,
+    actor: Actor,
+    object: Object,
+    id: Uuid,
+) -> ApiResult<Response> {
+    let state = Arc::clone(state);
+    // A caller that hangs up must not leave the service stopped.
+    let version = tokio::spawn(async move {
+        let restart = Restart {
+            state: &state,
+            actor,
+            object,
+            id,
+        };
+        restart.settle(true).await?;
+        restart.settle(false).await
+    })
+    .await
+    .map_err(|_| ErrorCode::Internal)??;
+    let mut response = Json(json!({ "version": version })).into_response();
+    set_etag(&mut response, version);
+    Ok(response)
+}
+
+struct Restart<'a, S: Store> {
+    state: &'a Arc<State<S>>,
+    actor: Actor,
+    object: Object,
+    id: Uuid,
+}
+
+impl<S: Store + 'static> Restart<'_, S> {
+    /// As [`Self::edit`], also while the store is out of reach for a moment.
+    async fn settle(&self, stopped: bool) -> ApiResult<Version> {
+        let mut unreachable = 0;
+        loop {
+            match self.edit(stopped).await {
+                Err(crate::ApiError(ErrorCode::Unavailable)) if unreachable < UNREACHABLE => {
+                    unreachable += 1;
+                    tokio::time::sleep(PAUSE).await;
+                }
+                version => return version,
+            }
+        }
+    }
+
+    /// Stops or starts the service. Returns its version after that.
+    async fn edit(&self, stopped: bool) -> ApiResult<Version> {
+        for attempt in 0..ATTEMPTS {
+            let mut command = self.command(stopped, attempt)?;
+            let applied = match self.state.replay(command.clone()).await? {
+                Some(applied) => applied,
+                None => {
+                    let service = self.service().await?;
+                    if service.state != PermanentState::Desired {
+                        return Err(ErrorCode::PermanentBusy.into());
+                    }
+                    if service.spec.stopped() == stopped {
+                        // Nothing runs that a restart could replace, or
+                        // someone else started the service in between.
+                        return if stopped {
+                            Err(ErrorCode::PermanentBusy.into())
+                        } else {
+                            Ok(service.version)
+                        };
+                    }
+                    command.if_match = Some(service.version);
+                    // The settings stay as their manager wrote them, so this
+                    // is no drift.
+                    command.mutation =
+                        self.mutation(stopped, service.drift.unwrap_or(service.managed_by));
+                    self.state.propose(command).await?
+                }
+            };
+            match applied {
+                Applied::PermanentVersionConflict { .. } => continue,
+                Applied::PermanentReceipt { version } => return Ok(version),
+                Applied::Resource(resource) => return Ok(resource.version()),
+                _ => return Err(ErrorCode::Internal.into()),
+            }
+        }
+        Err(ErrorCode::VersionConflict.into())
+    }
+
+    /// The operation of one attempt. Its ID and fingerprint are the same each
+    /// time the caller repeats the request, whatever the version is by then.
+    fn command(&self, stopped: bool, attempt: u8) -> ApiResult<CommandV2> {
+        let step = ("restartService", self.object, self.id, stopped, attempt);
+        let fingerprint =
+            Fingerprint::of(&serde_json::to_vec(&step).map_err(|_| ErrorCode::Internal)?);
+        let id = uuid::Builder::from_custom_bytes(
+            fingerprint.bytes()[..16].try_into().expect("fixed length"),
+        )
+        .into_uuid();
+        Ok(CommandV2 {
+            actor: self.actor,
+            at: now(),
+            operation: Some(Operation { id, fingerprint }),
+            if_match: None,
+            mutation: self.mutation(stopped, PermanentManager::Direct),
+        })
+    }
+
+    fn mutation(&self, stopped: bool, manager: PermanentManager) -> Mutation {
+        Mutation::EditPermanent {
+            object: self.object,
+            patch: json!({"workload": {"config": {"stopped": stopped}}}),
+            manager,
+        }
+    }
+
+    async fn service(&self) -> ApiResult<Box<PermanentResource>> {
+        let kind = QueryKind::Get(Subject::Object(self.object));
+        match self.state.read(self.actor, kind).await?.value {
+            View::Resource(Resource::Permanent(service)) => Ok(service),
+            _ => Err(ErrorCode::Internal.into()),
+        }
+    }
+}
