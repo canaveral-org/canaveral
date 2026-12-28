@@ -400,6 +400,8 @@ pub struct ImageProcess {
     pub entrypoint: Vec<String>,
     pub cmd: Vec<String>,
     pub environment: std::collections::BTreeMap<String, String>,
+    /// Absent for the root directory.
+    pub working_directory: Option<String>,
 }
 
 impl ImageProcess {
@@ -422,7 +424,6 @@ pub enum ImageProcessRefusal {
     Environment,
     WorkingDirectory,
     Volumes,
-    Healthcheck,
 }
 
 impl ImageProcessRefusal {
@@ -434,7 +435,6 @@ impl ImageProcessRefusal {
             Self::Environment => "Env",
             Self::WorkingDirectory => "WorkingDir",
             Self::Volumes => "Volumes",
-            Self::Healthcheck => "Healthcheck",
         }
     }
 }
@@ -449,8 +449,7 @@ impl PulledImage {
     }
 
     /// Returns None if this image's launch defaults are not representable
-    /// by the runtime's fixed working directory, bounded arguments and
-    /// environment. The executable is checked on the final process.
+    /// by the runtime's bounded arguments, environment and directories. The executable is checked on the final process.
     pub fn process(&self) -> Option<&ImageProcess> {
         self.checked_process().ok()
     }
@@ -459,17 +458,15 @@ impl PulledImage {
         self.process.as_ref().map_err(|refusal| *refusal)
     }
 
-    /// Interpret defaults with explicit writable destinations. A lab owner
-    /// providing an independent health probe names the exact image check it
-    /// replaces. No command from an image health check is run on the host.
+    /// Interpret defaults with explicit writable destinations. The image's own
+    /// health check is never run: the service's check decides.
     /// This does not grant attachments. The runtime verifies each binding at
     /// create and start.
     pub fn process_for_mounts(
         &self,
         mounts: &[crate::VolumeMount],
-        replaced_check: Option<&[&str]>,
     ) -> Result<ImageProcess, ImageProcessRefusal> {
-        document::image_process_with_mounts(&self.config_bytes, mounts, replaced_check)
+        document::image_process_with_mounts(&self.config_bytes, mounts)
     }
 }
 

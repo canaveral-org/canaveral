@@ -753,7 +753,7 @@ test('developer suites follow their own inputs including fixture-only groups', (
   assert.deepEqual(jobsFor(['tools/lab/image-trial/guest.sh']), ['linux-agent', 'tools']);
   // The Console is another workspace: nothing in the core reads it. It builds
   // against the SDK, so an SDK change selects it too.
-  assert.deepEqual(jobsFor(['src/apps/console/src/main.rs', 'src/apps/console/Cargo.lock', 'src/apps/console/Cargo.toml']), ['console']);
+  assert.deepEqual(jobsFor(['src/apps/console/src/main.rs', 'src/apps/console/Cargo.lock', 'src/apps/console/Cargo.toml']), ['console', 'console-app']);
   assert.ok(jobsFor(['src/sdk/rust/src/lib.rs']).includes('console'));
   // Quarantine entries are read by every inventory, including the platform jobs.
   const quarantine = jobsFor(['tools/ci/quarantine.yaml']);
