@@ -112,6 +112,7 @@ impl InstallationScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.dialog =
             Some(change_dialog::open_versioned(change, Default::default(), window, cx).downgrade());
