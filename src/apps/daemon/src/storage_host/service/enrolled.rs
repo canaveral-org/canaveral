@@ -44,14 +44,18 @@ impl ServiceWriters {
         {
             return Err(HELD);
         }
-        let mount = ServiceMount { root, mkfs };
-        mount.resume_left().map_err(|_| HELD)?;
+        ServiceMount::checked_root(&root).map_err(|_| HELD)?;
         Ok(Self {
             host,
-            mount,
+            mount: ServiceMount { root, mkfs },
             slots: Mutex::default(),
             held: Mutex::default(),
         })
+    }
+
+    /// Let writes to volumes that a lost executor left paused continue.
+    pub fn resume_left(root: &Path) -> std::io::Result<()> {
+        ServiceMount::resume_left(root)
     }
 
     /// Control only learns that the volume is held. Say why here, once for

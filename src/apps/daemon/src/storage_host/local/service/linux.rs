@@ -243,16 +243,16 @@ impl ServiceMount {
         Ok(parent_mount)
     }
 
-    /// Let writes to every mounted volume continue. An executor that ended
-    /// during a snapshot left one paused, and the kernel keeps it that way:
-    /// its service hangs and it cannot be released. Run this before anything
-    /// else touches a volume.
-    pub(crate) fn resume_left(&self) -> io::Result<()> {
-        let parent_mount = Self::checked_root(&self.root)?;
+    /// Let writes to every volume mounted under `root` continue. An executor
+    /// that ended during a snapshot left one paused, and the kernel keeps it
+    /// that way: a service that writes to it hangs and cannot even be killed.
+    /// So this comes before anything that waits for a service to end.
+    pub(crate) fn resume_left(root: &Path) -> io::Result<()> {
+        let parent_mount = Self::checked_root(root)?;
         let info = std::fs::read_to_string("/proc/self/mountinfo")?;
         for (id, name, _) in volume_mounts(&info, parent_mount) {
             // One that cannot be resumed must not keep the others paused.
-            match self.resume(id, name) {
+            match Self::resume(&root.join(name), id) {
                 Ok(false) => {}
                 Ok(true) => {
                     tracing::warn!(%name, "resumed a volume that an earlier executor left paused");
@@ -263,8 +263,8 @@ impl ServiceMount {
         Ok(())
     }
 
-    fn resume(&self, id: u64, name: &str) -> io::Result<bool> {
-        let directory = open_directory(&self.root.join(name))?;
+    fn resume(path: &Path, id: u64) -> io::Result<bool> {
+        let directory = open_directory(path)?;
         if mount_id(&directory)? != id {
             return Err(invalid("service volume mount identity changed"));
         }
@@ -582,8 +582,7 @@ mod native {
         });
         let wait = |millis| is_written.recv_timeout(Duration::from_millis(millis));
         assert!(wait(300).is_err(), "the volume was not paused");
-        let left = ServiceMount { root, mkfs: mkfs() };
-        left.resume_left().unwrap();
+        ServiceMount::resume_left(&root).unwrap();
         let resumed = wait(10_000);
         if resumed.is_err() {
             // A paused filesystem would keep this process from ending.
@@ -591,8 +590,9 @@ mod native {
         }
         resumed.unwrap();
         // Nothing is paused at most starts.
-        left.resume_left().unwrap();
+        ServiceMount::resume_left(&root).unwrap();
         drop(directory);
+        let left = ServiceMount { root, mkfs: mkfs() };
         left.release_left(disk).unwrap();
         assert!(!path.exists());
     }
