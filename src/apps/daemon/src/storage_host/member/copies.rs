@@ -377,3 +377,305 @@ async fn next(
     }
     Ok((next_after, work.map(|work| *work)))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage_host::{VolumeDriver, VolumeEffect};
+    use canaveral_domain::VolumeEvent;
+    use canaveral_volume::{
+        Attachment, Confinement, Exposure, Floors, Identity, Outcome, Request as Call,
+    };
+    use std::{
+        io,
+        os::unix::fs::{FileExt, PermissionsExt},
+        sync::Mutex,
+    };
+
+    const BYTES: u64 = 8 << 20;
+    const SNAPSHOT: Uuid = Uuid::from_u128(500);
+
+    /// A volume root, and a control that has one piece of work at most.
+    struct Node {
+        directory: tempfile::TempDir,
+        driver: LocalVolumeDriver,
+        copies: Copies,
+        task: Option<SnapshotTask>,
+        reports: Vec<VolumeSnapshotReport>,
+    }
+
+    impl Node {
+        fn new() -> Self {
+            // Not in /tmp, which can be a filesystem without attributes.
+            let home = std::env::var_os("HOME").unwrap();
+            let directory = tempfile::tempdir_in(home).unwrap();
+            let private = std::fs::Permissions::from_mode(0o700);
+            std::fs::set_permissions(directory.path(), private).unwrap();
+            let root = directory.path().canonicalize().unwrap();
+            let mut driver =
+                LocalVolumeDriver::new(root.clone(), crate::storage_host::local::LIMITS);
+            driver.open(&[]).unwrap();
+            Self {
+                directory: directory,
+                driver,
+                copies: Copies::new(root),
+                task: None,
+                reports: Vec::new(),
+            }
+        }
+
+        fn call(number: u128, operation_id: u64) -> (VolumeCall, VolumeEngineFloor) {
+            let [volume, copy, consumer] = [0, 100, 200].map(|base| Uuid::from_u128(base + number));
+            let call = VolumeCall {
+                operation_id,
+                volume,
+                copy,
+                generation: 1,
+                epoch: 1,
+                consumer,
+                effect: VolumeEffect::Provision { size_bytes: BYTES },
+            };
+            let floor = VolumeEngineFloor {
+                volume_id: volume,
+                copy_id: copy,
+                generation: 1,
+                epoch: 1,
+                deleted: false,
+                attach_authorized: false,
+                answered_epoch: None,
+            };
+            (call, floor)
+        }
+
+        fn provision(&mut self, number: u128) -> (VolumeCall, VolumeEngineFloor) {
+            let (call, floor) = Self::call(number, number as u64);
+            let event = self.driver.call(call, floor).unwrap();
+            assert_eq!(event, VolumeEvent::Provisioned { size_bytes: BYTES });
+            (call, floor)
+        }
+
+        fn writer(call: &VolumeCall, operation: u64) -> Call {
+            Call {
+                operation: operation.try_into().unwrap(),
+                identity: Identity {
+                    epoch: 2.try_into().unwrap(),
+                    ..crate::storage_host::local::identity(call).unwrap()
+                },
+            }
+        }
+
+        fn release(&self, call: &VolumeCall, mut writer: Attachment) {
+            let request = Self::writer(call, 51);
+            let engine = self.driver.engine();
+            let floors = Floors::unplaced();
+            let released = engine.detach(request, Some(&mut writer), None, &floors);
+            assert!(matches!(released.unwrap(), Outcome::Detached(_)));
+        }
+
+        /// A volume with a service on it, whose data is `fill`.
+        fn in_use(&mut self, number: u128, fill: u8) -> (VolumeEngineFloor, Attachment) {
+            let (call, mut floor) = self.provision(number);
+            let request = Self::writer(&call, 50);
+            let attached = self
+                .driver
+                .engine()
+                .attach(
+                    request,
+                    Exposure::Descriptor(Confinement::OtherUser),
+                    &Floors::unplaced(),
+                )
+                .unwrap();
+            let writer = attached.attachment.expect("a writer");
+            let disk = writer.disk().unwrap().try_clone_to_owned().unwrap();
+            let disk = std::fs::File::from(disk);
+            disk.write_all_at(&[fill; 4096], 4 << 20).unwrap();
+            floor.epoch = 2;
+            floor.answered_epoch = Some(2);
+            (floor, writer)
+        }
+
+        fn read(&self, call: &VolumeCall) -> Vec<u8> {
+            let name = format!("volume-{}-{}-1", call.volume, call.copy);
+            let file = std::fs::File::open(self.directory.path().join(name)).unwrap();
+            let mut bytes = vec![0; BYTES as usize];
+            file.read_exact_at(&mut bytes, 0).unwrap();
+            bytes
+        }
+
+        async fn step(&mut self, writes: Option<Writes>) -> Result<(), ErrorCode> {
+            let task = &mut self.task;
+            let reports = &mut self.reports;
+            self.copies
+                .step(
+                    &self.driver,
+                    |_, _| writes,
+                    async |request| match request {
+                        Request::Snapshot { after } => {
+                            let due = task.is_some() && after < Some(SNAPSHOT);
+                            let work = task.as_ref().filter(|_| due).map(|task| {
+                                let task = match task {
+                                    SnapshotTask::Create { floor } => {
+                                        SnapshotTask::Create { floor: *floor }
+                                    }
+                                    SnapshotTask::Remove => SnapshotTask::Remove,
+                                };
+                                Box::new(SnapshotWork { id: SNAPSHOT, task })
+                            });
+                            let next_after = work.as_ref().map(|work| work.id);
+                            Ok(Reply::Snapshot { next_after, work })
+                        }
+                        Request::SnapshotReport { id, report } => {
+                            assert_eq!(id, SNAPSHOT);
+                            reports.push(report);
+                            *task = None;
+                            Ok(Reply::Reported)
+                        }
+                        other => panic!("unexpected {other:?}"),
+                    },
+                )
+                .await
+        }
+
+        /// Work on `task` until control has an answer.
+        async fn finish(&mut self, task: SnapshotTask) -> VolumeSnapshotReport {
+            self.task = Some(task);
+            for _ in 0..2_000 {
+                let _ = self.step(None).await;
+                if let Some(report) = self.reports.pop() {
+                    return report;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            panic!("no report")
+        }
+    }
+
+    #[tokio::test]
+    async fn a_new_volume_is_reported_only_when_its_snapshot_is_in_it() {
+        let mut node = Node::new();
+        let (_, floor) = node.provision(1);
+        let floor = VolumeEngineFloor {
+            answered_epoch: Some(1),
+            ..floor
+        };
+        assert_eq!(
+            node.finish(SnapshotTask::Create { floor }).await,
+            VolumeSnapshotReport::Failed {
+                failure: VolumeSnapshotFailure::VolumeUnused
+            }
+        );
+        // The service of this one is gone, and nothing mounts it.
+        let (floor, writer) = node.in_use(2, 7);
+        let (source, _) = Node::call(2, 2);
+        node.release(&source, writer);
+        let VolumeSnapshotReport::Created { result } =
+            node.finish(SnapshotTask::Create { floor }).await
+        else {
+            panic!("no snapshot")
+        };
+        assert_eq!(result.paused_milliseconds, None);
+        assert!(result.stored_bytes >= 4096 && result.taken_at > 0);
+
+        let (call, floor) = node.provision(3);
+        assert!(node.read(&call) != node.read(&source));
+        let mut waited = false;
+        loop {
+            match node.copies.fill(&node.driver, &call, &floor, SNAPSHOT) {
+                Ok(Filling::Done) => break,
+                Ok(Filling::Running) => waited = true,
+                _ => panic!("the volume was not filled"),
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(waited);
+        assert!(node.read(&call) == node.read(&source));
+        // The answer can get lost. The volume itself says that it is filled.
+        while !matches!(
+            node.copies.fill(&node.driver, &call, &floor, SNAPSHOT),
+            Ok(Filling::Done)
+        ) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!node.copies.filling(call.volume, true));
+        // One that was in use before is never overwritten.
+        assert!(matches!(
+            node.copies.fill(&node.driver, &source, &floor, SNAPSHOT),
+            Ok(Filling::Absent) | Err(_)
+        ));
+        let removed = node.finish(SnapshotTask::Remove).await;
+        assert_eq!(removed, VolumeSnapshotReport::Removed);
+        // Without its snapshot a new volume is refused, not left waiting.
+        let (call, floor) = node.provision(4);
+        loop {
+            match node.copies.fill(&node.driver, &call, &floor, SNAPSHOT) {
+                Ok(Filling::Refused) => break,
+                Ok(Filling::Running) => {}
+                _ => panic!("a volume without data"),
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    /// A service that has to stop each time its writes would wait.
+    #[derive(Default)]
+    struct Leaves {
+        stop: Mutex<Option<Arc<AtomicBool>>>,
+    }
+
+    impl Freeze for Leaves {
+        fn flush(&self) -> io::Result<()> {
+            Ok(())
+        }
+        fn freeze(&self) -> io::Result<()> {
+            // The test hands it over right after the copy starts.
+            loop {
+                if let Some(stop) = self.stop.lock().unwrap().as_ref() {
+                    stop.store(true, Ordering::Release);
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                std::thread::yield_now();
+            }
+        }
+        fn thaw(&self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_gives_way_to_its_service_and_starts_again() {
+        let mut node = Node::new();
+        let (floor, _writer) = node.in_use(1, 7);
+        // Nothing holds back its writes yet, so there is nothing to report.
+        node.task = Some(SnapshotTask::Create { floor });
+        node.step(None).await.unwrap();
+        node.wait().await;
+        assert_eq!(node.step(None).await, Err(HELD));
+        assert!(node.reports.is_empty());
+
+        for attempt in 1..=ATTEMPTS {
+            assert!(node.reports.is_empty());
+            node.copies.after = None;
+            let leaves = Arc::new(Leaves::default());
+            node.step(Some(leaves.clone())).await.unwrap();
+            let running = node.copies.running.as_ref().expect("a copy");
+            *leaves.stop.lock().unwrap() = Some(Arc::clone(&running.stop));
+            node.wait().await;
+            let done = node.step(None).await;
+            assert_eq!(done.is_ok(), attempt == ATTEMPTS);
+        }
+        assert_eq!(
+            node.reports,
+            [VolumeSnapshotReport::Failed {
+                failure: VolumeSnapshotFailure::VolumeChanged
+            }]
+        );
+    }
+
+    impl Node {
+        async fn wait(&self) {
+            while !self.copies.running.as_ref().is_none_or(Running::finished) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+    }
+}

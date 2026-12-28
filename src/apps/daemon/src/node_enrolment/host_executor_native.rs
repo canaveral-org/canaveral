@@ -278,7 +278,9 @@ impl Drop for FixtureProcess {
 }
 
 fn all_features() -> std::collections::BTreeSet<String> {
-    SERVICE_FEATURES.map(String::from).into()
+    let mut features: std::collections::BTreeSet<_> = SERVICE_FEATURES.map(String::from).into();
+    features.insert(VOLUME_SNAPSHOT_FEATURE.into());
+    features
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -736,7 +738,12 @@ async fn run(case: Case) {
                     },
                 }),
                 budgets: Some(NodeBudgets {
-                    volume_bytes: if managed { final_bytes } else { 0 },
+                    volume_bytes: match case {
+                        Case::Renewal => 0,
+                        // The volume, its snapshot and the one made from it.
+                        Case::VolumeAfterRestart => final_bytes * 3,
+                        _ => final_bytes,
+                    },
                     permanent: Resources {
                         cpu_millicores: resources.cpu_millicores * 4,
                         memory_bytes: resources.memory_bytes * 4,
@@ -998,6 +1005,44 @@ async fn run(case: Case) {
             let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
             applied
         };
+        let project_object = |collection| Object {
+            collection,
+            id: Uuid::new_v4(),
+        };
+        let snapshot = project_object(Collection::VolumeSnapshots { project });
+        let restored = project_object(pin.collection);
+        let ask = async |mutation: Mutation| {
+            let operation = Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+            });
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation,
+                if_match: None,
+                mutation,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
+        };
+        let look = async |object| {
+            let query = Query {
+                actor: fixture.operator,
+                at: 0,
+                kind: QueryKind::Get(Subject::Object(object)),
+            };
+            match fixture.store.read(query).await.unwrap() {
+                Ok(versioned) => match versioned.value {
+                    View::Resource(resource) => Some(resource),
+                    other => panic!("unexpected {other:?}"),
+                },
+                Err(ErrorCode::NotFound) => None,
+                Err(code) => panic!("could not read: {code:?}"),
+            }
+        };
+        // Only the restart case takes one, while the service writes.
+        let mut filled = case != Case::VolumeAfterRestart;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
             let (state, key, observed) = (&state, &key, &observed);
@@ -1060,7 +1105,57 @@ async fn run(case: Case) {
                     asked_bytes = VOLUME_BYTES * 2;
                     println!("asked for more space under the running service");
                 }
+                if !filled && holds("busy") && confirmed_bytes == Some(asked_bytes) {
+                    match look(snapshot).await {
+                        None => {
+                            let taken = ask(Mutation::CreateVolumeSnapshot {
+                                object: snapshot,
+                                volume_id: pin.id,
+                            })
+                            .await;
+                            assert!(
+                                matches!(
+                                    taken,
+                                    Applied::Resource(_)
+                                        | Applied::Rejected(ErrorCode::VolumeNotReady)
+                                ),
+                                "{taken:?}"
+                            );
+                        }
+                        Some(Resource::VolumeSnapshot(value))
+                            if value.state == VolumeSnapshotState::Creating => {}
+                        Some(Resource::VolumeSnapshot(value)) => {
+                            let result = value.result.expect("a finished snapshot");
+                            assert!(result.paused_milliseconds.is_some(), "it was in use");
+                            match look(restored).await {
+                                None => {
+                                    println!("snapshot of a volume in use: {result:?}");
+                                    let made = ask(Mutation::CreateVolume {
+                                        object: restored,
+                                        spec: VolumeSpec {
+                                            name: "restored".into(),
+                                            size_bytes: VOLUME_BYTES,
+                                            placement: VolumePlacement::Scheduled,
+                                        },
+                                        manager: PermanentManager::Direct,
+                                        snapshot_id: Some(snapshot.id),
+                                    })
+                                    .await;
+                                    assert!(matches!(made, Applied::Resource(_)), "{made:?}");
+                                }
+                                Some(Resource::Volume(value)) => {
+                                    filled = value.observed.is_some_and(|observed| {
+                                        observed.size_bytes == Some(VOLUME_BYTES)
+                                    });
+                                }
+                                other => panic!("unexpected {other:?}"),
+                            }
+                        }
+                        other => panic!("unexpected {other:?}"),
+                    }
+                }
                 if crashing.is_some()
+                    && filled
                     && confirmed_bytes == Some(asked_bytes)
                     && kill_after.is_some_and(holds)
                 {
@@ -1190,6 +1285,26 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
+        if case == Case::VolumeAfterRestart {
+            let name = format!("volume-{}-", volume_engine_id(restored));
+            let disk = std::fs::read_dir(local.path().join("disks"))
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(&name)
+                })
+                .expect("the restored disk");
+            let marker = std::process::Command::new("/usr/sbin/debugfs")
+                .args(["-R", "cat /marker"])
+                .arg(&disk)
+                .output()
+                .unwrap();
+            assert_eq!(marker.stdout, b"fixture-volume-marker\n", "{marker:?}");
+            println!("the snapshot filled a new volume with the service's data");
+        }
         drop(finish);
         tokio::time::timeout(Duration::from_secs(15), worker.unwrap())
             .await

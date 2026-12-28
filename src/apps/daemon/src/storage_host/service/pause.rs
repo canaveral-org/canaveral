@@ -16,7 +16,7 @@ use std::{
     },
 };
 
-pub struct Pause {
+pub(crate) struct Pause {
     pub(super) work: PermanentWork,
     mounted: MountedAt,
     stop: Arc<AtomicBool>,
@@ -25,7 +25,7 @@ pub struct Pause {
 }
 
 impl Pause {
-    pub(super) fn new(work: PermanentWork, mounted: MountedAt, stop: Arc<AtomicBool>) -> Self {
+    pub(crate) fn new(work: PermanentWork, mounted: MountedAt, stop: Arc<AtomicBool>) -> Self {
         Self {
             work,
             mounted,
@@ -36,7 +36,7 @@ impl Pause {
 
     /// Let the writes continue and give up the snapshot. A pause that is
     /// starting is waited for, and ended.
-    pub(super) fn end(&self) {
+    pub(crate) fn end(&self) {
         self.stop.store(true, Ordering::Release);
         if let Err(error) = self.resume() {
             tracing::error!(%error, "could not resume a volume before its service is stopped");

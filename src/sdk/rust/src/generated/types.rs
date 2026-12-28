@@ -7574,6 +7574,7 @@ string_enum! {
         StaleCopy => "stale_copy",
         ManagementDrift => "management_drift",
         NearlyFull => "nearly_full",
+        RestorePending => "restore_pending",
     }
 }
 
@@ -7587,6 +7588,8 @@ pub struct VolumeCreate {
     pub placement: VolumePlacement,
     #[serde(rename = "sizeBytes")]
     pub size_bytes: VolumeBytes,
+    #[serde(rename = "snapshotId", default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_id: Option<Id>,
 }
 
 impl Fits for VolumeCreate {
@@ -7596,6 +7599,7 @@ impl Fits for VolumeCreate {
             && self.name.fits()
             && self.placement.fits()
             && self.size_bytes.fits()
+            && self.snapshot_id.fits()
     }
 }
 
@@ -7778,6 +7782,8 @@ pub struct VolumeResource {
     pub observed: Option<VolumeObservation>,
     #[serde(rename = "project")]
     pub project: ProjectScope,
+    #[serde(rename = "restoredFrom")]
+    pub restored_from: Option<Id>,
     #[serde(rename = "spec")]
     pub spec: VolumeSpec,
     #[serde(rename = "state")]
@@ -7798,10 +7804,180 @@ impl Fits for VolumeResource {
             && self.managed_by.fits()
             && self.observed.fits()
             && self.project.fits()
+            && self.restored_from.fits()
             && self.spec.fits()
             && self.state.fits()
             && self.usage.fits()
             && self.version.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotBlock {
+        VolumeNotReady => "volume_not_ready",
+        VolumeUnused => "volume_unused",
+        SnapshotInProgress => "snapshot_in_progress",
+        NodeUnavailable => "node_unavailable",
+        NodeOutdated => "node_outdated",
+        NodeFull => "node_full",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotCreate {
+    #[serde(rename = "volumeId")]
+    pub volume_id: Id,
+}
+
+impl Fits for VolumeSnapshotCreate {
+    fn fits(&self) -> bool {
+        true
+            && self.volume_id.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotFailure {
+        NoRoom => "no_room",
+        PauseTooLong => "pause_too_long",
+        VolumeUnused => "volume_unused",
+        VolumeChanged => "volume_changed",
+        NodeFailed => "node_failed",
+        NodeLost => "node_lost",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPage {
+    #[serde(rename = "items")]
+    pub items: Vec<VolumeSnapshotResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: Option<Cursor>,
+}
+
+impl Fits for VolumeSnapshotPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotPreview {
+    #[serde(rename = "block")]
+    pub block: Option<VolumeSnapshotBlock>,
+    #[serde(rename = "copySeconds")]
+    pub copy_seconds: u64,
+    #[serde(rename = "measured")]
+    pub measured: bool,
+    #[serde(rename = "neededBytes")]
+    pub needed_bytes: u64,
+    #[serde(rename = "pauseSeconds")]
+    pub pause_seconds: Option<u64>,
+}
+
+impl Fits for VolumeSnapshotPreview {
+    fn fits(&self) -> bool {
+        true
+            && self.block.fits()
+            && self.copy_seconds.fits()
+            && self.measured.fits()
+            && self.needed_bytes.fits()
+            && self.pause_seconds.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResource {
+    #[serde(rename = "createdAt")]
+    pub created_at: Timestamp,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeSnapshotFailure>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "project")]
+    pub project: ProjectScope,
+    #[serde(rename = "result")]
+    pub result: Option<VolumeSnapshotResult>,
+    #[serde(rename = "sizeBytes")]
+    pub size_bytes: VolumeBytes,
+    #[serde(rename = "state")]
+    pub state: VolumeSnapshotState,
+    #[serde(rename = "version")]
+    pub version: Version,
+    #[serde(rename = "volume")]
+    pub volume: VolumeSnapshotSource,
+}
+
+impl Fits for VolumeSnapshotResource {
+    fn fits(&self) -> bool {
+        true
+            && self.created_at.fits()
+            && self.failure.fits()
+            && self.id.fits()
+            && self.node_id.fits()
+            && self.project.fits()
+            && self.result.fits()
+            && self.size_bytes.fits()
+            && self.state.fits()
+            && self.version.fits()
+            && self.volume.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotResult {
+    #[serde(rename = "pausedMilliseconds")]
+    pub paused_milliseconds: Option<u64>,
+    #[serde(rename = "sharesData")]
+    pub shares_data: bool,
+    #[serde(rename = "storedBytes")]
+    pub stored_bytes: u64,
+    #[serde(rename = "takenAt")]
+    pub taken_at: Timestamp,
+    #[serde(rename = "tookSeconds")]
+    pub took_seconds: u64,
+}
+
+impl Fits for VolumeSnapshotResult {
+    fn fits(&self) -> bool {
+        true
+            && self.paused_milliseconds.fits()
+            && self.shares_data.fits()
+            && self.stored_bytes.fits()
+            && self.taken_at.fits()
+            && self.took_seconds.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotSource {
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "name")]
+    pub name: VolumeName,
+}
+
+impl Fits for VolumeSnapshotSource {
+    fn fits(&self) -> bool {
+        true
+            && self.id.fits()
+            && self.name.fits()
+    }
+}
+
+string_enum! {
+    VolumeSnapshotState {
+        Creating => "creating",
+        Ready => "ready",
+        Failed => "failed",
+        Deleting => "deleting",
     }
 }
 
@@ -8615,6 +8791,15 @@ pub fn round_trip(
         "VolumeRecoveryInput" => again::<VolumeRecoveryInput>(value),
         "VolumeRef" => again::<VolumeRef>(value),
         "VolumeResource" => again::<VolumeResource>(value),
+        "VolumeSnapshotBlock" => again::<VolumeSnapshotBlock>(value),
+        "VolumeSnapshotCreate" => again::<VolumeSnapshotCreate>(value),
+        "VolumeSnapshotFailure" => again::<VolumeSnapshotFailure>(value),
+        "VolumeSnapshotPage" => again::<VolumeSnapshotPage>(value),
+        "VolumeSnapshotPreview" => again::<VolumeSnapshotPreview>(value),
+        "VolumeSnapshotResource" => again::<VolumeSnapshotResource>(value),
+        "VolumeSnapshotResult" => again::<VolumeSnapshotResult>(value),
+        "VolumeSnapshotSource" => again::<VolumeSnapshotSource>(value),
+        "VolumeSnapshotState" => again::<VolumeSnapshotState>(value),
         "VolumeSpec" => again::<VolumeSpec>(value),
         "VolumeState" => again::<VolumeState>(value),
         "VolumeUsage" => again::<VolumeUsage>(value),

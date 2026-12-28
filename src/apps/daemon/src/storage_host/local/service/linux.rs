@@ -578,6 +578,7 @@ mod native {
     use super::{attach_request, format_ext4, io_fault, ServiceMount, ServiceVolume};
     use crate::storage_host::{
         local::service::tests::{attach_in, fixture},
+        service::pause::Pause,
         VolumeFault,
     };
     use canaveral_container::VerifiedTool;
@@ -597,7 +598,10 @@ mod native {
             unix::fs::{MetadataExt, PermissionsExt},
         },
         path::{Path, PathBuf},
-        sync::atomic::AtomicBool,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        },
         time::Duration,
     };
     use uuid::Uuid;
@@ -670,6 +674,50 @@ mod native {
         drop(directory);
         let left = ServiceMount { root, mkfs: mkfs() };
         left.release_left(disk).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    #[ignore = "requires root and a private mount namespace"]
+    fn a_service_that_has_to_stop_ends_the_pause_of_its_volume() {
+        let (_home, [disks, root]) = roots();
+        let (node, work, dispatch, floor) = fixture();
+        let attach = attach_request(node, work, dispatch, floor).unwrap();
+        let (_engine, attachment) = attach_in(&disks, attach, floor, 64 * MIB);
+        let mut volume = ServiceVolume {
+            object: work.object,
+            work,
+            attachment,
+            mount: None,
+        };
+        volume.mount(&root, &mkfs()).unwrap();
+        let path = volume.mounted_path().unwrap().to_owned();
+        let stop = Arc::<AtomicBool>::default();
+        let pause = Pause::new(work, volume.mounted_at().unwrap(), Arc::clone(&stop));
+        // It can be paused and resumed as often as needed.
+        for _ in 0..2 {
+            pause.flush().unwrap();
+            pause.freeze().unwrap();
+            pause.thaw().unwrap();
+        }
+        pause.freeze().unwrap();
+        let (written, is_written) = std::sync::mpsc::channel();
+        let file = path.join("data");
+        std::thread::spawn(move || {
+            std::fs::write(file, b"waited").unwrap();
+            written.send(()).unwrap();
+        });
+        let wait = |millis| is_written.recv_timeout(Duration::from_millis(millis));
+        assert!(wait(300).is_err(), "the volume was not paused");
+        pause.end();
+        wait(10_000).unwrap();
+        // The snapshot learns that the writes went on without it, and it
+        // does not pause this service again.
+        assert!(stop.load(Ordering::Relaxed));
+        assert!(pause.thaw().is_err());
+        assert!(pause.freeze().is_err());
+        // Nothing of it keeps the volume mounted.
+        volume.unmount().unwrap();
         assert!(!path.exists());
     }
 

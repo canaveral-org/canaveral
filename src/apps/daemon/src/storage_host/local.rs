@@ -53,6 +53,11 @@ impl LocalVolumeDriver {
             .ok_or(SnapshotError::Volume(Error::Busy))
     }
 
+    #[cfg(test)]
+    pub(super) fn engine(&self) -> &LocalVolumes {
+        self.engine.as_ref().expect("an open root")
+    }
+
     /// The volume with whatever writer it has now, for a snapshot. Only this
     /// needs the engine. The copy itself goes on beside it.
     pub(super) fn snapshot_source(
@@ -85,7 +90,7 @@ pub(super) fn snapshots(root: &std::path::Path) -> Result<Snapshots, SnapshotErr
     Snapshots::open(root, LIMITS)
 }
 
-fn identity(call: &VolumeCall) -> Result<Identity, VolumeFault> {
+pub(super) fn identity(call: &VolumeCall) -> Result<Identity, VolumeFault> {
     Ok(Identity {
         volume: VolumeId::try_from(call.volume).map_err(fault)?,
         copy: CopyId::try_from(call.copy).map_err(fault)?,

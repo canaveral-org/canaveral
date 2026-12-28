@@ -12,7 +12,7 @@
 
 use super::{
     no_space, usage, Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes,
-    MarkerState, Refusal, Root,
+    MarkerState, Refusal, Root, VolumeId,
 };
 use crate::disk::{
     full_sync, marker, private, read_attribute, read_attributes, try_exclusive, write_attribute,
