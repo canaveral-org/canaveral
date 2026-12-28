@@ -1,5 +1,9 @@
 //! Coupled persistent and replication formats.
 //!
+//! Schema 72 gates starting the copies of a removed host elsewhere: the command
+//! that forgets the permit of a copy that is still wanted. An earlier reader
+//! cannot decode that log entry.
+//!
 //! Schema 71 gates moving services off a draining host: the record of extra
 //! copies and the drain rule for hosts with services. An earlier voter would
 //! refuse that drain and stop a draining host's services at once.
@@ -58,6 +62,9 @@ pub(crate) const FRAME_MAGIC: &[u8; 4] = b"CNVV";
 pub(crate) const ALPN: &[u8] = b"canaveral-store/47";
 /// The same protocol, offered by a peer that supports protected VM dispatch.
 pub(crate) const VM_DISPATCH_ALPN: &[u8] = b"canaveral-store/47-vm-dispatch";
+
+#[cfg(test)]
+pub(crate) mod before_replaced_copies {}
 
 #[cfg(test)]
 pub(crate) mod before_service_moves {

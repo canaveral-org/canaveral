@@ -318,15 +318,48 @@ lose() { # INDEX NAME
   kill -0 "$visitors" 2>/dev/null || fail 'the visitors stopped'
 }
 # Placement doesn't promise an equal share, and a host can be without a copy.
-# So the first one to go is the one of the other two that has most.
-running >"$scratch/running"
-busiest=3
-if (($(copies_on 2) > $(copies_on 3))); then busiest=2; fi
-[[ $(copies_on "$busiest") -gt 0 ]] || fail "all copies are on one host: $(cat "$scratch/running")"
+# So the one that goes is the one of the other two that has most.
+find_busiest() {
+  running >"$scratch/running"
+  busiest=3
+  if (($(copies_on 2) > $(copies_on 3))); then busiest=2; fi
+  [[ $(copies_on "$busiest") -gt 0 ]] || fail "all copies are on one host: $(cat "$scratch/running")"
+}
+find_busiest
 lose "$busiest" 'a host'
 say a_lost_host_comes_back
 lose 1 'the first address'
 say the_first_address_comes_back
+
+# ---- a machine that never comes back: an operator removes it ---------------------------
+
+all_ready() { ready "$web" 3 && ready "$backend" 2; }
+none_on() { # INDEX: five containers run, and that machine has none of them
+  running >"$scratch/running"
+  [[ $(wc -l <"$scratch/running") == 5 && $(copies_on "$1") == 0 ]]
+}
+find_busiest
+since=$(milliseconds)
+power_cut "$busiest"
+machines[busiest]=''
+removed=$(milliseconds)
+lost_node=${nodes[busiest]}
+cli node remove "$lost_node" --version "$(cli node show "$lost_node" | jq -er .version)" --force >/dev/null
+# The copies move only when the last lease of the machine has ended.
+sleep 60
+if all_ready; then fail 'a copy of the removed host was replaced while it could still run'; fi
+wait_for 'the copies of the removed host on the other hosts' 180 all_ready
+printf '{"phase":"copies elsewhere","seconds":%s}\n' "$((($(milliseconds) - removed) / 1000))"
+report 'a host removed' "$since"
+others_answer "$busiest" || fail "the app stopped answering without the removed host $busiest"
+none_on "$busiest" || fail "not five containers on the other hosts: $(cat "$scratch/running")"
+# Its power comes back later. Nothing of it may run a second time.
+return_power "$busiest"
+wait_for 'containerd on the removed host' 60 on_host "$busiest" "$tools/bin/ctr" \
+  --address "$scratch/host$busiest/run/containerd/containerd.sock" --timeout 1s version
+sleep 30
+none_on "$busiest" || fail "a removed host runs a copy again: $(cat "$scratch/running")"
+say the_copies_of_a_removed_host_run_elsewhere
 [[ $(events order) == 1 ]] || fail 'a lost host ordered another certificate'
 kill -0 "$serve" 2>/dev/null || fail 'the control node stopped'
 say host_loss_done

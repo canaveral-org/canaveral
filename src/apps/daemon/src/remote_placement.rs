@@ -11,6 +11,7 @@ use images::{bounded_image_lookup, ImageLookup, ImageResolutions, ImageWork, Unr
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
+    ops::ControlFlow,
     time::Duration,
 };
 use uuid::Uuid;
@@ -242,7 +243,9 @@ async fn propose_command(
 /// A report that a copy still runs is not one: those come all the time.
 fn prompts_placement(action: &RemotePlacement) -> bool {
     match action {
-        RemotePlacement::Reserve { .. } | RemotePlacement::Release { .. } => true,
+        RemotePlacement::Reserve { .. }
+        | RemotePlacement::Release { .. }
+        | RemotePlacement::Replace { .. } => true,
         RemotePlacement::Report { progress, .. } => matches!(
             progress.result,
             RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Refused { .. }
@@ -901,10 +904,10 @@ impl PlacementReconciler {
                         .settle_lost(store, signal, &view, object, replica, now)
                         .await
                         .map_err(Failure::Api)?;
-                    if let Some(visit) = settled {
-                        return Ok(visit);
+                    match settled {
+                        ControlFlow::Break(visit) => return Ok(visit),
+                        ControlFlow::Continue(action) => action,
                     }
-                    RemotePlacement::Release { object, replica }
                 }
                 VisitAction::CleanupOffer {
                     permit,

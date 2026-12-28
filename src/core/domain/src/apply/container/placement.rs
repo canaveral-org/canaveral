@@ -1811,7 +1811,7 @@ pub(in crate::apply) fn prepare(
                 return Ok(plan);
             }
             if moved.standin {
-                return permanent::forget_standin(reader, object, value, replica);
+                return permanent::forget_copy(reader, object, value, replica);
             }
             if retiring {
                 return permanent::prepare(
@@ -1831,6 +1831,25 @@ pub(in crate::apply) fn prepare(
                     &nested(command, Mutation::ConfirmPermanentRemoval { object }),
                 );
             }
+        }
+        Replace { object, replica } => {
+            let value = placed(reader, object)?;
+            let slot = permanent::slot_resource(reader, object, &value, replica)?;
+            let retiring = permanent::retiring_replica(reader, object, &value)?
+                .is_some_and(|last| replica == last || (value.spec.stopped() && replica < last));
+            let moved = moves::slot(reader, object, &value, replica)?;
+            if value.state != PermanentState::Desired
+                || retiring
+                || moved.standin
+                || replica >= slot.visited_slots()
+                || permanent::lost_permit(reader, object, replica)?.is_none()
+            {
+                return Err(ErrorCode::PermanentReportStale.into());
+            }
+            if value_reservation(reader, permanent_assignment(object, replica))?.is_some() {
+                return Err(ErrorCode::PermanentBusy.into());
+            }
+            return permanent::forget_copy(reader, object, value, replica);
         }
         Move { object, next } => {
             let (value, _) = service(reader, object)?;

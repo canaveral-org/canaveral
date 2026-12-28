@@ -901,6 +901,31 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
 /// The machine of an extra copy is removed for good at any moment of a move.
 /// Nothing there reports again, and still the drain ends, the service can stop
 /// or go, and no record of the copy is left.
+/// A machine dies, an operator drains it, so an extra copy takes over, and then
+/// removes it. The service returns to one normal copy elsewhere.
+#[test]
+fn a_dead_machine_that_was_drained_first_gives_its_copy_a_new_home() {
+    for drained in [false, true] {
+        let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+        let service = cluster.service();
+        let dead = cluster.serving(service)[0].1;
+        cluster.hosts.retain(|host| *host != dead);
+        if drained {
+            cluster.drain(dead, true);
+            cluster.settle(0);
+            assert_eq!(cluster.moves().standins.len(), 1);
+        }
+        lost_node::remove(&mut cluster.tx, dead);
+        cluster.settle(0);
+        assert_eq!(cluster.moves(), ServiceMoves::default(), "{drained}");
+        let [(0, home)] = cluster.serving(service)[..] else {
+            panic!("{drained}: {:?}", cluster.serving(service));
+        };
+        assert_ne!(home, dead);
+        assert_eq!(cluster.reserved(dead), 0);
+    }
+}
+
 #[test]
 fn an_extra_copy_on_a_removed_machine_holds_up_nothing() {
     let mut lost = 0;

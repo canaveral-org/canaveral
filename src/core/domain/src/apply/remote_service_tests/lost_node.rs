@@ -59,6 +59,11 @@ pub(super) fn settle(tx: &mut MemoryTransaction, object: Object, replica: u16) {
             assert_eq!(applied, Applied::Empty);
             vec![]
         }
+        LostAction::Replace => {
+            let applied = remote(tx, CONTROL, RemotePlacement::Replace { object, replica });
+            assert_eq!(applied, Applied::Empty);
+            vec![]
+        }
         LostAction::FinishScaleDown => vec![Mutation::FinishServiceScaleDown { object, replica }],
         LostAction::ConfirmRemoval => vec![Mutation::ConfirmPermanentRemoval { object }],
     };
@@ -254,7 +259,46 @@ fn a_stopped_service_lets_go_of_a_removed_node_and_starts_elsewhere() {
 }
 
 #[test]
-fn a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas() {
+fn a_copy_that_is_still_wanted_starts_on_another_node() {
+    let (mut tx, object, _, works) = running();
+    let refused = |tx: &mut MemoryTransaction, action, code| {
+        assert_eq!(remote(tx, CONTROL, action), Applied::Rejected(code));
+    };
+    let replace = RemotePlacement::Replace { object, replica: 0 };
+    // Its node may still report it.
+    refused(&mut tx, replace.clone(), ErrorCode::PermanentReportStale);
+    remove(&mut tx, HOST);
+    // The room, and with it the proof of the end, goes first.
+    refused(&mut tx, replace, ErrorCode::PermanentBusy);
+    // This command answers as it did before the new one.
+    let release = RemotePlacement::Release { object, replica: 0 };
+    refused(&mut tx, release, ErrorCode::PermanentReportStale);
+    drive(&mut tx, object);
+    // The copy on the other node was never touched.
+    assert_eq!(work(&tx, object, 1), works[1]);
+    for replica in [0, 2] {
+        let moved = work(&tx, object, replica);
+        assert_eq!(moved.node(), SECOND);
+        assert!(moved.permit.id > works[usize::from(replica)].permit.id);
+        assert_eq!(assigned(&tx, object, replica), Some(SECOND.node_id));
+        assert_eq!(lost(&tx, object, replica), None);
+        assert_unheard(&mut tx, works[usize::from(replica)]);
+        report(&mut tx, moved, 1, RemoteResult::Accepted);
+        report(&mut tx, moved, 2, RemoteResult::Started);
+    }
+    assert_eq!(held(&tx, object), 3);
+    assert_invariants(&tx, &"copies of a removed node that moved");
+    // The node comes back as a new incarnation and gets nothing old to run.
+    confirm_network_cleanup(&mut tx, object, HOST);
+    let returned = rejoin(&mut tx, HOST);
+    assert!(dispatch(&tx, returned, None).0.is_none());
+    for replica in [0, 2] {
+        assert_unheard(&mut tx, works[replica]);
+    }
+}
+
+#[test]
+fn a_scale_down_ends_on_a_removed_node_and_moves_the_wanted_replicas() {
     let (mut tx, object, owner, works) = running();
     let fewer = serde_json::json!({"replicas":2});
     resource_reply(edit(&mut tx, owner, object, 50, fewer));
@@ -262,9 +306,9 @@ fn a_scale_down_ends_on_a_removed_node_and_leaves_the_wanted_replicas() {
     drive(&mut tx, object);
     assert_eq!(assigned(&tx, object, 2), None);
     assert_eq!(held(&tx, object), 2);
+    assert_eq!(work(&tx, object, 1), works[1]);
     for replica in [0, 1] {
-        assert_eq!(work(&tx, object, replica), works[usize::from(replica)]);
-        assert!(assigned(&tx, object, replica).is_some());
+        assert_eq!(assigned(&tx, object, replica), Some(SECOND.node_id));
     }
 }
 

@@ -1,12 +1,12 @@
-//! A withdrawn replica whose node was removed for good.
+//! A replica whose node was removed for good.
 //!
-//! Control lets go of a replica once its host reports that the container has
-//! ended. A removed node never reports again, so control settles the replica
-//! itself, after its lease has ended. A container runs only under a lease of
-//! 90 seconds, and control grants none to a removed node. Every lease is
-//! therefore over 90 seconds after the removal was committed. Control counts
-//! them from the moment it first finds a withdrawn replica on that node, on
-//! its own CLOCK_BOOTTIME.
+//! Control lets go of a replica, to end it or to start it elsewhere, once its
+//! host reports that the container has ended. A removed node never reports
+//! again, so control settles the replica itself, after its lease has ended. A
+//! container runs only under a lease of 90 seconds, and control grants none to
+//! a removed node. Every lease is therefore over 90 seconds after the removal
+//! was committed. Control counts them from the moment it first finds a replica
+//! on that node, on its own CLOCK_BOOTTIME.
 //!
 //! The executor on the host enforces the lease, and one that starts again
 //! first stops what it finds. An executor that was stopped for good on a
@@ -20,10 +20,10 @@ use super::{PlacementReconciler, Visit};
 use canaveral_domain::*;
 use canaveral_store::SqliteStore;
 use canaverald::ChangeSignal;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::ControlFlow};
 
-/// A withdrawn replica was settled without a report, because its node was
-/// removed and its lease has ended.
+/// A replica was settled without a report, because its node was removed and its
+/// lease has ended.
 const LOST_REPLICA_SETTLED: &str = "control_lost_replica_settled";
 /// The wait for a lost host: its lease, and 15 seconds for the stop itself and
 /// for clocks that run apart. This does not cover a maintenance lease, which
@@ -75,9 +75,10 @@ async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, ErrorCode> {
 }
 
 impl PlacementReconciler {
-    /// Settle a withdrawn slot when the node of its permit was removed and the
-    /// lease has ended. Any other slot keeps waiting for its host. Returns `None`
-    /// for an extra copy that is settled and only has to be forgotten.
+    /// Settle a slot when the node of its permit was removed and the lease has
+    /// ended. Any other slot keeps waiting for its host. Continues with
+    /// the placement step for a permit that is settled and only has to be
+    /// forgotten.
     pub(super) async fn settle_lost(
         &mut self,
         store: &SqliteStore,
@@ -86,20 +87,20 @@ impl PlacementReconciler {
         object: Object,
         replica: u16,
         now: PlacementTime,
-    ) -> Result<Option<Visit>, ErrorCode> {
+    ) -> Result<ControlFlow<Visit, RemotePlacement>, ErrorCode> {
         let View::LostPermit(lost) = read(store, QueryKind::LostPermit { object, replica }).await?
         else {
             return Err(ErrorCode::Internal);
         };
         let Some(lost) = lost else {
-            return Ok(Some(Visit::Done));
+            return Ok(ControlFlow::Break(Visit::Done));
         };
         if !self.lost.lease_ended(lost.permit.node, now) {
-            return Ok(Some(Visit::Done));
+            return Ok(ControlFlow::Break(Visit::Done));
         }
         let control = Actor::Node(self.controller);
         let steps = match plan_lost(view, &lost, replica) {
-            LostAction::Wait => return Ok(Some(Visit::Done)),
+            LostAction::Wait => return Ok(ControlFlow::Break(Visit::Done)),
             LostAction::Release { node } => {
                 let View::CapacityLedger(ledger) =
                     read(store, QueryKind::CapacityLedger { node }).await?
@@ -125,7 +126,18 @@ impl PlacementReconciler {
                 };
                 [Some((control, fence)), retire, Some((control, release))]
             }
-            LostAction::Forget => return Ok(None),
+            LostAction::Forget => {
+                return Ok(ControlFlow::Continue(RemotePlacement::Release {
+                    object,
+                    replica,
+                }))
+            }
+            LostAction::Replace => {
+                return Ok(ControlFlow::Continue(RemotePlacement::Replace {
+                    object,
+                    replica,
+                }))
+            }
             LostAction::FinishScaleDown => {
                 let finish = Mutation::FinishServiceScaleDown { object, replica };
                 [Some((control, finish)), None, None]
@@ -137,23 +149,23 @@ impl PlacementReconciler {
         };
         for (actor, mutation) in steps.into_iter().flatten() {
             if !commit(store, actor, mutation).await? {
-                return Ok(Some(Visit::Done));
+                return Ok(ControlFlow::Break(Visit::Done));
             }
         }
         if let Some(signal) = signal {
             signal.notify();
         }
         if view.reservation.is_none() {
-            return Ok(Some(Visit::Done));
+            return Ok(ControlFlow::Break(Visit::Done));
         }
         tracing::info!(
             condition = LOST_REPLICA_SETTLED,
             service = %object.id,
             replica,
             node = %lost.permit.node.node_id,
-            "settled a withdrawn replica of a removed node after its lease ended"
+            "settled a replica of a removed node after its lease ended"
         );
-        Ok(Some(Visit::CleanedUp))
+        Ok(ControlFlow::Break(Visit::CleanedUp))
     }
 }
 
@@ -655,6 +667,45 @@ mod tests {
                 panic!("no ledger")
             };
             assert!(ledger.reservations.is_empty());
+            cluster.store.shutdown().await.unwrap();
+        }
+    }
+
+    /// A copy that the service still wants starts on another host once the
+    /// lease of the old one has certainly ended, and not a second earlier.
+    #[tokio::test]
+    async fn a_wanted_copy_of_a_removed_node_starts_elsewhere_after_its_lease() {
+        for replicated in [false, true] {
+            let mut cluster = Cluster::running(replicated, 1, 2).await;
+            let (old, lease) = cluster.running[&0];
+            for seconds in [20, 1_000, 100_000] {
+                cluster.pass(seconds).await;
+                assert_eq!(cluster.execution(0).await.permit, Some(old.permit));
+            }
+            let host = cluster.hosts.iter().position(|host| *host == old.node());
+            cluster.remove(host.unwrap()).await;
+            for seconds in [0, 1, WAIT - 1] {
+                cluster.pass(100_000 + seconds).await;
+                assert_eq!(cluster.execution(0).await.permit, Some(old.permit));
+                assert!(cluster.leased(lease).await);
+            }
+            // One step in each pass: end the old copy, forget its permit.
+            for seconds in 0..3 {
+                cluster.pass(100_000 + WAIT + seconds).await;
+            }
+            let view = cluster.execution(0).await;
+            assert_ne!(view.permit, Some(old.permit), "{replicated}");
+            assert!(!cluster.leased(lease).await);
+            for held in [
+                view.permit.map(|permit| permit.node),
+                view.reservation.map(|held| held.node),
+            ] {
+                assert_ne!(held, Some(old.node()));
+            }
+            // The old container still answers for its permit.
+            for result in [RemoteResult::Started, RemoteResult::Absent] {
+                assert!(cluster.report(old, 3, result).await.is_err());
+            }
             cluster.store.shutdown().await.unwrap();
         }
     }

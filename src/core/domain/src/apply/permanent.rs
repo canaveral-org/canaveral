@@ -395,8 +395,10 @@ fn ensure_unbound(
     Ok(())
 }
 
-/// Forgets an extra copy that has given its reservation back.
-pub(super) fn forget_standin(
+/// Forgets an extra copy that has given its reservation back. Also forgets
+/// the permit of a wanted copy whose node was removed, so that it can start on
+/// another node.
+pub(super) fn forget_copy(
     reader: &impl Reader,
     object: Object,
     mut value: PermanentResource,

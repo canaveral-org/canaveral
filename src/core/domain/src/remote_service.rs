@@ -150,6 +150,10 @@ pub enum RemotePlacement {
     /// service, the last desired slot then confirms removal.
     /// A withdrawn slot's reservation and a retired extra copy go the same way.
     Release { object: Object, replica: u16 },
+    /// Forget the permit of a wanted replica whose node was removed, so that
+    /// it can start on another node. Its reservation is released first, which
+    /// asks for proof that the permit can run nothing any more.
+    Replace { object: Object, replica: u16 },
     /// Take the next step in moving a service off a draining host. Refused
     /// unless it still is the next step for the committed state.
     Move { object: Object, next: ServiceMove },
