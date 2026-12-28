@@ -736,14 +736,14 @@ test('developer suites follow their own inputs including fixture-only groups', (
     assert.equal(scope.full, false, paths.join());
     return additionalSuites(scope).map(id => id.slice(5));
   };
-  assert.deepEqual(jobsFor(['src/core/compute/backends/vm/src/lib.rs']), ['apple-helper', 'vm-driver', 'vm-firecracker', 'vm-linux']);
+  assert.deepEqual(jobsFor(['src/core/compute/backends/vm/src/lib.rs']), ['apple-helper', 'microvm-native', 'vm-driver', 'vm-firecracker', 'vm-linux']);
   assert.deepEqual(jobsFor(['tools/ci/build-firecracker-fixture.sh']), ['vm-firecracker']);
-  assert.deepEqual(jobsFor(['src/core/access/capabilities/src/lib.rs']), ['capability-agent', 'capability-windows', 'foundation', 'foundation-store', 'installer', 'installer-no-default', 'linux-agent', 'mcp']);
+  assert.deepEqual(jobsFor(['src/core/access/capabilities/src/lib.rs']), ['capability-agent', 'capability-windows', 'foundation', 'foundation-store', 'installer', 'installer-no-default', 'linux-agent', 'mcp', 'microvm-native']);
   assert.deepEqual(jobsFor(['src/core/cluster/mesh/src/relay.rs']), ['linux-mesh-wire', 'macos-mesh-wire', 'mesh-control']);
   assert.deepEqual(jobsFor(['tools/lab/mesh/test-linux.sh']), ['linux-mesh-wire']);
   assert.deepEqual(jobsFor(['tools/ci/linux-mesh-fixture.test.mjs']), ['linux-mesh-wire']);
   assert.deepEqual(jobsFor(['src/core/compute/supervisor/src/lib.rs']), ['host-supervisor']);
-  assert.deepEqual(jobsFor(['src/core/compute/backends/vm/providers/apple/helper/Sources/CanaveralVMHelper/Wire.swift']), ['apple-helper', 'swift-package', 'tools', 'vm-driver', 'vm-firecracker', 'vm-linux']);
+  assert.deepEqual(jobsFor(['src/core/compute/backends/vm/providers/apple/helper/Sources/CanaveralVMHelper/Wire.swift']), ['apple-helper', 'microvm-native', 'swift-package', 'tools', 'vm-driver', 'vm-firecracker', 'vm-linux']);
   assert.deepEqual(jobsFor(['src/core/cluster/models/lease/RaftLease.tla']), ['lease-joint-composition', 'lease-joint-signing', 'lease-loss-composition', 'lease-mutations', 'lease-projection', 'lease-proofs', 'lease-witnesses']);
   assert.deepEqual(jobsFor(['tools/lab/lab']), ['lab-linux', 'lab-macos']);
   for (const path of ['tools/release/install.sh', 'tools/release/install.test.mjs']) {

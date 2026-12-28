@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
     model::route::Route,
@@ -42,6 +42,7 @@ async fn beside(
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
     answer("listServices", common::service_resources());
+    answer("getServiceMetrics", common::no_use());
     beside_project(cx, fixture, service).await
 }
 
@@ -123,7 +124,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "example-api",
             "Healthy. 3 of 3 copies healthy",
             "Processor: 0.5 CPUs",
-            "Memory: 512 MiB",
+            "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
             "Copy 1: healthy. On Node One.",
@@ -134,7 +135,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "example-api:8080",
             "For this project",
             "/var/lib/uploads",
-            "10 GiB",
+            "10 GB",
             "In use",
             "/var/lib/index",
             "Being prepared",
@@ -219,8 +220,8 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
     expect(
         &tree,
         &[
-            "Waiting for a node",
-            "Without a node",
+            "Waiting for a machine",
+            "Without a machine",
             "2 copies cannot be placed: no node has enough of its budget free.",
             "1 copy cannot be placed: the node is draining.",
         ],
@@ -243,6 +244,7 @@ async fn a_name_that_two_services_have_is_no_address(cx: &mut TestAppContext) {
     let mut services = common::service_resources();
     services["items"][1]["spec"]["name"] = json!("example-api");
     answer("listServices", services);
+    answer("getServiceMetrics", common::no_use());
     let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
     let tree = said(cx, window);
     expect(&tree, &[words::no_name(NameUse::Shared).unwrap()]);
@@ -254,7 +256,12 @@ async fn a_name_that_two_services_have_is_no_address(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
-    for operation in ["listRoutes", "listVolumes", "listServices"] {
+    for operation in [
+        "listRoutes",
+        "listVolumes",
+        "listServices",
+        "getServiceMetrics",
+    ] {
         fixture
             .api
             .reply(operation, FakeResponse::problem(403, "forbidden"));
@@ -265,6 +272,7 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
         words::ROUTES_UNREAD,
         words::NAME_UNREAD,
         words::VOLUMES_UNREAD,
+        words::USE_UNREAD,
     ];
     expect(&tree, &unread);
     // The volumes are in what the service asks for, so they are shown.
@@ -277,15 +285,240 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     answer("listRoutes", common::routes());
     answer("listVolumes", common::volumes());
     answer("listServices", common::service_resources());
-    for part in ["routes-unread", "name-unread", "volumes-unread"] {
+    answer("getServiceMetrics", common::healthy_use());
+    for part in [
+        "routes-unread",
+        "name-unread",
+        "volumes-unread",
+        "use-unread",
+    ] {
         click_within(cx, window, ElementId::from(part), "again");
     }
     let tree = said(cx, window);
     expect(
         &tree,
-        &["https://app.example.com", "example-api:8080", "10 GiB"],
+        &[
+            "https://app.example.com",
+            "example-api:8080",
+            "10 GB",
+            "236 MB of 512 MB now",
+        ],
     );
     for gone in unread {
         assert!(!tree.contains(gone), "shows {gone}: {tree}");
     }
+}
+
+/// The panel of `service`, whose copies used what `used` says.
+async fn with_use(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    service: Value,
+    used: Value,
+) -> AnyWindowHandle {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    answer("getServiceMetrics", used);
+    beside_project(cx, fixture, service).await.0
+}
+
+/// Waits until everything that the panel reads each 15 seconds was read again.
+fn read_again(cx: &mut TestAppContext, fixture: &Fixture, service: Value) {
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    for _ in 0..2 {
+        fixture.answer_operator();
+        answer("listRoutes", common::routes());
+        answer("listVolumes", common::volumes());
+        answer("listServices", common::service_resources());
+        answer("listNodes", common::nodes());
+        answer("getService", service.clone());
+    }
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let window = with_use(
+        cx,
+        &fixture,
+        common::healthy_service(),
+        common::healthy_use(),
+    )
+    .await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            // The copy that uses the most, against what it may use.
+            "Processor, busiest copy: 38% of 0.5 CPUs now. The most in the last hour was",
+            "Memory, busiest copy: 236 MB of 512 MB now. The most in the last hour was",
+        ],
+    );
+    assert!(!tree.contains(words::CLOSE_TO_LIMIT), "{tree}");
+
+    // Ten seconds later only what is new is read, and shown.
+    let mut later = common::healthy_use();
+    later["now"] = json!(1_798_412_355_u64);
+    for copy in later["copies"].as_array_mut().unwrap() {
+        copy["latest"]["at"] = json!(1_798_412_350_u64);
+        copy["latest"]["memoryBytes"] = json!(500_u64 << 20);
+        copy["points"] = json!({
+            "start": 1_798_412_350_u64, "stepSeconds": 10, "cpuMillicores": [100],
+            "memoryBytes": [500_u64 << 20], "networkReceiveBytesPerSecond": [0],
+            "networkSendBytesPerSecond": [0],
+        });
+    }
+    fixture
+        .api
+        .reply("getServiceMetrics", FakeResponse::new(200, later));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    expect(
+        &said(cx, window),
+        &[
+            "Memory, busiest copy: 500 MB of 512 MB now. The most in the last hour was 500 MB of 512 MB.",
+            words::CLOSE_TO_LIMIT,
+        ],
+    );
+    let queries: Vec<_> = fixture
+        .api
+        .requests()
+        .into_iter()
+        .filter(|sent| sent.operation == "getServiceMetrics")
+        .map(|sent| format!("{:?}", sent.query))
+        .collect();
+    assert_eq!(queries.len(), 2);
+    assert!(!queries[0].contains("since"), "{queries:?}");
+    assert!(queries[1].contains("1798412340"), "{queries:?}");
+}
+
+#[gpui_kit::test]
+async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
+    // One machine measures and the other does not.
+    let fixture = Fixture::signed_in();
+    let used = common::first_use();
+    let window = with_use(cx, &fixture, common::starting_service(), used.clone()).await;
+    let why = format!("Copy 2: {}", common::NOT_MEASURED);
+    expect(&said(cx, window), &["Processor, busiest copy: 9%", &why]);
+
+    // A read that fails leaves the numbers, and says that they are not of now.
+    fixture.api.reply(
+        "getServiceMetrics",
+        FakeResponse::problem(503, "unavailable"),
+    );
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    expect(
+        &said(cx, window),
+        &[
+            "Processor, busiest copy: 9%",
+            "These numbers are not of now.",
+        ],
+    );
+
+    // Someone who may not see them any more does not keep them either.
+    fixture
+        .api
+        .reply("getServiceMetrics", FakeResponse::problem(403, "forbidden"));
+    read_again(cx, &fixture, common::starting_service());
+    let tree = said(cx, window);
+    expect(&tree, &[words::USE_UNREAD, "Processor: 0.5 CPUs"]);
+    assert!(!tree.contains("9%"), "keeps numbers: {tree}");
+
+    // Without any number there is no chart, only what a copy may use.
+    let fixture = Fixture::signed_in();
+    let mut nothing = used;
+    nothing["copies"].as_array_mut().unwrap().remove(0);
+    let window = with_use(cx, &fixture, common::starting_service(), nothing).await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            "Processor: 0.5 CPUs",
+            "Memory: 512 MB",
+            common::NOT_MEASURED,
+        ],
+    );
+    for wrong in ["last hour", "0%"] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_copy_that_runs_no_more_has_no_use_of_now(cx: &mut TestAppContext) {
+    // What it used before it stopped is still of the last hour, and is said to
+    // be old.
+    let fixture = Fixture::signed_in();
+    let mut used = common::ended_use();
+    let window = with_use(cx, &fixture, common::broken_service(), used.clone()).await;
+    let tree = said(cx, window);
+    expect(
+        &tree,
+        &[
+            "Memory: 469 MB of 512 MB when it was last measured. The most in the last hour was 469 MB of 512 MB.",
+            common::ENDED,
+        ],
+    );
+    for wrong in [words::CLOSE_TO_LIMIT, "MB now"] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+
+    // After that hour, and for a service without copies, only the limits stay.
+    let copy = used["copies"][0].as_object_mut().unwrap();
+    copy.insert("state".into(), json!("none"));
+    copy.remove("latest");
+    copy.remove("points");
+    for used in [used, common::no_use()] {
+        let fixture = Fixture::signed_in();
+        let window = with_use(cx, &fixture, common::broken_service(), used).await;
+        let tree = said(cx, window);
+        expect(&tree, &["Processor: 0.5 CPUs", "Memory: 512 MB"]);
+        for wrong in ["last hour", "0%", common::ENDED] {
+            assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+        }
+    }
+}
+
+#[gpui_kit::test]
+async fn use_is_shown_only_for_its_own_settings_and_session(cx: &mut TestAppContext) {
+    const NUMBER: &str = "236 MB of 512 MB now";
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    let window = with_use(cx, &fixture, service.clone(), common::healthy_use()).await;
+    expect(&said(cx, window), &[NUMBER]);
+
+    // Other settings start other copies.
+    let mut changed = service;
+    changed["generation"] = json!(changed["generation"].as_u64().unwrap() + 1);
+    let reply = |answer| fixture.api.reply("getServiceMetrics", answer);
+    for _ in 0..2 {
+        reply(FakeResponse::new(200, common::healthy_use()));
+    }
+    // What the new copies use is not known yet.
+    for _ in 0..3 {
+        reply(FakeResponse::problem(503, "unavailable"));
+    }
+    // The first of these reads still gets the settings from before.
+    for _ in 0..2 {
+        read_again(cx, &fixture, changed.clone());
+    }
+    let tree = said(cx, window);
+    expect(&tree, &["Memory: 512 MB", words::USE_UNREAD]);
+    assert!(!tree.contains(NUMBER), "keeps numbers: {tree}");
+
+    // The numbers of someone go with their session.
+    let fixture = Fixture::signed_in();
+    let service = common::healthy_service();
+    let window = with_use(cx, &fixture, service, common::healthy_use()).await;
+    expect(&said(cx, window), &[NUMBER]);
+    let ended = FakeResponse::problem(401, "invalid_credentials");
+    fixture.api.reply("getServiceMetrics", ended);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    let tree = said(cx, window);
+    assert!(!tree.contains(NUMBER), "keeps numbers: {tree}");
 }

@@ -4,7 +4,12 @@
 //! A newer read replaces an older one: dropping the older task aborts its
 //! request (see [`crate::bridge`]).
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use canaveral_sdk::{
     collect_pages,
@@ -13,12 +18,12 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
-        VmResource, VolumeResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceMetrics,
+        ServiceResource, SetupAudit, VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
-    GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
-    ListOptions,
+    GetServiceMetricsOptions, GetServiceOptions, GetServiceOutput, InvalidResponseError,
+    ListGrantCandidatesOptions, ListOptions,
 };
 use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
 use serde_json::Value;
@@ -27,10 +32,11 @@ use super::{expired, Session};
 use crate::{
     bridge,
     model::{
-        databases::ServiceName,
+        databases::{ServiceName, UsedVolume},
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
+        usage::{self, Usage},
     },
 };
 
@@ -128,6 +134,8 @@ pub struct Live<T> {
     /// Set when another version of the installation could be why the last read
     /// failed: [`Session::changes`] at that time.
     suspected: Option<u64>,
+    /// The wait after a read that succeeded.
+    every: Duration,
     sight: Option<Sight>,
     _session: Subscription,
 }
@@ -150,6 +158,7 @@ impl<T: Send + 'static> Live<T> {
             refresh: Refresh::default(),
             always_there: false,
             suspected: None,
+            every: REFRESH_INTERVAL,
             sight: None,
             _session: observing,
         };
@@ -184,6 +193,12 @@ impl<T: Send + 'static> Live<T> {
 
     fn always_there(mut self) -> Self {
         self.always_there = true;
+        self
+    }
+
+    /// Reads this often, where that brings something new.
+    fn every(mut self, every: Duration) -> Self {
+        self.every = every;
         self
     }
 
@@ -284,6 +299,7 @@ impl<T: Send + 'static> Live<T> {
                 }
                 let status = answer.as_ref().err().and_then(Error::status);
                 this.refused = matches!(status, Some(403 | 404));
+                let delay = delay.map(|delay| if answer.is_ok() { this.every } else { delay });
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -596,14 +612,34 @@ decode!(
     VolumeResource
 );
 
-/// A service of a project, by its ID and name only. A service whose spec this
-/// version cannot read in full is still one that a database can be connected
-/// to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name and its volumes. A service whose
+/// spec this version cannot read in full is still one that a database can be
+/// connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
-        Some(Self { id, name })
+        let containers = value.pointer("/spec/workload/config/containers");
+        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let volumes = containers
+            .filter_map(|container| container.get("volumes")?.as_array())
+            .flatten()
+            .filter_map(|used| {
+                Some(UsedVolume {
+                    id: used.get("id")?.as_str()?.parse().ok()?,
+                    folder: used
+                        .get("destination")
+                        .and_then(Value::as_str)
+                        .map(Into::into),
+                })
+            })
+            .collect();
+        Some(Self {
+            id,
+            name,
+            leaving: false,
+            volumes,
+        })
     }
 }
 
@@ -890,6 +926,38 @@ pub fn service(
     })
 }
 
+/// What each copy of a service used during the last hour: `getServiceMetrics`.
+/// After the first read, only what is new is asked for. The API gives it to an
+/// admin of the project.
+pub fn service_usage(
+    organisation: Id,
+    project: Id,
+    service: Id,
+    cx: &mut App,
+) -> Entity<Live<Usage>> {
+    let known = Arc::new(Mutex::new(Usage::default()));
+    let read: Read<Usage> = Arc::new(move |client| {
+        let known = known.clone();
+        let since = known.lock().unwrap_or_else(PoisonError::into_inner).since();
+        let options = GetServiceMetricsOptions {
+            step: Some(usage::STEP),
+            since,
+        };
+        let call = client.get_service_metrics(organisation, project, service, options);
+        Box::pin(async move {
+            let response = call.await?;
+            let answer = serde_json::from_value::<ServiceMetrics>(response.data)
+                .map_err(|_| invalid(response.status))?;
+            let mut known = known.lock().unwrap_or_else(PoisonError::into_inner);
+            known.add(answer);
+            Ok(known.clone())
+        })
+    });
+    // A node measures once in each step.
+    let every = Duration::from_secs(usage::STEP.into());
+    cx.new(|cx| Live::new(read, |_| false, cx).every(every))
+}
+
 /// One service with what each copy wrote before it last stopped:
 /// `getService` with `output=last_exit`. The installation asks the nodes for
 /// it, and gives it only to an admin of the project.
@@ -1128,8 +1196,8 @@ pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
 }
 
-/// The services of a project, by name, that a database can be connected to:
-/// `listServices`, every page, shared.
+/// The services of a project, by name, with those that are being removed, which
+/// still hold their volumes: `listServices`, every page, shared.
 pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<ServiceName>>> {
     shared_project_list(
         organisation,
@@ -1155,7 +1223,9 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
                             match item.get("state").and_then(Value::as_str) {
                                 Some("desired") => services
                                     .push(ServiceName::decode(item).ok_or_else(|| invalid(200))?),
-                                Some("deleting") => continue,
+                                // One that cannot be read must not hide the rest.
+                                Some("deleting") => services
+                                    .extend(ServiceName::decode(item).map(ServiceName::leave)),
                                 _ => return Err(invalid(200)),
                             }
                         }
