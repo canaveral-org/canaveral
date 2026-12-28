@@ -1,4 +1,34 @@
 paths:
+  /model-lookup:
+    get:
+      operationId: lookUpModel
+      x-domain-binding: "NodeLocal::ModelListing"
+      summary: Look up a published AI model before adding it
+      description: >-
+        Asks the publisher what one exact revision holds. Nothing is stored and
+        no model file is downloaded. The publisher is huggingface.co.
+      x-authorization:
+        - action: manage_cluster
+          actors: [operator]
+          scope: installation
+      security:
+        - sessionCookie: []
+        - sessionBearer: []
+      parameters:
+        - {in: query, name: repository, required: true, schema: {$ref: "#/components/schemas/ModelRepository"}}
+        - {in: query, name: revision, required: true, schema: {$ref: "#/components/schemas/ModelCommit"}}
+      responses:
+        "200":
+          description: What the publisher offers
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelListing"}
+        "400": {$ref: "#/components/responses/Problem400"}
+        "404": {$ref: "#/components/responses/Problem404"}
+        "405": {$ref: "#/components/responses/Problem405"}
+        "408": {$ref: "#/components/responses/Problem408"}
+        "500": {$ref: "#/components/responses/Problem500"}
+        "503": {$ref: "#/components/responses/Problem503"}
   /organisations/{organisationId}/projects/{projectId}/databases:
     parameters:
       - {$ref: "#/components/parameters/organisationId"}
@@ -9,7 +39,7 @@ paths:
       summary: List databases
       x-authorization:
         - action: read_database
-          actors: [project_owner, member, viewer]
+          actors: [project_admin, member]
           scope: project
       security:
         - sessionCookie: []
@@ -47,7 +77,7 @@ paths:
       summary: Read a database
       x-authorization:
         - action: read_database
-          actors: [project_owner, member, viewer]
+          actors: [project_admin, member]
           scope: project
       security:
         - sessionCookie: []
@@ -81,7 +111,7 @@ paths:
       description: Records the desired database name and engine. The database starts without a service binding.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -125,7 +155,7 @@ paths:
       description: Records one desired connection to a service in the same project. Send serviceId as null to disconnect the service.
       x-authorization:
         - action: write_database
-          actors: [project_owner]
+          actors: [project_admin]
           scope: project
       security:
         - sessionCookie: []
@@ -175,7 +205,7 @@ paths:
       summary: List volumes
       x-authorization:
         - action: read_volume
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -214,7 +244,7 @@ paths:
       summary: Read volume
       x-authorization:
         - action: read_volume
-          actors: [project_owner, member, viewer, project_key]
+          actors: [project_admin, member, project_key]
           scope: project
       security:
         - sessionCookie: []
@@ -248,7 +278,7 @@ paths:
       summary: Create volume
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -293,7 +323,7 @@ paths:
       description: Returns volume_writer_busy while the copy is attached or a dispatch is in flight.
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -341,7 +371,7 @@ paths:
       summary: Mark for deletion volume
       x-authorization:
         - action: write_volume
-          actors: [project_owner, permanent_key]
+          actors: [project_admin, permanent_key]
           scope: project
       security:
         - sessionCookie: []
@@ -494,6 +524,44 @@ paths:
 
 components:
   schemas:
+    ModelRepository:
+      type: string
+      minLength: 3
+      maxLength: 193
+      pattern: '^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$'
+      description: The published name, as owner/name.
+    ModelCommit:
+      type: string
+      pattern: '^[0-9a-f]{40}$'
+      description: The full commit. A branch or tag can move to other files, so it is refused.
+    ModelListing:
+      type: object
+      additionalProperties: false
+      required: [repository, revision, license, needsAccount, files]
+      properties:
+        repository: {$ref: "#/components/schemas/ModelRepository"}
+        revision: {$ref: "#/components/schemas/ModelCommit"}
+        license:
+          description: The licence as published, or null when the publisher states none.
+          anyOf:
+            - {type: string, minLength: 1, maxLength: 256}
+            - {type: "null"}
+        needsAccount:
+          type: boolean
+          description: Downloading needs an account that has accepted the publisher's terms.
+        files:
+          type: array
+          maxItems: 512
+          description: The GGUF files that have a published checksum. Other files are left out.
+          items: {$ref: "#/components/schemas/ModelFile"}
+    ModelFile:
+      type: object
+      additionalProperties: false
+      required: [path, sizeBytes, sha256]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 256}
+        sizeBytes: {type: integer, minimum: 1, maximum: 9007199254740991}
+        sha256: {type: string, pattern: '^[0-9a-f]{64}$'}
     DatabaseBinding:
       type: object
       additionalProperties: false
