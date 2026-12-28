@@ -10,8 +10,8 @@ use canaveral_sdk::{
 };
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId, Entity,
-    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -154,6 +154,7 @@ impl NodesScreen {
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
         node.update(cx, |node, _| node.machine = machine);
+        let name = SharedString::from(name.unwrap_or_else(|| Route::Node(id).title().into()));
         let map = reads.map.clone();
         let navigate = self.navigate.clone();
         let close = Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
@@ -165,7 +166,11 @@ impl NodesScreen {
         });
         let escape = close.clone();
         Some(
+            // The keyboard starts here, and a screen reader says which machine.
             div()
+                .id("open-machine")
+                .role(Role::Group)
+                .aria_label(name.clone())
                 .track_focus(&self.panel)
                 .on_key_down(move |event, window, cx| {
                     if event.keystroke.key == "escape" {
@@ -177,7 +182,7 @@ impl NodesScreen {
                 .h_full()
                 .child(kit::side_panel(
                     "machine",
-                    name.unwrap_or_else(|| Route::Node(id).title().into()),
+                    name,
                     move |window, cx| close(window, cx),
                     vec![node.into_any_element()],
                     cx,

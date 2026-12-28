@@ -77,6 +77,10 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     settle(cx);
     assert_eq!(route(cx), node);
     let tree = spoken(cx, window);
+    // A screen reader is at the panel now, by the name of the machine.
+    let at: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let focus = at["gpui_focus"].as_str().unwrap();
+    assert_eq!(at["nodes"][focus]["aria"]["label"], "Cedar", "{tree}");
     // The other machines are still there.
     assert_spoken(&tree, &[panel, words::RUNS_HERE, "Birch. Runs the cluster"]);
     assert_spoken(&tree, &["Processor: ", " of 4 CPUs", "Debian 12"]);
