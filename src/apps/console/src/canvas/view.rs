@@ -18,7 +18,7 @@ use super::{
     geometry::{snap, Camera, End, Guide, Place, Rect, Route},
     menu::Subject,
     paint,
-    scene::{Item, Node, Scene, Tip},
+    scene::{count, Item, Node, Scene, Tip},
     Action, BlockId, BlockPosition, Canvas, Command, ConnectionId, ConnectionState, Endpoint,
     GroupId, Refusal, RemovalDraftId, RemovalState, Side, Undone,
 };
@@ -364,11 +364,8 @@ impl CanvasView {
         self.current = Some(block);
         self.selected_line = None;
         let state = if chosen { "" } else { "not selected, " };
-        let count = match self.selected_blocks().count() {
-            1 => "1 block selected".into(),
-            count => format!("{count} blocks selected"),
-        };
-        self.say(format!("{words}, {state}{count}"));
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{words}, {state}{selected} selected"));
         self.reveal(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
@@ -491,7 +488,7 @@ impl CanvasView {
             .find_map(|(id, label, _)| (id == group).then_some(label))
             .unwrap_or_default();
         let done = if collapsed { "collapsed" } else { "expanded" };
-        self.say(format!("{label} {done}, {} blocks.", blocks.len()));
+        self.say(format!("{label} {done}, {}.", count(blocks.len())));
         if let Some(area) = area {
             self.reveal(area, cx);
         }

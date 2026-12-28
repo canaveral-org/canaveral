@@ -321,6 +321,13 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
     })
 }
 
+pub(super) fn count(blocks: usize) -> String {
+    match blocks {
+        1 => "1 block".into(),
+        count => format!("{count} blocks"),
+    }
+}
+
 /// A collapsed group, where the first of its blocks was. It has only the ports
 /// of its blocks where one of these lines `ends`.
 fn group(
@@ -360,10 +367,7 @@ fn group(
     };
     let visual = BlockVisual {
         label: label.into(),
-        detail: Some(match blocks.len() {
-            1 => "1 block".into(),
-            count => format!("{count} blocks"),
-        }),
+        detail: Some(count(blocks.len())),
         state: troubles.first().map(|(state, label)| BlockState {
             tone: state.tone,
             text: format!("{label}: {}{more}", state.text),
