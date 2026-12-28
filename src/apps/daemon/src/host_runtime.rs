@@ -27,7 +27,7 @@ enum Action {
 pub(crate) struct HostRuntime {
     action: Action,
     /// Programs, images, volumes and the executor's records.
-    #[arg(long, default_value = STATE)]
+    #[arg(skip = PathBuf::from(STATE))]
     root: PathBuf,
     /// Directory for containerd's socket.
     #[arg(long, default_value = "/run/canaveral-containerd")]
@@ -65,6 +65,7 @@ mod linux {
 
     const CGROUP: &str = "/sys/fs/cgroup/canaveral-executor";
     const GIB: u64 = 1 << 30;
+    const GB: u64 = 1_000_000_000;
     /// Every supported distribution keeps its administration tools here.
     const TOOL_DIRECTORIES: [&str; 4] = ["/usr/sbin", "/usr/bin", "/sbin", "/bin"];
     /// Each tool, and its package on Debian and Ubuntu, on Fedora, and on Arch.
@@ -115,6 +116,7 @@ mod linux {
                 let runtime =
                     fetch(&self.root).map_err(|error| io::Error::other(error.to_string()))?;
                 self.storage()?;
+                runtime.use_now()?;
                 std::fs::write(
                     "/sys/fs/cgroup/cgroup.subtree_control",
                     "+cpu +memory +pids",
@@ -174,13 +176,15 @@ mod linux {
                     // Only a complete file system gets the final name.
                     let new = self.root.join("cache.new");
                     absent(std::fs::remove_file(&new))?;
-                    std::fs::OpenOptions::new()
+                    let file = std::fs::OpenOptions::new()
                         .write(true)
                         .create_new(true)
                         .mode(0o600)
-                        .open(&new)?
-                        .set_len(bytes)?;
-                    run("mkfs.ext4", |command| command.arg("-q").arg(&new))?;
+                        .open(&new)?;
+                    allocate(&file, bytes)?;
+                    run("mkfs.ext4", |command| {
+                        command.args(["-q", "-E", "nodiscard"]).arg(&new)
+                    })?;
                     std::fs::rename(&new, &cache)?;
                 }
                 run("mount", |command| {
@@ -286,6 +290,7 @@ mod linux {
             absent(std::fs::write(Path::new(CGROUP).join("cgroup.kill"), "1"))?;
             // What is left of the runtime, such as the shims of containers.
             let programs = [self.root.join("runtime"), self.root.join("bin")];
+            let device = std::fs::metadata(&self.root).map_or(0, |root| root.dev());
             for entry in std::fs::read_dir("/proc")? {
                 let entry = entry?;
                 let Some(pid) = entry
@@ -296,8 +301,12 @@ mod linux {
                 else {
                     continue;
                 };
-                if std::fs::read_link(entry.path().join("exe"))
-                    .is_ok_and(|program| programs.iter().any(|own| program.starts_with(own)))
+                let program = entry.path().join("exe");
+                // In a container the same path can be a program of its own.
+                let ours = std::fs::metadata(&program).is_ok_and(|file| file.dev() == device);
+                if ours
+                    && std::fs::read_link(&program)
+                        .is_ok_and(|program| programs.iter().any(|own| program.starts_with(own)))
                 {
                     let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
                 }
@@ -316,12 +325,7 @@ mod linux {
         /// Never by force: a volume that is still written keeps its mount.
         fn unmount_all(&self) -> io::Result<()> {
             let mounts = std::fs::read_to_string("/proc/self/mountinfo")?;
-            // A later mount can sit on an earlier one.
-            let mut points: Vec<_> = mount_points(&mounts, &self.root)
-                .chain(mount_points(&mounts, &self.runtime_dir))
-                .collect();
-            points.reverse();
-            for point in points {
+            for point in own_mounts(&mounts, &self.root, &self.runtime_dir) {
                 rustix::mount::unmount(&point, rustix::mount::UnmountFlags::NOFOLLOW)?;
             }
             Ok(())
@@ -386,7 +390,17 @@ mod linux {
     /// A quarter of the free space, between 4 and 200 GB. `None` when the
     /// machine would keep less than it gives.
     fn cache_bytes(free: u64) -> Option<u64> {
-        (free >= 8 * GIB).then(|| (free / 4).clamp(4 * GIB, 200 * GIB) & !0xf_ffff)
+        (free >= 8 * GB).then(|| (free / 4).clamp(4 * GB, 200 * GB) & !0xf_ffff)
+    }
+
+    /// Claim the space now. Otherwise a disk that others filled would show up
+    /// as a broken file system inside the containers.
+    fn allocate(file: &std::fs::File, bytes: u64) -> io::Result<()> {
+        match rustix::fs::fallocate(file, rustix::fs::FallocateFlags::empty(), 0, bytes) {
+            // Some file systems cannot promise space.
+            Err(rustix::io::Errno::OPNOTSUPP) => file.set_len(bytes),
+            result => Ok(result?),
+        }
     }
 
     fn free_space(path: &Path) -> io::Result<u64> {
@@ -523,6 +537,19 @@ mod linux {
             .filter(move |point| point.starts_with(root))
     }
 
+    /// What this runtime and its containers mounted, the last one first because
+    /// it can sit on an earlier one. The root itself may be a disk of the
+    /// machine, and so may the volumes. Those stay.
+    fn own_mounts(mountinfo: &str, root: &Path, runtime: &Path) -> Vec<PathBuf> {
+        let own = ["data/images", "data/mounts"].map(|name| root.join(name));
+        let mut points: Vec<_> = mount_points(mountinfo, root)
+            .filter(|point| own.iter().any(|own| point.starts_with(own)))
+            .chain(mount_points(mountinfo, runtime).filter(|point| point != runtime))
+            .collect();
+        points.reverse();
+        points
+    }
+
     fn remove_cgroups() -> io::Result<()> {
         fn remove(directory: &Path) -> io::Result<()> {
             for entry in std::fs::read_dir(directory)? {
@@ -542,10 +569,18 @@ mod linux {
         if let Some(directory) = path.parent() {
             private_state_dir(directory)?;
         }
-        if !sha256(path).is_ok_and(|present| present == digest) {
-            replace(path, &std::fs::read(program)?)?;
+        let runs = std::fs::Permissions::from_mode(0o755);
+        if sha256(path).is_ok_and(|present| present == digest) {
+            return std::fs::set_permissions(path, runs);
         }
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        // A container that ends in this moment needs a runc that runs.
+        let new = path.with_extension("new");
+        replace(&new, &std::fs::read(program)?)?;
+        std::fs::set_permissions(&new, runs)?;
+        std::fs::rename(&new, path)?;
+        path.parent().map_or(Ok(()), |directory| {
+            std::fs::File::open(directory)?.sync_all()
+        })
     }
 
     fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -613,10 +648,12 @@ mod linux {
 
         #[test]
         fn containers_leave_room_for_the_machine() {
-            assert_eq!(cache_bytes(8 * GIB - 1), None);
-            assert_eq!(cache_bytes(8 * GIB), Some(4 * GIB));
-            assert_eq!(cache_bytes(100 * GIB), Some(25 * GIB));
-            assert_eq!(cache_bytes(4000 * GIB), Some(200 * GIB));
+            let mb = |bytes: Option<u64>| bytes.map(|bytes| bytes.div_ceil(1 << 20));
+            let gb = |size: u64| Some((size * GB) >> 20);
+            assert_eq!(cache_bytes(8 * GB - 1), None);
+            assert_eq!(mb(cache_bytes(8 * GB)), gb(4));
+            assert_eq!(mb(cache_bytes(100 * GB)), gb(25));
+            assert_eq!(mb(cache_bytes(4000 * GB)), gb(200));
             let memory = |memory_bytes| {
                 Machine {
                     cpu_millis: 1000,
@@ -653,15 +690,25 @@ mod linux {
                 1 0 8:1 / / rw - ext4 /dev/sda1 rw\n\
                 2 1 7:0 / /var/lib/canaveral-containers/data/images rw - ext4 /dev/loop0 rw\n\
                 3 1 0:9 / /var/lib/canaveral-containers-of-others rw - tmpfs tmpfs rw\n\
-                4 2 0:8 / /var/lib/canaveral-containers/data/images/x rw - overlay overlay rw\n";
-            let points: Vec<_> = mount_points(mounts, Path::new(STATE)).collect();
-            assert_eq!(
-                points,
-                [
-                    PathBuf::from("/var/lib/canaveral-containers/data/images"),
-                    PathBuf::from("/var/lib/canaveral-containers/data/images/x"),
-                ]
+                4 2 0:8 / /var/lib/canaveral-containers/data/images/x rw - overlay overlay rw\n\
+                5 1 8:2 / /var/lib/canaveral-containers rw - ext4 /dev/sdb rw\n\
+                6 5 8:3 / /var/lib/canaveral-containers/data/volumes rw - ext4 /dev/sdc rw\n\
+                7 5 7:1 / /var/lib/canaveral-containers/data/mounts/v rw - ext4 /dev/loop1 rw\n\
+                8 1 0:7 / /run/canaveral-containerd rw - tmpfs tmpfs rw\n\
+                9 8 0:6 / /run/canaveral-containerd/state/x/rootfs rw - overlay overlay rw\n";
+            let points = own_mounts(
+                mounts,
+                Path::new(STATE),
+                Path::new("/run/canaveral-containerd"),
             );
+            // The disk of the machine below all of it stays, and so do its volumes.
+            let expected = [
+                "/run/canaveral-containerd/state/x/rootfs",
+                "/var/lib/canaveral-containers/data/mounts/v",
+                "/var/lib/canaveral-containers/data/images/x",
+                "/var/lib/canaveral-containers/data/images",
+            ];
+            assert_eq!(points, expected.map(PathBuf::from));
         }
     }
 }

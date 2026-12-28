@@ -6668,7 +6668,7 @@ coverage:
         tests:
           - canaveral_container::pinned::tests::a_runtime_is_downloaded_once_and_repaired_when_it_changed
           - canaveral_container::pinned::tests::only_the_pinned_files_are_installed
-          - canaveral_container::pinned::tests::the_set_of_the_release_before_stays
+          - canaveral_container::pinned::tests::the_set_that_ran_before_stays
   - capabilities:
       - feature:installer-managed-mesh
     checks:

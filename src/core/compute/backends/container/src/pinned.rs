@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,6 +16,8 @@ const PINS: &str = include_str!("../runtime-pins.json");
 const ENGINE: [&str; 3] = ["containerd", "ctr", "containerd-shim-runc-v2"];
 const RUNC: &str = "runc";
 const RECEIPT: &str = "receipt.json";
+/// Its time says when the set was last run. A set without it never was.
+const USED: &str = "used";
 /// The largest unpacked program. The pinned ones stay below 60 MB.
 const PROGRAM_LIMIT: u64 = 256 << 20;
 
@@ -54,6 +56,16 @@ impl PinnedRuntime {
         Some((self.directory.join("bin").join(name), digest))
     }
 
+    /// Call this just before the set runs. Only the set that ran before it
+    /// stays, so that going back needs no download.
+    pub fn use_now(&self) -> io::Result<()> {
+        let used = File::create(self.directory.join(USED))?;
+        used.set_modified(std::time::SystemTime::now())?;
+        used.sync_all()?;
+        let root = self.directory.parent().ok_or(io::ErrorKind::NotFound)?;
+        prune(root, &self.directory)
+    }
+
     /// The set in `directory`, if every program is as it was installed.
     fn verified(directory: PathBuf) -> Option<Self> {
         let receipt = fs::read(directory.join(RECEIPT)).ok()?;
@@ -76,8 +88,8 @@ impl PinnedRuntime {
 }
 
 /// The pinned runtime under `root`, a directory only root can change. It is
-/// downloaded when it is not there yet. The set of the release before stays,
-/// so that going back needs no download.
+/// downloaded when it is not there yet. Every other set stays: one of them can
+/// be running.
 pub fn install_pinned_runtime(root: &Path) -> io::Result<PinnedRuntime> {
     let mut catalog: BTreeMap<String, serde_json::Value> = serde_json::from_str(PINS)?;
     let pins = catalog.remove(std::env::consts::ARCH).ok_or_else(|| {
@@ -99,52 +111,48 @@ fn install(
         &hex(Sha256::digest(format!("{} {}", engine.sha256, runc.sha256)))[..16]
     );
     let target = root.join(&set);
-    let runtime = match PinnedRuntime::verified(target.clone()) {
-        Some(runtime) => runtime,
-        None => {
-            let archive = checked(engine, fetch(engine)?)?;
-            let program = checked(runc, fetch(runc)?)?;
-            // A crash leaves only this directory, which the next run removes.
-            let stage = root.join(".new");
-            remove(&stage)?;
-            fs::DirBuilder::new().mode(0o755).create(&stage)?;
-            fs::DirBuilder::new()
-                .mode(0o755)
-                .create(stage.join("bin"))?;
-            let mut programs = unpack(&archive, &stage.join("bin"))?;
-            programs.insert(
-                RUNC.to_owned(),
-                store(&stage.join("bin").join(RUNC), &program[..])?,
-            );
-            let receipt = Receipt {
-                version: engine.version.clone(),
-                programs,
-            };
-            let mut file = File::create_new(stage.join(RECEIPT))?;
-            file.write_all(&serde_json::to_vec(&receipt)?)?;
-            file.sync_all()?;
-            for directory in [&stage.join("bin"), &stage] {
-                File::open(directory)?.sync_all()?;
-            }
-            remove(&target)?;
-            fs::rename(&stage, &target)?;
-            File::open(root)?.sync_all()?;
-            PinnedRuntime::verified(target).ok_or_else(|| {
-                io::Error::other("the container runtime changed while it was installed")
-            })?
-        }
+    if let Some(runtime) = PinnedRuntime::verified(target.clone()) {
+        return Ok(runtime);
+    }
+    let archive = checked(engine, fetch(engine)?)?;
+    let program = checked(runc, fetch(runc)?)?;
+    // A crash leaves only this directory, which the next run removes.
+    let stage = root.join(".new");
+    remove(&stage)?;
+    fs::DirBuilder::new().mode(0o755).create(&stage)?;
+    fs::DirBuilder::new()
+        .mode(0o755)
+        .create(stage.join("bin"))?;
+    let mut programs = unpack(&archive, &stage.join("bin"))?;
+    programs.insert(
+        RUNC.to_owned(),
+        store(&stage.join("bin").join(RUNC), &program[..])?,
+    );
+    let receipt = Receipt {
+        version: engine.version.clone(),
+        programs,
     };
-    prune(root, &set)?;
-    Ok(runtime)
+    let mut file = File::create_new(stage.join(RECEIPT))?;
+    file.write_all(&serde_json::to_vec(&receipt)?)?;
+    file.sync_all()?;
+    for directory in [&stage.join("bin"), &stage] {
+        File::open(directory)?.sync_all()?;
+    }
+    remove(&target)?;
+    fs::rename(&stage, &target)?;
+    File::open(root)?.sync_all()?;
+    PinnedRuntime::verified(target)
+        .ok_or_else(|| io::Error::other("the container runtime changed while it was installed"))
 }
 
-/// Keep `current` and the newest other set.
-fn prune(root: &Path, current: &str) -> io::Result<()> {
+/// Keep `current` and the other set that ran last.
+fn prune(root: &Path, current: &Path) -> io::Result<()> {
     let mut others = Vec::new();
     for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_name() != current {
-            others.push((entry.metadata()?.mtime(), entry.path()));
+        let path = entry?.path();
+        if path != current {
+            let used = fs::metadata(path.join(USED)).ok();
+            others.push((used.and_then(|file| file.modified().ok()), path));
         }
     }
     others.sort();
@@ -374,7 +382,7 @@ mod tests {
     }
 
     #[test]
-    fn the_set_of_the_release_before_stays() {
+    fn the_set_that_ran_before_stays() {
         let root = tempfile::tempdir().unwrap();
         let engine = archive(
             &ENGINE
@@ -382,27 +390,44 @@ mod tests {
                 .each_ref()
                 .map(|(name, data)| (name.as_str(), &data[..])),
         );
-        for (version, age) in [("1.0.0", 30), ("2.0.0", 20), ("3.0.0", 10)] {
-            let runtime = install(
-                root.path(),
-                &pin(version, &engine),
-                &pin("runc", b"runc"),
-                |pin| {
-                    Ok(if pin.version == "runc" {
-                        b"runc".to_vec()
-                    } else {
-                        engine.clone()
-                    })
-                },
-            )
-            .unwrap();
-            File::open(&runtime.directory)
-                .unwrap()
-                .set_modified(std::time::SystemTime::now() - Duration::from_secs(age))
-                .unwrap();
-        }
-        let names = sets(root.path());
-        assert_eq!(names.len(), 2, "{names:?}");
-        assert!(names[0].starts_with("2.0.0-") && names[1].starts_with("3.0.0-"));
+        let fetch = |version| {
+            let fetched = |pin: &Pin| {
+                Ok(if pin.version == "runc" {
+                    b"runc".to_vec()
+                } else {
+                    engine.clone()
+                })
+            };
+            let (engine, runc) = (pin(version, &engine), pin("runc", b"runc"));
+            install(root.path(), &engine, &runc, fetched).unwrap()
+        };
+        let run = |version, age| {
+            let runtime = fetch(version);
+            runtime.use_now().unwrap();
+            let then = std::time::SystemTime::now() - Duration::from_secs(age);
+            let used = File::options()
+                .write(true)
+                .open(runtime.directory.join(USED));
+            used.unwrap().set_modified(then).unwrap();
+        };
+        let left = |versions: &[&str]| {
+            let names = sets(root.path());
+            assert_eq!(names.len(), versions.len(), "{names:?}");
+            for (name, version) in names.iter().zip(versions) {
+                assert!(name.starts_with(&format!("{version}-")), "{names:?}");
+            }
+        };
+        run("1.0.0", 50);
+        run("2.0.0", 40);
+        // Back to the first one, whose set is the oldest on disk.
+        run("1.0.0", 30);
+        // An upgrade that is refused, or not started yet, takes nothing away.
+        fetch("3.0.0");
+        left(&["1.0.0", "2.0.0", "3.0.0"]);
+        // The next one runs. The way back is the set that ran last.
+        run("4.0.0", 20);
+        left(&["1.0.0", "4.0.0"]);
+        run("1.0.0", 10);
+        left(&["1.0.0", "4.0.0"]);
     }
 }
