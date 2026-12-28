@@ -594,16 +594,19 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
+        let clients = Arc::clone(&client_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
         let local_probe = probe.clone();
         async move {
             let mut listener = Listener {
                 output,
+                clients,
                 metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
@@ -718,6 +721,8 @@ async fn run(case: Case) {
         ..object
     };
     let (registry, [server_digest, client_digest]) = fixture_registry(&root);
+    let registry_address = registry.address;
+    let mut registry = Some(registry);
     let clock_store = fixture.store.clone();
     let clock_worker = tokio::spawn(async move {
         crate::config::drive_clock(&clock_store, true, None).await;
@@ -803,7 +808,7 @@ async fn run(case: Case) {
                                 ServiceImage::Registry(RegistryImageRef {
                                     registry: format!(
                                         "registry.canaveral.test:{}",
-                                        registry.address.port()
+                                        registry_address.port()
                                     ),
                                     repository: "host/fixture".into(),
                                     digest: server_digest.clone(),
@@ -816,6 +821,7 @@ async fn run(case: Case) {
                             ports: vec![ServicePort {
                                 name: "http".into(),
                                 port: 8080,
+                                clients: None,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
                                 port: "http".into(),
@@ -935,12 +941,12 @@ async fn run(case: Case) {
             {
                 "project": project,
                 "imageId": image_id,
-                "reference": format!("{}/host/fixture@{server_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{server_digest}"),
             },
             {
                 "project": project,
                 "imageId": client_image,
-                "reference": format!("{}/host/fixture@{client_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{client_digest}"),
             },
         ]),
         false,
@@ -1105,6 +1111,8 @@ async fn run(case: Case) {
                     println!(
                         "killed the executor of a service that waits to write to its paused volume"
                     );
+                    // The next run has only the image this host kept.
+                    drop(registry.take());
                     worker = Some(start());
                 }
                 let passed = host_member
@@ -1172,6 +1180,8 @@ async fn run(case: Case) {
                             } if !exited.contains(&work) => {
                                 assert_eq!(Some(&exit_status), exits.get(exited.len()));
                                 exited.push(work);
+                                // So has the next copy after an exit.
+                                drop(registry.take());
                                 println!(
                                     "managed volume exit {exit_status} on permit {}",
                                     work.permit.id
@@ -1559,6 +1569,43 @@ async fn run(case: Case) {
     })
     .await
     .expect("the server's measured use did not reach control");
+
+    // A client's bytes reach exactly this copy, on a port that it declares.
+    // The fixture stays ready after a HEAD.
+    {
+        use canaverald::client_stream::{Offer, OpenFailure};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let offer = Offer {
+            work: dispatch.work,
+            port: 8080,
+        };
+        let mut tunnel = client_relay
+            .open(offer)
+            .await
+            .expect("the host did not connect to its ready copy");
+        tunnel
+            .write_all(b"HEAD / HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        tunnel.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer:?}");
+        let undeclared = Offer {
+            port: 8081,
+            ..offer
+        };
+        assert_eq!(
+            client_relay.open(undeclared).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        let mut replaced = offer;
+        replaced.work.permit.id += 1;
+        assert_eq!(
+            client_relay.open(replaced).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        println!("a client connection reached the running copy through the authenticated host");
+    }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());

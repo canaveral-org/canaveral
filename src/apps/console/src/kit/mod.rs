@@ -14,6 +14,7 @@ pub mod machine;
 pub mod mark;
 pub mod menu;
 pub mod meter;
+mod miniature;
 mod paint;
 pub mod ring;
 pub mod search;
@@ -50,12 +51,13 @@ use crate::model::{live::LiveState, text::TRY_AGAIN};
 
 pub use bars::{side_bar, tabs, top_bar, MainAction, Place};
 pub use cards::{
-    card, card_head, card_text, card_title, cards, empty, person, quiet, quiet_name, side_panel,
-    spoken, technical, uneven_cards,
+    card, card_head, card_text, card_title, cards, empty, large_cards, person, quiet, quiet_name,
+    side_panel, spoken, technical, uneven_cards,
 };
-pub use charts::{chip, copies, joined, meter, ring, sparkline};
+pub use charts::{chip, copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+pub use miniature::{miniature, Picture};
 
 pub use colors::colors;
 

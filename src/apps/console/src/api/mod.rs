@@ -19,8 +19,12 @@ mod map;
 mod mutations;
 #[path = "../cluster/api/nodes.rs"]
 mod nodes;
+#[path = "../project_canvas/api/outlines.rs"]
+mod outlines;
 #[path = "../compute/api/permanent.rs"]
 mod permanent;
+#[path = "../access/api/places.rs"]
+mod places;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
 #[path = "../access/api/sign_in.rs"]
@@ -54,6 +58,7 @@ pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
     set_node_defaults, Membership,
 };
+pub use outlines::{project_lists, Look, ProjectLists};
 pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container, edit_copies,
     edit_from_json, edit_route, edit_vm, manage, set_stopped, spec_text, Kind, Place,
@@ -449,6 +454,8 @@ pub struct Session {
     /// The account that the person set up in this run, until they sign out or
     /// switch profiles.
     new_account: Option<Id>,
+    /// Whether to keep where the person is for the next start.
+    keeps_places: bool,
     /// A pasted link, until the person decides about it.
     reviewing: Option<links::Reviewing>,
     /// The link that the person made for someone else.
@@ -484,6 +491,7 @@ pub fn init(connection: Connection, cx: &mut App) {
             attempt: Attempt::Idle,
             working: None,
             new_account: None,
+            keeps_places: false,
             reviewing: None,
             made_link: None,
             connecting: None,
