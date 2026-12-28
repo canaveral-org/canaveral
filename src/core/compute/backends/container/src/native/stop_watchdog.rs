@@ -3,6 +3,7 @@ use crate::{Error, Execution};
 use rustix::time::{clock_gettime, ClockId};
 use std::{
     fs::File,
+    os::unix::fs::MetadataExt,
     sync::{Arc, Condvar, Mutex},
     time::Duration,
 };
@@ -31,7 +32,7 @@ struct State {
     shutdown: bool,
 }
 
-fn now() -> Option<u64> {
+pub(super) fn now() -> Option<u64> {
     let value = clock_gettime(ClockId::Boottime);
     u64::try_from(value.tv_sec)
         .ok()?
@@ -74,6 +75,12 @@ impl StopWatchdog {
             shared,
             worker: Some(worker),
         })
+    }
+
+    /// The name and the number of the group this guard ends.
+    pub fn group(&self) -> Result<(String, u64), Error> {
+        let name = cgroup::Cgroups::replica(self.shared.root, self.shared.execution);
+        Ok((name, self.shared.group.metadata()?.ino()))
     }
 
     /// Install a new certified boot-clock cutoff while the old cutoff is live.

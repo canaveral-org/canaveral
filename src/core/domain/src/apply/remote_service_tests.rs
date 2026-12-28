@@ -405,6 +405,9 @@ mod service_secrets;
 #[path = "remote_service_tests/stop.rs"]
 mod stop;
 
+#[path = "remote_service_tests/lost_node.rs"]
+mod lost_node;
+
 struct ServiceWithVolume {
     tx: MemoryTransaction,
     owner: Actor,
@@ -3939,6 +3942,7 @@ fn every_placement_block_reason_is_reachable_and_shown() {
             required,
             clock,
             Gate::Committed,
+            CommandRules::CURRENT,
         )
         .ok()
         .unwrap()

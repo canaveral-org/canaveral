@@ -952,6 +952,41 @@ fn obsolete_node(reader: &impl Reader, work: PermanentWork) -> Decision<bool> {
     }
 }
 
+/// The permit of a service replica when its node can never report it again.
+/// This is no stop proof either: the container runs on until its lease ends.
+pub(super) fn lost_permit(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+) -> Decision<Option<crate::LostPermit>> {
+    let service = matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    );
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|_| service) else {
+        return Ok(None);
+    };
+    let work = PermanentWork {
+        object,
+        replica,
+        permit,
+    };
+    if !obsolete_node(reader, work)? {
+        return Ok(None);
+    }
+    Ok(Some(crate::LostPermit {
+        permit,
+        execution: crate::cluster_records::live_container_execution(
+            &OwnerView::reader(reader),
+            work,
+        )?,
+        attached: storage::has_grants(reader, permit)?,
+    }))
+}
+
 // Loss of host authority is enough to discard tracking, but is not stop proof.
 fn obsolete_run(reader: &impl Reader, run: PermanentRun) -> Decision<bool> {
     Ok(execution_fenced(reader, run.work.object, run.work.permit)?
@@ -2265,13 +2300,31 @@ fn hold_condition(run: &PermanentRun) -> Option<PermanentCondition> {
     Some(PermanentCondition {
         kind: PermanentConditionType::HostUncertain,
         reason: reason.into(),
-        message: Some(format!(
-            "Replica {}, permit {}",
-            run.work.replica, run.work.permit.id
-        )),
+        message: Some(hold_message(run.work)),
         choices: vec!["observe_again".into(), "clear_hold".into()],
         since: None,
     })
+}
+
+/// How a hold names its run.
+pub(super) fn hold_message(work: PermanentWork) -> String {
+    format!("Replica {}, permit {}", work.replica, work.permit.id)
+}
+
+/// The runs on other hosts that are held at their start, and whether their
+/// launch was never confirmed.
+pub(super) fn held_remote_starts(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<Vec<(PermanentWork, bool)>> {
+    Ok(runs(reader, object)?
+        .into_values()
+        .filter(|run| {
+            run.hold == Some(PermanentHold::Start)
+                && run.first_dispatch == Some(remote_operation(run.work))
+        })
+        .map(|run| (run.work, run.sample.is_none()))
+        .collect())
 }
 
 fn is_run_condition(condition: &PermanentCondition) -> bool {

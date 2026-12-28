@@ -1,5 +1,6 @@
 use crate::{NodeActor, PermanentKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub type Timestamp = u64;
@@ -14,6 +15,14 @@ pub const fn issuer_deadline(at: Timestamp, duration: u64) -> Option<Timestamp> 
         Some(nominal) => nominal.checked_add(2 * CLOCK_TICK_CAP as u64),
         None => None,
     }
+}
+
+/// The shortest that `seconds` of the committed clock last on the clock of
+/// another machine. The control leader counts them on its own clock, and
+/// either clock may be off by 0.1%. A machine that holds something until a
+/// moment on the committed clock waits this long, so it never outlasts it.
+pub const fn committed_seconds(seconds: u64) -> Duration {
+    Duration::from_millis(seconds.saturating_mul(998))
 }
 pub type Version = u64;
 

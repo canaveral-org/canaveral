@@ -43,7 +43,7 @@ use crate::{
 #[path = "../project_canvas/api/read.rs"]
 mod project_canvas;
 
-pub use project_canvas::{project_things, ProjectThings};
+pub use project_canvas::{project_places, project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
@@ -928,7 +928,12 @@ pub fn service_usage(
     });
     // A node measures once in each step.
     let every = Duration::from_secs(usage::STEP.into());
-    cx.new(|cx| Live::new(read, |_| false, cx).every(every))
+    cx.new(|cx| {
+        Live::new(read, |_| false, cx)
+            .described(errors::describe_service_use)
+            .every(every)
+            .while_seen()
+    })
 }
 
 /// One service with what each copy wrote before it last stopped:

@@ -17,7 +17,7 @@ use futures_util::StreamExt;
 use reqwest::{header::HeaderMap, Client, Method};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -66,6 +66,8 @@ where
     }
 }
 
+#[path = "http/access_table.rs"]
+mod access_table;
 #[path = "http/capability_routes.rs"]
 mod capability_routes;
 #[path = "http/ephemeral.rs"]
@@ -86,6 +88,8 @@ mod recovery_key_routes;
 mod refused_changes;
 #[path = "http/secrets.rs"]
 mod secret_cases;
+#[path = "http/stack.rs"]
+mod stack_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -454,7 +458,8 @@ impl Server {
             base: format!("http://{address}"),
             client: Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(10))
+                // Only ends a request that is never answered.
+                .timeout(Duration::from_secs(60))
                 .build()
                 .unwrap(),
             shutdown: Some(shutdown),
@@ -1499,6 +1504,7 @@ fn ephemeral_request_id(actor: &str) -> Uuid {
         "member" => 931,
         "project_key" => 932,
         "multi_org_member" => 933,
+        "ephemeral_key" => 934,
         _ => 930,
     })
 }
@@ -1510,6 +1516,7 @@ fn ephemeral_generation(actor: &str) -> u64 {
         "member" => 2,
         "project_key" => 3,
         "multi_org_member" => 4,
+        "ephemeral_key" => 5,
         _ => 1,
     }
 }
@@ -1581,7 +1588,13 @@ async fn seed_ephemeral_matrix_with_cpu_budget(f: &Fixture, operation: &str, cpu
         .strip_prefix("Bearer ")
         .unwrap();
     let owner = Actor::Session(verifier(CredentialKind::Session, token));
-    for role in ["project_admin", "member", "project_key", "multi_org_member"] {
+    for role in [
+        "project_admin",
+        "member",
+        "project_key",
+        "multi_org_member",
+        "ephemeral_key",
+    ] {
         proposal(
             &f.s,
             owner,
@@ -2452,22 +2465,14 @@ async fn first_owner_setup_receipt_replays_after_redemption() {
 
 #[tokio::test]
 async fn tenant_matrix() {
+    let mut answers = access_table::Answers::new();
     for (method, template, operation) in operations() {
         let name = operation["operationId"].as_str().unwrap();
         // These use a lease-key fixture and the live agent in capability_routes.
         // A recovery key registers once and rotates only with a signature from
         // the current key, so recovery_key_routes checks those operations.
-        if matches!(
-            name,
-            "issueLeaseKey"
-                | "getCapabilities"
-                | "invokeCapability"
-                | "streamCapabilities"
-                | "getRecoveryKey"
-                | "registerRecoveryKey"
-                | "rotateRecoveryKey"
-        ) || uncovered_operations().contains(name)
-        {
+        // The access table checks who may use either.
+        if access_table::SEPARATE.contains(&name) || uncovered_operations().contains(name) {
             continue;
         }
         let name = operation["operationId"].as_str().unwrap();
@@ -2646,6 +2651,7 @@ async fn tenant_matrix() {
             }
         }
         seed_ephemeral_matrix(&f, name).await;
+        access_table::add_callers(&mut f).await;
         let server = f.serve().await;
         let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
         let signup = if name == "redeemSetup" {
@@ -2657,7 +2663,15 @@ async fn tenant_matrix() {
         for policy in operation["x-authorization"].as_array().unwrap() {
             let produces_watch = name == "watchResources";
             let accepted = policy["actors"].as_array().unwrap();
+            let table: HashMap<_, _> = f
+                .auth
+                .keys()
+                .filter_map(|actor| Some((*actor, answers.accepts(operation, policy, actor)?)))
+                .collect();
             let is_allowed = |actor| {
+                if let Some(accepted) = table.get(actor) {
+                    return *accepted;
+                }
                 let role = match actor {
                     "operator_member" => "operator",
                     "multi_org_member" => "member",
@@ -2672,7 +2686,10 @@ async fn tenant_matrix() {
                 // The operator's change ends this session of the same account.
                 actors.retain(|actor| *actor != "operator_member");
             }
-            actors.sort_by_key(|actor| (is_allowed(*actor), *actor));
+            actors.sort_by_key(|actor| {
+                let allowed = is_allowed(*actor);
+                (allowed, allowed && access_table::added(actor), *actor)
+            });
             for (index, actor) in actors.into_iter().enumerate() {
                 let mut case = route_case(template, name, actor, &f);
                 if name == "explainPlacement" {
@@ -2707,12 +2724,20 @@ async fn tenant_matrix() {
                         );
                     } else {
                         let refusal = match actor {
-                            "unauthenticated" | "revoked_session" | "expired_setup"
-                            | "used_setup" | "usable_setup" => WatchRefusal::Unauthenticated,
+                            "unauthenticated" | "revoked_session" | "removed_key"
+                            | "expired_setup" | "used_setup" | "usable_setup" => {
+                                WatchRefusal::Unauthenticated
+                            }
                             _ => WatchRefusal::NoAccess,
                         };
                         watch_refusal(&mut stream, refusal).await;
                     }
+                    let status = match (is_allowed(actor), actor) {
+                        (true, _) => 200,
+                        (_, "unauthenticated" | "revoked_session" | "removed_key") => 401,
+                        _ => 404,
+                    };
+                    answers.check(operation, policy, actor, status);
                     continue;
                 }
                 if name == "connectService" {
@@ -2720,7 +2745,9 @@ async fn tenant_matrix() {
                     if is_allowed(actor) {
                         // The port is open and no copy runs.
                         reply.code(ErrorCode::ClientNoHealthyCopy);
+                        answers.check(operation, policy, actor, 200);
                     } else {
+                        answers.check(operation, policy, actor, reply.status);
                         assert!(
                             matches!(reply.status, 401 | 403 | 404),
                             "{actor}: {}",
@@ -2833,6 +2860,7 @@ async fn tenant_matrix() {
                         )
                         .await
                 };
+                answers.check(operation, policy, actor, reply.status);
                 assert_eq!(
                     reply.status < 300,
                     is_allowed(actor),
@@ -2960,6 +2988,7 @@ async fn tenant_matrix() {
                         actor,
                         "unauthenticated"
                             | "revoked_session"
+                            | "removed_key"
                             | "expired_setup"
                             | "used_setup"
                             | "usable_setup"
@@ -3024,6 +3053,7 @@ async fn tenant_matrix() {
         }
         server.stop().await;
     }
+    answers.finish();
     let f = Fixture::build().await;
     let server = f.serve().await;
     let auth = f.auth("organisation_owner");
@@ -5318,13 +5348,13 @@ async fn ephemeral_http_hides_foreign_requests_and_reservations() {
         }
     };
     let own = read(path.clone(), f.auth("project_key").clone()).await;
-    assert_eq!(own.len(), 4);
+    assert_eq!(own.len(), 5);
     assert!(own
         .iter()
         .all(|item| item["work"]["id"].is_string() && item.get("nodeId").is_none()));
     assert!(read(path, Auth::key(&read_only_key)).await.is_empty());
     let seen = read("/work-queue".to_owned(), f.auth("operator").clone()).await;
-    assert_eq!(seen.len(), 4);
+    assert_eq!(seen.len(), 5);
     for item in seen {
         assert_eq!(item["nodeId"], f.node.to_string());
         assert_eq!(item["work"]["organisationId"], f.org.to_string());

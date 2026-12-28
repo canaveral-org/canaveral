@@ -3,6 +3,9 @@ use crate::service_secrets::SecretFile;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
+use canaveral_domain::ProjectImage;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_domain::MAX_PROJECT_IMAGES;
 use canaverald::control_renewal::AuthorityEpoch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -97,6 +100,12 @@ pub(super) enum Request {
     FenceFloor {
         nonce: Uuid,
         executions: Vec<Uuid>,
+    },
+    /// Which of these images a service still has. A control node that does not
+    /// know the request closes the connection, and the host keeps them all.
+    PinnedImages {
+        nonce: Uuid,
+        images: BTreeSet<ProjectImage>,
     },
     /// Which permits this host may still be asked about. A control node that
     /// does not know the request closes the connection, and the host keeps its
@@ -235,6 +244,13 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         fenced: Vec<Uuid>,
+    },
+    /// See [`canaveral_domain::View::PinnedImages`].
+    PinnedImages {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        pinned: BTreeSet<ProjectImage>,
     },
     /// See [`canaveral_domain::View::SettledPermits`].
     SettledPermits {
@@ -596,6 +612,20 @@ impl Member {
                 }
                 Err(Failure::Api(code)) if definitive_report_refusal(code) => {
                     log_report_refusal(progress, code);
+                    // Control is done with this permit, and it never ran.
+                    // Without this the executor would keep it for good. A host that
+                    // is being drained gets the same answer for a permit it still
+                    // holds; no container host can be drained yet.
+                    if let (
+                        Some(executor),
+                        ErrorCode::PermanentReportAuthority,
+                        RemoteResult::Refused { .. },
+                    ) = (executor, code, progress.result)
+                    {
+                        acknowledge_terminal(executor, progress)?;
+                        // Or a restart would hand the launch over again.
+                        self.forget_observation(progress.work)?;
+                    }
                     self.after = None;
                     let permit = progress.work.permit.id;
                     // The refused report is never sent again, and control
@@ -1113,6 +1143,22 @@ pub(super) async fn committed_clock(store: &canaveral_store::SqliteStore) -> Res
     }
 }
 
+/// Those of `images` that a service has, by asking control with as many
+/// questions as it takes.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn pinned_of_all(
+    images: BTreeSet<ProjectImage>,
+    mut ask: impl FnMut(BTreeSet<ProjectImage>) -> Result<BTreeSet<ProjectImage>, Failure>,
+) -> Result<BTreeSet<ProjectImage>, Failure> {
+    let mut images = images.into_iter().peekable();
+    let mut pinned = BTreeSet::new();
+    while images.peek().is_some() {
+        let group = images.by_ref().take(MAX_PROJECT_IMAGES).collect();
+        pinned.append(&mut ask(group)?);
+    }
+    Ok(pinned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1121,6 +1167,42 @@ mod tests {
         future::ready,
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+
+    fn unused_images(count: usize) -> BTreeSet<ProjectImage> {
+        let image = |project| ProjectImage {
+            project_id: Uuid::from_u128(u128::MAX - project),
+            digest: format!("sha256:{}", "f".repeat(64)),
+        };
+        (0..count as u128).map(image).collect()
+    }
+
+    #[test]
+    fn a_question_about_images_fits_one_request() {
+        let request = super::super::Request::PlacementV1 {
+            request: Request::PinnedImages {
+                nonce: Uuid::max(),
+                images: unused_images(MAX_PROJECT_IMAGES),
+            },
+        };
+        assert!(serde_json::to_vec(&request).unwrap().len() < REQUEST_LIMIT);
+    }
+
+    #[test]
+    fn control_is_asked_about_every_image() {
+        let images = unused_images(2 * MAX_PROJECT_IMAGES + 1);
+        // The last ones in order, so a question about the first alone misses them.
+        let pinned: BTreeSet<_> = images.iter().rev().take(2).cloned().collect();
+        let mut asked = Vec::new();
+        let answer = pinned_of_all(images.clone(), |group| {
+            asked.push(group.len());
+            Ok(group.intersection(&pinned).cloned().collect())
+        });
+        assert_eq!(answer.ok(), Some(pinned));
+        assert_eq!(asked, [MAX_PROJECT_IMAGES, MAX_PROJECT_IMAGES, 1]);
+        // Without every answer nothing is known to be free.
+        let mut answers = [Ok(BTreeSet::new()), Err(crypto_error())].into_iter();
+        assert!(pinned_of_all(images, |_| answers.next().unwrap()).is_err());
+    }
 
     #[test]
     fn an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame() {
@@ -1421,6 +1503,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }
@@ -1624,6 +1707,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::PinnedImages { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ServiceSecrets { .. }
@@ -1789,6 +1873,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }
@@ -1909,6 +1994,54 @@ mod tests {
         }
     }
 
+    /// Control settled the permit after a refusal whose reply was lost. The
+    /// executor may then forget the launch, but never one that ran.
+    #[tokio::test]
+    async fn a_refused_launch_that_control_settled_is_acknowledged() {
+        let subject = subject();
+        let refused = RemoteResult::Refused {
+            reason: RemoteRefusal::ExecutorRefused,
+        };
+        let exited = RemoteResult::Exited {
+            container: 1,
+            exit_status: 0,
+        };
+        let (probe, _) = mesh::probe_channel();
+        for (result, code, expected) in [
+            (refused, ErrorCode::PermanentReportAuthority, 1),
+            (refused, ErrorCode::PermanentReportStale, 0),
+            (exited, ErrorCode::PermanentReportAuthority, 0),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.retain_observation(&dispatch()).unwrap();
+            let progress = RemoteProgress {
+                work: dispatch().work,
+                sequence: 2,
+                result,
+            };
+            member
+                .set(Journal {
+                    active: Some(Stage::Report { progress }),
+                    ..member.journal
+                })
+                .unwrap();
+            let executor = FakeExecutor::new(RemoteResult::Unknown);
+            let mut refuse = |_, _: mesh::Probe| ready(Err(Failure::Api(code)));
+            member
+                .pass(&probe, Some(&executor), &mut refuse)
+                .await
+                .unwrap();
+            assert_eq!(executor.acknowledgements.load(Ordering::SeqCst), expected);
+            // After a restart, the executor hears only of what is not settled.
+            let observed = executor.observes.load(Ordering::SeqCst);
+            let mut member = Member::open(directory.path(), subject).unwrap();
+            member.observe_detached(&executor).await.unwrap();
+            let again = executor.observes.load(Ordering::SeqCst) - observed;
+            assert_eq!(again, 1 - expected);
+        }
+    }
+
     /// A report that fails for want of a connection to control is retried
     /// at the next scan step, so after a short cut it reaches control within
     /// a step of the path coming back instead of up to a full pause later.
@@ -2014,6 +2147,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ServiceSecrets { .. }

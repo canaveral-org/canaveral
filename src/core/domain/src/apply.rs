@@ -877,10 +877,12 @@ pub enum CommandRules {
     ServiceClients,
     /// Also checks the secrets a service names.
     ServiceSecrets,
+    /// Also places a service that names a secret only on a host that delivers it.
+    SecretFiles,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::ServiceSecrets;
+    pub const CURRENT: Self = Self::SecretFiles;
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -891,7 +893,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -902,7 +905,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -916,7 +920,8 @@ impl CommandRules {
             Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => true,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -929,7 +934,7 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::ServiceClients | Self::ServiceSecrets | Self::SecretFiles => true,
         }
     }
 
@@ -941,7 +946,10 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceClients | Self::ServiceSecrets => true,
+            Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::SecretFiles => true,
         }
     }
 
@@ -955,7 +963,22 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets => true,
+            Self::ServiceSecrets | Self::SecretFiles => true,
+        }
+    }
+
+    fn secret_files(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::SecretFiles => true,
         }
     }
 
@@ -968,7 +991,8 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients
-            | Self::ServiceSecrets => ProjectRules::AdminsBuild,
+            | Self::ServiceSecrets
+            | Self::SecretFiles => ProjectRules::AdminsBuild,
         }
     }
 }
@@ -1492,6 +1516,15 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 node,
             )?)
         }
+        QueryKind::NodeModels { node, after, limit } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::Page(storage::models::on_node(
+                reader,
+                node,
+                after,
+                page_size(limit)?,
+            )?)
+        }
         QueryKind::LeaseAdmission {
             execution_generation,
         } => {
@@ -1510,9 +1543,17 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 reader, node, executions,
             )?)
         }
+        QueryKind::PinnedImages { node, ref images } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::PinnedImages(container::images::pinned(reader, node, images)?)
+        }
         QueryKind::SettledPermits { node } => {
             check(reader, identity, Action::Internal, Target::Public)?;
             permanent::settled_permits(reader, node)?
+        }
+        QueryKind::LostPermit { object, replica } => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::LostPermit(permanent::lost_permit(reader, object, replica)?)
         }
         QueryKind::ExplainPlacement(request) => {
             check(
@@ -1857,6 +1898,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at)?)
         }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
+        }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
             View::EphemeralExpiry(environment::scan_expiry(reader, at, cursor)?)
@@ -2165,6 +2214,10 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+                // The rows can come from the index of live services.
+                let object = obj(collection, permanent.id);
+                container::placement::project_expected_holds(reader, object, permanent)
+                    .map_err(projection_failure)?;
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

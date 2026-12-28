@@ -495,6 +495,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             ],
         ),
         AdmitEphemeral { .. }
+        | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
         | NoticeEphemeralPreemption { .. }
@@ -680,6 +681,7 @@ pub(super) fn prepare_under(
             &environment::Holds,
             identity,
             command,
+            rules,
             *controller,
             *time,
             action,

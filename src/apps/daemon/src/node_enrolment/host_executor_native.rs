@@ -254,6 +254,7 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
         "conntrack": system("conntrack"),
     });
     if managed {
+        config["keeperSocket"] = serde_json::json!(keeper_socket(private));
         let disks = private.join("disks");
         private_file::private_state_dir(&disks).unwrap();
         config["volumeRoot"] = serde_json::json!(disks);
@@ -263,6 +264,10 @@ fn configure_worker(root: &Path, private: &Path, project: ProjectScope, managed:
     }
     save(&path, &config, false).unwrap();
     path
+}
+
+fn keeper_socket(private: &Path) -> PathBuf {
+    private.join("keeper/keeper.sock")
 }
 
 const RESTART_CHILD: &str = "CNV_HOST_EXECUTOR_RESTART_CHILD";
@@ -472,6 +477,38 @@ fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
     replica
 }
 
+/// The last deadline of the only service, once the executor has renewed it.
+fn renewed_deadline(queue: &Path) -> Option<u64> {
+    let armed = std::fs::read_dir(queue.with_extension("live"))
+        .ok()?
+        .map(|entry| entry.unwrap().path())
+        .find(|path| path.to_str().unwrap().ends_with("-armed.json"))?;
+    let armed: serde_json::Value = load(&armed).unwrap()?;
+    armed["armed"]["due"].as_u64()
+}
+
+/// Watch the only service of a host without an executor until it has ended.
+async fn ends_at_its_deadline(root: &Path, project: ProjectScope, queue: &Path) {
+    let events = server_cgroup(root, project).join("cgroup.events");
+    let due = renewed_deadline(queue).unwrap();
+    let clock = canaveral_supervisor::BootClock::open().unwrap();
+    let now = || clock.sample_non_decreasing().unwrap().1 .0;
+    assert!(now() < due, "the running service had no live lease");
+    while !std::fs::read_to_string(&events)
+        .unwrap()
+        .lines()
+        .any(|line| line == "populated 0")
+    {
+        assert!(
+            now() <= due + 3_000_000_000,
+            "the service outlived its lease on a host without an executor"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(now() >= due, "the service ended before its deadline");
+    println!("the service ended at its deadline on a host without an executor");
+}
+
 #[tokio::test]
 #[ignore = "requires the prepared Linux host executor fixture"]
 async fn enrolled_container_stops_when_its_control_grants_end() {
@@ -490,11 +527,58 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
+    run(Case::VolumeAfterStop).await;
+}
+
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_ends_at_its_deadline_without_an_executor() {
+    run(Case::VolumeAfterLoss).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    VolumeAfterStop,
+    /// The executor is killed and none is started until the lease is over.
+    VolumeAfterLoss,
+}
+
+/// Stops or starts a service, as an edit of that one setting.
+async fn set_stopped(store: &impl Store, operator: Actor, object: Object, stopped: bool) {
+    let read = Query {
+        actor: operator,
+        at: now(),
+        kind: QueryKind::Get(Subject::Object(object)),
+    };
+    let View::Resource(Resource::Permanent(row)) = store.read(read).await.unwrap().unwrap().value
+    else {
+        panic!("the service is gone")
+    };
+    let command = CommandV2 {
+        actor: operator,
+        at: now(),
+        operation: Some(Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(format!("stopped {stopped}").as_bytes()),
+        }),
+        if_match: Some(row.version),
+        mutation: Mutation::EditPermanent {
+            object,
+            patch: serde_json::json!({"workload":{"config":{"stopped":stopped}}}),
+            manager: PermanentManager::Direct,
+        },
+    };
+    let result = store.propose(Command::V2(command)).await.unwrap();
+    assert!(
+        matches!(result, Outcome::V1(Applied::Resource(_))),
+        "{result:?}"
+    );
 }
 
 /// The one volume the fixture's executor has mounted.
@@ -724,6 +808,8 @@ async fn run(case: Case) {
         ..object
     };
     let (registry, [server_digest, client_digest]) = fixture_registry(&root);
+    let registry_address = registry.address;
+    let mut registry = Some(registry);
     let clock_store = fixture.store.clone();
     let clock_worker = tokio::spawn(async move {
         crate::config::drive_clock(&clock_store, true, None).await;
@@ -810,7 +896,7 @@ async fn run(case: Case) {
                                 ServiceImage::Registry(RegistryImageRef {
                                     registry: format!(
                                         "registry.canaveral.test:{}",
-                                        registry.address.port()
+                                        registry_address.port()
                                     ),
                                     repository: "host/fixture".into(),
                                     digest: server_digest.clone(),
@@ -822,7 +908,7 @@ async fn run(case: Case) {
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
-                                port: 8080,
+                                port: 80,
                                 clients: None,
                             }],
                             health_check: (!managed).then_some(HealthCheck {
@@ -850,10 +936,12 @@ async fn run(case: Case) {
                                 .collect(),
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
-                                vec![if case == Case::VolumeAfterRestart {
-                                    "persist-hold"
-                                } else {
-                                    "persist"
+                                vec![match case {
+                                    Case::VolumeAfterRestart | Case::VolumeAfterLoss => {
+                                        "persist-hold"
+                                    }
+                                    Case::VolumeAfterStop => "persist-term",
+                                    _ => "persist",
                                 }
                                 .into()]
                             }),
@@ -978,12 +1066,12 @@ async fn run(case: Case) {
             {
                 "project": project,
                 "imageId": image_id,
-                "reference": format!("{}/host/fixture@{server_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{server_digest}"),
             },
             {
                 "project": project,
                 "imageId": client_image,
-                "reference": format!("{}/host/fixture@{client_digest}", registry.address),
+                "reference": format!("{registry_address}/host/fixture@{client_digest}"),
             },
         ]),
         false,
@@ -1003,6 +1091,11 @@ async fn run(case: Case) {
     if let Some(pin) = volume {
         use canaverald::container_output::{Read, Slot, Tail};
         let config = configure_worker(&root, local.path(), project, true);
+        let parent = std::fs::read_to_string(root.join("cgroup")).unwrap();
+        let _keeper = crate::host_keeper::native::keeper(
+            Path::new(parent.trim()),
+            &keeper_socket(local.path()),
+        );
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
@@ -1019,17 +1112,24 @@ async fn run(case: Case) {
             (worker, finish)
         };
         // To kill the executor, it first runs as a process of its own.
-        let (mut worker, mut crashing) = if case == Case::VolumeAfterRestart {
+        let killed = matches!(case, Case::VolumeAfterRestart | Case::VolumeAfterLoss);
+        let (mut worker, mut crashing) = if killed {
             (None, Some(executor_process(local.path(), Some(&socket))))
         } else {
             (Some(start()), None)
         };
-        // The restart kills the first run, so no exit of its own is reported.
-        let exits: &[u32] = if case == Case::VolumeAfterRestart {
-            &[0]
-        } else {
+        // A restart kills the first run, and a stopped service asks it to end,
+        // so no exit of its own is reported.
+        let exits: &[u32] = if case == Case::VolumeAfterExit {
             &[42, 0]
+        } else {
+            &[0]
         };
+        // The stop, then the start, of the one case that has them.
+        let mut asks = vec![false, true];
+        if case != Case::VolumeAfterStop {
+            asks.clear();
+        }
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1074,7 +1174,13 @@ async fn run(case: Case) {
                 Ok(reply)
             }
         };
-        tokio::time::timeout(Duration::from_secs(120), async {
+        // A lease that nobody renews takes 90 seconds to end.
+        let bound = Duration::from_secs(if case == Case::VolumeAfterLoss {
+            240
+        } else {
+            120
+        });
+        tokio::time::timeout(bound, async {
             loop {
                 assert!(
                     worker
@@ -1125,15 +1231,20 @@ async fn run(case: Case) {
                     );
                     refused_in_use = true;
                 }
-                if crashing.is_some() && marked() {
-                    // As an executor that ends in the middle of a snapshot.
-                    let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
-                    canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
-                    drop(volume);
+                let renewed =
+                    || case != Case::VolumeAfterLoss || renewed_deadline(&queue_path).is_some();
+                if crashing.is_some() && marked() && renewed() {
+                    if case == Case::VolumeAfterRestart {
+                        // As an executor that ends in the middle of a snapshot.
+                        let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
+                        canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
+                    }
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
-                    wait_until_stuck(server_pid(&root, project)).await;
+                    if case == Case::VolumeAfterRestart {
+                        wait_until_stuck(server_pid(&root, project)).await;
+                    }
                     assert!(
                         mounted_volume(&root).unwrap().join("marker").exists(),
                         "the volume must outlive its executor"
@@ -1142,9 +1253,15 @@ async fn run(case: Case) {
                     // While it runs, the value is in one directory in memory
                     // and in no file of the executor or of containerd.
                     assert_eq!(search_for_the_secret(&root), 1);
-                    println!(
-                        "killed the executor of a service that waits to write to its paused volume"
-                    );
+                    if case == Case::VolumeAfterRestart {
+                        println!(
+                            "killed the executor of a service that waits to write to its paused volume"
+                        );
+                        // The next run has only the image this host kept.
+                        drop(registry.take());
+                    } else {
+                        ends_at_its_deadline(&root, project, &queue_path).await;
+                    }
                     worker = Some(start());
                 }
                 let passed = host_member
@@ -1155,6 +1272,18 @@ async fn run(case: Case) {
                     .step(&fixture.store, true, Some(&imports), None)
                     .await
                     .unwrap();
+                let due = match asks.as_slice() {
+                    [_, _] => {
+                        mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                    }
+                    [_] => mounted_volume(&root).is_none(),
+                    _ => false,
+                };
+                if due {
+                    let stopped = asks.pop().unwrap();
+                    println!("asking for a service with stopped = {stopped}");
+                    set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
+                }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
                     .store
@@ -1200,6 +1329,8 @@ async fn run(case: Case) {
                             } if !exited.contains(&work) => {
                                 assert_eq!(Some(&exit_status), exits.get(exited.len()));
                                 exited.push(work);
+                                // So has the next copy after an exit.
+                                drop(registry.take());
                                 println!(
                                     "managed volume exit {exit_status} on permit {}",
                                     work.permit.id
@@ -1534,7 +1665,7 @@ async fn run(case: Case) {
                 if page
                     .items
                     .iter()
-                    .any(|row| row.execution == dispatch.work && row.port == 8080)
+                    .any(|row| row.execution == dispatch.work && row.port == 80)
                 {
                     break;
                 }
@@ -1597,7 +1728,7 @@ async fn run(case: Case) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let offer = Offer {
             work: dispatch.work,
-            port: 8080,
+            port: 80,
         };
         let mut tunnel = client_relay
             .open(offer)

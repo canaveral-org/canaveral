@@ -32,8 +32,8 @@ pub(super) fn hsla(Rgb(value): Rgb) -> Hsla {
 icon_assets!(
     Pictures,
     [
-        House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Braces,
-        KeyRound
+        House, LayoutGrid, Server, Database, CircleUser, Box, HardDrive, Monitor, Globe, Lock,
+        Braces, KeyRound
     ]
 );
 
@@ -45,6 +45,8 @@ pub enum Symbol {
     Cluster,
     Storage,
     Account,
+    /// Something that this person may not look into.
+    Locked,
     /// The text that a resource is written in.
     Json,
     /// A password or a key.
@@ -61,6 +63,7 @@ impl Symbol {
             Symbol::Cluster => IconName::Server,
             Symbol::Storage | Symbol::Kind(Kind::Database) => IconName::Database,
             Symbol::Account => IconName::CircleUser,
+            Symbol::Locked => IconName::Lock,
             Symbol::Json => IconName::Braces,
             Symbol::Secret => IconName::KeyRound,
             Symbol::Kind(Kind::Service) => IconName::Box,
@@ -164,8 +167,10 @@ mod tests {
 
     #[test]
     fn every_symbol_has_a_picture() {
-        use Symbol::{Account, Cluster, Home, Json, Projects, Secret, Storage};
-        let others = [Home, Projects, Cluster, Storage, Account, Json, Secret];
+        use Symbol::{Account, Cluster, Home, Json, Locked, Projects, Secret, Storage};
+        let others = [
+            Home, Projects, Cluster, Storage, Account, Locked, Json, Secret,
+        ];
         for symbol in others.into_iter().chain(Kind::ALL.map(Symbol::Kind)) {
             assert!(symbol.svg().starts_with(b"<svg"), "{symbol:?}");
         }

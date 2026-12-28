@@ -281,6 +281,12 @@ pub enum QueryKind {
         request_id: Uuid,
     },
     PlanEphemeralAdmission,
+    /// The next request to admit among the nodes that made these offers.
+    PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// Every request that still holds capacity on this node.
+    NodeEphemerals {
+        node: crate::NodeActor,
+    },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
     /// The registered installation recovery key's fingerprint.
@@ -325,6 +331,13 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    },
     LeaseAdmission {
         execution_generation: Uuid,
     },
@@ -339,11 +352,22 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
+    },
     /// The permits an executor may be asked about again, so it can forget the
     /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
     /// everything and asks again later.
     SettledPermits {
         node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
     },
 }
 
@@ -482,6 +506,7 @@ pub enum View {
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
     WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
@@ -504,6 +529,9 @@ pub enum View {
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
     ServiceSecrets(Box<crate::ServiceSecrets>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
     /// Control never asks the node again about a service permit up to `through`
     /// that is not in `open`. Both come from one committed state, so `through`
     /// is below every permit committed after it.
@@ -511,6 +539,7 @@ pub enum View {
         through: Version,
         open: Vec<crate::PermanentWork>,
     },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

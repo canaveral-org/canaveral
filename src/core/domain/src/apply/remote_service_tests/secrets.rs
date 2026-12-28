@@ -26,7 +26,8 @@ struct Start {
 }
 
 impl Start {
-    fn new() -> Self {
+    /// Everything that comes before a host is chosen.
+    fn unplaced() -> (MemoryTransaction, Actor, Object, [Object; 2]) {
         let (mut tx, service, owner, mut desired) = fixture_with_hosts(&[HOST, SECOND], 1, None);
         let project = service.collection.project().unwrap();
         let mut register = command(owner, 0, None, Mutation::RegisterSecretsKey { key_id: KEY });
@@ -67,6 +68,11 @@ impl Start {
         for host in [HOST, SECOND] {
             attest(&mut tx, host);
         }
+        (tx, owner, service, secrets)
+    }
+
+    fn new() -> Self {
+        let (mut tx, owner, service, secrets) = Self::unplaced();
         report_features(&mut tx, HOST, &SERVICE_FEATURES);
         assert_eq!(reserve_replica(&mut tx, service, 0), HOST);
         let offer = RemotePlacement::Offer {
@@ -302,4 +308,69 @@ fn a_snapshot_keeps_what_a_host_received() {
     ] {
         assert!(check(&Record::SecretDeliveries(nodes)).is_err());
     }
+}
+
+/// Before hosts delivered secrets, control placed such a service on any host.
+/// A control node that replays that entry later has to give the same answer.
+#[test]
+fn an_entry_logged_before_secrets_were_delivered_keeps_its_placement() {
+    let (mut tx, _, service, _) = Start::unplaced();
+    let mut able = tx.clone();
+    report_features(&mut able, HOST, &SERVICE_FEATURES);
+    let View::ServicePlacement {
+        decision:
+            PlacementDecision::Place {
+                node,
+                expected_revision,
+                ..
+            },
+        ..
+    } = placement(&able, service, 0)
+    else {
+        panic!("no placement");
+    };
+    assert_eq!(node, HOST);
+    let reserve = RemotePlacement::Reserve {
+        object: service,
+        replica: 0,
+        generation: 2,
+        node,
+        ledger_revision: expected_revision,
+    };
+    let offer = RemotePlacement::Offer {
+        object: service,
+        replica: 0,
+        generation: 2,
+        node,
+    };
+    let logged = |tx: &mut MemoryTransaction, action: &RemotePlacement, rules| {
+        let entry = Command::V2(CommandV2 {
+            actor: Actor::Internal,
+            at: 0,
+            operation: None,
+            if_match: None,
+            mutation: Mutation::RemotePlacement {
+                controller: CONTROL,
+                time: SAMPLE,
+                action: Box::new(action.clone()),
+            },
+        });
+        let Outcome::V1(applied) = apply_under(tx, entry, rules).unwrap();
+        applied
+    };
+    let (before, now) = (CommandRules::ServiceSecrets, CommandRules::CURRENT);
+    assert_eq!(
+        logged(&mut tx.clone(), &reserve, now),
+        Applied::Rejected(ErrorCode::NoEligibleNode)
+    );
+    let reserved = logged(&mut tx, &reserve, before);
+    assert!(!matches!(reserved, Applied::Rejected(_)), "{reserved:?}");
+    assert_eq!(
+        logged(&mut tx.clone(), &offer, now),
+        Applied::Rejected(REFUSED)
+    );
+    assert!(matches!(
+        logged(&mut tx, &offer, before),
+        Applied::PermanentPermit(_)
+    ));
 }
