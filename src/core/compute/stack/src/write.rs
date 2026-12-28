@@ -198,6 +198,7 @@ fn container(out: &mut Lines, container: &Container) {
         args,
         environment,
         ports,
+        clients,
         health,
         restart,
         volumes,
@@ -225,6 +226,9 @@ fn container(out: &mut Lines, container: &Container) {
     let values = environment.iter().map(|(name, value)| (name, text(value)));
     out.rows(4, "environment", values);
     out.rows(4, "ports", ports.iter());
+    if !clients.is_empty() {
+        out.list(4, "clients", clients.iter());
+    }
     if let Some(health) = health {
         let Health {
             port,

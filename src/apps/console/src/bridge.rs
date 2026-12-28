@@ -57,10 +57,18 @@ pub fn run<T: Send + 'static>(
     cx: &App,
     future: impl Future<Output = T> + Send + 'static,
 ) -> Task<T> {
+    on_runtime(cx, future, &cx.global::<Bridge>().pending)
+}
+
+fn on_runtime<T: Send + 'static>(
+    cx: &App,
+    future: impl Future<Output = T> + Send + 'static,
+    pending: &Arc<AtomicUsize>,
+) -> Task<T> {
     let bridge = cx.global::<Bridge>();
     let runtime = bridge.runtime.as_ref().expect("the runtime runs");
     let handle = runtime.spawn(future);
-    let guard = Guard::new(&bridge.pending, handle.abort_handle());
+    let guard = Guard::new(pending, handle.abort_handle());
     cx.background_executor().spawn(async move {
         let result = handle.await;
         drop(guard);
@@ -72,6 +80,15 @@ pub fn run<T: Send + 'static>(
             Err(_) => std::future::pending().await,
         }
     })
+}
+
+/// Runs `future` as [`run`] does, for one that waits for as long as the other
+/// side says nothing. [`pending`] leaves it out.
+pub fn listen<T: Send + 'static>(
+    cx: &App,
+    future: impl Future<Output = T> + Send + 'static,
+) -> Task<T> {
+    on_runtime(cx, future, &Arc::default())
 }
 
 /// Runs a short blocking function, such as reading a file, off the UI thread.

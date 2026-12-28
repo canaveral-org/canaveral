@@ -1,18 +1,19 @@
 //! One ephemeral request, reached from the Queue screen: what it asks for,
 //! its lease, what holds it back, and the changes it allows: cancel while it
-//! waits, and renew or release while it holds a lease.
+//! waits, and renew or release while it holds a lease. The person who borrowed a
+//! simulator with it can open its screen.
 
 use std::rc::Rc;
 
 use canaveral_sdk::types::{EphemeralPlacement, EphemeralRequest, EphemeralState, Id};
 use gpui_kit::{
-    div, AnyElement, Context, Entity, IntoElement, ParentElement as _, Render, Styled as _,
-    Subscription, WeakEntity, Window,
+    div, px, AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
-    api::{self, live, Live, Session},
-    kit,
+    api::{self, live, Live, Session, SimulatorScreen, SimulatorState},
+    kit::{self, screen::Input},
     model::{specs, text::queue as words},
 };
 
@@ -20,6 +21,9 @@ use super::{
     change_dialog::{self, Change, ChangeDialog},
     permanent::{field, Reload},
 };
+
+/// How tall a simulator's screen is drawn at most.
+const SCREEN_HEIGHT: f32 = 640.;
 
 pub struct EphemeralScreen {
     organisation: Id,
@@ -29,7 +33,17 @@ pub struct EphemeralScreen {
     request: Entity<Live<EphemeralRequest>>,
     placement: Entity<Live<EphemeralPlacement>>,
     dialog: Option<WeakEntity<ChangeDialog>>,
+    screen: Option<OpenScreen>,
     _observing: [Subscription; 3],
+}
+
+/// The screen of a borrowed simulator while a person has it open.
+struct OpenScreen {
+    connection: Entity<SimulatorScreen>,
+    view: Entity<kit::screen::Screen>,
+    /// Who opened it: nobody else may go on using it.
+    epoch: Option<u64>,
+    _pictures: Subscription,
 }
 
 impl EphemeralScreen {
@@ -39,7 +53,11 @@ impl EphemeralScreen {
         let placement = live::ephemeral_placement(organisation, project, id, cx);
         Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, session, cx| {
+                    let epoch = session.read(cx).epoch();
+                    this.screen.take_if(|screen| screen.epoch != epoch);
+                    cx.notify();
+                }),
                 cx.observe(&request, |_, _, cx| cx.notify()),
                 cx.observe(&placement, |_, _, cx| cx.notify()),
             ],
@@ -50,6 +68,7 @@ impl EphemeralScreen {
             request,
             placement,
             dialog: None,
+            screen: None,
         }
     }
 
@@ -150,6 +169,134 @@ impl EphemeralScreen {
         change_dialog::destructive(&self.dialog, cx);
     }
 
+    /// What the connection to the simulator says, while its screen is open.
+    pub fn screen(&self) -> Option<&Entity<SimulatorScreen>> {
+        self.screen.as_ref().map(|screen| &screen.connection)
+    }
+
+    /// Connects to the borrowed simulator and puts the keyboard on its screen.
+    pub fn open_screen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(request) = self.request.read(cx).state().loaded().cloned() else {
+            return;
+        };
+        let Some(lease) = &request.lease else {
+            return;
+        };
+        let connection = SimulatorScreen::open(&request, lease.id, cx);
+        let inputs = connection.clone();
+        let view = kit::screen::Screen::build(
+            words::screen_name(&request),
+            move |input, cx| {
+                let connection = inputs.read(cx);
+                match input {
+                    Input::Keys(presses) => connection.keys(presses),
+                    Input::Pointer { at, buttons } => connection.point(at, buttons),
+                }
+            },
+            window,
+            cx,
+        );
+        window.focus(&view.focus_handle(cx), cx);
+        self.screen = Some(OpenScreen {
+            _pictures: cx.observe(&connection, |this, connection, cx| {
+                if let (SimulatorState::Shown(picture), Some(screen)) =
+                    (connection.read(cx).state().clone(), &this.screen)
+                {
+                    screen.view.update(cx, |view, cx| {
+                        view.show(picture.width, picture.height, picture.pixels.clone(), cx)
+                    });
+                }
+                cx.notify();
+            }),
+            connection,
+            view,
+            epoch: self.session.read(cx).epoch(),
+        });
+        cx.notify();
+    }
+
+    pub fn close_screen(&mut self, cx: &mut Context<Self>) {
+        self.screen = None;
+        cx.notify();
+    }
+
+    fn screen_part(&self, cx: &mut Context<Self>) -> AnyElement {
+        let part = div().flex().flex_col().gap_3();
+        let closed = |texts: Vec<String>, cx: &mut Context<Self>| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(kit::paragraphs("screen-text", texts, cx))
+                .child(kit::action(
+                    "open-screen",
+                    words::OPEN_SCREEN,
+                    None,
+                    true,
+                    cx.listener(|this, _, window, cx| this.open_screen(window, cx)),
+                ))
+        };
+        let Some(screen) = &self.screen else {
+            return closed(vec![words::SCREEN_INTRO.into()], cx).into_any_element();
+        };
+        let connection = screen.connection.read(cx);
+        // A whole phone fits in the window that the Console opens with. Until the first
+        // picture tells the shape, the screen is as wide as a phone.
+        let (shown, shape) = match connection.state().clone() {
+            SimulatorState::Ended(wording) => {
+                return part
+                    .child(kit::announcement("screen-state", wording.what.to_string()))
+                    .child(closed(vec![wording.what.into(), wording.then.into()], cx))
+                    .into_any_element();
+            }
+            SimulatorState::Shown(picture) => {
+                (true, f32::from(picture.width) / f32::from(picture.height))
+            }
+            SimulatorState::Connecting => (false, 0.46),
+        };
+        let (said, text) = if shown {
+            (words::SCREEN_OPEN, words::SCREEN_KEYS)
+        } else {
+            (words::SCREEN_CONNECTING, words::SCREEN_CONNECTING)
+        };
+        let buttons = connection.buttons().iter();
+        let buttons: Vec<_> = buttons
+            .filter_map(|name| Some((name.clone(), words::button(name)?)))
+            .collect();
+        let close = kit::action(
+            "close-screen",
+            words::CLOSE_SCREEN,
+            None,
+            true,
+            cx.listener(|this, _, _, cx| this.close_screen(cx)),
+        );
+        let buttons = buttons.into_iter().map(|(name, label)| {
+            kit::action(
+                gpui_kit::SharedString::from(format!("press-{name}")),
+                label,
+                None,
+                shown,
+                cx.listener(move |this, _, _, cx| {
+                    if let Some(screen) = &this.screen {
+                        screen.connection.read(cx).press(name.clone());
+                    }
+                }),
+            )
+            .into_any_element()
+        });
+        let actions = std::iter::once(close.into_any_element()).chain(buttons);
+        part.child(kit::announcement("screen-state", said))
+            .child(kit::row("screen-actions", actions.collect()))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(SCREEN_HEIGHT * shape))
+                    .child(screen.view.clone()),
+            )
+            .child(kit::paragraphs("screen-text", vec![text.into()], cx))
+            .into_any_element()
+    }
+
     /// The changes the request allows as it was read: cancel while it waits,
     /// renew and release while its lease has not ended.
     fn actions(&self, request: &EphemeralRequest, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -212,6 +359,8 @@ impl Render for EphemeralScreen {
                 kit::paragraphs("no-lease", vec![words::NO_LEASE.into()], cx).into_any_element()
             }
         });
+        let simulator = read.as_ref().is_some_and(words::simulator);
+        let screen = (simulator || self.screen.is_some()).then(|| self.screen_part(cx));
         let request = self.request.clone();
         let details = kit::live(
             "request-data",
@@ -243,6 +392,14 @@ impl Render for EphemeralScreen {
         let mut details_part = div().flex().flex_col().gap_3();
         if !actions.is_empty() {
             details_part = details_part.child(kit::row("request-actions", actions));
+        }
+        if let Some(screen) = screen {
+            content = content.child(kit::wide_section(
+                "simulator-screen",
+                words::SCREEN_SECTION,
+                screen,
+                cx,
+            ));
         }
         content = content.child(kit::section(
             "details",

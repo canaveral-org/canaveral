@@ -28,6 +28,9 @@ Operator setup writes a recovery key file named
 directory. **Move it offline and keep it secret.** Choose the path with
 `--recovery-key-file`.
 
+The next time, `canaveral login` alone signs in to the same account again. Give
+it the same `--api` or `--profile` if you used one.
+
 Passwords are prompted without echo. For automation use `--password-file` with
 a user-only file. Commands that create setup credentials or project keys show
 them once. Keep them private. `setup --accept` joins another organisation with
@@ -101,11 +104,12 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `os` | Make an install medium for Canaveral OS (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview) |
+| `connect` | Reach a private service from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
@@ -196,6 +200,9 @@ file, the service gets a new and empty one. `apply` asks first when a service lo
 volume that it has now. A new route is reachable once you publish it, and
 `apply` prints the command for that.
 
+A container that has `ports: { http: 8080, admin: 9090 }` and `clients: [admin]`
+opens the port `admin` to `canaveral connect`. Every other port stays closed to it.
+
 `stack export NAME` writes the file for an app that already runs. Apply it with
 `--adopt KIND/NAME` for everything that no stack manages yet.
 
@@ -228,5 +235,5 @@ repeat without IDs is refused, because it can lead elsewhere by then. Add
 `--version` when the message names one. Setup, login and logout cannot be
 repeated this way. Read the current state instead, for example with `whoami`.
 `stack apply` takes no operation ID. Run the same command again to continue.
-It asks before it removes or stops something. Without a terminal, look at
-`stack plan` first and add `--yes`.
+It asks before it removes or stops something, or takes a volume from a service.
+Without a terminal, look at `stack plan` first and add `--yes`.

@@ -39,6 +39,7 @@ mod capabilities;
 mod capability_display;
 mod capability_network;
 mod cluster;
+pub use cluster::machine_router;
 mod compute;
 mod container;
 mod environment;
@@ -80,6 +81,8 @@ pub(crate) struct State<S> {
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     image_lookups: container::ImageLookups,
+    /// Restarts run one at a time, so that two cannot count on the same room.
+    restarts: Arc<tokio::sync::Mutex<()>>,
     pub rate: Arc<Mutex<RateLimit>>,
     pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
@@ -137,11 +140,26 @@ impl<S: Store> State<S> {
     /// The committed outcome of `command`'s operation, without proposing it.
     /// `None` means the operation has not committed and would be new work.
     pub(crate) async fn replay(&self, command: CommandV2) -> ApiResult<Option<Applied>> {
-        let View::Replay(outcome) = self
-            .read(command.actor, QueryKind::Replay(Box::new(command)))
-            .await?
-            .value
-        else {
+        let actor = command.actor;
+        self.outcome(actor, QueryKind::Replay(Box::new(command)))
+            .await
+    }
+
+    /// As [`Self::replay`], but new work is refused unless the caller has room
+    /// for this many receipts.
+    pub(crate) async fn replay_with_room(
+        &self,
+        command: CommandV2,
+        receipts: u16,
+    ) -> ApiResult<Option<Applied>> {
+        let actor = command.actor;
+        let command = Box::new(command);
+        self.outcome(actor, QueryKind::ReplayWithRoom { command, receipts })
+            .await
+    }
+
+    async fn outcome(&self, actor: Actor, kind: QueryKind) -> ApiResult<Option<Applied>> {
+        let View::Replay(outcome) = self.read(actor, kind).await?.value else {
             return Err(ErrorCode::Internal.into());
         };
         match outcome {
@@ -187,6 +205,9 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    VolumeSnapshotPreview,
+    VolumeSnapshots,
+    VolumeSnapshot,
     Secrets,
     Secret,
     /// The writes that carry a value.
@@ -197,6 +218,7 @@ enum Endpoint {
     ServiceLogs,
     ServiceConnection,
     ServiceMetrics,
+    ServiceRestart,
     ImageLookup,
     SystemImages,
     ControlSet,
@@ -568,6 +590,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         watch_limits: watch::Admission::new(limits),
         client_connections: Arc::default(),
         proposals: Arc::new(Semaphore::new(limits.connections)),
+        restarts: Arc::default(),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
         image_lookups: container::ImageLookups::new(images),
@@ -667,7 +690,11 @@ impl Endpoint {
             | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
-            | Self::DiscardVolumeCopy => Collection::Volumes {
+            | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
                 project: ids.project()?,
             },
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
@@ -713,6 +740,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
             | Self::PermanentItem(_)
@@ -834,11 +863,13 @@ async fn dispatch<S: Store + 'static>(
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
             .await?;
     }
-    let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or(ErrorCode::InvalidRequest)?;
+    let id = operation_id(&parts.headers)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
+    }
+    if matches!(endpoint, Endpoint::ServiceRestart) {
+        let service = Endpoint::PermanentItem(PermanentKind::Service).object(&ids)?;
+        return container::restart(&state, credentials.actor, service, id).await;
     }
     if machine {
         let request = Request::from_parts(parts, body);
@@ -1019,6 +1050,12 @@ pub(crate) async fn timing_headers<S: Store>(
     Ok(())
 }
 
+fn operation_id(headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
+    auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ErrorCode::InvalidRequest.into())
+}
+
 fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
     let bad = ErrorCode::InvalidRequest;
     let Some(value) = auth::single_header(headers, "if-match", bad)? else {
@@ -1174,6 +1211,7 @@ async fn get<S: Store>(
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1678,8 +1716,10 @@ mod tests {
                     "createDatabase",
                     "createSecret",
                     "createVolume",
+                    "createVolumeSnapshot",
                     "deleteSecret",
                     "deleteVolume",
+                    "deleteVolumeSnapshot",
                     "discardVolumeCopy",
                     "editVolume",
                     "getDatabase",
@@ -1687,12 +1727,15 @@ mod tests {
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
+                    "getVolumeSnapshot",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
+                    "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeSnapshot",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",
@@ -1723,6 +1766,7 @@ mod tests {
                     "listServices",
                     "lookupImage",
                     "manageService",
+                    "restartService",
                 ],
             ),
             (
