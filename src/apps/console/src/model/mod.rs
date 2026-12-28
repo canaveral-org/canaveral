@@ -12,6 +12,7 @@ pub mod history;
 #[path = "../networking/model/ingress.rs"]
 pub mod ingress;
 pub mod live;
+pub mod look;
 #[path = "../cluster/model/map.rs"]
 pub mod map;
 pub mod palette;
