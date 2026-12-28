@@ -108,6 +108,7 @@ pub(super) fn continuous() -> Duration {
 
 pub(super) struct Host {
     driver: IosDriver,
+    state_dir: PathBuf,
     records: PathBuf,
 }
 
@@ -137,6 +138,7 @@ impl Host {
             .map_err(|_| local("simulator_records_unavailable"))?;
         Ok(Self {
             driver: IosDriver::new(settings.config(), commands, native).map_err(failure)?,
+            state_dir: state_dir.to_owned(),
             records,
         })
     }
@@ -280,7 +282,8 @@ impl Host {
         }
     }
 
-    /// Records a new lease. `Ok(None)` when the record could not be written yet.
+    /// Records a new lease. `Ok(None)` when the record could not be written yet, or when
+    /// the owner turned simulators off since this turn began.
     fn begin(
         &self,
         request: &EphemeralRequest,
@@ -309,7 +312,14 @@ impl Host {
         };
         let content = serde_json::to_vec(&simulator).expect("an assignment is JSON");
         match private_file::write_durable(&self.record(lease), &content, false) {
-            Ok(()) => Ok(Some(simulator)),
+            Ok(()) => {
+                // Turning them off changes the settings first and then looks for records.
+                // So either that finds this record, or this finds the new settings. The
+                // next turn ends what is recorded here.
+                let settings = Settings::read(&self.state_dir);
+                let lends = matches!(settings, Ok(Some(settings)) if settings.enabled);
+                Ok(lends.then_some(simulator))
+            }
             Err(error) => {
                 tracing::warn!(condition = "simulator_record_unwritable", %lease, %error, "a simulator lease waits for its record");
                 Ok(None)

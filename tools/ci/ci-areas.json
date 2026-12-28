@@ -440,6 +440,7 @@
     "src/core/cluster/store/src/recovery/guest_return_wire.json",
     "src/core/cluster/store/src/tests/first-release-records.jsonl",
     "src/core/compute/supervisor/src/driver.rs",
+    "src/core/compute/backends/mobile/tests/common/mod.rs",
     "src/core/compute/backends/vm/Cargo.toml",
     "src/core/compute/backends/vm/providers/apple/mod.rs",
     "src/core/compute/backends/vm/src/lib.rs",

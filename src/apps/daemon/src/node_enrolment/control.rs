@@ -548,6 +548,7 @@ pub(crate) struct Listener {
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
+    pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
     pub(crate) microvms: Arc<canaverald::ephemeral_scheduler::Offers>,
     pub(crate) lines: Arc<canaverald::capability_lines::CarriedTargets>,
@@ -580,6 +581,7 @@ impl Listener {
             renewal_lane: None,
             local_placement_probe: None,
             output: Arc::default(),
+            clients: Arc::default(),
             metrics: Arc::default(),
             microvms: Arc::default(),
             lines: Arc::default(),
@@ -898,6 +900,7 @@ pub(crate) async fn listen(
                 let renewal_lane = Arc::clone(&renewal_lane);
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
+                let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let microvms = Arc::clone(&listener.microvms);
                 let lines = Arc::clone(&listener.lines);
@@ -911,7 +914,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, metrics: &metrics, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1018,6 +1021,7 @@ struct Admission {
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
+    clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
@@ -1150,6 +1154,9 @@ impl Default for Admission {
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
+            // One request for every connection to a copy on the host, so a
+            // web page that opens many at once still gets through.
+            clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
             // One poll each second, and up to four while a lease changes.
             microvms: MemberWindow::new(32).into(),
@@ -1378,6 +1385,7 @@ struct Services<'a> {
     renewal_lane: &'a Arc<renewal::Lane>,
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
+    clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     microvms: &'a canaverald::ephemeral_scheduler::Offers,
     lines: &'a Arc<canaverald::capability_lines::CarriedTargets>,
@@ -1467,6 +1475,33 @@ fn epoch_refusal(local_epoch: u64, request: &Request) -> Option<(Reply, &'static
         }
     };
     Some((reply, "newer_epoch"))
+}
+
+/// The host that holds this certificate now, and the organisation whose
+/// services it runs. The TLS session alone may rest on older membership.
+async fn dedicated_host(
+    services: Services<'_>,
+    leaf: &CertificateDer<'static>,
+    intermediates: &[CertificateDer<'static>],
+) -> Result<(SubjectId, Uuid), Failure> {
+    let current = cluster_for(services.store, services.replicated).await?;
+    let (subject, _) = current.authenticate(leaf)?;
+    current
+        .client_verifier()?
+        .verify_client_cert(leaf, intermediates, UnixTime::now())
+        .map_err(|_| crypto_error())?;
+    if !current.authorities().contains(&services.ca.certificate) || current.epoch != EPOCH {
+        return Err(crypto_error());
+    }
+    let host = current
+        .nodes
+        .iter()
+        .find(|node| node.id == subject.node_id)
+        .ok_or_else(crypto_error)?;
+    let NodeTenancy::Dedicated { organisation_id } = host.cluster.tenancy else {
+        return Err(crypto_error());
+    };
+    Ok((subject, organisation_id))
 }
 
 async fn connection(
@@ -1597,23 +1632,7 @@ async fn connection(
             .await;
         }
         let _poll = poll.expect("poll admitted");
-        let current = cluster_for(store, replicated).await?;
-        let (subject, _) = current.authenticate(leaf)?;
-        current
-            .client_verifier()?
-            .verify_client_cert(leaf, intermediates, UnixTime::now())
-            .map_err(|_| crypto_error())?;
-        if !current.authorities().contains(&ca.certificate) || current.epoch != EPOCH {
-            return Err(crypto_error());
-        }
-        let host = current
-            .nodes
-            .iter()
-            .find(|node| node.id == subject.node_id)
-            .ok_or_else(crypto_error)?;
-        let NodeTenancy::Dedicated { organisation_id } = host.cluster.tenancy else {
-            return Err(crypto_error());
-        };
+        let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
         return super::output::serve(
             &mut stream,
             store.as_ref(),
@@ -1666,6 +1685,22 @@ async fn connection(
             },
         };
         return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
+    }
+    if matches!(request, Request::ClientPollV1) {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (accepted, _) = captured.authenticate(leaf)?;
+        let poll = services.clients.polls.try_acquire();
+        let admitted = Admission::node_request(&limits.clients, accepted.node_id);
+        let (Ok(_poll), Ok(())) = (poll, admitted) else {
+            let reply = Reply::Rejected {
+                code: ErrorCode::RateLimited,
+            };
+            return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+        };
+        let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
+        let node = subject.actor();
+        return super::client_stream::serve(stream, services.clients, node, organisation_id).await;
     }
     if let Request::IngressV1 { request } = request {
         let reply = match peer {
@@ -4361,6 +4396,7 @@ pub(super) mod tests {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -5748,6 +5784,41 @@ pub(super) mod tests {
         );
         let operator = bootstrap_operator(&store, directory).await;
         (store, operator)
+    }
+
+    /// Control as in `fixture`, and a worker with this one role that counts
+    /// as a Mac, whatever these tests run on.
+    pub(in crate::node_enrolment) async fn fixture_with_mac(
+        directory: &Path,
+        db: &Path,
+        role: HostRole,
+    ) -> (Arc<SqliteStore>, Actor, [NodeActor; 2]) {
+        let (store, operator) = fixture(directory, db).await;
+        let ca = control_identity(&store, directory, true, None).await;
+        let ca = ca.unwrap().unwrap();
+        let (endpoint, stop, transport) =
+            test_listener(&store, directory, TestPeers::default()).await;
+        let mut inventory = canaverald::inventory(directory, true).await.unwrap();
+        inventory.platform = canaveral_domain::HostPlatform::Macos;
+        inventory.memory_bytes = 64 << 30;
+        inventory.disk = Some(canaveral_domain::DiskInventory {
+            total_bytes: 64 << 30,
+            available_bytes: 64 << 30,
+        });
+        let trusted = [ca.certificate];
+        let (_, mac) = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [21; 32],
+            (role, None),
+        )
+        .await;
+        stop.send(()).unwrap();
+        transport.await.unwrap();
+        (store, operator, [ca.node, mac.subject.actor()])
     }
 
     pub(super) async fn bootstrap_operator(store: &SqliteStore, directory: &Path) -> Actor {

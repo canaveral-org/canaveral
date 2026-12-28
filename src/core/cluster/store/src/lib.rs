@@ -689,6 +689,13 @@ impl SqliteStore {
         }
     }
 
+    /// Returns once Raft has ended in this process, after a failed read or write
+    /// or a refused change. Every later request then fails. Only a new process
+    /// can go on, from what the store holds after it opened and checked it.
+    pub async fn stopped(&self) {
+        raft::stopped(&self.raft).await;
+    }
+
     /// Reports local persistence state. This is diagnostic and takes no Raft barrier.
     pub async fn health(&self) -> StorageResult<StoreHealth> {
         let (last_applied, schema_version, size_bytes, snapshot_size_bytes, snapshot_last_index) =
@@ -896,8 +903,10 @@ impl Store for SqliteStore {
     }
 
     async fn read(&self, query: Query) -> ReadResult<Versioned<View>> {
-        if matches!(query.kind, QueryKind::ServiceEndpoints { .. })
-            && !self.ephemeral_clock_available().await?
+        if matches!(
+            query.kind,
+            QueryKind::ServiceEndpoints { .. } | QueryKind::ClientTarget { .. }
+        ) && !self.ephemeral_clock_available().await?
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
         }

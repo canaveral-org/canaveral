@@ -84,6 +84,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/stack.rs"]
+mod stack_cases;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";
@@ -371,6 +373,7 @@ impl Server {
             join_material: None,
             enrolment_address: None,
             output: None,
+            clients: None,
             metrics: Arc::default(),
             offers: Arc::default(),
             images: Some(Arc::new(FixtureImages::default())),
@@ -528,6 +531,18 @@ impl Server {
         if let Some(origin) = origin {
             request = request.header("Origin", origin);
         }
+        self.checked(request, Method::GET, path).await
+    }
+
+    /// Asks for a connection to a service port that the API will refuse.
+    async fn connect_request(&self, path: &str, auth: &Auth) -> Reply {
+        let request = self
+            .request(Method::GET, path, auth)
+            .header("Connection", "upgrade")
+            .header("Upgrade", "websocket")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+            .header("Sec-WebSocket-Protocol", "canaveral.connect.v1");
         self.checked(request, Method::GET, path).await
     }
 
@@ -1642,6 +1657,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
@@ -1681,6 +1697,10 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
     let owner = session_actor(f.auth("project_admin"));
     let project_token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
     f.auth.insert("permanent_key", Auth::key(&project_token));
+    let mut spec = permanent_spec(kind);
+    if let PermanentConfig::Service(service) = &mut spec.workload {
+        service.containers[0].ports[0].clients = Some(true);
+    }
     proposal(
         &f.s,
         owner,
@@ -1692,7 +1712,7 @@ async fn seed_permanent_matrix(f: &mut Fixture, kind: PermanentKind) {
                 },
                 id: id(995),
             },
-            spec: Box::new(permanent_spec(kind)),
+            spec: Box::new(spec),
             manager: PermanentManager::Direct,
         },
         None,
@@ -1944,7 +1964,13 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             segment
                 .strip_prefix('{')
                 .and_then(|s| s.strip_suffix('}'))
-                .map_or_else(|| segment.to_owned(), |id| ids[id].to_string())
+                .map_or_else(
+                    || segment.to_owned(),
+                    |id| match id {
+                        "portName" => "http".into(),
+                        _ => ids[id].to_string(),
+                    },
+                )
         })
         .collect::<Vec<_>>()
         .join("/");
@@ -2470,6 +2496,11 @@ async fn tenant_matrix() {
                 .await;
             }
         }
+        if name == "connectService" {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 996, vec![KeyAction::ClientConnect]).await;
+            f.auth.insert("client_key", Auth::key(&token));
+        }
         let databases = template.contains("/databases");
         if databases {
             seed_permanent_matrix(&mut f, PermanentKind::Service).await;
@@ -2664,6 +2695,21 @@ async fn tenant_matrix() {
                             _ => WatchRefusal::NoAccess,
                         };
                         watch_refusal(&mut stream, refusal).await;
+                    }
+                    continue;
+                }
+                if name == "connectService" {
+                    let reply = server.connect_request(&case.path, f.auth(actor)).await;
+                    if is_allowed(actor) {
+                        // The port is open and no copy runs.
+                        reply.code(ErrorCode::ClientNoHealthyCopy);
+                    } else {
+                        assert!(
+                            matches!(reply.status, 401 | 403 | 404),
+                            "{actor}: {}",
+                            reply.status
+                        );
+                        assert_ne!(reply.json()["code"], "client_port_closed", "{actor}");
                     }
                     continue;
                 }
@@ -7834,6 +7880,12 @@ fn vm_host_id(actor: &str) -> Uuid {
 /// Enrols and activates a host whose only role is the VM host role, through
 /// real commands, as the phase 1 drain target.
 async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
+    let inventory = volume_matrix_node(f, f.node).await.inventory;
+    seed_host(f, node_id, HostRole::Vm, inventory).await
+}
+
+/// Enrols and activates a host with this one role, through real commands.
+async fn seed_host(f: &Fixture, node_id: Uuid, role: HostRole, inventory: NodeInventory) -> Node {
     let local = volume_matrix_node(f, f.node).await;
     let control = NodeActor {
         node_id: f.node,
@@ -7855,7 +7907,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
             name: None,
             roles: Some(NodeRoles {
                 control: false,
-                host: [HostRole::Vm].into_iter().collect(),
+                host: [role].into(),
             }),
         },
         None,
@@ -7872,9 +7924,9 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Mutation::EnrolNode {
             node_id,
             previous_incarnation: None,
-            name: "Fixture VM host".into(),
-            inventory: local.inventory.clone(),
-            mesh_public_key: format!("vm-host-{node_id}"),
+            name: "Fixture host".into(),
+            inventory,
+            mesh_public_key: format!("host-{node_id}"),
             enrolment_public_key: None,
             endpoints: vec![],
         },
@@ -7887,7 +7939,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
         Actor::Node(control),
         Mutation::ActivateNode {
             node: host,
-            certificate_fingerprint: format!("vm-host-cert-{node_id}"),
+            certificate_fingerprint: format!("host-cert-{node_id}"),
             certificate_issuer: issuer,
             control_ca: None,
         },
@@ -7896,7 +7948,7 @@ async fn seed_vm_host(f: &Fixture, node_id: Uuid) -> Node {
     )
     .await
     else {
-        panic!("VM host did not activate")
+        panic!("the host did not activate")
     };
     active
 }
