@@ -998,7 +998,6 @@ async fn run(case: Case) {
                                     | Case::VolumeAfterKeeperLoss => "persist-hold",
                                     Case::VolumeAfterStop => "persist-term",
                                     Case::VolumeGrowth => "persist-grow",
-                                    Case::VolumeAfterStop => "persist-term",
                                     _ => "persist",
                                 }
                                 .into()]
