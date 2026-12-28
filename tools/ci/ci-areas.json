@@ -403,6 +403,7 @@
     ".github/workflows/core.yaml",
     ".github/workflows/release-candidate.yaml",
     ".github/workflows/release.yaml",
+    ".github/workflows/round.yaml",
     ".github/workflows/validate.yaml",
     "src/core/api/fixtures/exchanges/first-release.json",
     "src/core/api/fixtures/join-string-v1.json",

@@ -7261,6 +7261,18 @@ coverage:
           - ci-scoping::a contract change selects the contract, Rust, SDK and documentation checks
           - coverage-checker::a change to a boundary input always runs boundary enforcement
   - capabilities:
+      - feature:ci-shared-test-round
+    checks:
+      - job: validate
+        tests:
+          - ci-scoping::the round runs each planned check once and builds started programs first
+          - ci-scoping::the parts of a divided suite run every test once
+          - ci-scoping::test results name each failure and notice a program that stopped
+          - ci-scoping::a failed test runs five more times and never counts as a clean pass
+          - ci-scoping::the summary fails on missing results and says when tests were repeated
+          - ci-scoping::the round can cost nothing and reaches no key or shared cache
+          - coverage-checker::every workflow job runs on a free standard runner
+  - capabilities:
       - feature:ci-required-gate
     checks:
       - job: validate

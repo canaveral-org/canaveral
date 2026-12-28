@@ -64,6 +64,10 @@ jobs:
         with:
           platform: ubuntu-24.04
           build: ${{ matrix.cache }}
+      # Cargo would install it at first use, which fails when several start at once.
+      - name: Install the pinned Rust toolchain
+        working-directory: ${{ matrix.console && 'src/apps/console' || '.' }}
+        run: rustup toolchain install
       - name: Install the libraries that GPUI links on Linux
         if: matrix.console
         run: |

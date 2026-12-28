@@ -10,7 +10,7 @@ import { parse } from 'yaml';
 import {
   assertFixtureRequiresSetup, checkRegistry, checkRunners, checkSkippedTests, configLimits, deriveCapabilities, leaseInventories,
   localSuites, suiteCommands, parseLeaseInventory, registeredRunners, replicationCapabilities, repositoryWorkflows, rustInventory, rustMembers, rustRuns,
-  selectRustTests, swiftTestNames, triggerIssues, workloadCapabilities,
+  runnerIssues, selectRustTests, swiftTestNames, triggerIssues, workloadCapabilities,
 } from './check-coverage.mjs';
 
 test('workload driver methods, reconciliation states and limits are derived from Rust', () => {
@@ -511,6 +511,23 @@ test('no workflow runs on pull_request_target, workflow_run or a schedule', () =
     'Workflow c.yaml must not run on pull_request_target',
     'Workflow e.yaml must not run on a schedule',
   ]);
+});
+
+test('every workflow job runs on a free standard runner', () => {
+  assert.deepEqual(runnerIssues(repositoryWorkflows()), []);
+  const refused = job => runnerIssues({ 'a.yaml': { jobs: { build: job } } }).length;
+  const matrix = (values, label = '${{ matrix.os }}') => ({ 'runs-on': label, strategy: { matrix: values } });
+  for (const job of [
+    { 'runs-on': 'ubuntu-24.04' }, matrix({ os: ['ubuntu-24.04', 'macos-26'] }), matrix({ include: [{ os: 'windows-2025' }] }),
+    matrix({ os: ['macos-15'], include: [{ extra: true }] }), { uses: './.github/workflows/core.yaml' },
+  ]) assert.equal(refused(job), 0, JSON.stringify(job));
+  for (const job of [
+    {}, { 'runs-on': 'ubuntu-24.04-16core' }, { 'runs-on': 'macos-15-xlarge' }, { 'runs-on': ['self-hosted', 'linux'] }, { 'runs-on': { group: 'large' } },
+    { 'runs-on': '${{ inputs.runner }}' }, { 'runs-on': '${{ vars.RUNNER }}' }, { 'runs-on': "${{ matrix.os || 'ubuntu-24.04-16core' }}" },
+    matrix({ os: ['ubuntu-24.04', 'macos-15-large'] }), matrix({ include: [{ os: 'ubuntu-24.04' }, { name: 'none' }] }),
+    matrix({ os: ['ubuntu-24.04'], include: [{ os: 'macos-26-xlarge' }] }), matrix({ os: '${{ fromJSON(inputs.runners) }}' }),
+    matrix({}), matrix('${{ fromJSON(needs.plan.outputs.build) }}'),
+  ]) assert.equal(refused(job), 1, JSON.stringify(job));
 });
 
 test('supervisor registration derives the Rust surface and requires mapped proofs', async () => {

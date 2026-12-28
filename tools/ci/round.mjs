@@ -88,28 +88,18 @@ const label = ({ command, args, directory, shard }) => {
     + (shard ? ` (part ${shard.join(' of ')})` : '');
 };
 
+// Reads the output of one test program. Some tests start their own program again,
+// which prints a result of its own, so only the last one counts.
 export function parseTests(output) {
-  const results = [...output.matchAll(/^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored/gm)];
-  const sum = index => results.reduce((total, match) => total + Number(match[index]), 0);
-  // Cargo names each failed test under the last "failures:" of a target.
-  const failed = new Set();
-  for (const block of output.split(/^failures:$/m).slice(1)) {
-    const names = /^\n((?: {4}\S.*\n)+)\ntest result: FAILED/.exec(block);
-    for (const line of names?.[1].trimEnd().split('\n') ?? []) failed.add(line.trim());
+  const result = [...output.matchAll(/^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed;/gm)].at(-1);
+  if (result) {
+    const list = [...output.matchAll(/^failures:\n((?: {4}\S.*\n)+)\ntest result: FAILED/gm)].at(-1);
+    const failed = Number(result[2]) ? list?.[1].trimEnd().split('\n').map(line => line.trim()) ?? [] : [];
+    return { passed: Number(result[1]), failed, complete: failed.length === Number(result[2]) };
   }
-  const stopped = new Set([...output.matchAll(/^error: (?:doc)?test failed, to rerun pass (.+)$/gm)].map(match => match[1]));
   const node = /^ℹ pass (\d+)$/m.exec(output);
-  if (node) {
-    const names = output.split(/^✖ failing tests:$/m)[1] ?? '';
-    for (const match of names.matchAll(/^✖ (.+?) \([\d.]+ms\)$/gm)) failed.add(match[1]);
-  }
-  return {
-    passed: sum(2) + Number(node?.[1] ?? 0),
-    failed: [...failed],
-    // A target that crashed reports no result, so its failure has no test name
-    // and can't be settled by repeating tests.
-    complete: results.length > 0 && failed.size === sum(3) && stopped.size <= results.filter(match => match[1] === 'FAILED').length,
-  };
+  const names = output.split(/^✖ failing tests:$/m)[1] ?? '';
+  return { passed: Number(node?.[1] ?? 0), failed: [...names.matchAll(/^✖ (.+?) \([\d.]+ms\)$/gm)].map(match => match[1]), complete: false };
 }
 
 function execute(command, args, directory, quiet = false) {
@@ -134,31 +124,45 @@ const splitArgs = args => {
 // Every shard sorts the same compiled list, so together they run each test once.
 export const ownTests = (names, [shard, count]) => [...names].sort().filter((_, index) => index % count === shard - 1);
 
+export function splitTargets(args) {
+  const common = [];
+  for (let index = 0; index < args.length; index++) {
+    if (args[index] === '--test') index += 1;
+    else if (!/^--(?:lib|bins|test=.+)$/.test(args[index])) common.push(args[index]);
+  }
+  return { common, selected: common.length < args.length };
+}
+
 export function targetFlag({ kind, name }) {
   if (kind.includes('test')) return ['--test', name];
   return kind.includes('bin') ? ['--bin', name] : ['--lib'];
 }
 
-function shardRuns(messages, cargoArgs, testArgs, directory, shard) {
+// Each compiled test program runs on its own, so a failure always belongs to one.
+function testRuns(messages, args, testArgs, directory, shard) {
   const list = (executable, extra = []) => execFileSync(executable, ['--list', '--format', 'terse', ...extra, ...testArgs],
     { cwd: resolve(directory), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
     .split('\n').filter(line => line.endsWith(': test')).map(line => line.slice(0, -': test'.length));
+  const { common, selected } = splitTargets(args);
   const runs = [];
+  let library = false;
   for (const line of messages.split('\n').filter(text => text.startsWith('{'))) {
     const artifact = JSON.parse(line);
     if (artifact.reason !== 'compiler-artifact' || !artifact.executable || !artifact.profile.test) continue;
+    const target = targetFlag(artifact.target);
+    library ||= target[0] === '--lib';
     const ignored = new Set(list(artifact.executable, ['--ignored']));
     const names = ownTests(list(artifact.executable).filter(name => !ignored.has(name)), shard);
-    if (names.length) runs.push({ args: [...cargoArgs, ...targetFlag(artifact.target)], names });
+    if (names.length) runs.push({ args: [...common, ...target], names });
   }
-  if (!runs.length) throw new Error('Cargo listed no tests to divide');
-  if (shard[0] === 1) runs.push({ args: [...cargoArgs, '--doc'], names: [] });
+  // Cargo also runs the examples in the documentation when nothing is selected.
+  if (library && !selected && shard[0] === 1) runs.push({ args: [...common, '--doc'], names: null });
   return runs;
 }
 
 const firstErrors = output => [...new Set([...output.matchAll(/^(?:error(?:\[\w+\])?:|Error:|not ok) .+$/gm)].map(match => match[0]))].slice(0, 3);
 
-export async function runCheck(check, run = execute) {
+export async function runCheck(check, run = execute, divide = testRuns) {
   const { command, args, directory, shard } = check;
   const start = Date.now();
   const result = { step: label(check), status: 'passed', tests: null, failed: [], note: '' };
@@ -172,21 +176,24 @@ export async function runCheck(check, run = execute) {
   }
   const [cargoArgs, testArgs] = splitArgs(args);
   // Compile first, so that no test shares the machine with the compiler.
-  const built = await run(command, [...cargoArgs, '--no-run', ...(shard ? ['--message-format=json-render-diagnostics'] : [])], directory, Boolean(shard));
-  result.buildSeconds = Math.round((Date.now() - start) / 1000);
+  const built = await run(command, [...cargoArgs, '--no-run', '--message-format=json-render-diagnostics'], directory, true);
   if (!built.ok) {
-    if (shard) process.stdout.write(built.output.split('\n').filter(line => !line.startsWith('{')).join('\n'));
-    return Object.assign(result, { status: 'failed', note: 'does not compile: ' + firstErrors(built.output).join('; ') }) && finish();
+    process.stdout.write(built.output.split('\n').filter(line => !line.startsWith('{')).join('\n'));
+    Object.assign(result, { status: 'failed', note: 'does not compile: ' + firstErrors(built.output).join('; ') });
+    return finish();
   }
-  const runs = shard ? shardRuns(built.output, cargoArgs, testArgs, directory, shard) : [{ args: [...cargoArgs, '--no-fail-fast'], names: null }];
+  const runs = divide(built.output, cargoArgs, testArgs, directory, shard ?? [1, 1]);
   result.tests = 0;
-  const broken = [];
+  const program = own => own.slice(own.includes('--lib') || own.includes('--doc') ? -1 : -2).join(' ');
+  const broken = runs.length ? [] : ['Cargo listed no tests'];
   for (const { args: own, names } of runs) {
-    const { ok, output } = await run(command, [...own, '--', ...(names?.length ? ['--exact', ...names] : testArgs)], directory);
+    const { ok, output } = await run(command, [...own, '--', ...(names ? ['--exact', ...names] : testArgs)], directory);
     const tests = parseTests(output);
-    result.tests += tests.passed + tests.failed.length;
-    if (names?.length && tests.complete && tests.passed + tests.failed.length !== names.length) broken.push('not every selected test ran');
-    if (!ok && !tests.complete) broken.push(firstErrors(output).join('; ') || 'a test program stopped without a result');
+    const count = tests.passed + tests.failed.length;
+    result.tests += count;
+    // A program that crashed reports no result, so repeating tests can't settle it.
+    if (ok === tests.failed.length > 0 || !tests.complete) broken.push(`${program(own)} stopped without a full result`);
+    else if (names && count !== names.length) broken.push(`${program(own)} ran ${count} of ${names.length} tests`);
     result.failed.push(...tests.failed.map(name => ({ name, args: own })));
   }
   if (result.failed.length) result.status = 'failed';
