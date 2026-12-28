@@ -148,7 +148,7 @@ impl NewServiceScreen {
     ) -> AnyElement {
         let edge = match one.chosen {
             Some(true) => kit::colors(cx).ink,
-            _ => gpui_kit::transparent_black(),
+            _ => kit::card::edge(cx),
         };
         let card = div()
             .flex()
@@ -234,7 +234,7 @@ impl NewServiceScreen {
             Some(technical.into_any_element()),
         ];
         let parts = parts.into_iter().flatten().collect();
-        kit::card("image-found", name, None, parts, cx).into_any_element()
+        kit::card("image-found", name, None, parts).into_any_element()
     }
 
     /// Whether the image can run, why not, and the button that helps when
