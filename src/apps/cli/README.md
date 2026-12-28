@@ -96,6 +96,14 @@ The output and the exit code are those of the command. The microVM has no
 network and gets no input. It is removed when the command ends, on Ctrl-C and
 when `--seconds` are over.
 
+A microVM that you requested with `environment request` can pause. It then keeps
+its files for 14 days and holds no processor or memory. Its programs stop:
+
+```sh
+canaveral environment --organisation ID --project ID pause REQUEST
+canaveral environment --organisation ID --project ID resume REQUEST
+```
+
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
