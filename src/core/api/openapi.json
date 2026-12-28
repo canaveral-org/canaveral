@@ -2650,6 +2650,24 @@
                     "unknown_progress",
                     "enrolment_not_applied",
                     "behind_leader",
+                    "slow_writes",
+                    null
+                  ]
+                },
+                "writeMillis": {
+                  "description": "How long the node usually takes to store a change and answer the leader. Nine of ten recent changes took no longer. Null when the answering node does not lead, for that node itself, and until it has seen enough changes.",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "writeSpeed": {
+                  "description": "What writeMillis means. From slow on, changes take clearly longer once this node votes. A node that is too_slow cannot be made a voter.",
+                  "enum": [
+                    "good",
+                    "slow",
+                    "too_slow",
                     null
                   ]
                 }
@@ -4144,7 +4162,13 @@
               "validation_rejected",
               "finalisation_rejected",
               "certificate_rejected",
-              "hostname_wrapping_key_unavailable"
+              "hostname_wrapping_key_unavailable",
+              "address_not_found",
+              "port_unreachable",
+              "wrong_answer",
+              "authority_limited",
+              "order_limit_reached",
+              "control_clock_wrong"
             ]
           },
           "lastAttemptAt": {
@@ -4154,6 +4178,11 @@
               "integer",
               "null"
             ]
+          },
+          "nextAttemptAt": {
+            "description": "Earliest next certificate attempt in Unix seconds, while one waits for a fixed time.",
+            "minimum": 0,
+            "type": "integer"
           },
           "state": {
             "enum": [
@@ -4218,6 +4247,37 @@
         ],
         "type": "object"
       },
+      "HostnameNodeStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "nodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "reason": {
+            "enum": [
+              "verification_required",
+              "node_unavailable",
+              "listener_required",
+              "node_upgrade_required",
+              "network_address_unavailable",
+              "network_pending",
+              "certificate_required",
+              "certificate_pending",
+              "listener_pending",
+              "listener_address_in_use",
+              "descriptor_limit_insufficient",
+              "no_ready_replica",
+              "serving",
+              "withdrawal_pending"
+            ]
+          }
+        },
+        "required": [
+          "nodeId",
+          "reason"
+        ],
+        "type": "object"
+      },
       "HostnameState": {
         "enum": [
           "pending",
@@ -4240,6 +4300,14 @@
             "description": "Canonical absolute DNS name without the trailing dot.",
             "maxLength": 242,
             "type": "string"
+          },
+          "nodeStatus": {
+            "description": "What each chosen node does for the hostname or waits for. Present on a read, not in the answer to a change.",
+            "items": {
+              "$ref": "#/components/schemas/HostnameNodeStatus"
+            },
+            "maxItems": 64,
+            "type": "array"
           },
           "nodes": {
             "items": {
@@ -7448,6 +7516,10 @@
                   },
                   "kind": {
                     "const": "https"
+                  },
+                  "redirectHttp": {
+                    "description": "Whether port 80 sends visitors to HTTPS once the hostname has a certificate. Absent means yes. When false, port 80 answers only the certificate authority.",
+                    "type": "boolean"
                   }
                 },
                 "required": [

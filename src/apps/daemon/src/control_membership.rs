@@ -8,7 +8,7 @@ use canaveral_store::{
     replication::{
         Configuration, ConsensusGate, LeaderBarrier, LeaderBarrierError, LogPosition,
         MembershipChange, MembershipDomainEffect, MembershipError, MembershipIntent, Peer,
-        PeerIdentity, Revision, TrustCheckpointArchive,
+        PeerIdentity, PeerProgress, PromotionBlocker, Revision, TrustCheckpointArchive,
     },
     SqliteStore,
 };
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::time::Duration;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -45,6 +46,14 @@ pub struct MembershipRefusal {
     pub code: ErrorCode,
     pub leader: Option<SocketAddr>,
     pub archive: Option<ArchiveFailure>,
+    pub slow: Option<Box<SlowMachine>>,
+}
+
+/// A machine that stores changes too slowly to get a vote.
+#[derive(Debug)]
+pub struct SlowMachine {
+    pub machine: String,
+    pub write_time: Duration,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -61,6 +70,7 @@ impl From<ArchiveFailure> for MembershipRefusal {
             code: ErrorCode::Unavailable,
             leader: None,
             archive: Some(archive),
+            slow: None,
         }
     }
 }
@@ -71,6 +81,7 @@ impl From<ErrorCode> for MembershipRefusal {
             code,
             leader: None,
             archive: None,
+            slow: None,
         }
     }
 }
@@ -116,7 +127,7 @@ fn local_membership_authority(
             Some(address) => Err(MembershipRefusal {
                 code: ErrorCode::ControlLeaderRequired,
                 leader: Some(address),
-                archive: None,
+                ..ErrorCode::ControlLeaderRequired.into()
             }),
             None => Err(ErrorCode::ControlLeaderAddressUnavailable.into()),
         },
@@ -160,6 +171,8 @@ async fn execute_local(
             {
                 let view = store.view().await.map_err(membership_error)?;
                 keep_services_running(store, &view.committed, &change).await?;
+                keep_one_voter(&view.committed, &change)?;
+                refuse_slow_voter(store, &view.progress, &change).await?;
             }
             let position = store
                 .prepare_membership(MembershipIntent {
@@ -180,6 +193,7 @@ async fn execute_local(
                 .filter(|pending| pending.intent.operation_id == id && pending.joint.is_none())
             {
                 keep_services_running(store, &view.committed, &pending.intent.change).await?;
+                keep_one_voter(&view.committed, &pending.intent.change)?;
             }
             let receipt = store
                 .apply_membership(id, expected_revision)
@@ -275,6 +289,70 @@ async fn keep_services_running(
             return Ok(());
         }
         after = next_after;
+    }
+}
+
+/// The first new voter of `change` that stores changes too slowly, and how
+/// long it usually takes. Only a node without a vote has a blocker.
+fn slow_voter(
+    progress: &BTreeMap<Uuid, PeerProgress>,
+    change: &MembershipChange,
+) -> Option<(Uuid, Duration)> {
+    let MembershipChange::Transition { voters, .. } = change else {
+        return None;
+    };
+    voters.iter().find_map(|id| {
+        let peer = progress.get(id)?;
+        (peer.promotion_blocker == Some(PromotionBlocker::SlowWrites))
+            .then_some((*id, peer.write_time?))
+    })
+}
+
+/// Refuses a vote for a node that stores changes too slowly. Every change
+/// waits for a majority of the voters, so the installation would often wait
+/// for that node, and soon treat it as unreachable.
+async fn refuse_slow_voter(
+    store: &SqliteStore,
+    progress: &BTreeMap<Uuid, PeerProgress>,
+    change: &MembershipChange,
+) -> Result<(), MembershipRefusal> {
+    let Some((id, write_time)) = slow_voter(progress, change) else {
+        return Ok(());
+    };
+    let snapshot = store
+        .read_control_snapshot()
+        .await
+        .map_err(|_| ErrorCode::ControlQuorumUnavailable)?
+        .ok_or(ErrorCode::ControlQuorumUnavailable)?;
+    let machine = snapshot
+        .nodes
+        .into_iter()
+        .find(|node| node.id == id)
+        // Every joined machine has the same name until someone changes it.
+        .map_or_else(|| id.to_string(), |node| format!("{} ({id})", node.name));
+    Err(MembershipRefusal {
+        slow: Some(Box::new(SlowMachine {
+            machine,
+            write_time,
+        })),
+        ..ErrorCode::OperationConflict.into()
+    })
+}
+
+/// Refuses a change after which no current voter stays one. Until a change is
+/// final, only a voter of both lists may act for clients, so nobody could
+/// finish such a change.
+fn keep_one_voter(committed: &Configuration, change: &MembershipChange) -> Result<(), ErrorCode> {
+    match change {
+        MembershipChange::Transition { voters, .. }
+            if committed
+                .voter_sets
+                .iter()
+                .all(|current| current.is_disjoint(voters)) =>
+        {
+            Err(ErrorCode::InvalidRequest)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -454,6 +532,70 @@ mod tests {
             identity: identity(2),
         };
         assert!(!ends_sole_control_node(&sole, &remove));
+    }
+
+    #[test]
+    fn only_a_new_voter_with_slow_writes_is_refused() {
+        let [voter, fast, slow] = [1, 2, 3].map(Uuid::from_u128);
+        let peer = |millis, promotion_blocker| PeerProgress {
+            matched: None,
+            applied: None,
+            last_contact_age: None,
+            write_time: Some(Duration::from_millis(millis)),
+            promotion_blocker,
+        };
+        // A slow node that already votes has no blocker, so it can stay.
+        let progress = BTreeMap::from([
+            (voter, peer(190, None)),
+            (fast, peer(4, None)),
+            (slow, peer(190, Some(PromotionBlocker::SlowWrites))),
+        ]);
+        let transition = |ids: &[Uuid]| MembershipChange::Transition {
+            voters: ids.iter().copied().collect(),
+            departing: BTreeMap::new(),
+        };
+        assert_eq!(slow_voter(&progress, &transition(&[voter, fast])), None);
+        assert_eq!(
+            slow_voter(&progress, &transition(&[voter, fast, slow])),
+            Some((slow, Duration::from_millis(190)))
+        );
+        let remove = MembershipChange::RemoveLearner {
+            identity: identity(3),
+        };
+        assert_eq!(slow_voter(&progress, &remove), None);
+    }
+
+    #[test]
+    fn a_change_must_keep_one_of_the_current_voters() {
+        let voters = |ids: &[u128]| ids.iter().copied().map(Uuid::from_u128).collect();
+        let committed = |voter_sets| Configuration {
+            revision: None,
+            voter_sets,
+            learners: BTreeMap::new(),
+            peers: BTreeMap::new(),
+            leaf_pins: BTreeMap::new(),
+            alternate_leaf_pins: BTreeMap::new(),
+            endpoints: BTreeMap::new(),
+            api_endpoints: BTreeMap::new(),
+        };
+        let transition = |ids: &[u128]| MembershipChange::Transition {
+            voters: voters(ids),
+            departing: BTreeMap::new(),
+        };
+        let refused = Err(ErrorCode::InvalidRequest);
+        let sole = committed(vec![voters(&[1])]);
+        assert_eq!(keep_one_voter(&sole, &transition(&[2])), refused);
+        assert!(keep_one_voter(&sole, &transition(&[1, 2])).is_ok());
+        let three = committed(vec![voters(&[1, 2, 3])]);
+        assert_eq!(keep_one_voter(&three, &transition(&[4, 5, 6])), refused);
+        assert!(keep_one_voter(&three, &transition(&[3, 4, 5])).is_ok());
+        // A change that is already halfway can always be repeated.
+        let joint = committed(vec![voters(&[1]), voters(&[2])]);
+        assert!(keep_one_voter(&joint, &transition(&[2])).is_ok());
+        let remove = MembershipChange::RemoveLearner {
+            identity: identity(2),
+        };
+        assert!(keep_one_voter(&sole, &remove).is_ok());
     }
 
     #[test]

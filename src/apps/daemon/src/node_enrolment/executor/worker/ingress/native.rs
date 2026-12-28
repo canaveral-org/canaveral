@@ -588,6 +588,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         node,
         revision: 1,
         clock: 10,
+        certificate_clock: None,
         grant_deadline: 10 + INGRESS_GRANT_SECONDS,
         limits: IngressLimits::default(),
         preparations: Vec::new(),
@@ -595,6 +596,7 @@ async fn routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse() 
         hostname_challenges: Vec::new(),
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
+        hostname_upstreams: Vec::new(),
         publications: vec![IngressPublication {
             route,
             generation: 1,
@@ -1910,6 +1912,7 @@ async fn revocation_trial(with_vm: bool) {
             node,
             revision,
             clock,
+            certificate_clock: None,
             grant_deadline: clock + 35,
             limits: IngressLimits::default(),
             preparations: Vec::new(),
@@ -1917,6 +1920,7 @@ async fn revocation_trial(with_vm: bool) {
             hostname_challenges: Vec::new(),
             hostname_http: Vec::new(),
             hostname_https: Vec::new(),
+            hostname_upstreams: Vec::new(),
             publications: vec![
                 publication(
                     retained,

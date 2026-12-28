@@ -48,6 +48,7 @@ export const rustRuns = [
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_stops_when_its_control_grants_end',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit',
       'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart',
+      'node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped',
       'node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_admits_exact_ports_and_withdraws_before_address_reuse',
       'node_enrolment::executor::worker::ingress::native::routed_ingress_expires_a_missed_revocation_and_reopens_only_retained_backends',
@@ -64,6 +65,8 @@ export const rustRuns = [
     platformJob: true,
     explicitIgnored: [
       'storage_host::local::service::linux::native::a_volume_that_lost_writes_stays_mounted_for_every_executor',
+      'storage_host::local::service::linux::native::a_volume_left_paused_by_a_lost_executor_takes_writes_again',
+      'storage_host::local::service::linux::native::a_restored_volume_is_mounted_beside_the_one_it_came_from',
     ],
   },
 ];

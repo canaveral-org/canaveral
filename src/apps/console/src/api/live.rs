@@ -927,7 +927,12 @@ pub fn service_usage(
     });
     // A node measures once in each step.
     let every = Duration::from_secs(usage::STEP.into());
-    cx.new(|cx| Live::new(read, |_| false, cx).every(every))
+    cx.new(|cx| {
+        Live::new(read, |_| false, cx)
+            .described(errors::describe_service_use)
+            .every(every)
+            .while_seen()
+    })
 }
 
 /// One service with what each copy wrote before it last stopped:

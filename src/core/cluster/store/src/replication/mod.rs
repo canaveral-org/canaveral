@@ -143,6 +143,7 @@ pub(crate) use tests::forwarded_by;
 #[cfg(test)]
 pub(crate) use tests::mesh_fencing::assert_ordinary_reenrolment;
 
+pub use diagnostics::{WRITE_TIME_LIMIT, WRITE_TIME_SLOW};
 pub use membership::{
     Configuration, ControlSnapshot, LeaderBarrier, LeaderBarrierError, MembershipError,
     MembershipView, PeerProgress, PendingTransition, PromotionBlocker, Revision,
@@ -169,6 +170,7 @@ use openraft::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     future::Future,
     io,
     net::SocketAddr,
@@ -630,11 +632,11 @@ pub(crate) struct Replication {
     confirmation_disabled: AtomicBool,
 }
 
-#[derive(Clone, Copy)]
 struct PeerContact {
     identity: PeerIdentity,
     at: Instant,
     applied: Option<LogPosition>,
+    writes: diagnostics::WriteTimes,
 }
 
 impl Replication {
@@ -815,22 +817,46 @@ impl Replication {
         let local = self.local;
         let jitter = mix(self.options.timing_seed ^ local.node_id.as_u128() as u64 ^ (tick / 10));
         let election_age = ELECTION_MIN + Duration::from_millis(jitter % ELECTION_JITTER_MS);
-        let old_contact = self
+        let silence = self
             .clock()
             .now()
-            .saturating_duration_since(*self.last_contact.lock().unwrap())
-            >= election_age;
+            .saturating_duration_since(*self.last_contact.lock().unwrap());
         let seed = self.options.transport.seed_revision();
-        let (campaign, leader, basis, committed_id, is_leader, behind) = node
+        let (campaign, leader, basis, committed_id, is_leader, behind, finishers, position) = node
             .with_raft_state(move |state| {
                 let (committed, effective) = memberships(state);
                 let local_voter = consensus_voter(local, state);
+                // A voter that joins or leaves answers no client until the
+                // change is final. Only a managed change waits here for its
+                // caller. The leader of another one finishes the change itself.
+                let waits = control::trusted(effective) && !admission::voter(local, effective);
+                let finishers = if waits {
+                    voters_of_every_set(effective)
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = state
                     .vote_ref()
                     .is_committed()
                     .then(|| *state.vote_ref().leader_id().node_id());
                 let is_leader = state.server_state.is_leader();
-                let campaign = local_voter && !is_leader && old_contact;
+                // It gives those that can finish the change the first chance.
+                let patience = if finishers.is_empty() {
+                    election_age
+                } else {
+                    2 * election_age
+                };
+                let campaign = local_voter && !is_leader && silence >= patience;
+                // Its first entry has committed too, so another voter that
+                // holds the whole log can win without this node.
+                let led = state.cluster_committed().is_some_and(|id| {
+                    *id.committed_leader_id() == state.vote_ref().leader_id().to_committed()
+                });
+                let finishers = if led && committed.log_id() == effective.log_id() {
+                    finishers
+                } else {
+                    BTreeSet::new()
+                };
                 let leader = leader.filter(|id| *id != local.node_id).map(|id| {
                     effective
                         .get_node(&id)
@@ -845,6 +871,10 @@ impl Replication {
                     *committed.log_id(),
                     is_leader && local_voter,
                     behind_seed(seed, committed),
+                    finishers,
+                    state
+                        .cluster_committed()
+                        .map(|id| (state.vote_ref().leader_id().term(), id.index)),
                 )
             })
             .await
@@ -875,16 +905,32 @@ impl Replication {
 
         if is_leader {
             self.allow_local(&[]).await?;
-            node.trigger()
-                .heartbeat()
-                .await
-                .map_err(|_| unavailable())?;
+            // During a change, a leader that is not a voter of both lists
+            // answers no client, also not the one that has to finish the
+            // change, and its heartbeats would keep every other voter from
+            // taking over. Once the joint step has committed, it stops both
+            // heartbeats and writes, so that another voter campaigns. The
+            // transport carries no transfer message. While none of those that
+            // can finish the change can win, it keeps leading: it can still
+            // renew leases, and nobody else could do more.
+            let lagging = position.and_then(|(term, index)| {
+                crate::raft::unmatched(node, local.node_id, term, &finishers, index)
+            });
+            let can_win = |id: &Uuid| {
+                let caught_up = lagging.as_ref().is_some_and(|ids| !ids.contains(id));
+                caught_up && self.answers(*id)
+            };
+            match finishers.into_iter().find(can_win) {
+                Some(successor) => node.trigger().transfer_leader(successor).await,
+                None => node.trigger().heartbeat().await,
+            }
+            .map_err(|_| unavailable())?;
         }
         if campaign {
             let _guard = self.authority.lock().await;
             self.allow_campaign().await?;
-            // No automatic elect, transfer or former-leader campaign is enabled
-            // on this lane. This is the only explicit election trigger.
+            // No automatic elect or former-leader campaign is enabled on this
+            // lane. This is the only explicit election trigger.
             node.trigger()
                 .elect(true)
                 .await
@@ -971,20 +1017,45 @@ impl Replication {
             }
         }
         let previous = contacts
-            .get(&identity.node_id)
+            .remove(&identity.node_id)
             .filter(|contact| contact.identity == identity);
-        let applied = applied
-            .as_ref()
-            .map(LogPosition::from_log_id)
-            .or_else(|| previous.and_then(|contact| contact.applied));
+        let (known, writes) = previous
+            .map(|contact| (contact.applied, contact.writes))
+            .unwrap_or_default();
+        let applied = applied.as_ref().map(LogPosition::from_log_id).or(known);
         contacts.insert(
             identity.node_id,
             PeerContact {
                 identity,
                 at: self.clock().now(),
                 applied,
+                writes,
             },
         );
+    }
+
+    /// Keeps how long `peer` took to store a write and answer, or how long
+    /// this node waited for that in vain.
+    fn record_write(&self, peer: PeerIdentity, took: Duration) {
+        let now = self.clock().now();
+        if let Some(contact) = self
+            .contacts
+            .lock()
+            .unwrap()
+            .get_mut(&peer.node_id)
+            .filter(|contact| contact.identity == peer)
+        {
+            contact.writes.push(now, took);
+        }
+    }
+
+    /// Whether `peer` answered this node within the shortest election wait.
+    fn answers(&self, peer: Uuid) -> bool {
+        let now = self.clock().now();
+        let contacts = self.contacts.lock().unwrap();
+        contacts
+            .get(&peer)
+            .is_some_and(|contact| now.saturating_duration_since(contact.at) < ELECTION_MIN)
     }
 
     pub(crate) fn gate(&self, request: GateRequest<'_>) -> io::Result<()> {
@@ -1944,6 +2015,8 @@ impl Replication {
         timeout: Duration,
     ) -> io::Result<Response> {
         let mut established = false;
+        let stores = matches!(&request, Request::Append(append, _) if !append.entries.is_empty());
+        let sent = self.clock().now();
         let result = deadline(self.clock(), timeout, async {
             let (_, responder, _) = request_policy(&request);
             let session = self.sessions.connect(self, peer).await?;
@@ -1956,12 +2029,21 @@ impl Replication {
             Ok(response)
         })
         .await;
-        if established
+        let late = established
             && result
                 .as_ref()
-                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut)
-        {
+                .is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
+        if late {
             self.record_renewal_peer_loss(peer.identity.node_id);
+        }
+        if stores && (late || matches!(result, Ok(Response::Append(Ok(_), _)))) {
+            // One that came too late took at least the whole wait.
+            let took = if late {
+                Duration::from_millis(crate::raft::RPC_DEADLINE_MS)
+            } else {
+                self.clock().now().saturating_duration_since(sent)
+            };
+            self.record_write(peer.identity, took);
         }
         result
     }
@@ -2349,6 +2431,17 @@ fn consensus_voter(peer: PeerIdentity, state: &openraft::RaftState<Types>) -> bo
 /// them. Once it reaches the checkpoint, its own configuration governs.
 fn behind_seed(seed: Option<Revision>, committed: &crate::raft::Membership) -> bool {
     seed.is_some_and(|seed| committed.log_id().is_none_or(|id| id.index < seed.index))
+}
+
+/// The voters that `admission::voter` accepts, so those that can finish a
+/// change.
+fn voters_of_every_set(membership: &crate::raft::Membership) -> BTreeSet<Uuid> {
+    let mut sets = membership.get_joint_config().iter();
+    let mut voters = sets.next().cloned().unwrap_or_default();
+    for set in sets {
+        voters.retain(|id| set.contains(id));
+    }
+    voters
 }
 
 fn voter_authority(peer: PeerIdentity, state: &openraft::RaftState<Types>) -> bool {

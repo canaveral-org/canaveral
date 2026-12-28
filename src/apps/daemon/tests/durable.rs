@@ -1419,9 +1419,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (65, 47));
+    assert_eq!((schema, raft), (66, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP53");
+    assert_eq!(snapshot, "CNVSNP54");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1570,6 +1570,67 @@ async fn a_daemon_outlives_the_readers_of_its_output() {
     assert!(signalled.success());
     let ended = timeout(TIMEOUT, process.wait()).await.unwrap().unwrap();
     assert!(ended.success(), "{ended}");
+}
+
+/// Raft never goes on after a failed write, and every request fails then. The
+/// daemon ends itself, so that its service manager starts it again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn control_ends_after_a_failed_write_and_starts_again() {
+    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+    for command in [Daemon::command, Daemon::replicated_command] {
+        let work = &WorkingDirectory::new();
+        // An operator session belongs to one address, so both starts share it.
+        let command = command(work, replication_address().port());
+        // A write past the limit then fails, instead of ending the process.
+        let mut limited = Command::new("/bin/sh");
+        limited
+            .args(["-c", "trap '' XFSZ; exec \"$@\"", "sh", BIN])
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut daemon = Daemon::from_child(limited.spawn().unwrap()).await;
+        daemon.login(work).await;
+        let created = daemon
+            .cli(work, &["org", "create", "Kept", "--self-owner"])
+            .await;
+
+        prlimit(
+            Pid::from_raw(daemon.process.id().unwrap() as i32),
+            Resource::Fsize,
+            Rlimit {
+                current: Some(1),
+                maximum: Some(1),
+            },
+        )
+        .unwrap();
+        // Control writes its clock every second.
+        let ended = timeout(TIMEOUT, daemon.process.wait())
+            .await
+            .expect("control kept running on a store that can't go on")
+            .unwrap();
+        assert_eq!(ended.code(), Some(2));
+        let logs = daemon.logs.await.unwrap().join("\n");
+        assert!(logs.contains("control_store_stopped"), "{logs}");
+        assert!(
+            logs.contains("control ended because its store could not read or save its data"),
+            "{logs}"
+        );
+
+        let mut again = Command::new(BIN);
+        again
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let daemon = Daemon::from_child(again.spawn().unwrap()).await;
+        let kept = daemon.cli(work, &["org", "list"]).await;
+        assert_eq!(kept["items"][0]["id"], created["organisation"]["id"]);
+        daemon.stop("-TERM").await;
+    }
 }
 
 #[tokio::test]
@@ -2046,14 +2107,18 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
 
+    // Nobody could finish a change that keeps none of the current voters.
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    let (status, body) = prepare(Uuid::new_v4(), &replace).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
+
     // Beside a service, a learner can neither join nor replace the only
     // voter, but it can leave.
     create_service().await;
-    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
     refused(prepare(Uuid::new_v4(), &promote).await);
-    let replace = json!({"Transition":{"voters":[other],
-        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
     refused(prepare(Uuid::new_v4(), &replace).await);
     // The command line passes the explanation on.
     let request = control.path().join("promote.json");
