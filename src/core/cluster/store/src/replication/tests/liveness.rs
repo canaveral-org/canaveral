@@ -1202,16 +1202,32 @@ async fn a_departing_leader_keeps_leading_until_a_voter_that_stays_answers() {
         matches!(halfway, Err(MembershipError::CheckpointRequired(_))),
         "{halfway:?}"
     );
-    let term = || leaving.raft.metrics().borrow_watched().current_term;
-    let led = term();
+    let led = leaving.raft.metrics().borrow_watched().current_term;
+    let still_leads = || {
+        for index in [0, 1, 3, 4] {
+            let metrics = group.node(index).raft.metrics();
+            let metrics = metrics.borrow_watched();
+            let seen = (metrics.current_leader, metrics.current_term);
+            assert_eq!(seen, (Some(group.id(0)), led), "node {index}");
+        }
+    };
     tokio::time::sleep(20 * ELECTION_MIN).await;
-    assert_eq!(term(), led);
-    for index in [0, 1, 3, 4] {
-        let metrics = group.node(index).raft.metrics();
-        assert_eq!(metrics.borrow_watched().current_leader, Some(group.id(0)));
-    }
+    still_leads();
 
+    // It answers again, but it would lose an election until it has stored
+    // what the others committed without it.
+    let withhold = |withhold| {
+        group
+            .network
+            .withhold_entries(group.id(0), group.id(2), withhold)
+    };
+    withhold(true);
     cut_off(false);
+    tokio::time::sleep(20 * ELECTION_MIN).await;
+    assert!(cluster.answers(group.id(2)));
+    still_leads();
+
+    withhold(false);
     let next = || {
         (0..5).find_map(|index| {
             let leader = group
