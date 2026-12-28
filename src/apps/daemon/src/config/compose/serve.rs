@@ -813,13 +813,19 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 enrolment.enable_ordinary_renewal(&store, ordinary_renewal).await?;
             }
         }
-        let first_host = replica.as_ref().filter(|replica| {
-            replica.is_bootstrap()
-                && host
-                && ordinary_renewal.enabled()
-                && node_enrolment::executor::is_configured()
+        // Every control node can run containers through its host executor,
+        // also one that joined as a host and became a control node later.
+        let host_role = replica.as_ref().filter(|_| {
+            host && ordinary_renewal.enabled() && node_enrolment::executor::is_configured()
         });
-        let member_mesh = first_host.map(|_| {
+        let local_volumes = control
+            && host
+            && serves_volumes(
+                replica.as_ref().is_some_and(|replica| !replica.is_bootstrap()),
+                node_enrolment::executor::is_configured(),
+                &state,
+            );
+        let member_mesh = host_role.map(|_| {
             let member_mesh = mesh.clone().member();
             enrolment.set_local_placement_probe(member_mesh.probe.clone());
             member_mesh
@@ -829,7 +835,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let volumes = {
             let stop = stop_receiver.clone();
             async {
-                if control && host {
+                if local_volumes {
                     bootstrap.node.run_local_volumes(
                         Arc::clone(&store),
                         &state,
@@ -840,7 +846,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         #[cfg(not(target_os = "linux"))]
-        let volumes = std::future::ready(());
+        let volumes = {
+            let _ = local_volumes;
+            std::future::ready(())
+        };
         // After a restore, anything that lets work run waits. The API answers.
         let held = state_backup::hold(&state).shared();
         let stop = stop_receiver.clone();
@@ -885,11 +894,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
             }
         };
         let inventory = async {
-            if host && first_host.is_none() {
-                bootstrap
-                    .node
-                    .report(&*store, &state, change_signal.clone())
-                    .await;
+            if host {
+                let node = bootstrap.node;
+                node.report(&*store, &state, change_signal.clone(), async || {
+                    host_role.is_none()
+                        || node_enrolment::reports_from_its_store(&store, node.actor()).await
+                })
+                .await;
                 return Err(local("host role stopped"));
             }
             std::future::pending::<Result<(), Failure>>().await
@@ -969,7 +980,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                         change_signal.as_ref(),
                     )
                 };
-                if let Some((replica, member_mesh)) = first_host.zip(member_mesh) {
+                if let Some((replica, member_mesh)) = host_role.zip(member_mesh) {
                     let enrolling =
                         enrol_bootstrap_host(async || replica.host_member(&state, &store).await);
                     tokio::pin!(enrolling);
@@ -995,13 +1006,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                             tracing::error!(
                                 condition = "bootstrap_host_role_stopped",
                                 error = ?result.err(),
-                                "first voter host role stopped",
+                                "host role of this control node stopped",
                             );
                         }
                         Err(error) => {
                             tracing::error!(
                                 condition = "bootstrap_host_enrolment_stopped", %error,
-                                "first voter host enrolment stopped",
+                                "host role of this control node could not start",
                             );
                             drop(member_mesh);
                         }
@@ -1011,7 +1022,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     }
                 }
                 control_mesh().await;
-                if first_host.is_none() {
+                if host_role.is_none() {
                     return Err(local("local mesh supervision stopped"));
                 }
                 tracing::error!(
@@ -1080,6 +1091,14 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
     result.and(close)
 }
 
+/// Whether this process serves the volumes of its machine. With a host
+/// executor, those of a joined host belong to that executor, also before the
+/// host role runs. This process keeps serving the first voter's, and those of
+/// a joined host that an earlier version already served here.
+fn serves_volumes(joined: bool, executor: bool, state: &std::path::Path) -> bool {
+    !(joined && executor) || state.join("volumes").exists()
+}
+
 const STORE_STOPPED: &str = "control ended because its store could not read or save its data, \
      or refused a change. It has to start again. The log lines before this one name the cause, \
      often a disk that is full or broken";
@@ -1131,6 +1150,16 @@ mod tests {
 
     fn address(text: &str) -> Option<SocketAddr> {
         Some(text.parse().unwrap())
+    }
+
+    #[test]
+    fn a_joined_host_leaves_its_volumes_to_its_executor() {
+        let state = tempfile::tempdir().unwrap();
+        assert!(!serves_volumes(true, true, state.path()));
+        assert!(serves_volumes(false, true, state.path()));
+        assert!(serves_volumes(true, false, state.path()));
+        std::fs::create_dir(state.path().join("volumes")).unwrap();
+        assert!(serves_volumes(true, true, state.path()));
     }
 
     #[test]

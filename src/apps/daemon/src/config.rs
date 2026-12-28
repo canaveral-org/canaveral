@@ -45,7 +45,7 @@ async fn enrol_bootstrap_host<T>(
                 tracing::warn!(
                     condition = "bootstrap_host_enrolment_retry", %error,
                     retry_seconds = delay.as_secs(),
-                    "first voter host enrolment will retry",
+                    "host role of this control node will retry",
                 );
                 tokio::time::sleep(delay).await;
                 delay = (delay * 2).min(Duration::from_secs(15));
