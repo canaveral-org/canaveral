@@ -353,9 +353,36 @@ impl Case<'_> {
             }
             if started.elapsed().as_secs() >= seconds {
                 Seen(self.local.to_owned()).explain();
+                self.explain_names().await;
                 panic!("timed out: {what}");
             }
             tokio::time::sleep(self.member.next_pause(passed)).await;
+        }
+    }
+
+    /// What control publishes to each execution, and what it can look up.
+    async fn explain_names(&self) {
+        for entry in std::fs::read_dir(self.local.join("queue")).unwrap() {
+            let path = entry.unwrap().path();
+            if path.to_string_lossy().ends_with("-intent.json") {
+                let intent: serde_json::Value =
+                    serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                let consumer = serde_json::from_value(intent["dispatch"]["work"].clone()).unwrap();
+                let query = Query {
+                    actor: Actor::Node(self.subject.actor()),
+                    at: now(),
+                    kind: QueryKind::ProjectEndpoints { consumer },
+                };
+                let answer = self.store.read(query).await.unwrap();
+                println!("{consumer:?}: {:?}", answer.map(|reply| reply.value));
+            }
+            for name in ["lasting", "hello"] {
+                let name = format!("{name}.{}", canaveral_network::PROJECT_ZONE);
+                let watch = DnsWatch::start(self.root, &path, &name, "lookup", "watch", 2, None);
+                if watch.is_some() {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
         }
     }
 
