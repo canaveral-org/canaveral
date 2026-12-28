@@ -2050,6 +2050,7 @@ pub(super) async fn exchange(
             | Reply::MicroVmV1 { .. }
             | Reply::MicroVmAgentV1 {}
             | Reply::OutputOfferV1 { .. }
+            | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
@@ -2246,6 +2247,30 @@ fn pinned_voter(
     Ok(subject.actor())
 }
 
+/// Which control node, by its advertised address, an output poll goes to and
+/// how. Every control node serves the API, and each one relays reads only to
+/// the nodes that poll it.
+#[cfg(any(test, target_os = "linux"))]
+pub(super) struct OutputPoll<'a> {
+    pub(super) endpoint: usize,
+    /// Serve reads until control ends the session. Without it, serve one
+    /// offer, as a control node on the previous version expects.
+    pub(super) session: bool,
+    /// The control nodes that another address already polls.
+    pub(super) polled: &'a std::sync::Mutex<std::collections::BTreeSet<Uuid>>,
+}
+
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum OutputPolled {
+    Served,
+    /// Control closed the connection on the session request, as one on the
+    /// previous version does. A broken connection looks the same.
+    Closed,
+    /// There is no such address, or its control node is already polled.
+    Unused,
+}
+
 /// Asks one control node about this machine's AI models.
 pub(super) async fn contact_models(
     state: &MemberState,
@@ -2345,53 +2370,116 @@ pub(super) async fn connect_as(
     Ok(stream)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 pub(super) async fn poll_output(
     state: &MemberState,
     expected: SubjectId,
+    poll: OutputPoll<'_>,
     retained: Vec<canaverald::container_output::Slot>,
     read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
     expire: impl Fn(Vec<canaverald::container_output::Slot>),
-) -> Result<(), Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
-    let mut stream = connect_as(state, expected).await?;
-    write_frame(
-        &mut stream,
-        &Request::OutputPollV1 {
-            retained: retained.clone(),
-        },
-        REQUEST_LIMIT,
-    )
-    .await?;
-    let Reply::OutputOfferV1 { reads, expired } =
-        read_frame(&mut stream, super::output::OFFER_BYTES).await?
-    else {
+) -> Result<OutputPolled, Failure> {
+    struct Polled<'a>(&'a std::sync::Mutex<std::collections::BTreeSet<Uuid>>, Uuid);
+    impl Drop for Polled<'_> {
+        fn drop(&mut self) {
+            self.0.lock().expect("polled control").remove(&self.1);
+        }
+    }
+    let (subject, key) = state.local_identity()?;
+    if subject != expected {
+        return Err(crypto_error());
+    }
+    let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    if reads.len() > usize::from(MAX_SERVICE_REPLICAS)
-        || reads.iter().any(|read| !read.slot.valid())
-        || expired.len() > retained.len()
-        || expired.iter().any(|slot| !retained.contains(slot))
+    let Some(endpoint) = state.endpoints.get(poll.endpoint) else {
+        return Ok(OutputPolled::Unused);
+    };
+    let mut stream = connect(
+        std::slice::from_ref(endpoint),
+        &state.authorities,
+        Some((&key, certificate)),
+    )
+    .await?;
+    let control = pinned_voter(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    if !poll
+        .polled
+        .lock()
+        .expect("polled control")
+        .insert(control.node_id)
     {
-        return Err(crypto_error());
+        return Ok(OutputPolled::Unused);
     }
-    expire(expired);
-    for request in reads {
-        let mut tail = read(request);
-        if !tail.valid_host_reply() {
-            tail = Tail::TailGone;
+    let _polled = Polled(poll.polled, control.node_id);
+    serve_output(&mut stream, poll.session, retained, read, expire).await
+}
+
+#[cfg(any(test, target_os = "linux"))]
+pub(super) async fn serve_output(
+    stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
+    session: bool,
+    retained: Vec<canaverald::container_output::Slot>,
+    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
+    expire: impl Fn(Vec<canaverald::container_output::Slot>),
+) -> Result<OutputPolled, Failure> {
+    use canaverald::container_output::{Tail, FRAME_BYTES};
+    let request = if session {
+        Request::OutputPollV2 {
+            retained: retained.clone(),
         }
-        write_frame(
-            &mut stream,
-            &super::output::Answer {
-                slot: request.slot,
-                tail,
-            },
-            FRAME_BYTES,
-        )
-        .await?;
+    } else {
+        Request::OutputPollV1 {
+            retained: retained.clone(),
+        }
+    };
+    write_frame(stream, &request, REQUEST_LIMIT).await?;
+    let mut first = true;
+    loop {
+        let offer = read_frame(stream, super::output::OFFER_BYTES).await;
+        let (reads, expired, more) = match offer {
+            Ok(Reply::OutputOfferV1 { reads, expired }) if !session => (reads, expired, false),
+            Ok(Reply::OutputOfferV2 {
+                reads,
+                expired,
+                more,
+            }) if session => (reads, expired, more),
+            Err(Failure::Network) if session && first => return Ok(OutputPolled::Closed),
+            Err(error) => return Err(error),
+            Ok(_) => return Err(crypto_error()),
+        };
+        first = false;
+        if reads.len() > usize::from(MAX_SERVICE_REPLICAS)
+            || reads.iter().any(|read| !read.valid())
+            || expired.len() > retained.len()
+            || expired.iter().any(|slot| !retained.contains(slot))
+        {
+            return Err(crypto_error());
+        }
+        expire(expired);
+        for request in reads {
+            let mut tail = read(request);
+            if !tail.valid_host_reply(&request) {
+                tail = Tail::TailGone;
+            }
+            write_frame(
+                stream,
+                &super::output::Answer {
+                    slot: request.slot,
+                    tail,
+                },
+                FRAME_BYTES,
+            )
+            .await?;
+        }
+        if !more {
+            return Ok(OutputPolled::Served);
+        }
     }
-    Ok(())
 }
 
 /// Asks control for one client connection to a copy on this host. The
