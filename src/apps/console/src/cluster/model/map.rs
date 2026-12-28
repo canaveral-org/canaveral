@@ -210,6 +210,65 @@ pub struct ClusterMap {
     pub elsewhere: Vec<Tile>,
 }
 
+impl ClusterMap {
+    /// On how many machines the app is, with its name.
+    pub fn spread(&self, app: Id) -> Option<(&Tile, usize)> {
+        let of = |tile: &&Tile| tile.app == app && tile.kind != Kind::Volume;
+        let machines = self.machines.iter();
+        let here = machines.filter_map(|machine| machine.tiles.iter().find(of));
+        let machines = here.clone().count();
+        let nowhere = self.waiting.iter().map(|waiting| &waiting.tile);
+        let tile = here.chain(nowhere).chain(&self.elsewhere).find(of)?;
+        Some((tile, machines))
+    }
+
+    /// One tile for each app on the machines, by name.
+    pub fn apps(&self) -> Vec<&Tile> {
+        let tiles = self.machines.iter().flat_map(|machine| &machine.tiles);
+        let mut apps: Vec<&Tile> = Vec::new();
+        for tile in tiles.filter(|tile| tile.kind != Kind::Volume || tile.name.is_none()) {
+            if !apps.iter().any(|known| known.app == tile.app) {
+                apps.push(tile);
+            }
+        }
+        apps.sort_by_key(|tile| &tile.name);
+        apps
+    }
+}
+
+/// The most tiles that a card shows. The rest is a number.
+const TILES: usize = 6;
+/// The same for the small squares of a `dense` map.
+const SQUARES: usize = 12;
+
+/// Which `tiles` a card shows, and how many more there are. On a `dense` map
+/// the app that is `lit` up is one of them if it is there at all.
+pub fn shown(tiles: &[Tile], dense: bool, lit: Option<Id>) -> (Vec<&Tile>, usize) {
+    let most = if dense { SQUARES } else { TILES };
+    // One more in place of a number that would say "+1".
+    if tiles.len() <= most + 1 {
+        return (tiles.iter().collect(), 0);
+    }
+    let (first, rest) = tiles.split_at(most);
+    let mut shown: Vec<_> = first.iter().collect();
+    // A tile with a name can take another line, which moves the cards below
+    // it away from the pointer. Squares are all in one line.
+    if dense && hides(tiles, &shown, lit) {
+        // In the last place, so that the others stay where they are.
+        let hidden = rest.iter().find(|tile| Some(tile.app) == lit);
+        if let (Some(hidden), Some(last)) = (hidden, shown.last_mut()) {
+            *last = hidden;
+        }
+    }
+    (shown, rest.len())
+}
+
+/// Whether `lit` is one of the `tiles`, and none of those that are `shown`.
+pub fn hides(tiles: &[Tile], shown: &[&Tile], lit: Option<Id>) -> bool {
+    let is = |tile: &Tile| Some(tile.app) == lit;
+    tiles.iter().any(is) && !shown.iter().any(|tile| is(tile))
+}
+
 /// How many colours the apps share.
 pub const COLOURS: usize = 7;
 
@@ -736,6 +795,50 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::*;
+
+    #[test]
+    fn a_card_with_too_little_room_still_says_that_the_lit_app_is_there() {
+        let tile = |index: usize| Tile {
+            app: format!("2c000000-0000-4000-8000-{index:012}")
+                .parse()
+                .unwrap(),
+            kind: Kind::App,
+            name: Some(format!("app {index}")),
+            colour: 0,
+            copies: 1,
+            bytes: None,
+            removing: false,
+            tone: Tone::Good,
+            project: None,
+            opens: None,
+        };
+        let tiles: Vec<_> = (0..16).map(tile).collect();
+        let shows = |count: usize, dense, lit: Option<usize>| {
+            let tiles = &tiles[..count];
+            let lit = lit.map(|index| tiles[index].app);
+            let (shown, more) = shown(tiles, dense, lit);
+            let hides = hides(tiles, &shown, lit);
+            let place = |shown: &Tile| tiles.iter().position(|tile| tile == shown).unwrap();
+            let places: Vec<_> = shown.into_iter().map(place).collect();
+            (places, more, hides)
+        };
+        let first = |count| (0..count).collect::<Vec<_>>();
+        assert_eq!(shows(16, true, None), (first(12), 4, false));
+        // It is in sight already.
+        assert_eq!(shows(16, true, Some(1)), (first(12), 4, false));
+        // The other squares stay where they are.
+        let mut with = first(11);
+        with.push(14);
+        assert_eq!(shows(16, true, Some(14)), (with, 4, false));
+        // Tiles with names all stay, whatever is lit up, and the number says
+        // that it is there.
+        assert_eq!(shows(9, false, None), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(1)), (first(6), 3, false));
+        assert_eq!(shows(9, false, Some(8)), (first(6), 3, true));
+        // Never "+1", which takes as much room as the tile.
+        assert_eq!(shows(13, true, Some(12)), (first(13), 0, false));
+        assert_eq!(shows(7, false, Some(6)), (first(7), 0, false));
+    }
 
     const ONE: &str = "4d000000-0000-4000-8000-000000000001";
     const TWO: &str = "4d000000-0000-4000-8000-000000000002";
