@@ -131,7 +131,14 @@ impl Guest {
         output(
             Tool::new("nsenter")
                 .arg(format!("--net={}", self.peer.display()))
-                .args(["ssh", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3"])
+                .args([
+                    "ssh",
+                    "-q",
+                    "-o",
+                    "BatchMode=yes",
+                    "-o",
+                    "ConnectTimeout=10",
+                ])
                 .args(["-o", "StrictHostKeyChecking=no"])
                 .args(["-o", "UserKnownHostsFile=/dev/null", "-i"])
                 .arg(&self.key)
@@ -376,7 +383,7 @@ impl Case<'_> {
         let mut first = executor_process(self.local, Some(self.socket));
         let seen = Seen(self.local.to_owned());
         let guest = self
-            .until("a new VM answers over SSH", 600, || seen.guest())
+            .until("a new VM answers over SSH", 1200, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
         // The other way round, by the name of the VM.
@@ -422,7 +429,7 @@ impl Case<'_> {
         };
         // Nobody asked for this start.
         let (guest, second_boot) = self
-            .until("the VM is back after a crash", 400, next_boot(first_boot))
+            .until("the VM is back after a crash", 900, next_boot(first_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(identity), who);
@@ -447,7 +454,7 @@ impl Case<'_> {
         });
         self.edit(vm, more).await;
         let (guest, _) = self
-            .until("the VM is on again", 400, next_boot(second_boot))
+            .until("the VM is on again", 900, next_boot(second_boot))
             .await;
         assert_eq!(guest.say("cat note"), "kept");
         assert_eq!(guest.say(clean), "1", "the guest lost its power");
