@@ -2628,8 +2628,10 @@ fn respec(
         && protection(reader, object)? == PermanentProtection::FailoverProtected;
     let previous_count = value.spec.replica_count();
     let next_count = spec.replica_count();
-    let count_only =
-        value.spec.with_replica_count(next_count) == spec.with_replica_count(next_count);
+    // Which ports are open to clients changes nothing that runs, so that keeps
+    // the generation and every running copy too.
+    let running = |spec: &PermanentSpec| spec.with_replica_count(next_count).without_client_ports();
+    let count_only = running(&value.spec) == running(&spec);
     let stop = value.spec.stopped() || spec.stopped();
     let span = replica_span(reader, object, value)?;
     let retiring = span > previous_count;
@@ -2796,6 +2798,9 @@ pub(super) fn prepare_under(
         for volume in spec.volume_ids() {
             database::require_not_data(reader, project, volume)?;
         }
+        if rules.service_secrets() {
+            secrets::authorise_references(reader, identity, project, None, spec)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2923,6 +2928,14 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for a port open to clients before schema 67.
+            if !rules.service_client_ports()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.ports)
+                        .any(|port| port.clients.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Before schema 66, so was a route's HTTP redirect choice.
             if !rules.route_redirects()
                 && matches!(
@@ -2941,6 +2954,9 @@ pub(super) fn prepare_under(
             validate_spec(kind, &spec, *manager)?;
             for volume in spec.volume_ids() {
                 database::require_not_data(reader, project, volume)?;
+            }
+            if rules.service_secrets() {
+                secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
             }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;

@@ -158,6 +158,26 @@ impl Validate for ClearVolumeHoldParams {
 
 pub type ClearVolumeHoldRequest = VolumeRecoveryInput;
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConnectServiceParams {
+    pub organisation_id: Id,
+    pub port_name: String,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for ConnectServiceParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        validate::field(&self.port_name, "portName", &[Check::MinLength(1), Check::MaxLength(63), Check::Pattern("^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")])?;
+        self.port_name.validate().map_err(|e| e.within("portName"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum CreateDatabaseCreatedBody {
@@ -369,6 +389,25 @@ impl Validate for CreateRouteParams {
 }
 
 pub type CreateRouteRequest = RouteWrite;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateSecretParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for CreateSecretParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type CreateSecretRequest = SecretPut;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -697,6 +736,23 @@ pub struct DeleteRouteParams {
 }
 
 impl Validate for DeleteRouteParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteSecretParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for DeleteSecretParams {
     fn validate(&self) -> Result<(), Invalid> {
         self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
         self.project_id.validate().map_err(|e| e.within("projectId"))?;
@@ -1776,6 +1832,23 @@ impl Validate for GetRouteParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GetSecretParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for GetSecretParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GetServiceMetricsParams {
     pub organisation_id: Id,
     pub project_id: Id,
@@ -2515,6 +2588,28 @@ impl Validate for ListRoutesParams {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListSecretsParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    pub organisation_id: Id,
+    pub project_id: Id,
+}
+
+impl Validate for ListSecretsParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.cursor.validate().map_err(|e| e.within("cursor"))?;
+        validate::field(&self.limit, "limit", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(200))])?;
+        self.limit.validate().map_err(|e| e.within("limit"))?;
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListServicesParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cursor: Option<Cursor>,
@@ -2843,6 +2938,25 @@ impl Validate for RenewEphemeralParams {
 }
 
 pub type RenewEphemeralRequest = EphemeralRenew;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplaceSecretParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for ReplaceSecretParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type ReplaceSecretRequest = SecretPatch;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -5983,6 +6097,121 @@ impl PublishIngressResponse {
     }
 }
 
+/// The successes of `listSecrets`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListSecretsResponse {
+    /// 200
+    Ok(SecretPage),
+}
+
+impl ListSecretsResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `deleteSecret`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DeleteSecretResponse {
+    /// 204
+    NoContent,
+}
+
+impl DeleteSecretResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::NoContent => 204,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `getSecret`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GetSecretResponse {
+    /// 200
+    Ok(SecretResource),
+}
+
+impl GetSecretResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `replaceSecret`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ReplaceSecretResponse {
+    /// 200
+    Ok(SecretResource),
+}
+
+impl ReplaceSecretResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `createSecret`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CreateSecretResponse {
+    /// 201
+    Created(SecretResource),
+}
+
+impl CreateSecretResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Created(_) => 201,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Created(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
 /// The successes of `listServices`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListServicesResponse {
@@ -6140,6 +6369,29 @@ impl GetServiceMetricsResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::Ok(body) => serde_json::to_vec(body).map(Some),
+        }
+    }
+}
+
+/// The successes of `connectService`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ConnectServiceResponse {
+    /// 101
+    SwitchingProtocols,
+}
+
+impl ConnectServiceResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::SwitchingProtocols => 101,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::SwitchingProtocols => Ok(None),
         }
     }
 }
