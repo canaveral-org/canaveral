@@ -239,6 +239,39 @@ async fn propose(
     }
 }
 
+/// The refusal or the committed outcome of a command, without proposing it.
+/// `None` is new work that its caller may ask for.
+async fn settled(
+    store: &impl Store,
+    actor: Actor,
+    mutation: &Mutation,
+    operation: Option<&Operation>,
+) -> Result<Option<Applied>, Failure> {
+    let at = now();
+    let command = CommandV2 {
+        actor,
+        at,
+        operation: operation.cloned(),
+        if_match: None,
+        mutation: mutation.clone(),
+    };
+    let view = store
+        .read(Query {
+            actor,
+            at,
+            kind: QueryKind::Replay(Box::new(command)),
+        })
+        .await
+        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        .map_err(Failure::Api)?;
+    match view.value {
+        View::Replay(None) => Ok(None),
+        View::Replay(Some(Outcome::V1(Applied::Rejected(code)))) => Err(Failure::Api(code)),
+        View::Replay(Some(Outcome::V1(outcome))) => Ok(Some(outcome)),
+        _ => Err(Failure::Api(ErrorCode::Internal)),
+    }
+}
+
 async fn control_identity(
     store: &SqliteStore,
     directory: &Path,
@@ -2899,17 +2932,17 @@ async fn enrol(
         endpoints: vec![],
     };
     let material = serde_json::to_vec(&mutation).map_err(|_| crypto_error())?;
-    let outcome = propose(
-        store,
-        signal,
-        Actor::Join(verifier),
-        mutation,
-        Some(Operation {
-            id: operation_id,
-            fingerprint: Fingerprint::of(&material),
-        }),
-    )
-    .await?;
+    let actor = Actor::Join(verifier);
+    let operation = Some(Operation {
+        id: operation_id,
+        fingerprint: Fingerprint::of(&material),
+    });
+    // A proposal is written to the log of each control node, also one that
+    // apply then refuses. Settle the token and a retry with a read first.
+    let outcome = match settled(store, actor, &mutation, operation.as_ref()).await? {
+        Some(outcome) => outcome,
+        None => propose(store, signal, actor, mutation, operation).await?,
+    };
     let Applied::Resource(Resource::Node(record)) = outcome else {
         return Err(crypto_error());
     };
@@ -5853,6 +5886,7 @@ mod tests {
             code: ErrorCode::InvalidCredentials,
         })
         .unwrap();
+        let written = store.health().await.unwrap().last_applied;
         for credential in [&unknown, &expired, &revoked] {
             let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
             let invalid = request(connection.get_ref().1, &original_key, node_id, credential);
@@ -5873,6 +5907,11 @@ mod tests {
                 "bad credentials did not receive the common refusal"
             );
         }
+        assert_eq!(
+            store.health().await.unwrap().last_applied,
+            written,
+            "a refused join was written to the log"
+        );
         let mut incorrect = connect(&[endpoint], &trusted, None).await.unwrap();
         let wrong_id = request(incorrect.get_ref().1, &original_key, Uuid::new_v4(), &token);
         let err = exchange(&mut incorrect, &wrong_id).await.err();
