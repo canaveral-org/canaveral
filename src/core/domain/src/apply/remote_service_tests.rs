@@ -2815,6 +2815,11 @@ fn remote_launch_edits_wait_for_old_permit_cleanup_before_replacement() {
             }
             _ => unreachable!(),
         }
+        // Another port as well, so both copies stop before new ones start.
+        service.containers[0].ports.push(ServicePort {
+            name: "extra".into(),
+            port: 9091,
+        });
         let edited = resource_reply(run(
             &mut tx,
             command(

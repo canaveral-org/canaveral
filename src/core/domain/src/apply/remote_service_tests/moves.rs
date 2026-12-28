@@ -232,20 +232,20 @@ impl Cluster {
                         }
                         continue;
                     }
+                    let broken = work.work.generation() >= self.broken_from;
                     let result = match last {
-                        _ if work.images.is_empty() || deleting => RemoteResult::Absent,
-                        None => RemoteResult::Accepted,
-                        Some(RemoteResult::Accepted)
-                            if work.work.generation() >= self.broken_from =>
-                        {
-                            RemoteResult::Accepted
-                        }
+                        _ if work.images.is_empty() || deleting => Some(RemoteResult::Absent),
+                        None => Some(RemoteResult::Accepted),
+                        // It never comes up, so there is nothing to report.
+                        Some(RemoteResult::Accepted) if broken => None,
                         Some(RemoteResult::Accepted | RemoteResult::Started) => {
-                            RemoteResult::Started
+                            Some(RemoteResult::Started)
                         }
                         other => panic!("unexpected progress {other:?}"),
                     };
-                    self.report(work.work, result);
+                    if let Some(result) = result {
+                        self.report(work.work, result);
+                    }
                 }
                 let Some(next) = next else { break };
                 after = Some(next);
@@ -365,6 +365,7 @@ impl Cluster {
                         && matches!(
                             key,
                             RecordKey::ServiceMoves(_)
+                                | RecordKey::ServiceRollout(_)
                                 | RecordKey::PermanentPermit(..)
                                 | RecordKey::PermanentReservation(_)
                         )
