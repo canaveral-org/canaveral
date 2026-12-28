@@ -2816,3 +2816,82 @@ fn rewrite_entry(
         journal.store(&state).unwrap();
     }
 }
+
+#[test]
+fn a_full_journal_still_stops_and_destroys_what_it_holds() {
+    let full = Outcome::Refused(Refusal::Capacity);
+    let id = req(1)
+        .execution
+        .object(ObjectPrefix::CURRENT, &replica().containers[0].name);
+    for stored in [MAX_RECEIPTS, MAX_RECEIPTS + RESERVED_REFUSALS] {
+        let (dir, fake, mut driver) = fixture();
+        advance(&mut driver, 2);
+        // Steps of launches that finished long ago.
+        let mut finished = req(1);
+        finished.execution.permit = finished.execution.workload;
+        let old = (100..).map(|number| {
+            let receipt = Receipt {
+                execution: finished.execution,
+                operation: Operation::Mutate(Effect::Stop),
+                outcome: Outcome::Applied(Effect::Stop),
+            };
+            (req(number).operation, receipt)
+        });
+        let room = stored - driver.state.receipts.len() - 1;
+        driver.state.receipts.extend(old.take(room));
+        // What the version before this one answered, and kept.
+        let stop = Operation::Mutate(Effect::Stop);
+        driver.record(req(3), stop, full.clone()).unwrap();
+        drop(driver);
+        let mut driver = reopen(&dir, &fake);
+        assert_eq!(driver.state.receipts.len(), stored);
+
+        // Nothing new starts, and a stop that has nothing to stop adds nothing.
+        if stored == MAX_RECEIPTS {
+            assert_eq!(run(&mut driver, Effect::Start, req(20)).unwrap(), full);
+        } else {
+            assert!(matches!(
+                run(&mut driver, Effect::Start, req(20)),
+                Err(Error::ReceiptCapacity)
+            ));
+        }
+        let before = driver.state.receipts.len();
+        let mut unknown = req(21);
+        unknown.execution.permit = unknown.execution.organisation;
+        for effect in [Effect::Stop, Effect::Destroy] {
+            assert_eq!(
+                run(&mut driver, effect, unknown).unwrap(),
+                Outcome::Refused(Refusal::StaleExecution)
+            );
+        }
+        assert_eq!(
+            run(&mut driver, Effect::Destroy, req(4)).unwrap(),
+            Outcome::Refused(Refusal::WrongPhase)
+        );
+        assert_eq!(driver.state.receipts.len(), before);
+
+        // Room or not, somebody else's object is never touched.
+        let own = |root| fake.0.lock().unwrap().objects.get_mut(&id).unwrap().root = root;
+        own(Uuid::nil());
+        assert_eq!(
+            run(&mut driver, Effect::Stop, req(3)).unwrap(),
+            Outcome::Refused(Refusal::Ownership)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..2]);
+        own(driver.root);
+
+        for (effect, number) in [(Effect::Stop, 3), (Effect::Destroy, 4)] {
+            assert_eq!(
+                run(&mut driver, effect, req(number)).unwrap(),
+                Outcome::Applied(effect)
+            );
+            drop(driver);
+            driver = reopen(&dir, &fake);
+            assert_eq!(
+                run(&mut driver, effect, req(number)).unwrap(),
+                Outcome::Applied(effect)
+            );
+        }
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS);
+    }
+}

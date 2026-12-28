@@ -12988,7 +12988,9 @@ coverage:
       - container-limit:processes
     checks:
       - job: core/container
-        tests: [canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect]
+        tests:
+          - canaveral_container::runtime::tests::invalid_inputs_and_wrong_phase_have_no_effect
+          - canaveral_container::runtime::tests::a_full_journal_still_stops_and_destroys_what_it_holds
   - capabilities:
       - container-error:Io
       - container-error:Journal
