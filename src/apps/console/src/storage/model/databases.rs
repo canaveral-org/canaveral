@@ -19,6 +19,8 @@ pub struct ServiceName {
     pub leaving: bool,
     /// Someone stopped it, so nothing is expected of it.
     pub stopped: bool,
+    /// The names of its ports, unless this version cannot read them all.
+    pub ports: Option<Vec<String>>,
     pub volumes: Vec<UsedVolume>,
 }
 
@@ -30,6 +32,12 @@ pub struct UsedVolume {
 }
 
 impl ServiceName {
+    /// Whether it is certain that it has no port of this name.
+    pub fn lacks_port(&self, name: &str) -> bool {
+        let ports = self.ports.as_ref();
+        ports.is_some_and(|ports| !ports.iter().any(|port| port == name))
+    }
+
     /// The same service once it is being removed, which its name says too.
     pub fn leave(self) -> Self {
         Self {
@@ -167,6 +175,7 @@ mod tests {
                 name: "Example API".into(),
                 leaving: false,
                 stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
             ServiceName {
@@ -174,6 +183,7 @@ mod tests {
                 name: "Example Worker".into(),
                 leaving: false,
                 stopped: false,
+                ports: None,
                 volumes: Vec::new(),
             },
         ];
@@ -194,6 +204,7 @@ mod tests {
             name: name.into(),
             leaving: false,
             stopped: false,
+            ports: None,
             volumes: Vec::new(),
         };
         let services = [service("api"), service("worker").leave()];

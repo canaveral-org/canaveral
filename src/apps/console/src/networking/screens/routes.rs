@@ -40,12 +40,13 @@ const SERVICE_BACKEND: usize = 0;
 /// What the routes publish. The list does not tell, so each is asked for.
 enum Reach {
     NotRead,
-    Of(BTreeMap<Id, Published>),
+    /// Of each route that was asked for, or none where that could not be read.
+    Of(BTreeMap<Id, Option<Published>>),
     Failed,
 }
 
 impl Reach {
-    /// How a route does, in the words of the canvas, or nothing before the first
+    /// How a route does, in the words of the canvas, or nothing before its first
     /// answer. `services` are those of the project, once they are read.
     fn state(
         &self,
@@ -60,13 +61,17 @@ impl Reach {
         let backend = &route.spec.workload.config.backend;
         if let (PermanentRouteConfigBackend::Service(to), Some(services)) = (backend, services) {
             match services.iter().find(|known| known.id == to.service_id) {
+                Some(service) if service.lacks_port(&to.port) => {
+                    let gone = canvas::port_gone(&service.name, &to.port);
+                    return Some((Tone::Danger, gone));
+                }
                 Some(service) => stopped = service.stopped,
                 None => return Some((Tone::Danger, words::SERVICE_GONE.into())),
             }
         }
         let read = match self {
             Self::NotRead => return None,
-            Self::Of(read) => read.get(&route.id),
+            Self::Of(read) => read.get(&route.id)?.as_ref(),
             Self::Failed => None,
         };
         let state = match read {
@@ -81,7 +86,7 @@ impl Reach {
 /// The routes that are asked for what they publish, while they are on screen.
 struct Reading {
     routes: Vec<(Id, bool)>,
-    _published: Entity<Live<BTreeMap<Id, Published>>>,
+    _published: Entity<Live<BTreeMap<Id, Option<Published>>>>,
     _observing: Subscription,
 }
 
@@ -172,7 +177,13 @@ impl RoutesScreen {
         let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
-                cx.observe(&session, |_, _, cx| cx.notify()),
+                cx.observe(&session, |this, session, cx| {
+                    // The next person may not see what this one saw.
+                    if session.read(cx).state().me().is_none() {
+                        this.rest();
+                    }
+                    cx.notify();
+                }),
                 cx.observe(&choice, |this, _, cx| this.follow(cx)),
             ],
             session,
@@ -212,6 +223,7 @@ impl RoutesScreen {
         if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
             return;
         }
+        self.rest();
         self.chosen = chosen.map(|key @ (organisation, project)| {
             let routes = live::routes(organisation, project, cx);
             let services = live::services(organisation, project, cx);
@@ -233,7 +245,7 @@ impl RoutesScreen {
     fn look_into(&mut self, organisation: Id, project: Id, cx: &mut Context<Self>) {
         let routes = self.routes().and_then(|it| it.read(cx).state().loaded());
         let Some(routes) = routes.filter(|routes| !routes.is_empty()) else {
-            return;
+            return self.rest();
         };
         let routes = routes.iter().map(|it| (it.id, words::is_https(it)));
         let routes: Vec<_> = routes.collect();
@@ -350,10 +362,9 @@ impl RoutesScreen {
         let reach = &self.reach;
         // Without them a card cannot say that the service is gone.
         let known = services.read(cx).state();
-        let known = known.has_answered().then(|| {
-            let list = known.loaded().map_or(&[][..], Vec::as_slice);
-            (list, service_names(&services, cx))
-        });
+        let known = known
+            .has_answered()
+            .then(|| known.loaded().map_or(&[][..], Vec::as_slice));
         let list = kit::live(
             "routes-data",
             routes.read(cx).state(),
@@ -366,11 +377,10 @@ impl RoutesScreen {
                 let cards = routes.iter().map(|route| {
                     let navigate = navigate.clone();
                     let to = Route::RouteDetail(organisation, project, route.id);
-                    let leads = words::leads_to(route, known.as_ref().map(|(_, names)| names));
                     card(
                         route,
-                        leads,
-                        reach.state(route, known.as_ref().map(|(services, _)| *services)),
+                        words::leads_to(route, known),
+                        reach.state(route, known),
                         Rc::new(move |window, cx| navigate(to, window, cx)),
                         cx,
                     )
@@ -411,13 +421,18 @@ fn card(
             kit::card_head(Symbol::Kind(look::Kind::Address), address, detail, cx)
                 .into_any_element(),
             kit::joined(look::Kind::Service, leads.ok(), nothing, cx).into_any_element(),
-            // This line is there before its words are, so nothing moves.
+            // This line is there before its words are, so nothing moves. What has
+            // no room beside the state goes below it.
             div()
                 .flex()
+                .flex_wrap()
                 .justify_between()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_1()
                 .min_h_5()
-                .children(state.map(|(tone, state)| kit::status(id("state"), tone, state, cx)))
+                .children(
+                    state.map(|(tone, state)| kit::status(id("state"), tone, state, cx).wraps()),
+                )
                 .child(kit::quiet(audience, cx))
                 .into_any_element(),
         ],
@@ -495,5 +510,37 @@ impl Render for RoutesScreen {
             .children(ProjectChoice::instead(&self.choice, cx))
             .children(list)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_route_nobody_asked_about_yet_has_no_state() {
+        let id = "6d000000-0000-4000-8000-000000000001";
+        let organisation = "9a000000-0000-4000-8000-000000000001";
+        let route: RouteResource = serde_json::from_value(json!({
+            "id": id, "version": 2, "generation": 3, "state": "desired",
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
+            "ingressRoutes": null,
+            "project": { "organisationId": organisation, "projectId": organisation },
+            "spec": { "name": "Example Web", "schemaVersion": 1, "workload": {
+                "kind": "route", "config": {
+                    "listener": { "kind": "https", "hostname": "app.example.com" },
+                    "backend": { "kind": "service", "serviceId": id, "port": "http" },
+                    "audience": "public",
+                },
+            } },
+        }))
+        .unwrap();
+        // The answer is of the routes that were there before this one.
+        assert_eq!(Reach::Of(BTreeMap::new()).state(&route, None), None);
+        let unread = Reach::Of(BTreeMap::from([(route.id, None)]));
+        let expected = (Tone::Idle, words::STATE_UNREAD.to_owned());
+        assert_eq!(unread.state(&route, None), Some(expected));
     }
 }

@@ -31,14 +31,14 @@ pub enum Published {
 }
 
 /// What each of `routes` publishes, by its ID and whether it has a hostname:
-/// `getHostname` or `getIngressPublication` for each. A route that this person
-/// may not see is left out.
+/// `getHostname` or `getIngressPublication` for each. None is with a route whose
+/// answer could not be read, or that this person may not see.
 pub fn published(
     organisation: Id,
     project: Id,
     routes: Vec<(Id, bool)>,
     cx: &mut App,
-) -> Entity<Live<BTreeMap<Id, Published>>> {
+) -> Entity<Live<BTreeMap<Id, Option<Published>>>> {
     cx.new(|cx| {
         Live::new(
             Arc::new(move |client: &CanaveralClient| {
@@ -58,10 +58,10 @@ pub fn published(
                                 let read = one(call, |value| serde_json::from_value(value).ok());
                                 found(read.await)?.map(Published::Port)
                             };
-                            Ok(published.map(|published| (id, published)))
+                            Ok((id, published))
                         }
                     });
-                    Ok(read.await?.into_iter().flatten().collect())
+                    Ok(read.await?.into_iter().collect())
                 })
             }),
             |_| false,
@@ -70,15 +70,19 @@ pub fn published(
     })
 }
 
-/// What was read, none in it where there is nothing, and none at all for what
-/// this person may not see.
+/// What was read, none in it where there is nothing, and none at all where only
+/// this answer could not be read. A failure that the others would meet too, such
+/// as no connection, is one of all of them.
 fn found<T>(answer: Result<T, Error>) -> Result<Option<Option<T>>, Error> {
     match answer {
         Ok(value) => Ok(Some(Some(value))),
         Err(error) => match error.code() {
             Some(ErrorCode::NotFound) => Ok(Some(None)),
-            Some(ErrorCode::Forbidden) => Ok(None),
-            _ => Err(error),
+            _ => match &error {
+                Error::Api(problem) if !matches!(problem.status, 401 | 429) => Ok(None),
+                Error::InvalidResponse(_) | Error::ResponseTooLarge { .. } => Ok(None),
+                _ => Err(error),
+            },
         },
     }
 }

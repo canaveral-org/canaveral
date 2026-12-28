@@ -223,8 +223,8 @@ pub fn counted(symbol: Symbol, words: impl Into<SharedString>, cx: &App) -> impl
         .child(words.into())
 }
 
-/// What a line leads to: its name, which is cut off when there is no room, and
-/// what must stay whole beside it, such as a port.
+/// What a line leads to: its name, which goes on below when there is no room, and
+/// what stays whole beside it, such as a port.
 pub struct End {
     name: String,
     detail: Option<String>,
@@ -283,13 +283,14 @@ pub fn joined(
         .items_center()
         .gap_2()
         .min_w_0()
-        .h_8()
+        .min_h_8()
+        .py_1p5()
         .px_3()
         .rounded(px(8.))
         .text_sm();
     div()
         .flex()
-        .items_center()
+        .items_start()
         .min_w_0()
         .child(line)
         .child(match to.map(Into::into) {
@@ -302,7 +303,7 @@ pub fn joined(
                         .size_4()
                         .text_color(kind_color(kind, cx)),
                 )
-                .child(div().min_w_0().truncate().child(name))
+                .child(div().min_w_0().child(name))
                 .children(detail.map(|detail| {
                     let quiet = hsla(palette(cx).quiet);
                     div().flex_none().text_color(quiet).child(detail)
@@ -312,7 +313,7 @@ pub fn joined(
                 .border_dashed()
                 .border_color(color)
                 .text_color(hsla(palette(cx).quiet))
-                .child(div().min_w_0().truncate().child(nothing)),
+                .child(div().min_w_0().child(nothing)),
         })
 }
 

@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::time::Duration;
+
 use canaveral_console::{
     model::{
         errors,
@@ -189,6 +191,103 @@ async fn a_route_whose_service_is_gone_says_so_and_one_unread_too(cx: &mut TestA
         "to Something on loan, port 5432, Could not be checked",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+}
+
+/// The hostname can be in order while what is behind it is not.
+#[gpui_kit::test]
+async fn a_route_to_a_port_that_its_service_lacks_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    let mut services = common::services();
+    services["items"][0]["spec"]["workload"]["config"]["containers"][0]["ports"] =
+        json!([{ "name": "metrics" }]);
+    fixture.answer_projects();
+    fixture
+        .api
+        .reply("listRoutes", FakeResponse::new(200, common::routes()));
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, services));
+    fixture.answer_published();
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    let expected = "HTTPS app.example.com, No such port, Example API has no port http";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+}
+
+/// The lists on the screen are read again.
+fn answer_again(fixture: &Fixture) {
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
+    fixture.answer_projects();
+}
+
+#[gpui_kit::test]
+async fn an_answer_that_cannot_be_read_leaves_the_other_routes_alone(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_projects();
+    for (operation, answer) in [
+        ("listRoutes", common::routes()),
+        ("listServices", common::services()),
+        ("getHostname", json!({ "state": 7 })),
+        ("getIngressPublication", common::publication()),
+    ] {
+        fixture.api.reply(operation, FakeResponse::new(200, answer));
+    }
+    visit(cx, window, &shell, Route::Routes);
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in [
+        "to Example API, port http, Could not be checked",
+        "to Something on loan, port 5432, Published",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+
+    // It is asked for again, like the others.
+    answer_again(&fixture);
+    fixture.answer_routes();
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    let tree = spoken(cx, window);
+    let expected = "to Example API, port http, Waiting for its DNS record";
+    assert!(tree.contains(expected), "lacks {expected}: {tree}");
+}
+
+#[gpui_kit::test]
+async fn another_project_ends_the_questions_about_the_routes_of_the_last(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_routes(cx, &fixture).await;
+    settle(cx);
+    let nothing = || {
+        let nothing = json!({ "items": [], "nextCursor": null, "watchCursor": null });
+        for operation in ["listRoutes", "listServices"] {
+            let answer = FakeResponse::new(200, nothing.clone());
+            fixture.api.reply(operation, answer);
+        }
+    };
+    nothing();
+    common::choose(cx, window, "project-choice", "Example Docs");
+    settle(cx);
+    assert!(spoken(cx, window).contains(words::EMPTY));
+
+    answer_again(&fixture);
+    nothing();
+    let lists = count(&fixture, "listRoutes");
+    cx.executor().advance_clock(Duration::from_secs(15));
+    settle(cx);
+    assert_eq!(count(&fixture, "listRoutes"), lists + 1);
+    for operation in ["getHostname", "getIngressPublication"] {
+        assert_eq!(count(&fixture, operation), 1, "{operation}");
     }
 }
 

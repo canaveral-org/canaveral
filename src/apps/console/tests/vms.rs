@@ -140,7 +140,7 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
     // One of them runs, so nothing says that no machine runs them.
-    assert!(!tree.contains(words::NOT_RUN), "{tree}");
+    assert!(!tree.contains(words::NONE_RUN), "{tree}");
     assert!(!tree.contains(r#""label": "Start""#), "{tree}");
 
     // Another project lists its own; this one has none.
@@ -160,11 +160,10 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     });
     assert_eq!(vms, LiveState::Empty);
     let tree = spoken(cx, window);
-    for expected in [words::EMPTY, words::NOT_RUN] {
-        assert!(tree.contains(expected), "lacks {expected}: {tree}");
-    }
+    assert!(tree.contains(words::EMPTY), "{tree}");
+    assert!(!tree.contains(words::NONE_RUN), "{tree}");
 
-    // Beside virtual machines that no machine reported, it is said too.
+    // Below virtual machines that no machine reported, it is said.
     let waiting = json!({ "items": [common::mac()], "nextCursor": null, "watchCursor": "v2" });
     fixture
         .api
@@ -172,7 +171,7 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     common::choose(cx, window, "project-choice", "Example Website");
     settle(cx);
     let tree = spoken(cx, window);
-    for expected in ["Open virtual machine Example Mac", words::NOT_RUN] {
+    for expected in ["Open virtual machine Example Mac", words::NONE_RUN] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
 }

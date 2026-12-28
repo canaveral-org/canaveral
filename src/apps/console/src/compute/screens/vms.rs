@@ -169,7 +169,7 @@ impl VmsScreen {
                 vms.read(cx).state(),
                 kit::LiveText {
                     loading: words::LOADING,
-                    empty: vec![words::EMPTY.into(), words::NOT_RUN.into()],
+                    empty: vec![words::EMPTY.into()],
                 },
                 move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
                 |vms| {
@@ -189,7 +189,7 @@ impl VmsScreen {
                         .gap_4()
                         .child(kit::cards("vms", words::LIST, cards.collect()))
                         .children(unrun.then(|| {
-                            kit::paragraphs("vms-not-run", vec![words::NOT_RUN.into()], cx)
+                            kit::paragraphs("vms-not-run", vec![words::NONE_RUN.into()], cx)
                         }))
                         .into_any_element()
                 },

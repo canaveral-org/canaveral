@@ -8,7 +8,7 @@ use canaveral_sdk::types::{
 };
 
 use super::{nodes::Names, permanent};
-use crate::model::{format, ingress::Open, specs};
+use crate::model::{databases::ServiceName, format, ingress::Open, specs};
 
 pub const LIST: &str = "Routes";
 pub const LOADING: &str = "Loading routes…";
@@ -171,6 +171,8 @@ fn route_publication(route: &RouteResource) -> Option<String> {
 pub const STATE_UNREAD: &str = "Could not be checked";
 /// Instead of where a route leads, when that is gone.
 pub const NO_SERVICE: &str = "No service";
+/// Where a route leads whose service has no port of that name.
+pub const NO_PORT: &str = "No such port";
 /// How a route does whose service is gone.
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 
@@ -184,29 +186,31 @@ pub fn address(route: &RouteResource) -> (String, String) {
     }
 }
 
-/// Where a route leads and at which port, for its card, or that it is gone.
-/// `services` are those of the project, once they are read.
+/// Where a route leads and at which port, for its card, or which of the two is
+/// gone. `services` are those of the project, once they are read.
 pub fn leads_to(
     route: &RouteResource,
-    services: Option<&Names>,
+    services: Option<&[ServiceName]>,
 ) -> Result<(String, String), &'static str> {
-    match (&route.spec.workload.config.backend, services) {
-        (PermanentRouteConfigBackend::Service(service), Some(services))
-            if !services.knows(service.service_id) =>
-        {
-            Err(NO_SERVICE)
+    let service = match &route.spec.workload.config.backend {
+        PermanentRouteConfigBackend::Service(service) => service,
+        PermanentRouteConfigBackend::Environment(environment) => {
+            return Ok((ON_LOAN.into(), format!("port {}", environment.port)));
         }
-        (PermanentRouteConfigBackend::Service(service), Some(services)) => Ok((
-            services.of(service.service_id),
-            format!("port {}", service.port),
-        )),
-        (PermanentRouteConfigBackend::Service(service), None) => {
-            Ok(("A service".into(), format!("port {}", service.port)))
+    };
+    let name = match services {
+        None => "A service".into(),
+        Some(services) => {
+            let mut services = services.iter();
+            let known = services.find(|known| known.id == service.service_id);
+            let known = known.ok_or(NO_SERVICE)?;
+            if known.lacks_port(&service.port) {
+                return Err(NO_PORT);
+            }
+            known.name.clone()
         }
-        (PermanentRouteConfigBackend::Environment(environment), _) => {
-            Ok((ON_LOAN.into(), format!("port {}", environment.port)))
-        }
-    }
+    };
+    Ok((name, format!("port {}", service.port)))
 }
 
 /// Something that was borrowed for a while, which has no name.

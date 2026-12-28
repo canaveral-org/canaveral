@@ -48,8 +48,10 @@ pub const VOLUMES_LABEL: &str = "Volumes";
 pub const NONE: &str = "None";
 pub const GAPS_SECTION: &str = "Not offered yet";
 
-/// Said while no machine reported that it runs one.
-pub const NOT_RUN: &str = "Virtual machines are saved here, but no machine runs them yet.";
+/// Said below those of a project while no machine reported any of them.
+pub const NONE_RUN: &str = "These are saved, but no machine runs any of them yet.";
+/// Said of one that no machine reported.
+pub const NOT_RUN: &str = "It is saved, but no machine runs it yet.";
 
 /// Whether any machine ever reported that it runs one of these.
 pub fn any_reported(vms: &[VmResource]) -> bool {
