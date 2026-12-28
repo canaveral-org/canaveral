@@ -8291,6 +8291,7 @@ coverage:
           - canaveral_console::model::specs::tests::the_small_fields_of_workloads_are_checked
           - canaveral_console::api::permanent::tests::an_edit_keeps_what_the_form_does_not_cover
           - canaveral_console::api::permanent::tests::a_new_spec_typed_as_json_is_checked_as_the_tool_checks_it
+          - canaveral_console::api::permanent::tests::a_route_edit_keeps_the_redirect_choice_of_its_hostname
           - canaveral_console::model::text::permanent::tests::conditions_and_block_reasons_are_worded
   - capabilities:
       - feature:console-services
@@ -17129,6 +17130,7 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald::ingress::https::tests::shared_https_validates_exact_sni_and_rejects_malformed_records
+          - canaverald::ingress::https::tests::shared_https_ends_a_certificate_by_its_date
           - canaverald::ingress::https::tests::shared_https_preread_bounds_time_and_bytes_and_keeps_following_data
           - canaverald::ingress::https::tests::shared_https_binds_after_delivery_and_hands_off_exact_unmodified_hello
           - canaverald::ingress::https::tests::shared_https_budgets_are_shared_by_scope_and_release_on_close
@@ -17137,6 +17139,23 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::network::hostname::order::tests::https_projection_requires_current_certificate_and_splits_the_project_share
+  - capabilities:
+      - feature:ingress-hostname-backend-access
+      - feature:ingress-hostname-node-reasons
+      - feature:ingress-route-http-redirect-choice
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_verified_hostname_reaches_ready_replicas_and_becomes_active
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_certificate_is_served_until_the_committed_date
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_node_that_returns_to_an_earlier_version_no_longer_counts_as_serving
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_route_can_refuse_the_redirect
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_withdrawn_hostname_returns_its_address_after_the_exact_acknowledgement
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_fenced_node_gives_the_address_back_only_after_its_last_grant
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::an_unrouted_source_slice_is_prepared_and_may_be_activated
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_used_up_daily_limit_is_shown_with_the_next_attempt
+          - canaveral_store::tests::old_readers::route_redirect_edits_replay_the_rule_of_the_original_entry
+          - canaveral_store::replication::tests::an_entry_carries_the_project_rule_it_was_proposed_under
   - capabilities:
       - feature:ingress-shared-http-listeners
     checks:
@@ -17153,12 +17172,16 @@ coverage:
           - canaveral_domain::testing::tests::memory_store_hostnames_conform
           - canaveral_store::tests::hostname_records_survive_snapshot_install
   - capabilities:
+      - command:SetCertificateClock
       - feature:ingress-certificate-worker-and-status
     checks:
       - job: core/foundation
         tests:
           - canaverald::acme::worker::tests::leader_resumes_known_orders_and_reconciles_a_lost_finalise_reply
           - canaverald::acme::worker::tests::worker_waits_for_the_same_renewal_certificate_to_become_valid
+          - canaverald::acme::worker::tests::a_control_that_was_off_for_days_still_stores_and_renews_in_time
+          - canaverald::acme::worker::tests::a_wrong_date_holds_the_certificate_and_says_so
+          - canaverald::acme::worker::tests::an_impossible_date_pauses_orders_but_not_withdrawals
           - canaverald::acme::worker::tests::worker_rechecks_dns_and_reconciles_an_unknown_order_after_restart
           - canaverald::acme::worker::tests::worker_releases_a_withdrawing_claim_during_unknown_creation_hold
           - canaverald::acme::worker::tests::worker_skips_orders_for_nodes_without_port_80
