@@ -796,6 +796,11 @@ async fn only_an_admin_sees_which_secrets_there_are(cx: &mut TestAppContext) {
         let fixture = Fixture::signed_in();
         let service = common::with_secrets(common::healthy_service(), secrets);
         let refused = FakeResponse::problem(404, "not_found");
+        // Such an answer could also come from an older installation.
+        let contract = common::contract(common::known(""));
+        fixture
+            .api
+            .reply("getOpenApi", FakeResponse::new(200, contract));
         let window = with_secrets(cx, &fixture, service, refused).await;
         let tree = said(cx, window);
         match said_of_them {
