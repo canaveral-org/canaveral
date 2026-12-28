@@ -34,6 +34,9 @@ const MESH_ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canavera
 pub(crate) const CONTAINERD_UNIT: &str = "canaveral-containerd.service";
 const CONTAINERD_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-containerd.service";
+/// Ends a container at its deadline while no executor does.
+pub(crate) const KEEPER_UNIT: &str = "canaveral-keeper.service";
+const KEEPER_ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral-keeper.service";
 const EXECUTOR_UNIT: &str = "canaveral-executor.service";
 const EXECUTOR_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-executor.service";
@@ -107,6 +110,7 @@ impl Layout {
             SUPERVISOR_UNIT => SUPERVISOR_ENABLED,
             NETWORK_UNIT => NETWORK_ENABLED,
             MESH_UNIT => MESH_ENABLED,
+            KEEPER_UNIT => KEEPER_ENABLED,
             CONTAINERD_UNIT => CONTAINERD_ENABLED,
             EXECUTOR_UNIT => EXECUTOR_ENABLED,
             _ => ENABLED,
@@ -129,12 +133,30 @@ impl Layout {
         units
     }
 
-    /// containerd and the executor run as root. The daemon reaches the
-    /// executor through a socket that only its account may use, so the
-    /// directory around it may be open.
-    fn container_units(self) -> [(Self, String); 2] {
+    /// These run as root. The daemon reaches the executor through a socket
+    /// that only its account may use, so the directory around it may be open.
+    ///
+    /// Nothing holds a deadline once the keeper has stopped, so its unit then
+    /// ends every container.
+    fn container_units(self) -> [(Self, String); 3] {
         let queue = format!("{CONTAINERS}/queue");
         [
+            (
+                Self {
+                    definition: "/etc/systemd/system/canaveral-keeper.service",
+                    service: KEEPER_UNIT,
+                    ..self
+                },
+                format!(
+                    "[Unit]\nDescription=Canaveral container deadlines\nStartLimitIntervalSec=0\n\n\
+                     [Service]\nType=exec\nExecStart={binary} host-keeper run\n\
+                     ExecStopPost={binary} host-keeper end\n\
+                     Restart=always\nRestartSec=1s\nUMask=0077\nLimitCORE=0\nOOMScoreAdjust=-999\n\
+                     RuntimeDirectory=canaveral-keeper\nRuntimeDirectoryMode=0700\n\n\
+                     [Install]\nWantedBy=multi-user.target\n",
+                    binary = self.binary,
+                ),
+            ),
             (
                 Self {
                     definition: "/etc/systemd/system/canaveral-containerd.service",
@@ -162,7 +184,8 @@ impl Layout {
                 },
                 format!(
                     "[Unit]\nDescription=Canaveral container executor\n\
-                     Requires={NETWORK_UNIT} {CONTAINERD_UNIT}\nAfter={NETWORK_UNIT} {CONTAINERD_UNIT} {UNIT}\n\
+                     Requires={NETWORK_UNIT} {KEEPER_UNIT} {CONTAINERD_UNIT}\n\
+                     After={NETWORK_UNIT} {KEEPER_UNIT} {CONTAINERD_UNIT} {UNIT}\n\
                      StartLimitIntervalSec=0\n\n\
                      [Service]\nType=exec\nEnvironment=HOME=/root\n\
                      ExecStartPre={binary} host-executor-trust-control --state-dir {state} --queue {queue} \

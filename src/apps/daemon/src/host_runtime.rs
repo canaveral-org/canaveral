@@ -253,6 +253,7 @@ mod linux {
                 "containerdSocket": self.runtime_dir.join("containerd.sock"),
                 "containerdVersion": runtime.version(),
                 "cgroupParent": CGROUP,
+                "keeperSocket": crate::host_keeper::SOCKET,
                 "cpuMillis": machine.cpu_millis,
                 "memoryBytes": machine.container_memory(),
                 "processLimit": 16_384,

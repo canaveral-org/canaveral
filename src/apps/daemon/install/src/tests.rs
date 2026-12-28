@@ -3594,6 +3594,7 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
             "canaveral-supervisor.service",
             "canaveral-core.service",
             "canaveral-network.service",
+            "canaveral-keeper.service",
             "canaveral-containerd.service",
             "canaveral-executor.service",
             "canaveral-mesh.service",
@@ -3612,6 +3613,16 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     assert!(text("/etc/systemd/system/canaveral-mesh.service")
         .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
 
+    // A keeper that stops takes every container along.
+    let keeper = text("/etc/systemd/system/canaveral-keeper.service");
+    for (step, action) in [("ExecStart", "run"), ("ExecStopPost", "end")] {
+        let line = format!("\n{step}={} host-keeper {action}\n", host.layout.binary);
+        assert!(keeper.contains(&line), "{keeper}");
+    }
+    assert!(text("/etc/systemd/system/canaveral-executor.service").contains(
+        "\nRequires=canaveral-network.service canaveral-keeper.service canaveral-containerd.service\n"
+    ));
+
     // What only starts at its second attempt brings the services that need it.
     let brings = |unit: &str, others: &str| {
         let text = text(&format!("/etc/systemd/system/canaveral-{unit}.service"));
@@ -3629,10 +3640,20 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     host.state.borrow_mut().image = NEW.into();
     installer.install("1.1.0").unwrap();
     assert!(started(&host.state.borrow()).contains(&"canaveral-containerd.service".into()));
+    // The keeper runs on, because without it no container could.
+    let stops = |unit: &str| {
+        let stop = ["stop", unit];
+        let state = host.state.borrow();
+        state.commands.iter().any(|command| command[1..] == stop)
+    };
+    assert!(stops("canaveral-executor.service"));
+    assert!(!stops("canaveral-keeper.service"));
+    assert!(!started(&host.state.borrow()).contains(&"canaveral-keeper.service".into()));
 
     // Images and volumes stay until a purge.
     host.create_directory(layout::CONTAINERS).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
+    assert!(stops("canaveral-keeper.service"));
     assert!(host.state.borrow().mesh_running.is_empty());
     assert!(host
         .state
