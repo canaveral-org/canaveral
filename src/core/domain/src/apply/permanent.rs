@@ -2707,11 +2707,26 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a port open to clients before schema 64.
+            // Likewise for a port open to clients before schema 67.
             if !rules.service_client_ports()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                     if service.containers.iter().flat_map(|member| &member.ports)
                         .any(|port| port.clients.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Before schema 66, so was a route's HTTP redirect choice.
+            if !rules.route_redirects()
+                && matches!(
+                    &spec.workload,
+                    PermanentConfig::Route(RouteSpec {
+                        listener: RouteListener::Https {
+                            redirect_http: Some(_),
+                            ..
+                        },
+                        ..
+                    })
+                )
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }

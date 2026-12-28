@@ -22,6 +22,7 @@ fn projected(
                 identity_revision,
                 observations,
                 challenge_ack: None,
+                serves_https: false,
             },
         ),
     );
@@ -257,6 +258,7 @@ fn ingress_projection_pins_named_ready_backends_and_waits_for_share_expiry() {
                     identity_revision: 0,
                     observations: IngressObservations::default(),
                     challenge_ack: None,
+                    serves_https: false,
                 }
             )
         ),

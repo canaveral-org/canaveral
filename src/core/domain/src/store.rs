@@ -267,6 +267,7 @@ pub enum QueryKind {
         scope: crate::LeaseScope,
         verifier: crate::Verifier,
     },
+    ProjectCanvas(crate::ProjectScope),
     EphemeralPolicy(crate::EphemeralScope),
     EphemeralCeiling {
         organisation_id: Uuid,
@@ -371,6 +372,11 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    CertificateClock {
+        clock: Timestamp,
+        /// Seconds from the service clock to the time of day, once known.
+        ahead: Option<i64>,
+    },
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -450,6 +456,7 @@ pub enum View {
     NodeUsage(crate::NodeUsage),
     JoinMaterial(crate::JoinMaterial),
     CapacityLedger(crate::CapacityLedger),
+    ProjectCanvas(crate::ProjectCanvas),
     EphemeralPolicy(crate::EphemeralPolicy),
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),

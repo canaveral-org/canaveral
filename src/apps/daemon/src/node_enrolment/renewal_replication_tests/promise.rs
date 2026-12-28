@@ -125,6 +125,7 @@ async fn assert_applied_trust_claims_nothing_current(
                     nonce,
                     observations: Default::default(),
                     challenge_ack: None,
+                    serves_https: false,
                 },
             },
         ),
