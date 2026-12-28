@@ -12536,6 +12536,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::database_tests::database_roles_scope_and_watch
           - canaveral_domain::apply::cluster_tests::database_tests::database_intent_validates_scoped_names_and_replays_committed_operations
           - canaveral_domain::apply::cluster_tests::database_tests::database_binding_requires_current_version_and_live_service_in_project
+          - canaveral_domain::apply::cluster_tests::database_tests::a_project_can_go_once_its_databases_are_deleted
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_created_database_has_a_volume_and_a_pinned_server_on_one_node
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_goes_only_to_a_host_that_can_run_one
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::databases::a_database_that_fits_nowhere_leaves_nothing_behind

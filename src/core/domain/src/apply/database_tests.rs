@@ -348,3 +348,25 @@ fn database_binding_requires_current_version_and_live_service_in_project() {
     let unbound = database_reply(f.send(f.owner, Some(3), bind(None)));
     assert_eq!((unbound.version, unbound.service_id), (4, None));
 }
+
+#[test]
+fn a_project_can_go_once_its_databases_are_deleted() {
+    let mut f = Fixture::new();
+    let delete_project = Mutation::Delete {
+        object: project_object(f.project),
+    };
+    let databases = [795, 796].map(|value| database_object(f.project, id(value)));
+    for (object, name) in databases.into_iter().zip(["orders", "cache"]) {
+        let create = create(object, name, DatabaseEngine::Postgresql);
+        database_reply(f.send(f.owner, None, create));
+    }
+    for object in databases {
+        assert_eq!(
+            f.send(f.owner, Some(1), delete_project.clone()),
+            Applied::Rejected(ErrorCode::ParentNotEmpty)
+        );
+        let delete = Mutation::DeleteDatabase { object };
+        assert_eq!(f.send(f.owner, Some(1), delete), Applied::Empty);
+    }
+    assert_eq!(f.send(f.owner, Some(1), delete_project), Applied::Empty);
+}
