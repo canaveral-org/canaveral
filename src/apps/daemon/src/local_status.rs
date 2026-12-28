@@ -50,6 +50,9 @@ struct Report {
     loss_timing: Option<LossTiming>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     loss_pins: Option<LossPins>,
+    /// Backups of the cluster state. Only a replicated control node has them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    backup: Option<crate::state_backup::Status>,
 }
 
 /// This replica's unresolved historical loss pins. Each is a loss
@@ -300,6 +303,9 @@ impl Monitor {
         private_file::remove(&report_file)
             .map_err(|_| local("could not clear the previous daemon status report"))?;
         crate::node_enrolment::mesh::clear_status(runtime)?;
+        if let Err(error) = private_file::clear_unfinished_reports(runtime) {
+            tracing::warn!(%error, "could not clear unfinished status reports");
+        }
         Ok(Self {
             state_directory,
             report_file,
@@ -314,6 +320,7 @@ impl Monitor {
         setup_file: Option<&Path>,
         replicated: bool,
         ordinary_renewal: bool,
+        backup: &tokio::sync::watch::Receiver<crate::state_backup::Status>,
     ) {
         let mut timer = tokio::time::interval(Duration::from_secs(2));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -411,6 +418,7 @@ impl Monitor {
                 installation_name,
                 loss_timing,
                 loss_pins,
+                backup: replicated.then(|| backup.borrow().clone()),
             };
             if self.write_report(&report).is_err() && !failed_logged {
                 tracing::warn!("could not update the local store status report");
@@ -440,6 +448,7 @@ impl Monitor {
             installation_name: None,
             loss_timing: None,
             loss_pins: None,
+            backup: None,
         };
         loop {
             timer.tick().await;
@@ -463,7 +472,7 @@ impl Monitor {
 
     fn write_report(&self, report: &Report) -> Result<(), ()> {
         let bytes = serde_json::to_vec(report).map_err(|_| ())?;
-        private_file::write(&self.report_file, &bytes, true).map_err(|_| ())
+        private_file::write_report(&self.report_file, &bytes).map_err(|_| ())
     }
 }
 
@@ -608,6 +617,13 @@ pub(crate) fn inspect(state: &Path, runtime: &Path) -> Result<Value, Failure> {
         .and_then(|report| report.control_join_role)
     {
         status["controlJoinRole"] = json!(role);
+    }
+    if let Some(backup) = report
+        .as_ref()
+        .filter(|_| live)
+        .and_then(|report| report.backup.as_ref())
+    {
+        status["backup"] = json!(backup);
     }
     if let Some(name) = report
         .filter(|_| live)
@@ -766,6 +782,7 @@ mod tests {
         let write = |loss_timing: Option<LossTiming>, age: u64| {
             let report = Report {
                 state_directory: state.canonicalize().unwrap(),
+                backup: None,
                 reported_at: now() - age,
                 schema_version: None,
                 last_applied: Some(4),
@@ -886,6 +903,43 @@ mod tests {
     }
 
     #[test]
+    fn a_start_clears_reports_that_a_killed_daemon_did_not_finish() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = directory.path().join("run");
+        private_file::private_dir(&runtime).unwrap();
+        let start = || Monitor::start(directory.path(), &runtime, false);
+        let unfinished = runtime.join(".canaveral-report-ABC123");
+        // Another program can use the same directory.
+        let other = runtime.join(".tmpABC123");
+        std::fs::write(&unfinished, b"").unwrap();
+        std::fs::write(&other, b"").unwrap();
+
+        let running = start().unwrap();
+        assert!(!unfinished.exists() && other.exists());
+
+        // While that daemon runs, a second start is refused and clears nothing.
+        std::fs::write(&unfinished, b"").unwrap();
+        assert!(start().is_err());
+        assert!(unfinished.exists());
+        drop(running);
+
+        // A directory in its place can't be removed. The daemon still starts,
+        // and clears the rest.
+        let stuck = runtime.join(".canaveral-report-stuck");
+        std::fs::create_dir(&stuck).unwrap();
+        drop(start().unwrap());
+        assert!(stuck.exists() && !unfinished.exists());
+
+        // Nor does a directory that it can't list stop it.
+        let mode = |bits| std::fs::set_permissions(&runtime, PermissionsExt::from_mode(bits));
+        mode(0o300).unwrap();
+        let started = start();
+        mode(0o700).unwrap();
+        assert!(started.is_ok());
+    }
+
+    #[test]
     fn local_status_reports_loss_pins_only_from_a_live_report() {
         let directory = tempfile::tempdir().unwrap();
         let state = directory.path().join("state");
@@ -904,6 +958,7 @@ mod tests {
         let write = |loss_pins: Option<LossPins>, leader: RaftLeader, age: u64| {
             let report = Report {
                 state_directory: state.canonicalize().unwrap(),
+                backup: None,
                 reported_at: now() - age,
                 schema_version: None,
                 last_applied: Some(11),

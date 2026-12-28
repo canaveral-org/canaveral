@@ -66,6 +66,18 @@ impl ServiceVolumeDriver for FakeVolumes {
         }
     }
 
+    fn grow_writer(
+        &self,
+        _: NodeActor,
+        (work, ..): &mut Self::Holder,
+        copy: &VolumeCopy,
+        _: VolumeEngineFloor,
+    ) -> Result<u64, VolumeFault> {
+        let dispatch = copy.dispatch.unwrap();
+        assert_eq!(dispatch.consumer, Some(*work));
+        Ok(dispatch.size_bytes.unwrap())
+    }
+
     fn release_writer(
         &self,
         _: NodeActor,
@@ -448,8 +460,10 @@ async fn provision_pair(member: &str) -> (Fixture, super::StorageHost<FakeVolume
         &f.store,
         f.owner,
         Mutation::CreateVolume {
+            manager: Default::default(),
             object,
             spec: VolumeSpec {
+                name: String::new(),
                 size_bytes: 2 * BLOCK,
                 placement: VolumePlacement::Scheduled,
             },
@@ -478,6 +492,46 @@ async fn provision_pair(member: &str) -> (Fixture, super::StorageHost<FakeVolume
     )
     .await;
     (f, host, service, cache)
+}
+
+#[tokio::test]
+async fn a_volume_that_grows_while_its_service_starts_does_not_hold_the_other_one() {
+    let (f, mut host, work, cache) = two_volumes("main").await;
+    let slot = |id| ServiceVolumeSlot::new(work, id).unwrap();
+    let mounts = Mounts::default();
+    let mut first = slot(cache);
+    let step = host.service_volume(&f.store, &mut first, Prepare(&mounts));
+    assert!(matches!(step.await.unwrap(), Pending));
+
+    let object = volume_object(f.object.collection.project().unwrap(), cache);
+    let kind = QueryKind::VolumeCopy { object };
+    let View::VolumeCopy { volume, .. } = read(&f, Actor::Node(f.node), kind).await else {
+        panic!("missing volume")
+    };
+    let grow = Mutation::EditVolume {
+        object,
+        name: None,
+        size_bytes: Some(4 * BLOCK),
+        manager: Default::default(),
+    };
+    commit(&f.store, f.owner, grow, Some(volume.version)).await;
+
+    let mut set = ServiceVolumeSet::new(work, vec![first, slot(f.object.id)]);
+    let step = host.prepare_service_bindings(&f.store, &mut set, &mounts, never_bind);
+    assert!(matches!(step.await.unwrap(), Pending));
+    let bind =
+        |(_, id, _): &<FakeVolumes as ServiceVolumeDriver>::Holder, _: &MemberName, path: &str| {
+            Ok(VolumeMount {
+                attachment: AttachmentId((*id).try_into().unwrap()),
+                destination: path.into(),
+                read_only: false,
+            })
+        };
+    let step = host.prepare_service_bindings(&f.store, &mut set, &mounts, bind);
+    let Ready(bindings) = step.await.unwrap() else {
+        panic!("the service cannot start")
+    };
+    assert_eq!(bindings.len(), 2);
 }
 
 #[tokio::test]

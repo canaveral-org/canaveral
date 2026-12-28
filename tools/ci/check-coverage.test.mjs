@@ -464,6 +464,17 @@ test('undeclared skipped test fails', () => {
     /Undeclared skipped test http::hidden_skip/);
 });
 
+test('a test of one platform is declared where it is skipped, and only there', () => {
+  const declared = { quarantine: [], extended: [{ test: 'app::replaced', platform: 'Linux', reason: 'Needs a Mac' }] };
+  const check = (names, platform) => () => checkSkippedTests(declared, new Set(names), '2026-12-01', platform);
+  assert.doesNotThrow(check(['app::replaced'], 'linux'));
+  assert.doesNotThrow(check([], 'darwin'));
+  assert.throws(check([], 'linux'), /Duplicate or stale skipped test entry app::replaced/);
+  assert.throws(check(['app::replaced'], 'darwin'), /Undeclared skipped test app::replaced/);
+  declared.extended[0].platform = 'linux';
+  assert.throws(check(['app::replaced'], 'linux'), /Unknown platform linux for app::replaced/);
+});
+
 test('expired quarantine fails', () => {
   const declared = {
     quarantine: [{ test: 'http::quarantined', owner: 'core', expires: '2026-12-01', issue: '#1' }],

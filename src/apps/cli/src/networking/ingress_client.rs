@@ -1,4 +1,5 @@
-use super::{permanent, reference::Reference, Api, Failure};
+pub(super) use super::context::Scope;
+use super::{context::Place, permanent, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
@@ -6,22 +7,17 @@ use canaveral_sdk::{
     },
     Body, Call, CanaveralClient,
 };
-use clap::{Args, Subcommand};
+use clap::Subcommand;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
 
-#[derive(Clone, Args)]
-pub(super) struct Scope {
-    #[arg(long)]
-    organisation: Uuid,
-    #[arg(long)]
-    project: Uuid,
-}
+mod hostname;
 
 #[derive(Subcommand)]
 pub(super) enum Command {
@@ -31,7 +27,7 @@ pub(super) enum Command {
     },
     Project {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
         #[command(subcommand)]
         command: Project,
     },
@@ -67,11 +63,11 @@ pub(super) enum Operator {
     },
     Delegation {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
     },
     SetDelegation {
         #[command(flatten)]
-        scope: Scope,
+        scope: Place,
         #[arg(long = "range", value_parser = port_range, value_name = "FIRST-LAST")]
         ranges: Vec<IngressDelegationRangesItem>,
     },
@@ -126,7 +122,7 @@ pub(super) enum Hostname {
         #[arg(long)]
         generation: u64,
     },
-    /// Show hostname and managed certificate status.
+    /// Show what a hostname does or waits for, with a summary in words.
     Status {
         route: Uuid,
     },
@@ -137,30 +133,14 @@ pub(super) enum Hostname {
     },
 }
 
+/// `service` has every command of `permanent service`, and shows its logs in
+/// a way of its own.
 #[derive(Subcommand)]
 pub(super) enum Service {
-    Show {
-        /// Name in this project, or ID.
-        #[arg(value_name = "NAME_OR_ID")]
-        id: Reference,
-    },
-}
-
-impl Service {
-    pub(super) async fn run(self, api: &Api, scope: Scope) -> Result<Value, Failure> {
-        match self {
-            Self::Show { id } => {
-                permanent::Command::Show { id }
-                    .run(
-                        api,
-                        scope.organisation,
-                        scope.project,
-                        permanent::Kind::Service,
-                    )
-                    .await
-            }
-        }
-    }
+    #[command(flatten)]
+    Common(permanent::Command),
+    /// Print the recent output lines of a service, oldest first.
+    Logs(super::logs::Logs),
 }
 
 /// Whether a limit fits the 16 bits that the API keeps for it.
@@ -200,24 +180,55 @@ impl Command {
                 ..
             }
         );
-        let value = api.send(self.call(&api.client)?).await?;
+        let status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Hostname(Hostname::Status { .. }),
+                ..
+            }
+        );
+        // A command without a place does not read the scope.
+        let scope = match self.place() {
+            Some(place) => place.resolve(api).await?,
+            None => Scope::default(),
+        };
+        let mut value = api.send(self.call(&api.client, scope)?).await?;
         if txt {
-            Ok(json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }))
-        } else {
-            Ok(value)
+            return Ok(
+                json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }),
+            );
+        }
+        if status {
+            if let Ok(seen) = serde_json::from_value(value.clone()) {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |now| now.as_secs());
+                value["summary"] = json!(hostname::explain(&seen, now));
+            }
+        }
+        Ok(value)
+    }
+
+    fn place(&self) -> Option<&Place> {
+        match self {
+            Self::Project { scope, .. }
+            | Self::Operator {
+                command: Operator::Delegation { scope } | Operator::SetDelegation { scope, .. },
+            } => Some(scope),
+            Self::Operator { .. } => None,
         }
     }
 
-    fn call(self, client: &CanaveralClient) -> Result<Call, Failure> {
+    fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         match self {
-            Self::Operator { command } => command.call(client),
-            Self::Project { scope, command } => Ok(command.call(client, &scope)),
+            Self::Operator { command } => command.call(client, scope),
+            Self::Project { command, .. } => Ok(command.call(client, &scope)),
         }
     }
 }
 
 impl Operator {
-    fn call(self, client: &CanaveralClient) -> Result<Call, Failure> {
+    fn call(self, client: &CanaveralClient, scope: Scope) -> Result<Call, Failure> {
         Ok(match self {
             Self::HostnameLimits => client.get_hostname_limits().untyped(),
             Self::SetHostnameLimits { settings } => {
@@ -280,10 +291,10 @@ impl Operator {
             Self::SetAddresses { node, addresses } => client
                 .set_ingress_addresses(node, Body::raw(json!({ "addresses": addresses })))
                 .untyped(),
-            Self::Delegation { scope } => client
+            Self::Delegation { .. } => client
                 .get_ingress_delegation(scope.organisation, scope.project)
                 .untyped(),
-            Self::SetDelegation { scope, ranges } => client
+            Self::SetDelegation { ranges, .. } => client
                 .set_ingress_delegation(
                     scope.organisation,
                     scope.project,
@@ -380,6 +391,7 @@ impl Hostname {
 
 #[cfg(test)]
 mod tests {
+    use super::super::context::Reference;
     use super::*;
     use clap::Parser;
 
@@ -400,7 +412,17 @@ mod tests {
         };
         let url = "http://127.0.0.1:1".parse().unwrap();
         let client = super::super::connect(url, None, None, |_| {}).unwrap();
-        let call = command.call(&client).unwrap();
+        let scope = match command.place() {
+            Some(Place {
+                organisation: Some(Reference::Id(organisation)),
+                project: Some(Reference::Id(project)),
+            }) => Scope {
+                organisation: *organisation,
+                project: *project,
+            },
+            _ => Scope::default(),
+        };
+        let call = command.call(&client, scope).unwrap();
         Request {
             method: call.route().method,
             path: call.path().to_owned(),
@@ -496,7 +518,10 @@ mod tests {
         ])
         .unwrap();
         assert!(matches!(service.command, super::super::Operation::Service {
-            command: Service::Show { id: Reference::Id(id) }, ..
+            command: Service::Common(permanent::Command::Show {
+                id: crate::cli::reference::Reference::Id(id),
+            }),
+            ..
         } if id.to_string() == route));
 
         let limits = parse(&["ingress", "operator", "limits"]);

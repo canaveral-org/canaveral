@@ -14,6 +14,7 @@ pub use canaveral_domain_container::{
     SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
     SERVICE_SECRETS_FEATURE,
 };
+pub use canaveral_domain_container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 use canaveral_domain_foundation::Fingerprint;
 
 mod visit;

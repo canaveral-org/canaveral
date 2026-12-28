@@ -268,6 +268,24 @@ pub(crate) trait Engine: Send {
     fn arm_stop_watchdog(&mut self, _: &Target<'_>, _: u64) -> Result<StopWatchdog, Error> {
         Err(Error::EngineUnavailable)
     }
+    /// Guards the group with this number, whose processes already run.
+    #[cfg(target_os = "linux")]
+    fn resume_stop_watchdog(
+        &mut self,
+        _: &Target<'_>,
+        _: u64,
+        _: u64,
+    ) -> Result<StopWatchdog, Error> {
+        Err(Error::EngineUnavailable)
+    }
+    /// Goes on reading the output of a replica that already runs.
+    #[cfg(target_os = "linux")]
+    fn resume_output(&mut self, _: &Target<'_>) -> Result<(), Error> {
+        Err(Error::EngineUnavailable)
+    }
+    /// Drops what an earlier process left to read of every other replica.
+    #[cfg(target_os = "linux")]
+    fn discard_output_left(&mut self) {}
     #[cfg(target_os = "linux")]
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
@@ -825,6 +843,46 @@ impl Runtime {
         }
         let target = entry.target(self.root, self.namespace_owner(execution));
         self.engine.arm_stop_watchdog(&target, stop_at_boottime_ns)
+    }
+
+    /// Guard a replica that an earlier process started and left running,
+    /// under the deadline a keeper still holds for its group. Volumes and
+    /// secrets are bound to the process that handed them over, so a replica
+    /// that has any cannot be resumed.
+    #[cfg(target_os = "linux")]
+    pub fn resume_stop_watchdog(
+        &mut self,
+        execution: Execution,
+        group: u64,
+        stop_at_boottime_ns: u64,
+        floors: &AuthorityFloors,
+    ) -> Result<StopWatchdog, Error> {
+        self.journal.healthy()?;
+        self.refresh_floors(floors)?;
+        if self.reject_destroyed(execution, floors)? {
+            return Err(Error::NoEffect);
+        }
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started
+            || entry.pending.is_some()
+            || entry.network.is_none()
+            || entry.spec.needs_delivery()
+        {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        let guard = self
+            .engine
+            .resume_stop_watchdog(&target, group, stop_at_boottime_ns)?;
+        self.engine.resume_output(&target)?;
+        Ok(guard)
+    }
+
+    /// Call once every replica that goes on has been resumed.
+    #[cfg(target_os = "linux")]
+    pub fn discard_output_left(&mut self) {
+        self.engine.discard_output_left();
     }
 
     #[cfg(target_os = "linux")]

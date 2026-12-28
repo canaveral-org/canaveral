@@ -2,21 +2,34 @@
 //! what else is there and the one main action.
 
 use gpui_kit::{
+    base::A11yDisabledExt as _,
     component::{
         button::{Button, ButtonVariants as _},
         ActiveTheme as _, Disableable as _, StyledExt as _,
     },
     div,
     prelude::FluentBuilder as _,
-    px, AnyElement, App, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    px, AnyElement, App, FocusHandle, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
     Orientation, ParentElement as _, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
+    arrows,
     look::{hsla, palette, Symbol},
+    system::is_lined,
     OnSelect,
 };
+
+/// The line around a place. What is chosen has one when its tone alone would
+/// be too faint.
+fn edge(chosen: bool, cx: &App) -> Hsla {
+    if chosen && is_lined(cx) {
+        hsla(palette(cx).edge)
+    } else {
+        gpui_kit::transparent_black()
+    }
+}
 
 /// One place to go to in a bar.
 pub struct Place {
@@ -50,19 +63,8 @@ fn walk(
     orientation: Orientation,
 ) -> impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static {
     let handles: Vec<_> = places.iter().map(|place| place.focus.clone()).collect();
-    move |event, window, cx| {
-        let Some(at) = handles.iter().position(|handle| handle.is_focused(window)) else {
-            return;
-        };
-        let keystroke = &event.keystroke;
-        if keystroke.modifiers.modified() {
-            return;
-        }
-        if let Some(next) = step(&keystroke.key, at, handles.len(), orientation) {
-            window.focus(&handles[next], cx);
-            cx.stop_propagation();
-        }
-    }
+    let count = handles.len();
+    arrows::walk(handles, move |key, at| step(key, at, count, orientation))
 }
 
 /// The place that Tab stops at: the one with the focus, or else the current.
@@ -112,9 +114,9 @@ pub fn side_bar(
             .justify_center()
             .gap_1()
             .w_16()
-            .h(px(52.))
+            .h(super::points(52.))
             .border_2()
-            .border_color(gpui_kit::transparent_black())
+            .border_color(edge(place.current, cx))
             .rounded(px(12.))
             .cursor_pointer()
             .text_color(color)
@@ -134,34 +136,46 @@ pub fn side_bar(
             )
             .child(
                 div()
-                    .text_size(px(11.))
+                    .text_size(super::points(11.))
                     .when(place.current, |this| this.font_medium())
                     .child(place.title),
             )
+            // A bar scrolls only to the controls that are wrapped in this.
+            .a11y_disabled(false)
     });
     div()
         .id("navigation")
         .role(Role::Navigation)
         .aria_label(name)
+        .flex()
         .flex_none()
+        .flex_col()
         .w_20()
         .h_full()
         .bg(hsla(palette(cx).grouped))
-        .child(
-            div()
-                .id("places")
-                .role(Role::TabList)
-                .aria_label(name)
-                .aria_orientation(Orientation::Vertical)
-                .on_key_down(walk)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap_1()
-                .size_full()
-                .py_3()
-                .children(places),
-        )
+        .when(is_lined(cx), |bar| {
+            bar.border_r_1().border_color(hsla(palette(cx).edge))
+        })
+        // Large text in a small window leaves no room for all of them.
+        .child(super::scrolling(
+            "places-area",
+            div().flex().flex_col().child(
+                div()
+                    .id("places")
+                    .role(Role::TabList)
+                    .aria_label(name)
+                    .aria_orientation(Orientation::Vertical)
+                    .on_key_down(walk)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .w_full()
+                    .flex_1()
+                    .py_3()
+                    .children(places),
+            ),
+        ))
 }
 
 /// The screens inside one place, as words. The current one has a surface.
@@ -183,9 +197,9 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             .flex()
             .items_center()
             .h_7()
-            .px(px(10.))
+            .px(super::points(10.))
             .border_2()
-            .border_color(gpui_kit::transparent_black())
+            .border_color(edge(place.current, cx))
             .rounded(px(8.))
             .cursor_pointer()
             .text_sm()
@@ -199,6 +213,7 @@ pub fn tabs(name: &'static str, places: Vec<Place>, window: &Window, cx: &App) -
             .focus_visible(|style| style.border_color(ring))
             .on_click(move |_, window, cx| on_select(window, cx))
             .child(place.title)
+            .a11y_disabled(false)
     });
     div()
         .id("tabs")
@@ -241,7 +256,10 @@ pub fn top_bar(
     notice: Option<AnyElement>,
     tools: Option<AnyElement>,
     action: Option<MainAction>,
+    cx: &App,
 ) -> impl IntoElement {
+    // Larger text gets a second line where one is too short.
+    let large = super::text_size::percent(cx) > 100;
     // Beside menus stands the short name of a place. A long name of one thing
     // stands alone, and is cut off where there is no room.
     let title = div()
@@ -254,7 +272,13 @@ pub fn top_bar(
         .flex_none()
         .items_center()
         .gap_4()
-        .h(px(56.))
+        .map(|this| {
+            if large {
+                this.flex_wrap().min_h(super::points(56.)).py_2()
+            } else {
+                this.h(super::points(56.))
+            }
+        })
         .px_6()
         // The arrow, not the edge of its button, lines up with the screen.
         .child(
@@ -271,12 +295,21 @@ pub fn top_bar(
                 .flex_1()
                 .items_center()
                 .gap_2()
-                .min_w_0()
+                .map(|this| {
+                    if large {
+                        this.flex_wrap().min_w(super::points(140.))
+                    } else {
+                        this.min_w_0()
+                    }
+                })
                 .child(title)
                 .children(place),
         )
         .children(notice)
-        .children(tools)
+        .children(tools.map(|tools| {
+            let around = div().flex().flex_none().max_w_full();
+            around.child(tools)
+        }))
         .children(action.map(MainAction::render))
 }
 

@@ -57,20 +57,33 @@ fn thing(place: &CanvasPlace) -> Option<Thing> {
     match place.kind {
         CanvasKind::Route => Some(Thing::Route(place.id)),
         CanvasKind::Service => Some(Thing::Service(place.id)),
+        CanvasKind::Vm => Some(Thing::Vm(place.id)),
         CanvasKind::Volume => Some(Thing::Volume(place.id)),
         // Not on this canvas yet. It keeps its place in the project.
         _ => None,
     }
 }
 
-fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
+/// Where the project keeps its blocks, for a picture of its canvas.
+pub fn kept(places: &[CanvasPlace]) -> BTreeMap<Thing, BlockPosition> {
+    let places = places.iter().filter_map(|place| {
+        let (x, y) = (place.x as f32, place.y as f32);
+        Some((thing(place)?, BlockPosition { x, y }))
+    });
+    places.collect()
+}
+
+/// None for what the project does not have yet, so that is never saved.
+fn place(thing: Thing, at: BlockPosition) -> Option<CanvasPlace> {
     let (kind, id) = match thing {
+        Thing::New => return None,
         Thing::Route(id) => (CanvasKind::Route, id),
         Thing::Service(id) => (CanvasKind::Service, id),
+        Thing::Vm(id) => (CanvasKind::Vm, id),
         Thing::Volume(id) => (CanvasKind::Volume, id),
     };
     let (x, y) = whole(at);
-    CanvasPlace { id, kind, x, y }
+    Some(CanvasPlace { id, kind, x, y })
 }
 
 impl Places {
@@ -129,9 +142,10 @@ impl Places {
             };
             let mut seen = self.moved.remove(&thing).map_or(Vec::new(), |it| it.seen);
             seen.extend(kept);
+            // A save may have taken it along while nobody had moved it.
+            seen.extend(self.held.remove(&thing).map(whole));
             let late = false;
             self.moved.insert(thing, Move { at, seen, late });
-            self.held.remove(&thing);
         }
         self.hold(shown);
     }
@@ -191,7 +205,11 @@ impl Places {
         let held = self.held.iter().map(|(thing, at)| (*thing, *at));
         self.sending = moved.chain(held).take(AT_ONCE).collect();
         let sending = self.sending.iter();
-        Some(sending.map(|(thing, at)| place(*thing, *at)).collect())
+        Some(
+            sending
+                .filter_map(|(thing, at)| place(*thing, *at))
+                .collect(),
+        )
     }
 
     /// The save has settled. What moved again meanwhile is still to be saved.
@@ -247,11 +265,15 @@ impl Places {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{place as in_project, *};
 
     fn service(number: u8) -> Thing {
         let id = format!("2c000000-0000-4000-8000-{number:012}");
         Thing::Service(id.parse().unwrap())
+    }
+
+    fn place(thing: Thing, at: BlockPosition) -> CanvasPlace {
+        in_project(thing, at).expect("the project has it")
     }
 
     fn at(x: f32, y: f32) -> BlockPosition {
@@ -357,6 +379,34 @@ mod tests {
         assert_eq!(places.send().unwrap().len(), 2);
         places.sent(true);
         assert!(!places.unsaved());
+    }
+
+    #[test]
+    fn a_place_that_this_console_sent_itself_is_no_later_one_of_others() {
+        // The save that took the other block along is still on its way when
+        // that one is moved, or its answer was lost.
+        for lost in [false, true] {
+            let mut places = Places::default();
+            let mut shown = shown();
+            places.read(Some(&[]), &shown);
+            places.moved([service(1)], &shown);
+            let sent = places.send().unwrap();
+            assert_eq!(sent.len(), 2);
+            if lost {
+                places.sent(false);
+            }
+            shown.insert(service(2), at(50., 50.));
+            places.moved([service(2)], &shown);
+            if !lost {
+                places.sent(true);
+                places.send().unwrap();
+                places.sent(false);
+            }
+            places.delayed();
+            places.read(Some(&sent), &shown);
+            assert_eq!(places.all()[&service(2)], at(50., 50.), "lost: {lost}");
+            assert!(places.unsaved());
+        }
     }
 
     #[test]
