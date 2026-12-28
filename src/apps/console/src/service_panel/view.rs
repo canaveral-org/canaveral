@@ -117,6 +117,7 @@ impl ServicePanel {
     ) -> AnyElement {
         let (tone, state, squares) = list_words::standing_with(service, copies.to_vec());
         let more = match services::rest(service) {
+            _ if self.service.read(cx).late(cx) => Some(words::READING_AGAIN.into()),
             _ if service.state == PermanentState::Deleting => {
                 Some(format!("{} left", list_words::count(copies.len())))
             }

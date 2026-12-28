@@ -1,11 +1,11 @@
 //! What is read of one service, and the dialogs that change it: each part that
 //! can change has its own. [`crate::service_panel`] draws it.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use canaveral_sdk::types::{Id, Node, ServiceReplicaOutput, ServiceResource};
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, IntoElement as _, Subscription, WeakEntity, Window,
+    App, AppContext as _, Context, Entity, IntoElement as _, Subscription, Task, WeakEntity, Window,
 };
 
 use crate::{
@@ -27,6 +27,10 @@ use super::{
     Navigate,
 };
 
+/// How long the service from before a change is shown without a word. Most
+/// answers are there sooner, and a line that comes and goes would only flicker.
+const PATIENCE: Duration = Duration::from_millis(500);
+
 /// Something this screen reads only for some, or only at times.
 struct Extra<T> {
     live: Entity<Live<T>>,
@@ -41,6 +45,9 @@ pub struct ServiceScreen {
     /// read. It is shown until the changed one is read: without it everything
     /// would go for a moment, and the focus with the button that has it.
     before: Option<(u64, WithSpec<ServiceResource>)>,
+    /// Runs while the changed one is read, and says when that takes long.
+    waiting: Option<Task<()>>,
+    late: bool,
     /// The nodes, for their names. Only an operator may list them.
     nodes: Option<Extra<Vec<Node>>>,
     /// What the copies wrote before they stopped, once one is not well.
@@ -69,6 +76,8 @@ impl ServiceScreen {
             session,
             service,
             before: None,
+            waiting: None,
+            late: false,
             nodes: None,
             last_exit: None,
             navigate,
@@ -103,14 +112,37 @@ impl ServiceScreen {
         }
     }
 
+    /// Whether the service that is shown is from before a change made here, and
+    /// the changed one takes long to come. Nothing can be changed until then.
+    pub fn late(&self, cx: &App) -> bool {
+        self.late && self.service.read(cx).state().is_loading()
+    }
+
+    /// Keeps what is shown until the service is read again. When that starts
+    /// anew before the last read ended, the service from before that one stays.
+    fn keep(&mut self, cx: &mut Context<Self>) {
+        let epoch = self.session.read(cx).epoch();
+        if let Some(before) = epoch.zip(self.loaded(cx)) {
+            self.before = Some(before);
+        }
+        if self.waiting.is_none() {
+            self.waiting = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(PATIENCE).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.late = true;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
     /// Reads the service again, and the lists it is in.
     fn reload(&self, cx: &Context<Self>) -> Reload {
         let (organisation, project, _) = self.place;
         let (screen, service) = (cx.weak_entity(), self.service.clone());
         Rc::new(move |cx| {
             let _ = screen.update(cx, |screen, cx| {
-                let epoch = screen.session.read(cx).epoch();
-                screen.before = epoch.zip(screen.loaded(cx));
+                screen.keep(cx);
             });
             service.update(cx, |live, cx| live.reload(cx));
             live::reload_services(organisation, project, cx);
@@ -336,6 +368,8 @@ impl ServiceScreen {
     fn follow(&mut self, cx: &mut Context<Self>) {
         if !self.service.read(cx).state().is_loading() {
             self.before = None;
+            self.waiting = None;
+            self.late = false;
         }
         let operator = self
             .session
