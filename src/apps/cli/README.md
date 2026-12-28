@@ -73,6 +73,20 @@ commands can leave out `--organisation` and `--project`. Both take a name or an
 ID, and always win over what is remembered. `use` alone prints the choice and
 `use --clear` forgets it. With `--session-file` nothing is remembered.
 
+## Shell completion
+
+Tab completes commands, options and the names of your organisations, projects,
+services, VMs and routes. Add the line for your shell to its settings file:
+
+| Shell | File | Line |
+| --- | --- | --- |
+| bash | `~/.bashrc` | `eval "$(canaveral completion bash)"` |
+| zsh | `~/.zshrc`, after `compinit` | `eval "$(canaveral completion zsh)"` |
+| fish | `~/.config/fish/config.fish` | `canaveral completion fish \| source` |
+
+A name that a shell could read as more than one plain word is suggested by its
+ID. Without an answer from the cluster within 1.5 seconds there are no names.
+
 ## Commands
 
 | Command | For |
@@ -84,6 +98,7 @@ ID, and always win over what is remembered. `use` alone prints the choice and
 | `backup unlock` | Unlock a backup of the cluster state, offline |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
+| `completion` | Tab completion for bash, zsh and fish |
 | `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
