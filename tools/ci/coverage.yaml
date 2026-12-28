@@ -2047,6 +2047,9 @@ coverage:
       - command:RemoveOperator
       - command:ChangePassword
       - error:last_operator
+      - state:OperatorState.invited
+      - state:OperatorState.active
+      - state:OperatorState.removed
     checks:
       - job: core/foundation
         tests:

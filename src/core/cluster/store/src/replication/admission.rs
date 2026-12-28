@@ -139,6 +139,8 @@ mod tests {
             | "refresh_service_readiness"
             | "report_permanent" => Some(Relay::OwnNode),
             "advance_clock" | "remote_placement" => None,
+            // The voter that forwards it checked the current password.
+            "change_password" => Some(Relay::Voter),
             // The fixture wraps an internal sign-in.
             "relative_time" => Some(Relay::Voter),
             "allocate_volume"
@@ -180,7 +182,6 @@ mod tests {
             | "discard_volume_copy"
             | "accept_setup"
             | "cancel_ephemeral"
-            | "change_password"
             | "configure_node"
             | "create_join_token"
             | "create_organisation"
@@ -514,9 +515,10 @@ mod tests {
                 "{kind}: rule"
             );
             // The same row under a client credential: an operator session may
-            // rotate a node identity, which the domain checks.
-            let credential_row =
-                matches!(rule, Some(Relay::Credential)) || kind == "rotate_node_identity";
+            // rotate a node identity, which the domain checks. A password
+            // change always acts as a session.
+            let credential_row = matches!(rule, Some(Relay::Credential))
+                || matches!(kind.as_str(), "rotate_node_identity" | "change_password");
             // Each sender forwards the row as its own command and under a
             // session credential. Only a voter of every voter set holds
             // anything beyond its own node.
@@ -567,10 +569,14 @@ mod tests {
             let other_incarnation = from(command, previous);
             assert_eq!(
                 permitted(&other_incarnation, current, &voters),
-                // Relayable initialise and sign-in do not name an incarnation.
+                // Relayable initialise, sign-in and password change do not name an
+                // incarnation.
                 matches!(rule, Some(Relay::Credential))
                     || (kind == "initialise" && !control_only)
-                    || matches!(kind.as_str(), "sign_in" | "relative_time"),
+                    || matches!(
+                        kind.as_str(),
+                        "change_password" | "sign_in" | "relative_time"
+                    ),
                 "{kind} for another incarnation of its own node"
             );
             // Nor for another member's node, whether it is a voter or a
@@ -581,7 +587,10 @@ mod tests {
                     permitted(&from(command, other), sender, &voters),
                     sender == voter
                         && (matches!(rule, Some(Relay::Credential))
-                            || matches!(kind.as_str(), "sign_in" | "relative_time")),
+                            || matches!(
+                                kind.as_str(),
+                                "change_password" | "sign_in" | "relative_time"
+                            )),
                     "{kind} naming another member, from {label}"
                 );
             }
