@@ -44,7 +44,7 @@ test('the round runs each planned check once and builds started programs first',
   const { jobs } = parse(readFileSync(new URL('../../.github/workflows/core.yaml', import.meta.url), 'utf8'));
   const saved = Object.values(jobs).filter(job => JSON.stringify([job['runs-on'], job.strategy?.matrix]).includes('"ubuntu-24.04"')).flatMap(job => job.steps.map(step => step.with?.build));
   const native = nativeGroups(['core/vm-linux'], { 'core/vm-linux': { steps: [] } }, []);
-  assert.equal(native.length, 1);
+  assert.equal(native.length, 2);
   for (const { id, cache } of [...groups, ...native]) assert.ok(!cache || saved.includes(cache), `${id}: ${cache}`);
 });
 
@@ -100,8 +100,16 @@ test('native suites run the steps of the developer list on a machine of their ow
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
   assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'container-native',
-    'project-network-native', 'microvm-native', 'storage-native'].map(name => 'native-' + name));
-  for (const { id, checks } of groups) {
+    'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-mesh-wire-arm', 'container-native-arm',
+    'project-network-native-arm', 'storage-native-arm'].map(name => 'native-' + name));
+  for (const { id, name, cache, checks, arm } of groups) {
+    assert.equal(arm === true, id.endsWith('-arm'), id);
+    if (!arm) continue;
+    const other = groups.find(group => group.id === id.replace(/-arm$/, ''));
+    assert.deepEqual([checks, cache], [other.checks, ''], id);
+    assert.notEqual(name, other.name);
+  }
+  for (const { id, checks } of groups.filter(group => !group.arm)) {
     const { platforms, steps } = suites[id.replace('native-', 'core/')];
     assert.ok(platforms.includes('ubuntu-24.04'), id);
     const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' || /_smoke\b/.test(step.run) : !step.platform || step.platform === 'Linux');
@@ -111,8 +119,8 @@ test('native suites run the steps of the developer list on a machine of their ow
   }
   assert.ok(skippedTests.length);
   for (const name of skippedTests) assert.equal(groups.flatMap(group => group.checks).filter(check => check.args.at(-1).includes(name)).length, 1, name);
-  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux']);
-  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux']), ['core/foundation', 'core/sdk']);
+  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux', 'native-vm-linux-arm']);
+  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux', 'core/microvm-native']), ['core/foundation', 'core/sdk', 'core/microvm-native']);
   const [check] = groups[1].checks;
   const program = result => '\nrunning 4 tests\n' + result;
   const run = (ok, output) => runCheck(check, async (command, args, directory, silent, env) => {
@@ -155,7 +163,7 @@ test('the round can cost nothing and reaches no key or shared cache', () => {
   for (const [name, job] of Object.entries(jobs)) {
     // An absent visibility is not 'public', so an event without one runs nothing.
     assert.ok(job.if.split(' && ').includes("github.event.repository.visibility == 'public'") && !job.if.includes('||'), name);
-    assert.equal(job['runs-on'], 'ubuntu-24.04', name);
+    assert.equal(job['runs-on'], name === 'arm' ? 'ubuntu-24.04-arm' : 'ubuntu-24.04', name);
     assert.ok(job['timeout-minutes'] <= 45, name);
     assert.equal(job.permissions, undefined, name);
     for (const step of job.steps) if (step.uses?.startsWith('actions/upload-artifact@')) assert.ok(step.with['retention-days'] <= 3, name);
