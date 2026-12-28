@@ -373,3 +373,62 @@ fn an_operator_changes_the_levels_and_nothing_that_waits_is_lost() {
     assert_eq!(drain(&mut tx, owner, 4), ids([1, 2, 3, 4]));
     environment::check_invariants(&tx).unwrap();
 }
+
+/// A sandbox with this image, on this level, with the room of this many.
+fn offered(level: LevelId, image: &str, count: u64) -> EphemeralSpec {
+    EphemeralSpec {
+        resources: amounts(SANDBOX.map(|amount| amount * count)),
+        priority: 0,
+        queue_deadline: 50_000,
+        level: Some(level),
+        ..sandbox(image)
+    }
+}
+
+/// What the scheduler admits next when the host offers these images.
+fn next_of(tx: &MemoryTransaction, at: Timestamp, images: &[&str]) -> Option<Uuid> {
+    let two = EphemeralOffer {
+        largest: amounts(SANDBOX.map(|amount| amount * 2)),
+        ..offer(HOST, images)
+    };
+    let query = Query {
+        actor: CONTROL_ACTOR,
+        at,
+        kind: QueryKind::PlanOfferedEphemeral(vec![two]),
+    };
+    let View::EphemeralAdmission(next) = read_view(tx, query).unwrap().unwrap().value else {
+        panic!("not an admission");
+    };
+    next.map(|next| next.request_id)
+}
+
+/// The scheduler plans from what the nodes offer. Levels count there too, and
+/// a request that no node offers holds nothing up, whatever its level.
+#[test]
+fn offered_work_goes_by_level() {
+    let (mut tx, owner) = sandbox_world(1);
+    wait(&mut tx, owner, 1, START, offered(LOW, "low:1", 1));
+    wait(&mut tx, owner, 2, START, offered(HIGH, "high:1", 1));
+    wait(&mut tx, owner, 3, START, offered(LOW, "both:1", 1));
+    wait(&mut tx, owner, 4, START, offered(HIGH, "both:1", 1));
+    assert_eq!(next_of(&tx, START, &["low:1", "high:1"]), Some(id(2)));
+    assert_eq!(next_of(&tx, START, &["low:1", "both:1"]), Some(id(4)));
+    assert_eq!(next_of(&tx, START, &["low:1"]), Some(id(1)));
+    assert_eq!(next_of(&tx, START, &["other:1"]), None);
+}
+
+/// A machine is kept free for a request that waited too long, but only when
+/// that machine offers to run it.
+#[test]
+fn a_machine_is_kept_free_only_for_work_it_offers() {
+    let (mut tx, owner) = sandbox_world(2);
+    wait(&mut tx, owner, 1, START, offered(LOW, "small:1", 1));
+    admit_one(&mut tx, 100, START);
+    wait(&mut tx, owner, 2, START, offered(LOW, "large:1", 2));
+    wait(&mut tx, owner, 3, START + 1, offered(LOW, "small:1", 1));
+    let both = ["small:1", "large:1"];
+    assert_eq!(next_of(&tx, START + 1, &both), Some(id(3)));
+    let late = sweep_from(&mut tx, START + 1 + KEEP_ROOM_AFTER_SECONDS);
+    assert_eq!(next_of(&tx, late, &both), None);
+    assert_eq!(next_of(&tx, late, &["small:1"]), Some(id(3)));
+}

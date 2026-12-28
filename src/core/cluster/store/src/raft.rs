@@ -248,6 +248,13 @@ pub(crate) fn running(raft: &Node) -> bool {
     metrics.running_state.is_ok() && metrics.state != openraft::ServerState::Shutdown
 }
 
+/// Returns once Raft has ended. It ends for good when the store fails to read
+/// or write, or refuses a change.
+pub(crate) async fn stopped(raft: &Node) {
+    let mut changes = raft.metrics();
+    while running(raft) && changes.changed().await.is_ok() {}
+}
+
 pub(crate) fn local_role_term(raft: &Node) -> (&'static str, u64) {
     let metrics = raft.metrics();
     let metrics = metrics.borrow_watched();
@@ -1580,12 +1587,7 @@ enum EncodedCommand {
     LevelOrder {
         level_order: RuleCommand,
     },
-    // Before schema 71 a drain of a host with services was refused. Keep
-    // that answer for the entries that were logged then.
-    HostDrain {
-        host_drain: RuleCommand,
-    },
-    // Schema 70 recognizes a stopped VM and its SSH keys in raw VM patches.
+    // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
     },
@@ -1699,11 +1701,6 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(service_inputs.command),
                 forwarded_by: service_inputs.forwarded_by,
                 rules: CommandRules::ServiceInputs,
-            },
-            EncodedCommand::HostDrain { host_drain } => Self::Command {
-                command: Box::new(host_drain.command),
-                forwarded_by: host_drain.forwarded_by,
-                rules: CommandRules::HostDrain,
             },
             EncodedCommand::AdminsBuild { admins_build } => Self::Command {
                 command: Box::new(admins_build.command),
@@ -1839,16 +1836,6 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::ServiceInputs,
             } => Self::ServiceInputs {
                 service_inputs: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
-                rules: CommandRules::HostDrain,
-            } => Self::HostDrain {
-                host_drain: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

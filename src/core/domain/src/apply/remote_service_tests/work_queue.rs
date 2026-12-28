@@ -283,11 +283,8 @@ fn waiting_apps_are_listed_by_level_and_then_by_how_long_they_wait() {
             spec: crate::DatabaseSpec {
                 name: "orders".into(),
                 engine: crate::DatabaseEngine::Postgresql,
-                server: None,
             },
             service_id: Some(first.id),
-            runtime: None,
-            status: None,
         })),
     );
     assert_eq!(listed(&tx)[0].1, "Critical");

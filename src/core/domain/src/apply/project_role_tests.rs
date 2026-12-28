@@ -191,9 +191,7 @@ fn builds(project: ProjectScope) -> Vec<(Option<Version>, Mutation)> {
                 spec: DatabaseSpec {
                     name: "app".into(),
                     engine: DatabaseEngine::Sqlite,
-                    server: None,
                 },
-                launch: None,
             },
         ),
         (

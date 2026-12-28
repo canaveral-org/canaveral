@@ -1496,14 +1496,12 @@ fn migrate(
             // Format 66 gates hostname backend access and route redirects.
             // Format 67 gates service ports open to clients.
             // Format 68 gates project secrets.
-            // Format 69 gates databases with a server.
-            // Format 70 gates stopped VMs and their SSH keys.
-            // Format 71 gates moving services off a draining host.
-            // Format 72 gates volume names, managers and usage.
-            // Format 73 gates volume snapshots and restored volumes.
-            // Format 74 gates priority levels.
+            // Format 69 gates stopped VMs and their SSH keys.
+            // Format 70 gates volume names, managers and usage.
+            // Format 71 gates volume snapshots and restored volumes.
+            // Format 72 gates priority levels.
             // None of them changes the SQLite tables.
-            56..=74 => {
+            56..=72 => {
                 snapshot::migrate_snapshot_format(&tx, directory)
                     .map_err(|_| OpenError::InvalidSchema)?;
             }

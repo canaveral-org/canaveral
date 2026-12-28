@@ -511,6 +511,106 @@ pub(in crate::apply) fn choose(
     at: Timestamp,
     order: Order,
 ) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, order, Offers(None))
+}
+
+/// Like [`choose`], but only among the nodes that offer to run the request.
+/// A request that no node offers to run does not hold up the ones behind it.
+pub(in crate::apply) fn choose_offered(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, Order::Levels, Offers(Some(offers)))
+}
+
+/// Whether a plan from offers may still be committed: the request waits, its
+/// scopes have room, and the node and the holds on it are as planned.
+pub(super) fn still_admissible(
+    reader: &impl Reader,
+    at: Timestamp,
+    expected: &EphemeralAdmission,
+) -> Decision<bool> {
+    let project = expected.project;
+    let object = request_object(project, expected.request_id);
+    let Some(Resource::Ephemeral(value)) = object_resource(reader, object)? else {
+        return Ok(false);
+    };
+    if value.generation != expected.generation
+        || value.state != EphemeralState::Waiting
+        || at >= value.spec.queue_deadline
+        || !organisation(reader, project.organisation_id)?
+            .is_some_and(|org| org.state == OrganisationState::Active)
+        || !load_scopes(reader, project, &queue(reader)?)?
+            .iter()
+            .all(|scope| admission_fits(scope, &value))
+    {
+        return Ok(false);
+    }
+    let nodes = nodes(reader)?;
+    let mut held = None;
+    for (node, _) in &nodes {
+        if let Some(hold) = active_hold(reader, node.id, at)? {
+            if triggered_by(&hold.trigger, &value) {
+                held = Some(node.id);
+            } else if node.id == expected.node.node_id {
+                return Ok(false);
+            }
+        }
+    }
+    if held.is_some_and(|id| id != expected.node.node_id) {
+        return Ok(false);
+    }
+    let node: Vec<_> = nodes
+        .iter()
+        .filter(|(node, _)| node.id == expected.node.node_id)
+        .map(|(node, ledger)| PlacementNode { node, ledger })
+        .collect();
+    Ok(matches!(
+        place(PlacementSnapshot {
+            request: &value.spec.placement(project),
+            nodes: &node,
+            assignment_reserved: false,
+        }),
+        PlacementDecision::Place { node, expected_revision, .. }
+            if node == expected.node && expected_revision == expected.expected_revision
+    ))
+}
+
+/// The nodes' offers, or `None` to plan from committed state alone.
+#[derive(Clone, Copy)]
+struct Offers<'a>(Option<&'a [EphemeralOffer]>);
+
+impl Offers<'_> {
+    fn include(self, node: &Node, value: &EphemeralRequest) -> bool {
+        self.0.is_none_or(|offers| {
+            offers.iter().any(|offer| {
+                offer.node.node_id == node.id
+                    && offer.node.incarnation == node.cluster.incarnation
+                    && offer.covers(value.project, &value.spec)
+            })
+        })
+    }
+
+    /// The nodes among these that offer to run the request.
+    fn among<'n>(
+        self,
+        nodes: &[PlacementNode<'n>],
+        value: &EphemeralRequest,
+    ) -> Vec<PlacementNode<'n>> {
+        let nodes = nodes.iter().copied();
+        nodes
+            .filter(|host| self.include(host.node, value))
+            .collect()
+    }
+}
+
+fn plan(
+    reader: &impl Reader,
+    at: Timestamp,
+    order: Order,
+    offers: Offers<'_>,
+) -> Decision<Option<EphemeralAdmission>> {
     let queue = queue(reader)?;
     if queue.waiting == 0 {
         return Ok(None);
@@ -521,7 +621,7 @@ pub(in crate::apply) fn choose(
         return Ok(None);
     }
     if order == Order::Numbers {
-        return pick(reader, at, &queue, &nodes, &holds, None);
+        return pick(reader, at, &queue, &nodes, &holds, None, offers);
     }
     let levels = mutation::levels::levels(reader)?;
     let classes = queue.waiting_classes();
@@ -529,7 +629,7 @@ pub(in crate::apply) fn choose(
         None => None,
         Some(value) => {
             let maximum = mutation::levels::project_maximum(reader, value.project)?;
-            machine_for(reader, at, &queue, &nodes, &holds, &value)?.map(|node| Kept {
+            machine_for(reader, at, &queue, &nodes, &holds, &value, offers)?.map(|node| Kept {
                 node,
                 project: value.project,
                 request_id: value.id,
@@ -551,7 +651,7 @@ pub(in crate::apply) fn choose(
             rank,
             kept: kept.as_ref(),
         };
-        let chosen = pick(reader, at, &queue, &nodes, &holds, Some(&pass))?;
+        let chosen = pick(reader, at, &queue, &nodes, &holds, Some(&pass), offers)?;
         if chosen.is_some() {
             return Ok(chosen);
         }
@@ -588,7 +688,9 @@ pub(super) fn keep(
     let nodes = nodes(reader)?;
     let holds = holds(reader, &nodes, at)?;
     for (_, value) in ranked {
-        if machine_for(reader, at, &queue, &nodes, &holds, value)?.is_some() {
+        // What the nodes offer is not committed state, so the sweep cannot
+        // know it. The plan keeps no node free that does not offer it.
+        if machine_for(reader, at, &queue, &nodes, &holds, value, Offers(None))?.is_some() {
             return Ok(Some(value.sequence));
         }
     }
@@ -623,6 +725,7 @@ fn machine_for(
     nodes: &Nodes,
     holds: &BTreeMap<Uuid, EphemeralPreemption>,
     value: &EphemeralRequest,
+    offers: Offers<'_>,
 ) -> Decision<Option<Uuid>> {
     if at >= value.spec.queue_deadline
         || !organisation(reader, value.project.organisation_id)?
@@ -637,7 +740,7 @@ fn machine_for(
     Ok(nodes
         .iter()
         .filter(|(node, ledger)| {
-            if holds.contains_key(&node.id) {
+            if holds.contains_key(&node.id) || !offers.include(node, value) {
                 return false;
             }
             let mut ledger = ledger.clone();
@@ -675,6 +778,7 @@ fn pick(
     nodes: &Nodes,
     holds: &BTreeMap<Uuid, EphemeralPreemption>,
     pass: Option<&Pass<'_>>,
+    offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let mut chosen = None;
     rank_rows(reader, None, |scope| {
@@ -708,8 +812,9 @@ fn pick(
                 return Ok(false);
             }
             if shape_count(reader, project)? == child.usage.waiting.count {
-                chosen =
-                    fit_indexed_project(reader, at, project, &org, &child, nodes, holds, &turn)?;
+                chosen = fit_indexed_project(
+                    reader, at, project, &org, &child, nodes, holds, &turn, offers,
+                )?;
                 return Ok(chosen.is_some());
             }
             let mut heads = turn
@@ -733,10 +838,12 @@ fn pick(
                     let placements = nodes
                         .iter()
                         .filter(|(node, _)| {
-                            reserved.map_or_else(
-                                || !holds.contains_key(&node.id),
-                                |held| node.id == held,
-                            ) && !turn.kept_from(node.id, value)
+                            offers.include(node, value)
+                                && reserved.map_or_else(
+                                    || !holds.contains_key(&node.id),
+                                    |held| node.id == held,
+                                )
+                                && !turn.kept_from(node.id, value)
                         })
                         .map(|(node, ledger)| PlacementNode { node, ledger })
                         .collect::<Vec<_>>();
@@ -782,6 +889,7 @@ fn fit_indexed_project(
     nodes: &Nodes,
     holds: &BTreeMap<Uuid, EphemeralPreemption>,
     turn: &Turn<'_>,
+    offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let generic = nodes
         .iter()
@@ -831,7 +939,10 @@ fn fit_indexed_project(
             {
                 continue;
             }
-            if let Some((node, ledger)) = nodes.iter().find(|(node, _)| node.id == *node_id) {
+            if let Some((node, ledger)) = nodes
+                .iter()
+                .find(|(node, _)| node.id == *node_id && offers.include(node, &value))
+            {
                 if let Some(candidate) = placement(&value, &[PlacementNode { node, ledger }]) {
                     let rank = order(&value);
                     if best.as_ref().is_none_or(|(current, _)| rank < *current) {
@@ -853,7 +964,7 @@ fn fit_indexed_project(
                 && admission_fits(org, &value)
                 && admission_fits(child, &value)
             {
-                if let Some(candidate) = placement(&value, &generic) {
+                if let Some(candidate) = placement(&value, &offers.among(&generic, &value)) {
                     let rank = order(&value);
                     if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                         best = Some((rank, candidate));
@@ -875,12 +986,15 @@ fn fit_indexed_project(
             {
                 return Ok(false);
             }
+            let Some(anywhere) = placement(&value, &shared) else {
+                return Ok(false);
+            };
+            // Requests of one shape can name different images, which not
+            // every node offers.
+            let mut by_image = BTreeMap::new();
             let group = Collection::EphemeralShapeQueue {
                 project,
                 shape: shape.id,
-            };
-            let Some(mut candidate) = placement(&value, &shared) else {
-                return Ok(false);
             };
             let mut after = None;
             while let Some((head, row)) = reader.objects(group, after, 1)?.pop() {
@@ -891,6 +1005,17 @@ fn fit_indexed_project(
                     after = Some(head.id);
                     continue;
                 }
+                let placed = if offers.0.is_none() {
+                    Some(anywhere)
+                } else {
+                    *by_image
+                        .entry(value.spec.image.clone())
+                        .or_insert_with(|| placement(&value, &offers.among(&shared, &value)))
+                };
+                let Some(mut candidate) = placed else {
+                    after = Some(head.id);
+                    continue;
+                };
                 let rank = order(&value);
                 if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                     candidate.request_id = value.id;
@@ -954,6 +1079,57 @@ fn class_head(
     }
 }
 
+/// Nodes of an older version do not report whether they have KVM.
+fn may_have_kvm(node: &Node) -> bool {
+    let reported = node.inventory.virtualisation.as_ref();
+    node.inventory.platform == HostPlatform::Linux
+        && reported.is_none_or(|found| found.kvm != Some(false))
+}
+
+/// What a request of this project may name. The offers live outside committed
+/// state, so the caller passes them. The answer names no node.
+pub(in crate::apply) fn choices(
+    reader: &impl Reader,
+    identity: Identity,
+    project: ProjectScope,
+    offers: &[EphemeralOffer],
+) -> Decision<View> {
+    let _grant: identity::Grant<'_> = identity::authorize(
+        reader,
+        identity,
+        Action::ReadEphemeral,
+        Target::Project(project),
+    )?;
+    let nodes = nodes(reader)?;
+    let mut found = Vec::new();
+    for offer in offers {
+        // A node without room now still counts: a request for it waits.
+        let usable = nodes.iter().any(|(node, _)| {
+            node.id == offer.node.node_id
+                && node.cluster.incarnation == offer.node.incarnation
+                && node.cluster.state == NodeState::Active
+                && node.cluster.roles.host.contains(&offer.kind.role())
+                && node
+                    .cluster
+                    .tenancy
+                    .permits(Some(project.organisation_id), offer.workload_kind)
+        });
+        if usable {
+            found.extend(offer.images_for(project).map(|image| EphemeralChoice {
+                kind: offer.kind,
+                workload_kind: offer.workload_kind,
+                image: image.name.clone(),
+                architecture: image.architecture.clone(),
+                access: offer.access.clone(),
+                minimum: offer.minimum(),
+            }));
+        }
+    }
+    found.sort_by(|a, b| a.key().cmp(&b.key()));
+    found.dedup();
+    Ok(View::EphemeralChoices(found))
+}
+
 pub(in crate::apply) fn explain(
     reader: &impl Reader,
     identity: Identity,
@@ -977,8 +1153,19 @@ pub(in crate::apply) fn explain(
     {
         Some(ErrorCode::EphemeralQuota)
     } else {
+        let mut nodes = nodes(reader)?;
+        // A microVM needs KVM. Say so when every node reports that it has none.
+        if value.spec.kind == EphemeralKind::LinuxSandbox && !nodes.is_empty() {
+            nodes.retain(|(node, _)| may_have_kvm(node));
+            if nodes.is_empty() {
+                return Ok(View::EphemeralPlacement(EphemeralPlacement {
+                    fits: false,
+                    reason: Some(ErrorCode::PlatformMismatch),
+                }));
+            }
+        }
         let mut available = Vec::new();
-        for (node, ledger) in nodes(reader)? {
+        for (node, ledger) in nodes {
             let allowed = active_hold(reader, node.id, at)?
                 .is_none_or(|hold| triggered_by(&hold.trigger, &value));
             if allowed {

@@ -2,7 +2,7 @@
 use super::{commit, owner_of, provision_pair, read, stop, Fixture, LostCancellation, Mounts};
 use crate::storage_host::{
     ServiceVolumeAdmission, ServiceVolumeRuns,
-    ServiceVolumeScan::{self, End, Skipped, Visited},
+    ServiceVolumeScan::{self, End, Visited},
     ServiceVolumeStep::{Held, Pending, Ready, Released},
     StorageHostError, VolumeFault, VolumeHold,
 };
@@ -279,12 +279,12 @@ async fn discovery_keeps_live_writers_through_launch_and_lost_final_reports() {
         *mounts.writers.lock().unwrap(),
         BTreeMap::from([(data, work), (cache, work)])
     );
-    for expected in [End, Skipped, End] {
+    for _ in 0..2 {
         assert_eq!(
             host.scan_service_volumes(&f.store, &mut runs, admission(), &mounts, no_release)
                 .await
                 .unwrap(),
-            expected
+            End
         );
     }
     let offer = dispatch(&f)
