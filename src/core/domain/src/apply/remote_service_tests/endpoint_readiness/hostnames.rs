@@ -461,3 +461,25 @@ fn a_used_up_daily_limit_is_shown_with_the_next_attempt() {
     );
     assert_eq!(certificate.next_attempt_at, Some(now + 86_400));
 }
+
+#[test]
+fn a_name_without_its_dns_record_has_no_failed_certificate() {
+    let mut named = named(None);
+    let tx = &mut named.published.tx;
+    let key = RecordKey::HostnameClaim(named.route);
+    let Some(Record::HostnameClaim(mut claim)) = tx.get(&key).unwrap() else {
+        panic!("hostname claim")
+    };
+    claim.state = HostnameState::Pending;
+    let proof = claim.verification.as_mut().unwrap();
+    proof.result = HostnameProofResult::TokenMissing;
+    tx.put(key, Record::HostnameClaim(claim)).unwrap();
+    let status = named.status();
+    let proof = status.verification.unwrap();
+    assert_eq!(proof.result, HostnameProofResult::TokenMissing);
+    assert_eq!(
+        status.certificate.state,
+        HostnameCertificateState::NotRequested
+    );
+    assert_eq!(status.certificate.failure_reason, None);
+}

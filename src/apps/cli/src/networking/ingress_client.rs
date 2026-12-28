@@ -12,8 +12,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::IpAddr,
     path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use uuid::Uuid;
+
+mod hostname;
 
 #[derive(Clone, Args)]
 pub(super) struct Scope {
@@ -126,7 +129,7 @@ pub(super) enum Hostname {
         #[arg(long)]
         generation: u64,
     },
-    /// Show hostname and managed certificate status.
+    /// Show what a hostname does or waits for, with a summary in words.
     Status {
         route: Uuid,
     },
@@ -196,12 +199,28 @@ impl Command {
                 ..
             }
         );
-        let value = api.send(self.call(&api.client)?).await?;
+        let status = matches!(
+            &self,
+            Self::Project {
+                command: Project::Hostname(Hostname::Status { .. }),
+                ..
+            }
+        );
+        let mut value = api.send(self.call(&api.client)?).await?;
         if txt {
-            Ok(json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }))
-        } else {
-            Ok(value)
+            return Ok(
+                json!({ "name": value["txtName"], "type": "TXT", "value": value["txtValue"] }),
+            );
         }
+        if status {
+            if let Ok(seen) = serde_json::from_value(value.clone()) {
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |now| now.as_secs());
+                value["summary"] = json!(hostname::explain(&seen, now));
+            }
+        }
+        Ok(value)
     }
 
     fn call(self, client: &CanaveralClient) -> Result<Call, Failure> {

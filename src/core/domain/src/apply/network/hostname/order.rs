@@ -101,6 +101,12 @@ pub(super) fn explain(
     at: Timestamp,
     status: &mut HostnameCertificateStatus,
 ) -> Decision<()> {
+    if claim.state == HostnameState::Pending {
+        // The verification says what is missing. No certificate failed.
+        status.state = HostnameCertificateState::NotRequested;
+        status.failure_reason = None;
+        return Ok(());
+    }
     if !matches!(claim.state, HostnameState::Verified | HostnameState::Active)
         || claim.order_attempt.is_some()
     {

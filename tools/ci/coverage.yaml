@@ -16115,6 +16115,15 @@ coverage:
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
   - capabilities:
+      - feature:ingress-hostname-status-in-words
+    checks:
+      - job: core/foundation
+        tests:
+          - canaveral-bin::cli::ingress_client::hostname::tests::hostname_status_says_what_it_waits_for_and_what_to_do
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::endpoint_readiness::hostnames::a_name_without_its_dns_record_has_no_failed_certificate
+  - capabilities:
       - feature:ingress-hostname-backend-access
       - feature:ingress-hostname-node-reasons
       - feature:ingress-route-http-redirect-choice
