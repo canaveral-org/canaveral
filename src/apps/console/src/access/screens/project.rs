@@ -27,7 +27,6 @@ use super::{
     change_dialog::{
         self, Change, ChangeDialog, CheckSpec, ChoiceSpec, Done, FieldSpec, Form, Values,
     },
-    scope::ProjectChoice,
     Navigate,
 };
 
@@ -57,11 +56,6 @@ impl ProjectScreen {
         let members = live::project_members(organisation, id, cx);
         let candidates = live::grant_candidates(organisation, id, cx);
         let keys = live::project_keys(organisation, id, cx);
-        // The workload screens open on the project someone came from.
-        ProjectChoice::shared(cx).update(cx, |choice, cx| {
-            choice.choose_organisation(organisation, cx);
-            choice.choose_project(id, cx);
-        });
         Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),

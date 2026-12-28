@@ -18,7 +18,9 @@ use crate::{
         session::Session as State,
         text,
     },
-    screens::{account::AccountScreen, connection::ConnectionScreen, Screens},
+    screens::{
+        account::AccountScreen, connection::ConnectionScreen, scope::ProjectChoice, Screens,
+    },
 };
 
 gpui_kit::actions!(console, [GoBack, GoForward, Quit]);
@@ -183,6 +185,14 @@ impl Shell {
     fn moved(&mut self, moved: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !moved {
             return;
+        }
+        // The workload screens open on the project someone came from, each
+        // time they come from it.
+        if let Route::Project(organisation, project) = self.route() {
+            ProjectChoice::shared(cx).update(cx, |choice, cx| {
+                choice.choose_organisation(organisation, cx);
+                choice.choose_project(project, cx);
+            });
         }
         // A button at the end of the history is disabled and cannot keep the
         // focus. The other one leads back, so it takes over.

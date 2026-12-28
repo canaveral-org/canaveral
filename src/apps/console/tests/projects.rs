@@ -531,4 +531,26 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     }
     // One choice, so the projects are not read again for each screen.
     assert_eq!(count(&fixture, "listProjects"), 1);
+
+    // Another choice lasts only until the project is opened again. Both
+    // screens follow it each time.
+    for _ in 0..2 {
+        for operation in [
+            "listVms",
+            "listRoutes",
+            "listHostnameClaims",
+            "listServices",
+        ] {
+            fixture
+                .api
+                .reply(operation, FakeResponse::new(200, empty.clone()));
+        }
+    }
+    visit(cx, window, &shell, Route::VirtualMachines);
+    common::choose(cx, window, "project-choice", "Example Website");
+    assert!(spoken(cx, window).contains("Project, Example Website"));
+    visit(cx, window, &shell, Route::Projects);
+    click(cx, window, format!("open-{DOCS}"));
+    visit(cx, window, &shell, Route::VirtualMachines);
+    assert!(spoken(cx, window).contains("Project, Example Docs"));
 }

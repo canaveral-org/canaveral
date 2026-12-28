@@ -105,6 +105,11 @@ impl QueueScreen {
             let observing = cx.observe(&queue, |_, _, cx| cx.notify());
             self.queue = Some((queue, observing));
         }
+        // What may be read of a project depends on who asks, so nothing is
+        // chosen until that is known.
+        if self.session.read(cx).state().me().is_none() {
+            return;
+        }
         let chosen = self.choice.read(cx).chosen();
         if chosen == self.chosen.as_ref().map(|chosen| chosen.key) {
             return;
