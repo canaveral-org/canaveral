@@ -122,6 +122,10 @@ pub(super) enum Request {
         nonce: Uuid,
         images: BTreeSet<ProjectImage>,
     },
+    /// Which organisation this host serves.
+    Tenancy {
+        nonce: Uuid,
+    },
     /// Which permits this host may still be asked about. A control node that
     /// does not know the request closes the connection, and the host keeps its
     /// records.
@@ -259,6 +263,14 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         pinned: BTreeSet<ProjectImage>,
+    },
+    Tenancy {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        /// Absent while the node serves every organisation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        organisation_id: Option<Uuid>,
     },
     /// See [`canaveral_domain::View::SettledPermits`].
     SettledPermits {
@@ -1578,6 +1590,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
@@ -1781,6 +1794,7 @@ mod tests {
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
                     | Request::PinnedImages { .. }
+                    | Request::Tenancy { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
@@ -2032,6 +2046,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
@@ -2305,6 +2320,7 @@ mod tests {
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
                 | Request::PinnedImages { .. }
+                | Request::Tenancy { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }

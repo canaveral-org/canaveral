@@ -226,8 +226,9 @@ struct Record {
     host_spec: Option<VmSpec>,
     cutoff: Cutoff,
     phase: Phase,
-    /// It starts from a kept disk, which a failed start must not cost.
-    #[serde(default)]
+    /// It starts from a kept disk, which a failed start must not cost. Only
+    /// control knows for how long, so every step takes this from the lease.
+    #[serde(skip)]
     restarted: bool,
 }
 
@@ -500,6 +501,7 @@ impl LinuxMicroVm {
                 restarted: false,
             }
         };
+        record.restarted = lease.resumed_until.is_some();
         if pausing {
             let changed = request.version != record.version;
             record.version = request.version;
@@ -523,7 +525,6 @@ impl LinuxMicroVm {
             Self::stop(&*self.provider.scoped(&record.owner), &instance, None)?;
             self.provider.keep(&instance, &record.owner)?;
             record.phase = Phase::Starting(instance);
-            record.restarted = true;
             record.started_at = sampled_at;
             record.cutoff = Cutoff {
                 committed: deadline,
@@ -645,7 +646,12 @@ impl LinuxMicroVm {
                 }
                 self.finish_inactive(&path, &mut record, observed.state)
             }
-            Phase::Kept(_) => Err(LeaseError::StaleRequest),
+            // Its time was over here before a renewal arrived. Its files stay
+            // until control pauses it.
+            Phase::Kept(_) if request.spec.pause_at_end => Ok(LeaseProgress::Pending),
+            // It stopped before this host knew that control had seen it ready,
+            // so it ends like any other that stops while it runs.
+            Phase::Kept(_) => self.give_up(&path, &mut record),
             Phase::Removing { .. } | Phase::Removed => unreachable!("cleanup handled above"),
         }
     }
@@ -788,7 +794,6 @@ impl LinuxMicroVm {
         }
         let startup = now.saturating_sub(record.started_at.elapsed());
         record.phase = Phase::Running { run, startup };
-        record.restarted = false;
         journal::save(path, record)?;
         Ok(LeaseProgress::Ready { startup })
     }
@@ -866,7 +871,6 @@ impl LinuxMicroVm {
             }
             record.phase = Phase::Kept(instance);
         }
-        record.restarted = false;
         journal::save(path, record)?;
         Ok(if remains.record && remains.disk {
             LeaseProgress::Kept

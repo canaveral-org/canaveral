@@ -17,6 +17,7 @@ pub struct ProjectThings {
     /// Each as a read of that service alone gives it. The list leaves out
     /// where the copies are and which addresses are published.
     pub services: Vec<ServiceResource>,
+    pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
     pub routes: Vec<RouteResource>,
     /// The claims of the hostnames that the routes listen on. A route whose
@@ -26,12 +27,15 @@ pub struct ProjectThings {
 
 impl ProjectThings {
     pub fn is_empty(&self) -> bool {
-        self.services.is_empty() && self.volumes.is_empty() && self.routes.is_empty()
+        self.services.is_empty()
+            && self.vms.is_empty()
+            && self.volumes.is_empty()
+            && self.routes.is_empty()
     }
 }
 
-/// The things of a project: its routes, then its services, then its volumes,
-/// so whatever one of them names was there to be read after it.
+/// The things of a project: its routes, then its services and virtual
+/// machines, then its volumes, so whatever one of them names was there to be read after it.
 pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<ProjectThings>> {
     let read: Read<ProjectThings> = Arc::new(move |client| {
         let client = client.clone();
@@ -43,12 +47,17 @@ pub fn project_things(organisation: Id, project: Id, cx: &mut App) -> Entity<Liv
             let routes: Vec<RouteResource> = decoded(routes)?;
             let hostnames = hostnames(&client, organisation, project, &routes).await?;
             let services = services(&client, organisation, project).await?;
+            let vms = items(&client, move |client, page| {
+                client.list_vms(organisation, project, page)
+            })
+            .await?;
             let volumes = items(&client, move |client, page| {
                 client.list_volumes(organisation, project, page)
             })
             .await?;
             Ok(ProjectThings {
                 services,
+                vms: decoded(vms)?,
                 volumes: decoded(volumes)?,
                 routes,
                 hostnames,

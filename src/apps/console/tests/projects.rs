@@ -152,9 +152,11 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     fixture.answer_projects();
-    let shop = Shop::new(12);
+    let mut shop = Shop::new(12);
+    shop.vm("builder", "ready", None);
     fixture.api.reply("listRoutes", page(&shop.routes));
     fixture.api.reply("listServices", page(&shop.services));
+    fixture.api.reply("listVms", page(&shop.vms));
     fixture.api.reply("listVolumes", page(&shop.volumes));
     answer_places(&fixture);
     // Ada Example may use the other project, but not look into it.
@@ -164,7 +166,7 @@ async fn a_card_says_what_is_in_its_project(cx: &mut TestAppContext) {
     visit(cx, window, &shell, Route::Projects);
     settle(cx);
     let tree = spoken(cx, window);
-    let shop = "Open project Example Website, mailer: Keeps stopping, 6 of 7 healthy, 7 services, 2 volumes, 3 addresses";
+    let shop = "Open project Example Website, mailer: Keeps stopping, 6 of 7 healthy, 7 services, 1 virtual machine, 2 volumes, 3 addresses";
     let docs = format!("Open project Example Docs, {}", words::NOT_ADMIN);
     for expected in [shop, &docs] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -183,7 +185,7 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     fixture
         .api
         .reply("listRoutes", FakeResponse::problem(500, "internal"));
-    for list in ["listRoutes", "listServices", "listVolumes"] {
+    for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
         fixture.api.reply(list, page(&[]));
     }
     visit(cx, window, &shell, Route::Projects);
@@ -215,6 +217,7 @@ async fn a_card_without_the_places_of_its_blocks_says_so(cx: &mut TestAppContext
     for (status, code) in [(500, "internal"), (404, "not_found")] {
         fixture.api.reply("listRoutes", page(&shop.routes));
         fixture.api.reply("listServices", page(&shop.services));
+        fixture.api.reply("listVms", page(&shop.vms));
         fixture.api.reply("listVolumes", page(&shop.volumes));
         let answer = FakeResponse::problem(status, code);
         fixture.api.reply("getProjectCanvas", answer);
@@ -244,11 +247,12 @@ async fn a_card_says_when_what_it_shows_is_old(cx: &mut TestAppContext) {
             fixture
                 .api
                 .reply("listServices", page(std::slice::from_ref(&web)));
+            fixture.api.reply("listVms", page(&[]));
             fixture.api.reply("listVolumes", page(&[]));
             answer_places(fixture);
         }
         // Example Docs, which has nothing to put anywhere.
-        for list in ["listRoutes", "listServices", "listVolumes"] {
+        for list in ["listRoutes", "listServices", "listVms", "listVolumes"] {
             fixture.api.reply(list, page(&[]));
         }
     };
@@ -805,7 +809,7 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     fixture.answer_project();
     let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
     // A project opens on its canvas, which reads all that is in it.
-    for operation in ["listRoutes", "listServices", "listVolumes"] {
+    for operation in ["listRoutes", "listServices", "listVms", "listVolumes"] {
         fixture
             .api
             .reply(operation, FakeResponse::new(200, empty.clone()));
