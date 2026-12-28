@@ -197,6 +197,7 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    SystemImages,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -1115,7 +1116,7 @@ async fn get<S: Store>(
         Read::Query(kind)
     } else if let Some(read) = storage::query(state, endpoint, ids, actor, query).await? {
         read
-    } else if let Some(read) = compute::query(endpoint, ids)? {
+    } else if let Some(read) = compute::query(state, endpoint, ids, actor).await? {
         read
     } else if let Some(read) = container::query(state, endpoint, ids, actor, query).await? {
         read
@@ -1566,7 +1567,9 @@ mod tests {
                 "storage" => storage::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
-                "compute" => compute::query(endpoint, &ids).map(|read| read.is_some()),
+                "compute" => compute::query(state, endpoint, &ids, actor)
+                    .await
+                    .map(|read| read.is_some()),
                 "container" => container::query(state, endpoint, &ids, actor, None)
                     .await
                     .map(|read| read.is_some()),
@@ -1682,7 +1685,13 @@ mod tests {
             (
                 compute::BINDINGS,
                 &[
-                    "createVm", "deleteVm", "editVm", "getVm", "listVms", "manageVm",
+                    "createVm",
+                    "deleteVm",
+                    "editVm",
+                    "getVm",
+                    "listSystemImages",
+                    "listVms",
+                    "manageVm",
                 ],
             ),
             (

@@ -1358,6 +1358,16 @@ pub(crate) const CONNECT_SERVICE: Route = Route {
     body: false,
 };
 
+/// `listSystemImages`: `GET /organisations/{organisationId}/projects/{projectId}/system-images`
+pub(crate) const LIST_SYSTEM_IMAGES: Route = Route {
+    operation_id: "listSystemImages",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/system-images",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
 /// `listVms`: `GET /organisations/{organisationId}/projects/{projectId}/vms`
 pub(crate) const LIST_VMS: Route = Route {
     operation_id: "listVms",
@@ -1715,6 +1725,7 @@ pub(crate) const ROUTES: &[Route] = &[
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
     CONNECT_SERVICE,
+    LIST_SYSTEM_IMAGES,
     LIST_VMS,
     GET_VM,
     CREATE_VM,
