@@ -76,6 +76,7 @@ an SSH port forward.
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
+| `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
 Run `canaveral <command> --help` for arguments. A terminal shows tables. In a
@@ -89,7 +90,8 @@ or route in place of its ID.
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet.
+while it holds a database, and databases cannot be deleted yet. Services cannot use secrets yet, so a
+secret is only stored.
 
 ## Preview an upgrade
 
