@@ -10,6 +10,7 @@ use gpui_kit::{
 
 use super::{
     geometry::Camera,
+    outline::told_apart,
     paint::OVERVIEW,
     scene::{count, Item},
     view::{surface, CanvasView, Gesture},
@@ -229,7 +230,8 @@ impl CanvasView {
             SearchKey::Previous => listed - 1,
         };
         search.marked = (search.marked + step) % listed;
-        let words = search.found[search.marked].words();
+        let mut names = told_apart(search.found.iter().map(Found::words).collect());
+        let words = names.swap_remove(search.marked);
         self.say(words);
         cx.notify();
     }
@@ -264,14 +266,18 @@ impl CanvasView {
     ) -> Option<impl IntoElement> {
         let search = self.search.as_ref()?;
         let palette = Palette::of(appearance);
-        let rows = search.found.iter().take(MOST).enumerate();
-        let rows = rows.map(|(index, found)| {
+        let listed = search.found.len().min(MOST);
+        let names = told_apart(search.found.iter().map(Found::words).collect());
+        let rows = search.found.iter().zip(names).take(MOST).enumerate();
+        let rows = rows.map(|(index, (found, name))| {
             let marked = index == search.marked;
             div()
                 .id(("found", index))
                 .role(Role::ListBoxOption)
-                .aria_label(found.words())
+                .aria_label(name)
                 .aria_selected(marked)
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(listed)
                 .flex()
                 .items_center()
                 .gap_2()
