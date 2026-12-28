@@ -276,7 +276,7 @@ fn a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk() {
 
 #[test]
 fn a_restored_linux_vm_starts_again_beside_its_disk() {
-    use super::restored_control::{restore, MARGIN};
+    use super::restored_control::{offer_again, restore, MARGIN};
     let (mut f, first) = running_vm();
     let vm = f.service;
     let disk = f.copy();
@@ -294,9 +294,9 @@ fn a_restored_linux_vm_starts_again_beside_its_disk() {
 
     attest(&mut f.tx, HOST);
     attest(&mut f.tx, SECOND);
-    drive(&mut f.tx, vm);
+    let permit = offer_again(&mut f.tx, vm).unwrap();
     let next = work(&f.tx, vm, 0);
-    assert_eq!(next.node(), SECOND);
+    assert_eq!((next.permit, next.node()), (permit, SECOND));
     assert!(next.permit.id > first.permit.id + MARGIN);
     assert_eq!(next.permit.generation, raised);
     f.attach_to(next);

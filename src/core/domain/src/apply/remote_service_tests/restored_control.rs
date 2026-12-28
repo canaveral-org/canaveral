@@ -35,7 +35,7 @@ fn counters(tx: &MemoryTransaction) -> Vec<(String, u64)> {
 
 /// Drive the slot as the controller does until it hands out a new permit or
 /// has nothing left to do.
-fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
+pub(super) fn offer_again(tx: &mut MemoryTransaction, object: Object) -> Option<ReportPermit> {
     for _ in 0..8 {
         let query = QueryKind::PermanentExecution { object, replica: 0 };
         let view = match read_as(tx, Actor::Node(CONTROL), query) {
