@@ -255,8 +255,10 @@ impl Engine for Native {
             if task.state != 2 || !self.task_in_cgroup(target, &id, task.pid)? {
                 return Ok(false);
             }
-            let status = std::fs::read_to_string(format!("/proc/{}/status", task.pid));
-            if !crate::stop_task::acts_on_term(&status.unwrap_or_default()) {
+            let read = |file| {
+                std::fs::read_to_string(format!("/proc/{}/{file}", task.pid)).unwrap_or_default()
+            };
+            if !crate::stop_task::acts_on_term(&read("status"), &read("wchan")) {
                 return Ok(false);
             }
             self.signal(&org, &id, 15, false).await?;
