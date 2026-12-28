@@ -339,9 +339,9 @@ pub(crate) async fn membership<S: Store>(
                     let _ = write!(detail, "; {id}: {reason}");
                 }
                 *state.archive_failure.lock().expect("archive failure lock") = Some(failure);
-                ApiError(refusal.code).with_detail(detail)
+                ApiError::from(refusal.code).with_detail(detail)
             } else if let Some(slow) = refusal.slow {
-                ApiError(refusal.code).with_detail(format!(
+                ApiError::from(refusal.code).with_detail(format!(
                     "{} takes {} ms to store a change, and with {} ms or more it cannot vote. If it was unreachable a moment ago, try again in two minutes. Otherwise give it a faster disk or connection, or choose another machine.",
                     slow.machine,
                     millis(slow.write_time),
@@ -349,11 +349,11 @@ pub(crate) async fn membership<S: Store>(
                 ))
             } else if refusal.code == ErrorCode::ParentNotEmpty {
                 // Only container services hold a membership change back.
-                ApiError(refusal.code).with_detail(
+                ApiError::from(refusal.code).with_detail(
                     "Container services run with one control node only. Remove them before you add or replace a control node.".into(),
                 )
             } else {
-                ApiError(refusal.code).into_response()
+                ApiError::from(refusal.code).into_response()
             };
             if let Some(address) = refusal.leader {
                 let address =
