@@ -90,7 +90,12 @@ impl Served {
         let listener = UnixListener::bind(&self.socket)?;
         std::os::unix::fs::chown(&self.socket, None, Some(self.group))?;
         std::fs::set_permissions(&self.socket, std::fs::Permissions::from_mode(0o660))?;
-        self.publish_features(parent)?;
+        // Running containers need this executor more than new ones need the
+        // file. Without it the daemon reports no features.
+        if let Err(error) = self.publish_features(parent) {
+            tracing::warn!(condition = "host_executor_features_unpublished", %error,
+                "executor could not tell its daemon which features it has");
+        }
         Ok(listener)
     }
 
