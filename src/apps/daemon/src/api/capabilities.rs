@@ -119,7 +119,17 @@ async fn lease_grant<S: Store>(
     scope: LeaseScope,
 ) -> ApiResult<TargetGrant> {
     let verifier = bearer(&parts.headers)?;
-    Ok(state.access_authority.authorise(scope, verifier).await?)
+    let counted = state
+        .unknown_callers
+        .count(super::source(&parts.extensions), verifier)?;
+    let grant = state.access_authority.authorise(scope, verifier).await;
+    let accepted = match &grant {
+        Ok(_) => Some(true),
+        Err(ErrorCode::NotFound) => Some(false),
+        Err(_) => None,
+    };
+    state.unknown_callers.settle(counted, accepted);
+    Ok(grant?)
 }
 
 /// getCapabilities.

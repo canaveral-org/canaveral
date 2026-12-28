@@ -82,6 +82,8 @@ mod project_permissions;
 mod recovery_key_routes;
 #[path = "http/refused_changes.rs"]
 mod refused_changes;
+#[path = "http/unknown_callers.rs"]
+mod unknown_callers;
 
 const PASSWORD: &str = "canaveral test credential password sentinel";
 const PROTOCOL: &str = "canaveral.watch.v1";

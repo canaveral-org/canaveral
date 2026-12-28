@@ -1923,6 +1923,7 @@ coverage:
           - http::tenant_matrix
           - http::hidden_nested_objects_are_indistinguishable_from_missing
           - http::refused_changes::a_refused_change_never_reaches_the_log
+          - http::unknown_callers::a_request_without_a_credential_reads_nothing
   - capabilities:
       - error:invalid_credentials
     checks:
@@ -2003,6 +2004,7 @@ coverage:
         tests:
           - http::signin_rate_limit
           - http::setup_source_budget_is_independent_of_sign_in
+          - http::unknown_callers::unknown_credentials_are_limited_and_known_ones_are_not
           - http::four_hundred_watches_are_bounded_and_idle_watches_do_not_poll
   - capabilities:
       - error:internal

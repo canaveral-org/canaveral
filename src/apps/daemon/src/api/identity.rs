@@ -467,7 +467,7 @@ pub(super) async fn sign_in<S: Store + 'static>(
     if credentials.actor != Actor::Anonymous && !credentials.cookie {
         return Err(ErrorCode::InvalidCredentials.into());
     }
-    let ip = source(&request);
+    let ip = source(request.extensions());
     auth::sign_in(state, request, ip, required(ids.session_id)?, operation_id).await
 }
 
@@ -477,7 +477,7 @@ pub(super) async fn redeem_setup<S: Store>(
     request: Request,
     actor: Actor,
 ) -> ApiResult<(Actor, Mutation)> {
-    let ip = source(&request);
+    let ip = source(request.extensions());
     redeem(state, request, actor, ip).await
 }
 
@@ -561,6 +561,13 @@ pub(super) async fn issue_lease_key<S: Store + 'static>(
     if credentials.cookie {
         auth::origin(headers, &state.config.origin, true)?;
     }
+    if credentials.actor == Actor::Anonymous {
+        return Err(ErrorCode::Unauthenticated.into());
+    }
+    state
+        .unknown_callers
+        .check(state, source(&parts.extensions), credentials.actor)
+        .await?;
     let id = auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
         .and_then(|value| Uuid::parse_str(value).ok())
         .ok_or(ErrorCode::InvalidRequest)?;

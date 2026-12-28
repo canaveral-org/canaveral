@@ -63,6 +63,7 @@ mod storage_host;
 #[doc(hidden)]
 pub use storage_host::member as member_volumes;
 mod transport;
+mod unknown_callers;
 mod watch;
 #[cfg(feature = "testing")]
 pub mod workload_host;

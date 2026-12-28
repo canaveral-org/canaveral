@@ -238,6 +238,10 @@ pub(crate) async fn upgrade<S: Store + 'static>(
     let pending = state.watch_limits.handshake()?;
     let actor = auth::authenticate(&parts.headers)
         .map_or(Actor::Anonymous, |credentials| credentials.actor);
+    state
+        .unknown_callers
+        .check(&state, crate::api::source(&parts.extensions), actor)
+        .await?;
     let changes = state.config.change_signal.subscribe();
     let access = match timeout(
         READ_LIMIT.min(state.config.limits.request_timeout / 2),

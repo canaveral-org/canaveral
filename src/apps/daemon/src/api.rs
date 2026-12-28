@@ -2,12 +2,14 @@ use crate::{
     auth::{self, RateLimit},
     cursor::{Owner, Position, Sealer},
     diagnostics::Diagnostics,
-    now, watch, ApiResult, ChangeSignal, Limits,
+    now,
+    unknown_callers::UnknownCallers,
+    watch, ApiResult, ChangeSignal, Limits,
 };
 use axum::{
     body::to_bytes,
     extract::{ConnectInfo, FromRequestParts, Path, Request, State as AxumState},
-    http::{header, HeaderValue, Method, StatusCode},
+    http::{header, Extensions, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{on, MethodFilter},
@@ -76,6 +78,7 @@ pub(crate) struct State<S> {
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
     pub rate: Arc<Mutex<RateLimit>>,
+    pub unknown_callers: UnknownCallers,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
     pub changes: RwLock<()>,
@@ -518,6 +521,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         dummy,
         sealer: Sealer::new().map_err(|e| e.0)?,
         rate: Arc::default(),
+        unknown_callers: UnknownCallers::default(),
         shutdown,
         sign_in_slots: Arc::new(Semaphore::new(auth::SIGN_IN_SLOTS)),
         setup_slots: Arc::new(Semaphore::new(auth::SETUP_SLOTS)),
@@ -698,6 +702,26 @@ async fn dispatch<S: Store + 'static>(
     })?;
     if protected && credentials.cookie {
         auth::origin(&parts.headers, &state.config.origin, true)?;
+    }
+    // Sign-in and setup carry their credential in the body and have limits of
+    // their own. Everything else needs a caller before it reads anything.
+    if !matches!(endpoint, Endpoint::Login | Endpoint::Setup) {
+        let known = if credentials.actor == Actor::Anonymous {
+            Err(ErrorCode::Unauthenticated.into())
+        } else {
+            state
+                .unknown_callers
+                .check(&state, source(&parts.extensions), credentials.actor)
+                .await
+        };
+        known.map_err(|error: crate::ApiError| {
+            let hidden = endpoint.hides_unauthenticated() || endpoint.hides_authentication_failure();
+            if hidden && matches!(error.0, ErrorCode::Unauthenticated | ErrorCode::RateLimited) {
+                ErrorCode::NotFound.into()
+            } else {
+                error
+            }
+        })?;
     }
     let Path(ids) = Path::<Ids>::from_request_parts(&mut parts, &state)
         .await
@@ -905,9 +929,8 @@ fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
     Ok(Some(version))
 }
 
-fn source(request: &Request) -> IpAddr {
-    request
-        .extensions()
+pub(crate) fn source(extensions: &Extensions) -> IpAddr {
+    extensions
         .get::<ConnectInfo<SocketAddr>>()
         .map_or(IpAddr::V4(Ipv4Addr::LOCALHOST), |info| {
             info.0.ip().to_canonical()
