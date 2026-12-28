@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { groupChecks, nativeGroups, ownTests, parseTests, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
+import { skippedTests } from './check-stack.mjs';
+import { groupChecks, nativeGroups, ownTests, parseTests, partialSuites, runCheck, splitTargets, summarize, targetFlag } from './round.mjs';
 
 const cargo = (...args) => ({ command: 'cargo', args, directory: '.' });
 const quiet = async work => {
@@ -91,16 +92,19 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
 
 test('native suites run the steps of the developer list on a machine of their own', async () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
-  const groups = nativeGroups(Object.keys(suites), suites);
+  const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
   assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'host-executor-native', 'linux-mesh-wire', 'container-native',
     'project-network-native', 'microvm-native', 'storage-native'].map(name => 'native-' + name));
   for (const { id, checks } of groups) {
     const { platforms, steps } = suites[id.replace('native-', 'core/')];
     assert.ok(platforms.includes('ubuntu-24.04'), id);
-    const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' : !step.platform || step.platform === 'Linux');
+    const own = steps.filter(step => id === 'native-foundation' ? step.platform === 'Linux' || /_smoke\b/.test(step.run) : !step.platform || step.platform === 'Linux');
     assert.deepEqual(checks.map(check => [check.args.at(-1), check.env]), own.map(step => [step.run, step.env ?? {}]), id);
   }
-  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites).map(group => group.id), ['native-vm-linux']);
+  assert.ok(skippedTests.length);
+  for (const name of skippedTests) assert.equal(groups.flatMap(group => group.checks).filter(check => check.args.at(-1).includes(name)).length, 1, name);
+  assert.deepEqual(nativeGroups(['core/sdk', 'core/vm-linux'], suites, skippedTests).map(group => group.id), ['native-vm-linux']);
+  assert.deepEqual(partialSuites(['core/foundation', 'core/sdk', 'core/vm-linux']), ['core/foundation', 'core/sdk']);
   const [check] = groups[1].checks;
   const program = result => '\nrunning 4 tests\n' + result;
   const run = (ok, output) => runCheck(check, async (command, args, directory, silent, env) => {
@@ -120,6 +124,8 @@ test('the summary fails on missing results and says when tests were repeated', (
   const result = (step, extra) => ({ step, status: 'passed', seconds: 65, tests: null, failed: [], note: '', ...extra });
   const both = extra => [{ id: 'one', results: [result('cargo test -p one', { tests: 9, ...extra }), result('cargo clippy -p two')] }];
   assert.equal(summarize(plan, both(), 1).status, 'passed');
+  assert.doesNotMatch(summarize({ ...plan, partial: [] }, both(), 1).text, /in full/);
+  assert.match(summarize({ ...plan, partial: ['core/sdk', 'core/mcp'] }, both(), 1).text, /did not run in full: `core\/sdk`, `core\/mcp`\./);
   const repeated = summarize(plan, both({ status: 'repeated', failed: [{ name: 'slow', passed: 5, runs: 5 }] }), 600);
   assert.equal(repeated.status, 'passed with repeats');
   assert.match(repeated.text, /\| One \| `cargo test -p one` \| 1:05 \| passed on repeat \| 9 \| `slow` \(repeat: 5 of 5 passed\) \|/);

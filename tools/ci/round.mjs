@@ -24,8 +24,9 @@ const crateGroups = {
 // container runtime, with the packages each needs beside those of the image.
 // Every suite has a machine of its own, which is thrown away afterwards.
 const nativeSuites = {
-  // The plan runs the rest of this suite: these are its steps for Linux alone.
-  'core/foundation': { packages: ['qemu-system-x86'], only: step => step.platform === 'Linux' },
+  // The daemon's own jobs run most of this suite. These are its steps for Linux
+  // alone and those of the tests that the plan skips.
+  'core/foundation': { packages: ['openssh-server', 'qemu-system-x86'], only: (step, skipped) => step.platform === 'Linux' || skipped.some(name => step.run.includes(name)) },
   'core/vm-linux': { packages: ['swtpm', 'swtpm-tools'] },
   'core/host-executor-native': { packages: ['conntrack', 'nftables'] },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'] },
@@ -35,10 +36,13 @@ const nativeSuites = {
   'core/storage-native': { packages: ['btrfs-progs', 'jq', 'xfsprogs'] },
 };
 
-export function nativeGroups(selected, suites) {
+// Suites that the change selects and that no job runs from start to end.
+export const partialSuites = selected => selected.filter(id => !nativeSuites[id] || nativeSuites[id].only);
+
+export function nativeGroups(selected, suites, skipped) {
   return Object.entries(nativeSuites).filter(([id]) => selected.includes(id) && suites[id]).map(([id, { packages, only = () => true }]) => ({
     id: id.replace('core/', 'native-'), name: `Native: ${id.replace('core/', '')}`, cache: 'daemon-default', tools: true, packages, prepare: [],
-    checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step))
+    checks: suites[id].steps.filter(step => (!step.platform || step.platform === 'Linux') && only(step, skipped))
       .map(step => ({ command: 'bash', args: ['-euo', 'pipefail', '-c', step.run], directory: step['working-directory'] ?? '.', env: step.env ?? {} })),
   }));
 }
@@ -284,19 +288,20 @@ export function summarize(plan, files, seconds) {
     `## Test round: ${status}`, '',
     `Commit \`${plan.head}\`, planned from \`${plan.base}\`. ${rows.length} steps, ${tests} tests, ${minutes(seconds)} from start to end, on GitHub's ubuntu-24.04 (x86-64).`, '',
     ...(status === 'passed with repeats' ? ['Tests in the rows "passed on repeat" failed the first time and then passed every repeat. They depend on the load of the machine and need a fix.', ''] : []),
+    ...(plan.partial?.length ? [`The change also selects these suites of \`tools/ci/local-suites.yaml\`, which this round did not run in full: ${plan.partial.map(id => `\`${id}\``).join(', ')}.`, ''] : []),
     '| Job | Step | Time | Result | Tests | Failed tests |', '| --- | --- | ---: | --- | ---: | --- |', ...table, '',
   ].join('\n');
   return { status, text };
 }
 
 async function plan() {
-  const [{ planChecks }, { parse }] = await Promise.all([import('./check-stack.mjs'), import('yaml')]);
+  const [{ planChecks, skippedTests }, { parse }] = await Promise.all([import('./check-stack.mjs'), import('yaml')]);
   const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
   const head = git('rev-parse', 'HEAD');
   const base = git('merge-base', 'refs/remotes/origin/main', head);
   const { checks, suites } = planChecks(process.cwd(), base, head);
-  const groups = [...groupChecks(checks.map(portable)), ...nativeGroups(suites, parse(readFileSync('tools/ci/local-suites.yaml', 'utf8')))];
-  return { base, head, started: Math.floor(Date.now() / 1000), groups };
+  const groups = [...groupChecks(checks.map(portable)), ...nativeGroups(suites, parse(readFileSync('tools/ci/local-suites.yaml', 'utf8')), skippedTests)];
+  return { base, head, started: Math.floor(Date.now() / 1000), partial: partialSuites(suites), groups };
 }
 
 async function main([mode, ...args]) {
