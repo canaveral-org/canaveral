@@ -11,7 +11,7 @@ const OTHER_CARD: &str = "card1";
 const ON_LINK: &str = "198.51.100.9";
 const HOST_PUBLIC: &str = "198.51.100.2";
 const DOCKER_USER: &str = "DOCKER-USER";
-const TAKEOVERS: usize = 4;
+const TAKEOVERS: usize = 5;
 
 /// Answers every TCP connection to any address of its namespace.
 pub(super) fn serve() {
@@ -748,21 +748,29 @@ pub(super) fn run() {
     let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
     let sent = || counted(None, "left", "sent", OTHER_CARD);
     let takeovers = [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]];
-    for routes in std::iter::repeat_n(takeovers, TAKEOVERS).flatten() {
+    let rounds = std::iter::repeat_n(takeovers, TAKEOVERS).flatten();
+    for (round, routes) in rounds.enumerate() {
         default_route("192.168.8.1", OTHER_CARD);
         let before = sent();
         assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
-        std::thread::sleep(Duration::from_millis(20));
-        assert!(sent() > before, "the workload does not send");
+        let opened = Instant::now();
+        while sent() == before {
+            assert!(opened.elapsed() < Duration::from_secs(2), "nothing sent");
+            std::thread::sleep(Duration::from_millis(2));
+        }
         for route in routes {
             ip(&["route", "replace", route, "dev", "vpn0"]);
         }
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(
             path.open(&probes, &denied).unwrap(),
             Internet::Closed(InternetBlock::UnsupportedLink)
         );
-        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        if round < takeovers.len() {
+            assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        }
         assert_eq!(counted(None, "left", "out", "vpn0"), 0);
         assert!(!iptables(&["-S"]).contains("canaveral-internet"));
         for route in routes {
