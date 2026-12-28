@@ -3,7 +3,7 @@ use super::*;
 use canaverald::member_volumes::{MemberDisk, MoveNetwork, Moves, Reply, Request, ServiceWriters};
 use rustix::thread::{move_into_link_name_space, LinkNameSpaceType};
 use std::io;
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::os::fd::AsFd;
 
 /// TCP on the mesh address. The mesh encrypts it and proves the sender's
@@ -39,7 +39,7 @@ impl Mesh {
             .map_err(|_| io::Error::other("volume move socket failed"))?
     }
 
-    fn address(&self, node: Uuid) -> SocketAddr {
+    fn socket(&self, node: Uuid) -> SocketAddr {
         let address = crate::node_enrolment::mesh::overlay_address(self.installation, node);
         SocketAddr::new(address, MOVE_PORT)
     }
@@ -47,13 +47,17 @@ impl Mesh {
 
 impl MoveNetwork for Mesh {
     fn listen(&self) -> io::Result<TcpListener> {
-        let address = self.address(self.node);
+        let address = self.socket(self.node);
         self.enter(move || TcpListener::bind(address))
     }
 
     fn connect(&self, peer: canaveral_domain::NodeActor) -> io::Result<TcpStream> {
-        let address = self.address(peer.node_id);
+        let address = self.socket(peer.node_id);
         self.enter(move || TcpStream::connect_timeout(&address, CONNECT))
+    }
+
+    fn address(&self, peer: canaveral_domain::NodeActor) -> IpAddr {
+        self.socket(peer.node_id).ip()
     }
 }
 

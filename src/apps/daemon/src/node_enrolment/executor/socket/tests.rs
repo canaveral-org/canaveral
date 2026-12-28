@@ -41,7 +41,7 @@ impl Host {
         host
     }
 
-    fn bind(&self) -> std::io::Result<UnixListener> {
+    fn bind(&self, moves: bool) -> std::io::Result<UnixListener> {
         Served {
             socket: self.socket.clone(),
             daemon: Daemon {
@@ -49,11 +49,11 @@ impl Host {
                 group: rustix::process::getegid().as_raw(),
             },
         }
-        .bind()
+        .bind(moves)
     }
 
     fn serve(&mut self, account: u32) {
-        let listener = self.bind().unwrap();
+        let listener = self.bind(false).unwrap();
         self.served = Some(tokio::spawn(serve(listener, account, self.queue.clone())));
     }
 
@@ -370,7 +370,7 @@ async fn the_socket_opens_only_in_a_directory_the_executor_controls() {
     let (subject, _) = fixture();
     let host = Host::new(subject);
     let mode = |path: &Path| std::fs::metadata(path).unwrap().mode() & 0o7777;
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(mode(&host.socket), 0o660);
 
     std::fs::remove_file(&host.socket).unwrap();
@@ -394,7 +394,7 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let features = |account| canaverald::executor_features_beside(&host.socket, account);
     let all = SERVICE_FEATURES.map(String::from).into();
     assert!(features(own()).is_empty());
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(features(own()), all);
     assert!(features(own() + 1).is_empty());
     // An older executor opens the socket again and leaves the newer file.
@@ -405,8 +405,14 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     let older = UnixListener::bind(&host.socket).unwrap();
     assert!(features(own()).is_empty());
     drop(older);
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert_eq!(features(own()), all);
+    // A host with volumes on the cluster network can also move them.
+    std::fs::remove_file(&host.socket).unwrap();
+    drop(host.bind(true).unwrap());
+    let mut moving: BTreeSet<String> = all;
+    moving.insert(VOLUME_MOVE_FEATURE.into());
+    assert_eq!(features(own()), moving);
     let file = host
         .socket
         .with_file_name(canaverald::EXECUTOR_FEATURES_FILE);
@@ -414,7 +420,7 @@ async fn the_daemon_learns_the_features_of_the_executor_on_its_socket() {
     assert!(features(own()).is_empty());
     // An executor that cannot write the file still answers its daemon.
     std::fs::create_dir(&file).unwrap();
-    drop(host.bind().unwrap());
+    drop(host.bind(false).unwrap());
     assert!(features(own()).is_empty());
 }
 
@@ -459,7 +465,11 @@ async fn only_the_daemons_account_gets_through() {
             group: DAEMON,
         },
     };
-    let served = tokio::spawn(serve(served.bind().unwrap(), DAEMON, host.queue.clone()));
+    let served = tokio::spawn(serve(
+        served.bind(false).unwrap(),
+        DAEMON,
+        host.queue.clone(),
+    ));
     let start = |account, group| {
         let client = host.client();
         let call = Call::StartV1 {

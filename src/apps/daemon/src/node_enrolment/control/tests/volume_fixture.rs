@@ -449,6 +449,10 @@ pub(super) async fn writer(
 struct Loopback(Mutex<Option<SocketAddr>>);
 
 impl MoveNetwork for Loopback {
+    fn address(&self, _: NodeActor) -> std::net::IpAddr {
+        [127, 0, 0, 1].into()
+    }
+
     fn listen(&self) -> std::io::Result<TcpListener> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         *self.0.lock().unwrap() = Some(listener.local_addr()?);
