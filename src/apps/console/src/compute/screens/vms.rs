@@ -6,8 +6,8 @@
 
 use canaveral_sdk::types::{Id, PermanentVmConfigArchitecture, VmResource};
 use gpui_kit::{
-    div, AnyElement, App, AppContext as _, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, AnyElement, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render,
+    Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -47,7 +47,7 @@ pub struct VmsScreen {
 impl VmsScreen {
     pub fn new(navigate: Navigate, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
-        let choice = cx.new(ProjectChoice::new);
+        let choice = ProjectChoice::shared(cx);
         let mut this = Self {
             _observing: [
                 cx.observe(&session, |_, _, cx| cx.notify()),

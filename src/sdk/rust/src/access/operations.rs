@@ -112,7 +112,7 @@ crate::operations::operations! {
     get_project: GET_PROJECT
         (organisation_id, project_id)
         -> crate::types::Project;
-    /// Create a project with the caller as first owner.
+    /// Create a project with the caller as first admin.
     ///
     /// `createProject`: `PUT /organisations/{organisationId}/projects/{projectId}`
     create_project: CREATE_PROJECT
@@ -196,6 +196,12 @@ crate::operations::operations! {
     delete_project_member: DELETE_PROJECT_MEMBER
         (organisation_id, project_id, project_member_id) if_match [version]
         -> ();
+    /// List project role changes.
+    ///
+    /// `listProjectRoleChanges`: `GET /organisations/{organisationId}/projects/{projectId}/role-changes`
+    list_project_role_changes: LIST_PROJECT_ROLE_CHANGES
+        (organisation_id, project_id) query [page: ListOptions]
+        -> crate::types::ProjectRoleChangePage;
     /// List setup credential audit records.
     ///
     /// `listSetupAudit`: `GET /organisations/{organisationId}/setup-credentials`
