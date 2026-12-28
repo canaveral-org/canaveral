@@ -963,6 +963,15 @@ pub(in crate::apply) fn delete_data(
     }
 }
 
+/// Whether a node of this cluster still has the current copy of a volume.
+/// One on a removed node is stale.
+pub(in crate::apply) fn has_current_copy(
+    reader: &impl Reader,
+    object: Object,
+) -> StorageResult<bool> {
+    Ok(copy(reader, object)?.is_some_and(|copy| !copy.stale))
+}
+
 fn begin_delete(
     reader: &impl Reader,
     identity: Identity,
