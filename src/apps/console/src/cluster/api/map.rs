@@ -144,6 +144,7 @@ pub fn node_metrics(cx: &mut App) -> Entity<Live<HashMap<Id, NodeMetrics>>> {
             |_| false,
             cx,
         )
+        .always_there()
         .while_seen()
     })
 }

@@ -7,6 +7,8 @@
 pub mod account;
 #[path = "../../cluster/model/text/cluster.rs"]
 pub mod cluster;
+#[path = "../../update/model/text/compatibility.rs"]
+pub mod compatibility;
 #[path = "../../storage/model/text/databases.rs"]
 pub mod databases;
 pub mod dialogs;
