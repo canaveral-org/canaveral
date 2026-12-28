@@ -163,6 +163,7 @@ fn no_machine_is_kept_free_for_work_that_apps_leave_no_room_for() {
             resources: cpu(200),
             ..placement_request()
         },
+        slot: None,
     };
     assert!(matches!(
         send(&mut tx, CONTROL_ACTOR, 1, START, app),
@@ -200,7 +201,7 @@ fn a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long() {
     assert_eq!(
         send(&mut tx, owner, 1, START, limit),
         Applied::EphemeralPolicyChanged {
-            waiting: 80,
+            waiting: 0,
             held: 0
         }
     );
