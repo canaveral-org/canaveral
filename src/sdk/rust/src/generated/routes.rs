@@ -1518,6 +1518,46 @@ pub(crate) const MANAGE_VM: Route = Route {
     body: true,
 };
 
+/// `listVolumeSnapshots`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots`
+pub(crate) const LIST_VOLUME_SNAPSHOTS: Route = Route {
+    operation_id: "listVolumeSnapshots",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const GET_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "getVolumeSnapshot",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createVolumeSnapshot`: `PUT /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const CREATE_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "createVolumeSnapshot",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `deleteVolumeSnapshot`: `DELETE /organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}`
+pub(crate) const DELETE_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "deleteVolumeSnapshot",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/volume-snapshots/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`
 pub(crate) const LIST_VOLUMES: Route = Route {
     operation_id: "listVolumes",
@@ -1603,6 +1643,16 @@ pub(crate) const GET_VOLUME_RECOVERY: Route = Route {
     operation_id: "getVolumeRecovery",
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `previewVolumeSnapshot`: `GET /organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview`
+pub(crate) const PREVIEW_VOLUME_SNAPSHOT: Route = Route {
+    operation_id: "previewVolumeSnapshot",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/snapshot-preview",
     query: &[],
     versioned: false,
     body: false,
@@ -1841,6 +1891,10 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_VM,
     DELETE_VM,
     MANAGE_VM,
+    LIST_VOLUME_SNAPSHOTS,
+    GET_VOLUME_SNAPSHOT,
+    CREATE_VOLUME_SNAPSHOT,
+    DELETE_VOLUME_SNAPSHOT,
     LIST_VOLUMES,
     GET_VOLUME,
     CREATE_VOLUME,
@@ -1850,6 +1904,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DISCARD_VOLUME_COPY,
     MANAGE_VOLUME,
     GET_VOLUME_RECOVERY,
+    PREVIEW_VOLUME_SNAPSHOT,
     GET_PROJECT_WORK_QUEUE,
     LIST_SETUP_AUDIT,
     GET_SETUP_AUDIT,

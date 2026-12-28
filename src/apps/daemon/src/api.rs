@@ -205,6 +205,9 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    VolumeSnapshotPreview,
+    VolumeSnapshots,
+    VolumeSnapshot,
     Secrets,
     Secret,
     /// The writes that carry a value.
@@ -690,7 +693,11 @@ impl Endpoint {
             | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
-            | Self::DiscardVolumeCopy => Collection::Volumes {
+            | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
                 project: ids.project()?,
             },
             Self::Secret | Self::Secrets | Self::SealSecret => Collection::Secrets {
@@ -736,6 +743,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshot
             | Self::Secret
             | Self::SealSecret
             | Self::PermanentItem(_)
@@ -1207,6 +1216,7 @@ async fn get<S: Store>(
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1711,8 +1721,10 @@ mod tests {
                     "createDatabase",
                     "createSecret",
                     "createVolume",
+                    "createVolumeSnapshot",
                     "deleteSecret",
                     "deleteVolume",
+                    "deleteVolumeSnapshot",
                     "discardVolumeCopy",
                     "editVolume",
                     "getDatabase",
@@ -1720,12 +1732,15 @@ mod tests {
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
+                    "getVolumeSnapshot",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
+                    "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeSnapshot",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",

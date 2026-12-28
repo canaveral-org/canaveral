@@ -2,16 +2,22 @@
 
 use super::*;
 
-const ATTACH: VolumeOperation = VolumeOperation::Attach {
+pub(super) const ATTACH: VolumeOperation = VolumeOperation::Attach {
     exposure: VolumeExposure::Path,
 };
 
 impl Volumes {
-    fn create_named(&mut self, number: u128, name: &str, manager: PermanentManager) -> Applied {
+    pub(super) fn create_named(
+        &mut self,
+        number: u128,
+        name: &str,
+        manager: PermanentManager,
+    ) -> Applied {
         self.send(
             self.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 object: volume_object(self.project, id(number)),
                 spec: VolumeSpec {
                     name: name.into(),
@@ -23,7 +29,7 @@ impl Volumes {
         )
     }
 
-    fn edit(
+    pub(super) fn edit(
         &mut self,
         object: Object,
         name: Option<&str>,
@@ -42,17 +48,17 @@ impl Volumes {
         )
     }
 
-    fn grow(&mut self, object: Object, size_bytes: u64) -> Applied {
+    pub(super) fn grow(&mut self, object: Object, size_bytes: u64) -> Applied {
         self.edit(object, None, Some(size_bytes), PermanentManager::Direct)
     }
 
-    fn delete(&mut self, object: Object) -> Applied {
+    pub(super) fn delete(&mut self, object: Object) -> Applied {
         let version = self.volume(object).version;
         self.send(self.owner, Some(version), Mutation::DeleteVolume { object })
     }
 
     /// A provisioned volume with a service that is using it.
-    fn in_use(&mut self) -> (Object, PermanentWork) {
+    pub(super) fn in_use(&mut self) -> (Object, PermanentWork) {
         let (volume, _) = self.create(300, 4096);
         self.allocate(volume, id(400), HOST);
         self.begin(volume, VolumeOperation::Provision);
@@ -67,7 +73,7 @@ impl Volumes {
         (volume, work)
     }
 
-    fn access(&self, work: PermanentWork) -> VolumeAccess {
+    pub(super) fn access(&self, work: PermanentWork) -> VolumeAccess {
         let View::PermanentExecution(view) = read_as(
             &self.tx,
             Actor::Node(HOST),
@@ -82,7 +88,7 @@ impl Volumes {
         view.volumes.access
     }
 
-    fn stop(&mut self, work: PermanentWork) {
+    pub(super) fn stop(&mut self, work: PermanentWork) {
         let report = ReplicaReport {
             permit_id: work.permit.id,
             replica: work.replica,
@@ -104,7 +110,7 @@ impl Volumes {
         ));
     }
 
-    fn report_usage(&mut self, object: Object, epoch: Version, free: u64) -> Applied {
+    pub(super) fn report_usage(&mut self, object: Object, epoch: Version, free: u64) -> Applied {
         let copy_id = self.copy(object).id;
         self.send(
             Actor::Node(HOST),
