@@ -20,9 +20,10 @@ pub struct Superseded {
 /// backup knew are recorded as ended: without a control node their leases
 /// lapsed, and the caller waits a lease out before it serves. Their volumes
 /// are released under a raised writer epoch, for which a worker lets go of
-/// whichever writer it still holds. Each service moves to a raised
-/// generation, because a host that ran a later one refuses an earlier one.
-/// What its restart policy decided moves with it.
+/// whichever writer it still holds. Each service, and each virtual machine
+/// that a host's executor runs, moves to a raised generation, because a host
+/// that ran a later one refuses an earlier one. What its restart policy
+/// decided moves with it.
 ///
 /// Run it offline in the transaction that rewrites the restored image.
 pub fn supersede_predecessor(
@@ -45,7 +46,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
     let mut nodes = Vec::new();
     let mut projects = Vec::new();
     let mut volumes = Vec::new();
-    let mut services = Vec::new();
+    let mut workloads = Vec::new();
     let mut environments = Vec::new();
     let mut executed = Vec::new();
     for key in keys {
@@ -57,9 +58,9 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
                     project_id: object.id,
                 }),
                 Collection::Permanent {
-                    resource_kind: PermanentKind::Service,
+                    resource_kind: PermanentKind::Service | PermanentKind::Vm,
                     ..
-                } => services.push(object),
+                } => workloads.push(object),
                 Collection::Ephemeral { .. } => environments.push(object),
                 _ => {}
             },
@@ -125,7 +126,7 @@ fn supersede(tx: &mut impl Transaction, keys: Vec<RecordKey>, margin: u64) -> De
             }
         }
     }
-    for object in services {
+    for object in workloads {
         if let Some(plan) = container::placement::raise_generation(tx, object, margin)? {
             replace_vm::write_plan(tx, plan)?;
         }
