@@ -25,6 +25,7 @@ use uuid::Uuid;
 /// again, the operator still hears why.
 const NETWORK_WAIT: Duration = Duration::from_secs(200);
 const NETWORK_LOOK: Duration = Duration::from_secs(2);
+const NETWORK_ANSWER: Duration = Duration::from_secs(10);
 
 #[derive(Subcommand)]
 pub(super) enum Node {
@@ -308,16 +309,25 @@ async fn port(api: &Api, node: Uuid, name: &str) -> Result<String, Failure> {
 
 /// Keeps new network settings once the machine answers with them. This request
 /// takes the way that they may have broken, so nothing else can keep them.
-async fn keep_network(api: &Api, node: Uuid, change: Uuid) -> Result<Value, Failure> {
-    let client = &api.client;
+///
+/// `moved` is the way to an address that the machine gets with the change.
+async fn keep_network(
+    api: &Api,
+    moved: Option<&Api>,
+    node: Uuid,
+    change: Uuid,
+) -> Result<Value, Failure> {
     let ended = |outcome: &str, message: &str| {
         Failure::Machine(json!({ "outcome": outcome, "message": message }))
     };
     let end = Instant::now() + NETWORK_WAIT;
-    while Instant::now() < end {
+    let mut ways = moved.into_iter().chain([api]).cycle();
+    while let Some(api) = ways.next().filter(|_| Instant::now() < end) {
         tokio::time::sleep(NETWORK_LOOK).await;
         // The machine is away for a moment, and its control node may be too.
-        let Ok(reply) = look(api, client.get_node_network(node)).await else {
+        // An address that it no longer has may stay silent for long.
+        let reply = look(api, api.client.get_node_network(node));
+        let Ok(Ok(reply)) = tokio::time::timeout(NETWORK_ANSWER, reply).await else {
             continue;
         };
         let present = &reply["network"]["change"];
@@ -331,7 +341,7 @@ async fn keep_network(api: &Api, node: Uuid, change: Uuid) -> Result<Value, Fail
             Some("waiting") => {
                 let body = Body::raw(json!({ "changeId": change }));
                 // The next look shows what became of it.
-                let _ = api.send(client.keep_node_network(node, body)).await;
+                let _ = api.send(api.client.keep_node_network(node, body)).await;
             }
             Some("kept") => return Ok(reply),
             Some("undone") => {
@@ -421,21 +431,29 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
     let mut file = options
         .open(path)
         .map_err(|_| local("could not create the report. The file must not exist yet"))?;
-    // Without the machine itself, nothing below can say anything about it.
-    let machine = match api.send(client.get_node(node)).await {
-        Ok(machine) => machine,
-        Err(failure) => {
-            let _ = std::fs::remove_file(path);
-            return Err(failure);
-        }
-    };
     let part = |result: Result<Value, Failure>| match result {
         Ok(value) => value,
         Err(failure) => json!({ "problem": failure.json() }),
     };
+    // Without an answer to the first question, there is nothing to report. Only
+    // the cluster knows the node, so the machine itself is asked for its state.
+    let system = api.send(client.get_node_system(node));
+    let first = match api.direct {
+        true => match system.await {
+            Err(Failure::Network) => Err(Failure::Network),
+            system => Ok((Value::Null, part(system))),
+        },
+        false => match api.send(client.get_node(node)).await {
+            Ok(machine) => Ok((machine, part(system.await))),
+            Err(failure) => Err(failure),
+        },
+    };
+    let (machine, system) = first.inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })?;
     let report = json!({
         "node": machine,
-        "system": part(api.send(client.get_node_system(node)).await),
+        "system": system,
         "services": part(api.send(client.list_node_services(node)).await),
         "hardware": part(api.send(client.get_node_hardware(node)).await),
         "network": part(api.send(client.get_node_network(node)).await),
@@ -659,7 +677,58 @@ impl Node {
         matches!(self, Self::List { .. }).then_some(&NODES)
     }
 
+    /// The machine that this is about, for what that machine does itself.
+    fn machine(&self) -> Option<Uuid> {
+        match self {
+            Self::System { node_id }
+            | Self::Services { node_id }
+            | Self::RestartService { node_id, .. }
+            | Self::Log { node_id, .. }
+            | Self::Hardware { node_id }
+            | Self::Network { node_id }
+            | Self::NetworkKeep { node_id, .. }
+            | Self::Report { node_id, .. } => Some(*node_id),
+            Self::Restart(machine)
+            | Self::ShutDown(machine)
+            | Self::UpdateSystem(machine)
+            | Self::UpdateSettings { machine, .. }
+            | Self::NetworkSettings { machine, .. }
+            | Self::GoBack { machine, .. } => Some(machine.node_id),
+            _ => None,
+        }
+    }
+
+    /// Without the cluster.
+    pub(super) async fn run_direct(
+        self,
+        address: SocketAddr,
+        operation_id: Option<Uuid>,
+    ) -> Result<Value, Failure> {
+        let machine = self.machine().ok_or(local(
+            "only the cluster can do this, so it does not work with --direct",
+        ))?;
+        let api = super::direct::open(address, machine, operation_id)?;
+        let new = match &self {
+            Self::NetworkSettings { address, .. } => address.as_deref(),
+            _ => None,
+        };
+        let moved = new
+            .and_then(|new| new.split('/').next()?.parse().ok())
+            .map(|new| super::direct::open(SocketAddr::new(new, address.port()), machine, None))
+            .transpose()?;
+        self.run_over(&api, moved.as_ref())
+            .await
+            .map_err(|failure| match failure {
+                Failure::Network => Failure::Unreachable(address),
+                failure => failure,
+            })
+    }
+
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
+        self.run_over(api, None).await
+    }
+
+    async fn run_over(self, api: &Api, moved: Option<&Api>) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
             Self::ControlSet => client
@@ -741,7 +810,7 @@ impl Node {
                 let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
                 let call = client.set_node_network(node, Body::raw(body));
                 once_as(api, id, call, Start::Machine(boot_id)).await?;
-                return keep_network(api, node, id).await;
+                return keep_network(api, moved, node, id).await;
             }
             Self::NetworkKeep { node_id, change_id } => {
                 let body = Body::raw(json!({ "changeId": change_id }));
@@ -974,13 +1043,17 @@ mod tests {
                 boot_id,
             })
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         let mut id = Uuid::nil();
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
-            fake.reply("restartNode", silent);
+            match silent {
+                Some(answer) => fake.reply("restartNode", answer),
+                None => fake.disconnect("restartNode"),
+            }
             let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
             assert_eq!(failure.exit_code(), 8);
             id = fake.requests().pop().unwrap().operation_id.unwrap();
@@ -1118,10 +1191,11 @@ mod tests {
             service: service.into(),
             start_id: start_id.map(Into::into),
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
             for (service, start) in [("a.service", Some("aa")), ("b.service", None)] {
                 let services = json!({
@@ -1129,7 +1203,10 @@ mod tests {
                     "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
                 });
                 fake.reply("listNodeServices", FakeResponse::new(200, services));
-                fake.reply("restartNodeService", silent.clone());
+                match silent.clone() {
+                    Some(answer) => fake.reply("restartNodeService", answer),
+                    None => fake.disconnect("restartNodeService"),
+                }
                 api.operation_id = None;
                 let failure = restart(service, None).run(&api).await.unwrap_err();
                 let sent = fake.requests().pop().unwrap();
@@ -1155,10 +1232,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_machine_that_is_off_was_asked_nothing() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let keys = canaveral_sdk::MachineKeys {
+            machine: [1; 32],
+            operator: [2; 32].into(),
+        };
+        let api = super::super::direct::open_with(keys, address, None).unwrap();
+        let restart = Node::Restart(Machine {
+            node_id: NODE,
+            boot_id: Some(BOOT),
+        });
+        let failure = restart.run(&api).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        assert_eq!(failure.json()["code"], "network_error");
+    }
+
+    #[tokio::test]
     async fn a_report_holds_what_could_be_read_and_replaces_no_file() {
         let fake = FakeApi::new();
         let directory = tempfile::tempdir().unwrap();
-        let api = fake_api(&fake, directory.path());
+        let mut api = fake_api(&fake, directory.path());
         let file = directory.path().join("report.json");
         let answers = |fake: &FakeApi| {
             fake.reply("getNode", FakeResponse::new(200, json!({"id": NODE})));
@@ -1201,6 +1297,19 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         fake.reply("getNode", FakeResponse::problem(404, "not_found"));
         assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 4);
+        assert!(!file.exists());
+
+        // The machine itself does not know its node in the cluster.
+        api.direct = true;
+        answers(&fake);
+        let before = fake.requests().len();
+        report().run(&api).await.unwrap();
+        assert_eq!(fake.requests().len(), before + 4);
+        let read: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(read["node"].is_null() && read["system"]["problem"].is_object());
+        std::fs::remove_file(&file).unwrap();
+        fake.disconnect("getNodeSystem");
+        assert!(report().run(&api).await.is_err());
         assert!(!file.exists());
     }
 
@@ -1292,6 +1401,31 @@ mod tests {
                 .filter(|body| **body == json!({"changeId": id}));
             assert_eq!(kept.count(), keeps);
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_machine_that_moved_is_asked_at_its_new_address() {
+        let id = Uuid::from_u128(7);
+        let (old, new) = (FakeApi::new(), FakeApi::new());
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&old, directory.path());
+        api.operation_id = Some(id);
+        let moved = fake_api(&new, directory.path());
+        old.reply("setNodeNetwork", receipt("accepted"));
+        for _ in 0..2 {
+            old.disconnect("getNodeNetwork");
+        }
+        for look in ["trying", "waiting", "kept"] {
+            new.reply("getNodeNetwork", change(id, look));
+        }
+        new.reply("keepNodeNetwork", receipt("accepted"));
+        let chosen =
+            "--port 52:54:00:12:34:56 --address 192.0.2.5/24 --router 192.0.2.1 --name-server 192.0.2.1";
+        let settings = network_settings(chosen).unwrap();
+        let reply = settings.run_over(&api, Some(&moved)).await;
+        assert_eq!(reply.ok().unwrap()["network"]["change"]["state"], "kept");
+        assert_eq!(new.requests().len(), 4);
+        assert_eq!(old.requests().len(), 3);
     }
 
     #[tokio::test]

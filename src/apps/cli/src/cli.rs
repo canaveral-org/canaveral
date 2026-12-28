@@ -25,10 +25,13 @@ mod backup;
 mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+pub mod completion;
 #[path = "access/context.rs"]
 mod context;
 #[path = "storage/database.rs"]
 mod database;
+#[path = "cluster/direct.rs"]
+mod direct;
 #[path = "compute/ephemeral.rs"]
 mod ephemeral;
 #[path = "compute/image.rs"]
@@ -139,6 +142,12 @@ enum Operation {
     #[command(about = "Serve project-scoped MCP tools over stdio")]
     Mcp(mcp::Options),
     Node {
+        /// Reach a machine with Canaveral OS itself at this address, for
+        /// example when its cluster is down. This needs the keys that its
+        /// installation left on this computer, and the id of the machine from
+        /// then instead of the node id.
+        #[arg(long, value_name = "ADDRESS", value_parser = direct::address)]
+        direct: Option<std::net::SocketAddr>,
         #[command(subcommand)]
         command: cluster::Node,
     },
@@ -215,10 +224,10 @@ enum Operation {
     /// Without a project this shows the whole cluster, for operators.
     Work {
         /// Organisation of the project, by name or ID [default: the one set with `use`]
-        #[arg(long, short, requires = "project")]
+        #[arg(long, short, requires = "project", add = completion::organisations())]
         organisation: Option<Reference>,
         /// Show only this project, by name or ID
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::projects())]
         project: Option<Reference>,
     },
     /// Request, follow and give back ephemeral environments in a project.
@@ -259,23 +268,34 @@ enum Operation {
     },
     #[command(about = "Print the API contract that the daemon serves, as JSON")]
     Openapi,
+    /// Print the script that completes commands and names in your shell.
+    ///
+    /// Names come from the cluster and the project that the command would use.
+    #[command(after_help = "Add the line for your shell to its settings file:\n  \
+        bash  eval \"$(canaveral completion bash)\"\n  \
+        zsh   eval \"$(canaveral completion zsh)\"   (after compinit)\n  \
+        fish  canaveral completion fish | source")]
+    Completion {
+        #[arg(value_enum)]
+        shell: completion::Shell,
+    },
     Org {
         #[command(subcommand)]
         command: resources::Org,
     },
     Member {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         /// Project, by name or ID, for its members instead of the organisation's
-        #[arg(long, short, global = true)]
+        #[arg(long, short, global = true, add = completion::projects())]
         project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
         /// Organisation, by name or ID [default: the one set with `use`]
-        #[arg(long, short)]
+        #[arg(long, short, add = completion::organisations())]
         organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
@@ -368,7 +388,7 @@ impl Args {
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
-            Operation::Node { command } => command.listing(),
+            Operation::Node { command, .. } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
             Operation::Simulator { command, .. } => command.listing(),
@@ -523,6 +543,9 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// Why a machine cannot be reached without its cluster.
+    Direct(String),
+    Unreachable(std::net::SocketAddr),
     /// A local refusal that names what the person gave.
     Guide(String),
     /// No resource of the project has the name that the command gave.
@@ -582,6 +605,9 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// What has to be deleted by hand, because the next run cannot find it,
+        /// and what that run must then leave out.
+        delete: Option<(Uuid, Option<String>)>,
         /// The service may be stopped now.
         down: bool,
         cause: Option<Box<Failure>>,
@@ -615,10 +641,14 @@ impl Failure {
                 _ => 5,
             },
             Self::UnknownName { .. } => 4,
-            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Network
+            | Self::Certificate(_)
+            | Self::ControlLeader(_)
+            | Self::Unreachable(_) => 7,
             Self::Local(_)
             | Self::Guide(_)
             | Self::Image(_)
+            | Self::Direct(_)
             | Self::SharedName { .. }
             | Self::Simulator(_)
             | Self::StackFile { .. } => 2,
@@ -670,7 +700,9 @@ impl Failure {
                 "resourceId": id,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
-            Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Network | Self::Unreachable(_) => {
+                json!({"code": "network_error", "title": self.to_string()})
+            }
             Self::Certificate(_) => {
                 json!({"code": "certificate_refused", "title": self.to_string()})
             }
@@ -722,6 +754,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                delete,
                 down,
                 cause,
                 ..
@@ -730,6 +763,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "deleteById": delete.as_ref().map(|(id, _)| id),
                 "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
@@ -768,6 +802,11 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Unreachable(address) => write!(
+                out,
+                "no answer from {address} that proves to be this machine. It may be off or have \
+                 another address, or it no longer knows the key on this computer"
+            ),
             Self::Guide(message) | Self::Unsettled { message, .. } => out.write_str(message),
             Self::UnknownName { kind, name } => write!(
                 out,
@@ -781,7 +820,9 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) | Self::Simulator(message) => out.write_str(message),
+            Self::Image(message) | Self::Direct(message) | Self::Simulator(message) => {
+                out.write_str(message)
+            }
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -795,19 +836,32 @@ impl fmt::Display for Failure {
             Self::StackBlocked => out.write_str("Nothing was changed."),
             Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
-                "Nothing was changed. This removes something, or stops it for a while. Look at the \
-                 plan, and add --yes to do it.",
+                "Nothing was changed. This removes something, stops it for a while, or takes \
+                 a volume from it. Look at the plan, and add --yes to do it.",
             ),
             Self::StackStopped {
                 item,
                 reason,
                 remove,
+                delete,
                 down,
                 ..
             } => {
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
+                }
+                if let Some((id, without)) = delete {
+                    write!(
+                        out,
+                        "What was done before it stays. Nothing manages the {item} now, and the \
+                         next run cannot remove it. Look at {id} and delete it by that ID. Then \
+                         run the same command again"
+                    )?;
+                    if let Some(flag) = without {
+                        write!(out, " without {flag}")?;
+                    }
+                    return out.write_str(" to continue.");
                 }
                 out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
@@ -1036,6 +1090,8 @@ struct Api {
     led: Arc<Mutex<Led>>,
     /// Whether a person reads the result, for whom a list may read more.
     person: bool,
+    /// This is one machine, which knows the key of the operator.
+    direct: bool,
 }
 
 /// The profile that a command signs in to.
@@ -1094,6 +1150,7 @@ impl Api {
             context: None,
             led: Arc::default(),
             person: false,
+            direct: false,
         })
     }
 
@@ -1103,6 +1160,9 @@ impl Api {
 
     /// Send a call with the stored session.
     async fn send<R: 'static>(&self, call: Call<R>) -> Result<Value, Failure> {
+        if self.direct {
+            return self.send_signed_out(call).await;
+        }
         self.send_signed_out(call.credentials(self.session()?))
             .await
     }
@@ -1144,6 +1204,38 @@ fn token(kind: CredentialKind) -> Result<Secret, Failure> {
     generate_credential(kind).map_err(|_| local("could not generate credentials"))
 }
 
+/// The API as a command reaches it, with the stored sign-in, and the profile
+/// that holds it. A single session file has none.
+fn open(
+    url: Option<Url>,
+    session_file: Option<PathBuf>,
+    profile: Option<&str>,
+    ca_cert: Option<&Path>,
+    operation_id: Option<Uuid>,
+) -> Result<(Api, Option<Signing>), Failure> {
+    let (store, url, signing) = match session_file {
+        Some(file) => (SessionStore::new(file), url, None),
+        None => {
+            let profiles = ProfileStore::shared()?;
+            let name = match profile {
+                Some(name) => ProfileName::new(name)?,
+                None => ProfileName::default_profile(),
+            };
+            let (url, signing) = Signing::open(profiles, name, profile.is_some(), url)?;
+            (signing.profiles.session(&signing.name), url, Some(signing))
+        }
+    };
+    let saved = signing
+        .as_ref()
+        .and_then(|signing| signing.ca_certificate.clone());
+    let url = url.unwrap_or_else(local_api);
+    let mut api = Api::open(url, store, operation_id, ca_cert, saved)?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
+    Ok((api, signing))
+}
+
 pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     if let Operation::Mcp(options) = args.command {
         let url = args.api.unwrap_or_else(local_api);
@@ -1156,6 +1248,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             return result.map(Some);
         }
     }
+    if let Operation::Completion { shell } = args.command {
+        return shell.print().map(|()| None);
+    }
     if let Operation::Backup { command } = &args.command {
         return command.run().map(Some);
     }
@@ -1165,38 +1260,31 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     {
         return connect.run().await.map(Some);
     }
-    let (store, url, signing) = match (args.session_file, args.profile) {
-        (Some(file), _) => (SessionStore::new(file), args.api, None),
-        (None, named) => {
-            let profiles = ProfileStore::shared()?;
-            let name = match &named {
-                Some(name) => ProfileName::new(name)?,
-                None => ProfileName::default_profile(),
-            };
-            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
-            (signing.profiles.session(&signing.name), url, Some(signing))
-        }
-    };
-    let saved = signing
-        .as_ref()
-        .and_then(|signing| signing.ca_certificate.clone());
-    let url = url.unwrap_or_else(local_api);
-    let mut api = Api::open(
-        url,
-        store,
-        args.operation_id,
+    if let Operation::Node {
+        direct: Some(address),
+        command,
+    } = args.command
+    {
+        return command
+            .run_direct(address, args.operation_id)
+            .await
+            .map(Some);
+    }
+    let (mut api, signing) = open(
+        args.api,
+        args.session_file,
+        args.profile.as_deref(),
         args.ca_cert.as_deref(),
-        saved,
+        args.operation_id,
     )?;
-    api.context = signing
-        .as_ref()
-        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
     api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } => unreachable!(),
-        Operation::Node { command } => command.run(&api).await?,
+        Operation::Mcp(_) | Operation::Backup { .. } | Operation::Completion { .. } => {
+            unreachable!()
+        }
+        Operation::Node { command, .. } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,
         Operation::Setup {
@@ -1528,6 +1616,7 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         context: None,
         led: Arc::default(),
         person: false,
+        direct: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();
@@ -1745,23 +1834,23 @@ mod run_tests {
 #[cfg(test)]
 mod input_tests {
     use super::decode_known;
-    use canaveral_sdk::types::{IngressLimits, VolumeSpec};
+    use canaveral_sdk::types::{IngressLimits, VolumeCreate};
     use serde_json::json;
 
     #[test]
     fn inputs_decode_into_generated_types_and_refuse_unknown_fields() {
         let node = "00000000-0000-0000-0000-000000000001";
         let spec = json!({"sizeBytes": 1024, "placement": {"kind": "local", "nodeId": node}});
-        let decoded: VolumeSpec = decode_known(&spec).unwrap();
+        let decoded: VolumeCreate = decode_known(&spec).unwrap();
         assert_eq!(json!(decoded), spec);
         // A field the type does not declare is refused, also inside a union.
         let mut unknown = spec.clone();
         unknown["placement"]["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
         unknown = spec.clone();
         unknown["future"] = json!(1);
-        assert!(decode_known::<VolumeSpec>(&unknown).is_none());
-        assert!(decode_known::<VolumeSpec>(&json!({"sizeBytes": 1024})).is_none());
+        assert!(decode_known::<VolumeCreate>(&unknown).is_none());
+        assert!(decode_known::<VolumeCreate>(&json!({"sizeBytes": 1024})).is_none());
         // An optional field may be left out or be null.
         let limits = json!({"projectRoutes": 1, "projectConnections": 1, "nodeListeners": 1,
             "nodeConnections": 1, "nodeRefreshesPerFiveSeconds": 1});

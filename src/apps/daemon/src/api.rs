@@ -39,6 +39,7 @@ mod capabilities;
 mod capability_display;
 mod capability_network;
 mod cluster;
+pub use cluster::machine_router;
 mod compute;
 mod container;
 mod environment;
@@ -183,6 +184,7 @@ enum Endpoint {
     Database,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -666,6 +668,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -710,6 +713,7 @@ impl Endpoint {
         let id = match self {
             Self::Database
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -836,9 +840,7 @@ async fn dispatch<S: Store + 'static>(
         crate::diagnostics::require_operator(&state, credentials.actor, Action::ManageCluster)
             .await?;
     }
-    let id = auth::single_header(&parts.headers, "operation-id", ErrorCode::InvalidRequest)?
-        .and_then(|value| Uuid::parse_str(value).ok())
-        .ok_or(ErrorCode::InvalidRequest)?;
+    let id = operation_id(&parts.headers)?;
     if matches!(endpoint, Endpoint::ControlMembership) {
         return cluster::manage_membership(&state, id, Request::from_parts(parts, body)).await;
     }
@@ -849,7 +851,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -945,8 +950,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1014,6 +1021,12 @@ pub(crate) async fn timing_headers<S: Store>(
         );
     }
     Ok(())
+}
+
+fn operation_id(headers: &axum::http::HeaderMap) -> ApiResult<Uuid> {
+    auth::single_header(headers, "operation-id", ErrorCode::InvalidRequest)?
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(|| ErrorCode::InvalidRequest.into())
 }
 
 fn version(headers: &axum::http::HeaderMap) -> ApiResult<Option<u64>> {
@@ -1678,17 +1691,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",

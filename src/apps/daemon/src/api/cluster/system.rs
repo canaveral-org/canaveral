@@ -88,21 +88,52 @@ pub(super) async fn look<S: Store>(
     ids: &Ids,
     query: Option<&str>,
 ) -> ApiResult<Response> {
-    use crate::node_system::Request as Ask;
     diagnostics::require_operator(state, actor, Action::ReadNode).await?;
     let node = existing(state, actor, ids).await?;
-    let request = match endpoint {
+    let request = wants(endpoint, query)?;
+    let outcome = match hub(state) {
+        Some(hub) => hub.ask(node, request, crate::now()).await,
+        None => Outcome::Unknown,
+    };
+    Ok(looked(node.node_id, outcome))
+}
+
+/// The report of the machine that answers this itself.
+pub(super) fn own(node_id: Uuid, system: Option<System>) -> Response {
+    let now = crate::now();
+    Json(Report {
+        node_id,
+        now,
+        state: if system.is_some() { "current" } else { "none" },
+        reported_at: system.is_some().then_some(now),
+        message: match system {
+            Some(_) => None,
+            None => Some("The operating system of this machine does not answer."),
+        },
+        system,
+    })
+    .into_response()
+}
+
+/// What a read asks of a machine.
+pub(super) fn wants(
+    endpoint: Endpoint,
+    query: Option<&str>,
+) -> ApiResult<crate::node_system::Request> {
+    use crate::node_system::Request as Ask;
+    Ok(match endpoint {
+        Endpoint::NodeSystem => Ask::Status {},
         Endpoint::NodeServices => Ask::Services {},
         Endpoint::NodeLog => Ask::Log(log_request(query)?),
         Endpoint::NodeHardware => Ask::Hardware {},
         Endpoint::NodeNetwork => Ask::Network {},
         _ => return Err(ErrorCode::Internal.into()),
-    };
-    let outcome = match hub(state) {
-        Some(hub) => hub.ask(node, request, crate::now()).await,
-        None => Outcome::Unknown,
-    };
-    let mut reply = serde_json::json!({ "nodeId": node.node_id, "outcome": "answered" });
+    })
+}
+
+/// What a machine showed, as an answer of the API.
+pub(super) fn looked(node_id: Uuid, outcome: Outcome) -> Response {
+    let mut reply = serde_json::json!({ "nodeId": node_id, "outcome": "answered" });
     match outcome {
         Outcome::Answered(Answer::Services(services)) => {
             reply["services"] = serde_json::json!(services);
@@ -136,7 +167,7 @@ pub(super) async fn look<S: Store>(
             reply["message"] = message.into();
         }
     }
-    Ok(Json(reply).into_response())
+    Json(reply).into_response()
 }
 
 fn log_request(query: Option<&str>) -> ApiResult<LogRequest> {
@@ -183,13 +214,19 @@ pub(in crate::api) async fn change<S: Store>(
         Some(hub) => hub.ask(node, request, crate::now()).await,
         None => Outcome::Unknown,
     };
-    let (outcome, message) = describe(&outcome);
-    tracing::info!(node_id = %node.node_id, %operation_id, outcome, "a machine was asked");
-    Ok(Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response())
+    let word = describe(&outcome).0;
+    tracing::info!(node_id = %node.node_id, %operation_id, outcome = word, "a machine was asked");
+    Ok(replied(&outcome))
+}
+
+/// What became of a request, as an answer of the API.
+pub(super) fn replied(outcome: &Outcome) -> Response {
+    let (outcome, message) = describe(outcome);
+    Json(serde_json::json!({ "outcome": outcome, "message": message })).into_response()
 }
 
 /// What the body of this request asks of a machine.
-async fn asked(
+pub(super) async fn asked(
     endpoint: Endpoint,
     operation_id: Uuid,
     request: Request,
