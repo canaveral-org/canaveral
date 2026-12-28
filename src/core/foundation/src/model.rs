@@ -251,7 +251,7 @@ errors! {
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
     ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
-    ClientCopyLost => ("client_copy_lost", 503, "The copy that served this connection is gone"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
     ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
     ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),

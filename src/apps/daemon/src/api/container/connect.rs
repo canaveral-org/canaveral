@@ -25,12 +25,13 @@ use futures_util::{
     stream::{SplitSink, SplitStream},
     SinkExt, StreamExt,
 };
+use serde::Serialize;
 use std::{
     sync::atomic::{AtomicU64, AtomicUsize, Ordering},
     time::Duration,
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
+    io::{AsyncReadExt, AsyncWriteExt},
     sync::{mpsc, watch},
     time::{timeout, timeout_at, Instant},
 };
@@ -157,7 +158,7 @@ async fn open(
     let first = turn % copies.len();
     let mut silent = Vec::new();
     let mut attempts = 0;
-    let mut worst = None;
+    let mut worst: Option<(u8, ErrorCode)> = None;
     for work in copies[first..].iter().chain(&copies[..first]).copied() {
         // A host that did not answer does not answer for its next copy.
         if attempts == ATTEMPTS || silent.contains(&work.node()) {
@@ -177,12 +178,15 @@ async fn open(
             silent.push(work.node());
         }
         // Report what says most about the service itself.
-        worst = worst.max(Some(match failure {
+        let told = match failure {
             OpenFailure::Gone => (0, ErrorCode::ClientNoHealthyCopy),
             OpenFailure::Unreachable => (1, ErrorCode::ClientHostUnreachable),
             OpenFailure::Busy => (2, ErrorCode::ClientConnectionLimit),
             OpenFailure::Refused => (3, ErrorCode::ClientConnectionRefused),
-        }));
+        };
+        if worst.is_none_or(|worst| told.0 > worst.0) {
+            worst = Some(told);
+        }
     }
     Err(worst.map_or(ErrorCode::ClientNoHealthyCopy, |(_, code)| code))
 }
