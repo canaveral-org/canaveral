@@ -133,6 +133,8 @@ impl Session {
         match result {
             Ok(()) => {
                 self.attempt = Attempt::Idle;
+                // A first sign-in is what saves the profile.
+                self.connection.remember = true;
                 // The files changed, so this reads the new generation too: the
                 // poll finds nothing to do afterwards.
                 self.connect(cx);
