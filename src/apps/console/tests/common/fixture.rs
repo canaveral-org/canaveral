@@ -579,6 +579,20 @@ impl Fixture {
         }
     }
 
+    /// What Home reads for a member of the two organisations, in which nothing
+    /// runs: its own look at everything, and the cards of the projects.
+    pub fn answer_home(&self) {
+        self.answer_organisations();
+        // The two reads can come in any order, so every organisation has the
+        // same two projects.
+        for _ in 0..3 {
+            self.answer_projects();
+        }
+        for _ in 0..3 {
+            self.answer_empty_projects();
+        }
+    }
+
     /// What the screen of Example Website reads, once each.
     pub fn answer_project(&self) {
         self.api
@@ -1102,6 +1116,15 @@ pub fn healthy_service() -> Value {
         copies.collect(),
         Some(steps),
     ))
+}
+
+/// example-api with one healthy copy on Node One, and these volumes.
+pub fn single_service(volumes: Value) -> Value {
+    let copies = vec![copy_report(0, "ready", 0, 0)];
+    let steps = Some(vec![placed(0, NODE_ONE)]);
+    let mut service = running_service(SERVICE, "example-api", 1, copies, steps);
+    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
+    service
 }
 
 /// example-api after someone stopped it, with a copy on a node that does not
