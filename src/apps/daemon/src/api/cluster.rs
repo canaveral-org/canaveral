@@ -8,6 +8,8 @@
 //! checkpoint and control-request protocols are not part of the contract and
 //! are not served here.
 
+mod metrics;
+
 use super::{body, input::name, input::Decoded, required, Binding, Endpoint, Ids, Read, State};
 use crate::{auth::token_verifier, diagnostics, ApiResult};
 use axum::{extract::Request, http::Method, response::Response};
@@ -31,6 +33,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ExplainPlacement, Endpoint::Placement),
     (OperationId::ListNodes, Endpoint::Nodes),
     (OperationId::GetNodeUsage, Endpoint::NodeUsage),
+    (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
+    (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
     (OperationId::GetNode, Endpoint::Node),
     (OperationId::EditNode, Endpoint::Node),
@@ -52,6 +56,8 @@ pub(super) const HIDES_UNAUTHENTICATED: &[Endpoint] = &[
     Endpoint::NodeIdentity,
     Endpoint::NodePlacement,
     Endpoint::NodeUsage,
+    Endpoint::NodesMetrics,
+    Endpoint::NodeMetrics,
     Endpoint::JoinMaterial,
     Endpoint::NodeDefaults,
     Endpoint::JoinTokens,
@@ -94,6 +100,8 @@ pub(super) async fn query<S: Store>(
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
         }),
+        Endpoint::NodesMetrics => Read::Response(metrics::all(state, actor, query).await?),
+        Endpoint::NodeMetrics => Read::Response(metrics::one(state, actor, ids, query).await?),
         Endpoint::JoinMaterial => Read::Query(QueryKind::JoinMaterial),
         Endpoint::Diagnostics => Read::Response(diagnostics::get(state, actor).await?),
         Endpoint::ControlSet => Read::Response(diagnostics::control_set(state, actor).await?),

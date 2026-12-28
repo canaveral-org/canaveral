@@ -36,8 +36,9 @@ architecture. Installing a later one replaces it and keeps the sign-ins, which
 are in the home folder:
 
 ```sh
-node ../../../tools/release/console-deb.mjs build --output /tmp/console-deb
-sudo apt install /tmp/console-deb/canaveral-console_*.deb
+out=$(mktemp -d)/deb
+node ../../../tools/release/console-deb.mjs build --output "$out"
+sudo apt install "$out"/canaveral-console_*.deb
 ```
 
 Tests run GPUI without a display, use a fake API and touch neither the network
