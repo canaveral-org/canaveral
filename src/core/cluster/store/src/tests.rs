@@ -827,6 +827,21 @@ async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
 }
 
 #[tokio::test]
+async fn empty_store_keeps_its_log() {
+    let store = Logged::new(false, add_rows).await;
+    store.interrupt(0, &store.log);
+    fs::write(store.path(), b"").unwrap();
+    let files = store.files();
+    assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
+    assert!(files == store.files());
+
+    fs::remove_file(store.directory.path().join("store.db-lock")).unwrap();
+    let files = store.files();
+    assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
+    assert!(files == store.files());
+}
+
+#[tokio::test]
 async fn newer_store_is_refused_without_touching_its_log() {
     let newer = database::SCHEMA_VERSION + 1;
     let store = Logged::new(false, |db| {

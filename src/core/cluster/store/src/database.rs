@@ -944,11 +944,13 @@ pub(crate) fn quick_check(db: &Connection) -> Result<(), OpenError> {
 /// would need room, which a full disk does not have.
 fn inspect_unopened_format(path: &Path) -> Result<(), OpenError> {
     use std::fmt::Write as _;
-    let has_log = match fs::metadata(sidecar(path, "-wal")) {
-        Ok(log) => log.len() > 0,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => return Err(unavailable()),
+    let has_bytes = |file: &Path| match fs::metadata(file) {
+        Ok(file) => Ok(file.len() > 0),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(unavailable()),
     };
+    // SQLite deletes the log beside an empty database, even when it only reads.
+    let has_log = has_bytes(path)? && has_bytes(&sidecar(path, "-wal"))?;
     let mut uri = String::from("file:");
     for byte in path.as_os_str().as_encoded_bytes() {
         write!(uri, "%{byte:02X}").expect("writing to a string");

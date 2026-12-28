@@ -2441,6 +2441,7 @@ coverage:
           - canaveral_store::tests::corrupt_store_refused
           - canaveral_store::tests::store_opens_after_an_interrupted_checkpoint
           - canaveral_store::tests::store_that_its_log_cannot_repair_is_refused_unchanged
+          - canaveral_store::tests::empty_store_keeps_its_log
           - canaveral_store::tests::newer_store_is_refused_without_touching_its_log
           - canaveral_store::tests::current_layout_can_snapshot_and_restore
           - canaveral_store::tests::replay::golden_formats_are_the_first_release_formats
