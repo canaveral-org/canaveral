@@ -1580,7 +1580,8 @@ async fn control_ends_after_a_failed_write_and_starts_again() {
     use rustix::process::{prlimit, Pid, Resource, Rlimit};
     for command in [Daemon::command, Daemon::replicated_command] {
         let work = &WorkingDirectory::new();
-        let command = command(work, 0);
+        // An operator session belongs to one address, so both starts share it.
+        let command = command(work, replication_address().port());
         // A write past the limit then fails, instead of ending the process.
         let mut limited = Command::new("/bin/sh");
         limited
