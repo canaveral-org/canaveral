@@ -158,6 +158,7 @@ mod tests {
             control: false,
             cpus: 4,
             memory_bytes: 8 * GIB,
+            reported_at: 100,
             condition: Condition::Working,
             takes_apps: true,
             only_control: false,

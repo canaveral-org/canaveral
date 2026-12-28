@@ -3,7 +3,7 @@
 use gpui_kit::{
     point, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    App, Modifiers, TestAppContext, Window,
+    App, Modifiers, Role, TestAppContext, Window,
 };
 
 use super::{
@@ -15,6 +15,7 @@ use super::{
     view::{click, drag, keys, right_click, stage, Stage},
     *,
 };
+use crate::kit;
 
 const FAR: BlockId = BlockId(9);
 const SHELF: GroupId = GroupId(1);
@@ -229,6 +230,40 @@ fn a_block_is_found_with_the_keys(cx: &mut TestAppContext) {
     });
     let selected = |event: &CanvasEvent| *event == CanvasEvent::Selected;
     assert!(events.iter().all(selected), "{events:?}");
+}
+
+/// With large text in a low window not all that was found fits.
+#[gpui_kit::test]
+fn what_was_found_grows_with_the_text_and_stays_in_sight(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.far(window, cx);
+        window.resize(size(px(500.), px(240.)));
+        keys(&["secondary-f"], window, cx);
+        write("count", window, cx);
+        let heights = |window: &Window| -> Vec<f32> {
+            let rows = window.find_all_by_role(Role::ListBoxOption);
+            let rows = rows.into_iter().map(|row| row.bounds().size.height.into());
+            rows.collect()
+        };
+        assert_eq!(heights(window), [32.; 3]);
+        kit::text_size::set(200, cx);
+        // What the root of the application's window does.
+        window.set_rem_size(px(32.));
+        window.render_frame(cx);
+        assert_eq!(heights(window), [64.; 3]);
+        for name in ["Counter 3", "Counter 9", "Counter 1"] {
+            keys(&["down"], window, cx);
+            window.render_frame(cx);
+            assert_eq!(stage.heard(cx), format!("{name}, Counting"));
+            let rows = window.find_all_by_role(Role::ListBoxOption);
+            let marked = rows
+                .iter()
+                .find(|row| row.label().unwrap().starts_with(name));
+            let at = marked.unwrap().bounds();
+            let floor = window.viewport_size().height;
+            assert!(at.top() > px(0.) && at.bottom() < floor, "{name}: {at:?}");
+        }
+    });
 }
 
 #[gpui_kit::test]
