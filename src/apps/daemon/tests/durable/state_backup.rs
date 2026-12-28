@@ -1,4 +1,5 @@
-//! A cluster with one control node loses it and gets it back from a backup.
+//! A cluster with one control node loses it and gets it back from the copy of
+//! a backup that another machine keeps.
 
 use super::*;
 use tokio::io::AsyncWriteExt;
@@ -170,6 +171,18 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         std::fs::metadata(&file).unwrap().permissions().mode() & 0o077,
         0
     );
+    // The worker fetches it, and the control node knows.
+    let copies = member.path().join("state/backups");
+    let file = until("the worker's copy", async || {
+        let copy = copies.is_dir().then(|| backups(&copies).pop())??;
+        (copy.file_name() >= file.file_name()).then_some(copy)
+    })
+    .await;
+    until("the copy in the status", async || {
+        let backup = control.local_status().await["backup"].clone();
+        (backup["lastCopyAt"] == backup["lastBackupAt"]).then_some(())
+    })
+    .await;
     // It says nothing about the cluster to whoever finds it.
     let bytes = std::fs::read(&file).unwrap();
     for secret in [b"Before".as_slice(), b"SQLite format 3"] {
@@ -179,9 +192,11 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
         .cli(&control, &["org", "create", "After", "--self-owner"])
         .await;
 
-    // The machine is lost with everything on it but the copy.
+    // The machine is lost with everything on it. The worker has the copy.
     daemon.kill().await;
     std::fs::remove_dir_all(control.path().join("state")).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::create_dir(&folder).unwrap();
 
     // The replacement was just installed, and nobody set it up.
     let fresh = WorkingDirectory::new();
@@ -266,13 +281,15 @@ async fn a_lost_control_node_comes_back_on_a_new_machine() {
     assert!(confirmed(&daemon, &fresh).await.is_none());
     daemon.stop("-TERM").await;
     std::fs::remove_file(state.join("restored.json")).unwrap();
-    // A backup without the key of the secrets says that it is incomplete.
+    // A backup without the key of the secrets, and without its second folder,
+    // says both.
     std::fs::remove_file(state.join("service-secrets-wrapping-key")).unwrap();
+    std::fs::remove_dir_all(&folder).unwrap();
     let daemon = Daemon::from_child(start(&fresh)).await;
-    until("a report about the missing secrets key", async || {
+    until("a report about the key and the folder", async || {
         let backup = fresh.local_status().await["backup"].clone();
         let problem = backup["problem"].as_str()?;
-        problem.contains("project secrets").then_some(())
+        (problem.contains("project secrets") && problem.contains("could not copy")).then_some(())
     })
     .await;
 

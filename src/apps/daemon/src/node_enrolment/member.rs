@@ -192,6 +192,15 @@ impl MemberState {
         state
     }
 
+    /// This member while it knows one voter only.
+    #[cfg(test)]
+    pub(super) fn only_at(&self, endpoint: SocketAddr) -> Self {
+        Self {
+            endpoints: vec![endpoint],
+            ..self.clone()
+        }
+    }
+
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
     fn for_each_voter(&self) -> Vec<Self> {
@@ -974,8 +983,14 @@ async fn contact(
     key: &KeyPair,
     renew_before: u64,
 ) -> Result<TrustView, Failure> {
-    let inventory = canaverald::inventory(directory, true);
-    contact_with(state, directory, key, renew_before, inventory).await
+    contact_with(
+        state,
+        directory,
+        key,
+        renew_before,
+        canaverald::host_inventory(directory, false),
+    )
+    .await
 }
 
 async fn contact_with(
@@ -1062,6 +1077,9 @@ async fn contact_with(
 
 #[derive(Default)]
 pub(crate) struct MemberServices {
+    /// This control node leaves its volumes to its host executor. A host
+    /// without a control role always does.
+    pub executor_volumes: bool,
     pub protected_execution: Option<HostHeartbeats>,
     pub ingress: Option<Arc<dyn canaverald::ingress::Platform>>,
 }
@@ -1123,6 +1141,7 @@ pub(crate) async fn run_member(
     let (cut_off, report_soon) = tokio::sync::watch::channel(());
     let cut_off = &cut_off;
     let mesh_latest = latest.clone();
+    let backup_latest = latest.clone();
     let vm_latest = latest.clone();
     let vm_probe = mesh.probe.clone();
     let placement_latest = latest.clone();
@@ -1135,12 +1154,16 @@ pub(crate) async fn run_member(
     #[cfg(not(target_os = "linux"))]
     let executor = None;
     let key = &key;
+    let executor_volumes = services.executor_volumes;
     let ended = tokio::select! {
         _ = shutdown => Ok(()),
-        _ = report_inventory(&mut state, directory, key, renew_before, observed, report_soon) => Ok(()),
+        _ = report_inventory(&mut state, directory, key, renew_before, executor_volumes, observed, report_soon) => Ok(()),
         _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { noticed(cut_off, contact_mesh(&state?, key, request).await) }
+        }) => Ok(()),
+        _ = copies::follow(directory, subject.installation_id, async |request| {
+            contact_backup(&pinned_state(&backup_latest, epoch)?, key, request).await
         }) => Ok(()),
         _ = super::placement::run_member(directory, subject, epoch, mesh.probe, executor, |request, probe| {
             let state = pinned_state(&placement_latest, epoch);
@@ -1205,6 +1228,48 @@ pub(super) async fn contact_mesh(
         Err(Failure::Network) => exchange(Request::MeshV1 { request }).await,
         result => result,
     }
+}
+
+async fn contact_backup(
+    state: &MemberState,
+    key: &KeyPair,
+    request: copies::Request,
+) -> Result<Option<(copies::Part, Vec<u8>)>, Failure> {
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    let mut stream = connect(
+        &state.endpoints,
+        &state.authorities,
+        Some((key, certificate)),
+    )
+    .await?;
+    placement_voter(
+        &stream,
+        state.installation_id,
+        &state.authorities,
+        state.checkpoint.as_ref(),
+    )?;
+    tokio::time::timeout(DEADLINE, async {
+        write_frame(&mut stream, &Request::BackupV1 { request }, REQUEST_LIMIT).await?;
+        let part = match read_frame(&mut stream, REPLY_LIMIT).await? {
+            Reply::BackupV1 { part } => part,
+            Reply::Rejected { code } => return Err(Failure::Api(code)),
+            _ => return Err(crypto_error()),
+        };
+        let Some(part) = part else { return Ok(None) };
+        if part.length > copies::PART_BYTES {
+            return Err(crypto_error());
+        }
+        let mut bytes = vec![0; part.length as usize];
+        stream
+            .read_exact(&mut bytes)
+            .await
+            .map_err(|_| Failure::Network)?;
+        Ok(Some((part, bytes)))
+    })
+    .await
+    .map_err(|_| Failure::Network)?
 }
 
 /// Asks for an early report when no voter would answer this host. Its request
@@ -1281,6 +1346,7 @@ async fn report_inventory(
     directory: &Path,
     key: &KeyPair,
     renew_before: u64,
+    executor_volumes: bool,
     observed: tokio::sync::watch::Sender<MemberState>,
     soon: tokio::sync::watch::Receiver<()>,
 ) {
@@ -1290,7 +1356,8 @@ async fn report_inventory(
     let mut refused = false;
     loop {
         turns.next().await;
-        let result = contact(state, directory, key, renew_before).await;
+        let inventory = canaverald::host_inventory(directory, executor_volumes);
+        let result = contact_with(state, directory, key, renew_before, inventory).await;
         let success = result.is_ok();
         match result {
             Err(error) if !failed => {
@@ -2081,6 +2148,7 @@ pub(super) async fn exchange(
             | Reply::SimulatorsV1 { .. }
             | Reply::SimulatorLineV1
             | Reply::OutputOfferV1 { .. }
+            | Reply::BackupV1 { .. }
             | Reply::OutputOfferV2 { .. }
             | Reply::ModelsV1 { .. }
             | Reply::ClientOfferV1 { .. }
@@ -3692,6 +3760,20 @@ mod tests {
                 "member enrolment does not match this control node"
             )))
         ));
+    }
+
+    #[tokio::test]
+    async fn a_control_node_says_when_its_executor_serves_its_volumes() {
+        let directory = tempfile::tempdir().unwrap();
+        for executor in [true, false] {
+            let inventory = canaverald::host_inventory(directory.path(), executor)
+                .await
+                .unwrap();
+            assert_eq!(
+                inventory.features.contains(EXECUTOR_VOLUMES_FEATURE),
+                executor
+            );
+        }
     }
 
     #[tokio::test]

@@ -8674,6 +8674,29 @@ impl Validate for NodeDefaultsPatch {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeDisk {
+    pub bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub name: String,
+    pub removable: bool,
+}
+
+impl Validate for NodeDisk {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.bytes, "bytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.bytes.validate().map_err(|e| e.within("bytes"))?;
+        validate::field(&self.model, "model", &[Check::MaxLength(256)])?;
+        self.model.validate().map_err(|e| e.within("model"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(256)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        self.removable.validate().map_err(|e| e.within("removable"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeGoBackRequest {
     pub boot_id: Id,
     pub version: String,
@@ -8684,6 +8707,68 @@ impl Validate for NodeGoBackRequest {
         self.boot_id.validate().map_err(|e| e.within("bootId"))?;
         validate::field(&self.version, "version", &[Check::MinLength(1), Check::MaxLength(64)])?;
         self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeHardware {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<NodeHardwareReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub outcome: NodeLookOutcome,
+}
+
+impl Validate for NodeHardware {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.hardware.validate().map_err(|e| e.within("hardware"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.outcome.validate().map_err(|e| e.within("outcome"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeHardwareReport {
+    pub disks: Vec<NodeDisk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub firmware: Option<String>,
+    pub free_bytes: u64,
+    pub memory_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub networks: Vec<NodeNetworkPort>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub processor: Option<String>,
+    pub space_bytes: u64,
+    pub threads: u64,
+}
+
+impl Validate for NodeHardwareReport {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.disks, "disks", &[Check::MaxItems(256)])?;
+        self.disks.validate().map_err(|e| e.within("disks"))?;
+        validate::field(&self.firmware, "firmware", &[Check::MaxLength(256)])?;
+        self.firmware.validate().map_err(|e| e.within("firmware"))?;
+        validate::field(&self.free_bytes, "freeBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.free_bytes.validate().map_err(|e| e.within("freeBytes"))?;
+        validate::field(&self.memory_bytes, "memoryBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.memory_bytes.validate().map_err(|e| e.within("memoryBytes"))?;
+        validate::field(&self.model, "model", &[Check::MaxLength(512)])?;
+        self.model.validate().map_err(|e| e.within("model"))?;
+        validate::field(&self.networks, "networks", &[Check::MaxItems(256)])?;
+        self.networks.validate().map_err(|e| e.within("networks"))?;
+        validate::field(&self.processor, "processor", &[Check::MaxLength(256)])?;
+        self.processor.validate().map_err(|e| e.within("processor"))?;
+        validate::field(&self.space_bytes, "spaceBytes", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.space_bytes.validate().map_err(|e| e.within("spaceBytes"))?;
+        validate::field(&self.threads, "threads", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(4294967295))])?;
+        self.threads.validate().map_err(|e| e.within("threads"))?;
         Ok(())
     }
 }
@@ -8837,6 +8922,87 @@ impl Validate for NodeInventoryVirtualisation {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeLog {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<NodeLogLine>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub outcome: NodeLookOutcome,
+}
+
+impl Validate for NodeLog {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.lines, "lines", &[Check::MaxItems(500)])?;
+        self.lines.validate().map_err(|e| e.within("lines"))?;
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.outcome.validate().map_err(|e| e.within("outcome"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeLogLine {
+    pub at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<u64>,
+    pub text: String,
+}
+
+impl Validate for NodeLogLine {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.at.validate().map_err(|e| e.within("at"))?;
+        validate::field(&self.from, "from", &[Check::MaxLength(256)])?;
+        self.from.validate().map_err(|e| e.within("from"))?;
+        validate::field(&self.level, "level", &[Check::Minimum(Num::Int(0)), Check::Maximum(Num::Int(7))])?;
+        self.level.validate().map_err(|e| e.within("level"))?;
+        validate::field(&self.text, "text", &[Check::MaxLength(2000)])?;
+        self.text.validate().map_err(|e| e.within("text"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum NodeLookOutcome {
+    #[serde(rename = "answered")]
+    Answered,
+    #[serde(rename = "unsupported")]
+    Unsupported,
+    #[serde(rename = "refused")]
+    Refused,
+    #[serde(rename = "undelivered")]
+    Undelivered,
+    #[serde(rename = "unknown")]
+    Unknown,
+}
+
+impl NodeLookOutcome {
+    pub const ALL: &'static [Self] = &[Self::Answered, Self::Unsupported, Self::Refused, Self::Undelivered, Self::Unknown];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::Unsupported => "unsupported",
+            Self::Refused => "refused",
+            Self::Undelivered => "undelivered",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+impl Validate for NodeLookOutcome {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NodeMetrics {
     pub capacity: NodeMetricsCapacity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -8896,6 +9062,39 @@ pub struct NodeMetricsList {
 impl Validate for NodeMetricsList {
     fn validate(&self) -> Result<(), Invalid> {
         self.nodes.validate().map_err(|e| e.within("nodes"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeNetworkPort {
+    pub addresses: Vec<String>,
+    pub gateways: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware_address: Option<String>,
+    pub kind: String,
+    pub name: String,
+    pub name_servers: Vec<String>,
+    pub state: String,
+}
+
+impl Validate for NodeNetworkPort {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.addresses, "addresses", &[Check::MaxItems(256), Check::Items(&[Check::MaxLength(256)])])?;
+        self.addresses.validate().map_err(|e| e.within("addresses"))?;
+        validate::field(&self.gateways, "gateways", &[Check::MaxItems(256), Check::Items(&[Check::MaxLength(256)])])?;
+        self.gateways.validate().map_err(|e| e.within("gateways"))?;
+        validate::field(&self.hardware_address, "hardwareAddress", &[Check::MaxLength(256)])?;
+        self.hardware_address.validate().map_err(|e| e.within("hardwareAddress"))?;
+        validate::field(&self.kind, "kind", &[Check::MaxLength(256)])?;
+        self.kind.validate().map_err(|e| e.within("kind"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(256)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.name_servers, "nameServers", &[Check::MaxItems(256), Check::Items(&[Check::MaxLength(256)])])?;
+        self.name_servers.validate().map_err(|e| e.within("nameServers"))?;
+        validate::field(&self.state, "state", &[Check::MaxLength(256)])?;
+        self.state.validate().map_err(|e| e.within("state"))?;
         Ok(())
     }
 }
@@ -8984,6 +9183,79 @@ impl Validate for NodeRoles {
         self.control.validate().map_err(|e| e.within("control"))?;
         validate::field(&self.host, "host", &[Check::UniqueItems])?;
         self.host.validate().map_err(|e| e.within("host"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeService {
+    pub description: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub restartable: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Timestamp>,
+    pub state: String,
+}
+
+impl Validate for NodeService {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.description, "description", &[Check::MaxLength(256)])?;
+        self.description.validate().map_err(|e| e.within("description"))?;
+        validate::field(&self.name, "name", &[Check::MaxLength(128)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.reason, "reason", &[Check::MaxLength(256)])?;
+        self.reason.validate().map_err(|e| e.within("reason"))?;
+        self.restartable.validate().map_err(|e| e.within("restartable"))?;
+        validate::field(&self.start_id, "startId", &[Check::MaxLength(256)])?;
+        self.start_id.validate().map_err(|e| e.within("startId"))?;
+        self.started_at.validate().map_err(|e| e.within("startedAt"))?;
+        validate::field(&self.state, "state", &[Check::MaxLength(256)])?;
+        self.state.validate().map_err(|e| e.within("state"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeServiceRequest {
+    pub service: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_id: Option<String>,
+}
+
+impl Validate for NodeServiceRequest {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.service, "service", &[Check::MinLength(9), Check::MaxLength(128)])?;
+        self.service.validate().map_err(|e| e.within("service"))?;
+        validate::field(&self.start_id, "startId", &[Check::MaxLength(64)])?;
+        self.start_id.validate().map_err(|e| e.within("startId"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NodeServices {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    pub node_id: Id,
+    pub outcome: NodeLookOutcome,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub services: Option<Vec<NodeService>>,
+}
+
+impl Validate for NodeServices {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.message.validate().map_err(|e| e.within("message"))?;
+        self.node_id.validate().map_err(|e| e.within("nodeId"))?;
+        self.outcome.validate().map_err(|e| e.within("outcome"))?;
+        validate::field(&self.services, "services", &[Check::MaxItems(256)])?;
+        self.services.validate().map_err(|e| e.within("services"))?;
         Ok(())
     }
 }
@@ -10720,6 +10992,10 @@ pub struct PermanentVmConfig {
     pub boot: PermanentVmBoot,
     pub resources: PermanentResourceAmounts,
     pub secrets: Vec<SecretRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
     pub volumes: Vec<VolumeRef>,
 }
 
@@ -10730,6 +11006,9 @@ impl Validate for PermanentVmConfig {
         self.resources.validate().map_err(|e| e.within("resources"))?;
         validate::field(&self.secrets, "secrets", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.secrets.validate().map_err(|e| e.within("secrets"))?;
+        validate::field(&self.ssh_keys, "sshKeys", &[Check::MinItems(0), Check::MaxItems(16), Check::Items(&[Check::MinLength(1), Check::MaxLength(2048)])])?;
+        self.ssh_keys.validate().map_err(|e| e.within("sshKeys"))?;
+        self.stopped.validate().map_err(|e| e.within("stopped"))?;
         validate::field(&self.volumes, "volumes", &[Check::MinItems(0), Check::MaxItems(8)])?;
         self.volumes.validate().map_err(|e| e.within("volumes"))?;
         Ok(())
@@ -13110,6 +13389,89 @@ impl Validate for SharedWebListeners {
         self.addresses.validate().map_err(|e| e.within("addresses"))?;
         validate::field(&self.ports, "ports", &[Check::MaxItems(2), Check::UniqueItems, Check::Items(&[Check::Enum(&["80", "443"])])])?;
         self.ports.validate().map_err(|e| e.within("ports"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SystemImage {
+    pub architecture: SystemImageArchitecture,
+    #[serde(deserialize_with = "validate::present")]
+    pub build: Option<String>,
+    pub checksum: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub download_bytes: Option<u64>,
+    pub id: Id,
+    pub name: String,
+    #[serde(deserialize_with = "validate::present")]
+    pub source: Option<String>,
+    pub superseded: bool,
+    pub system: String,
+    pub used_by: Vec<Id>,
+    #[serde(deserialize_with = "validate::present")]
+    pub version: Option<String>,
+}
+
+impl Validate for SystemImage {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.architecture.validate().map_err(|e| e.within("architecture"))?;
+        validate::field(&self.build, "build", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.build.validate().map_err(|e| e.within("build"))?;
+        validate::field(&self.checksum, "checksum", &[Check::Pattern("^(sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128})$")])?;
+        self.checksum.validate().map_err(|e| e.within("checksum"))?;
+        validate::field(&self.download_bytes, "downloadBytes", &[Check::Minimum(Num::Int(1)), Check::Maximum(Num::Int(9007199254740991))])?;
+        self.download_bytes.validate().map_err(|e| e.within("downloadBytes"))?;
+        self.id.validate().map_err(|e| e.within("id"))?;
+        validate::field(&self.name, "name", &[Check::MinLength(1), Check::MaxLength(128)])?;
+        self.name.validate().map_err(|e| e.within("name"))?;
+        validate::field(&self.source, "source", &[Check::MinLength(1), Check::MaxLength(2048)])?;
+        self.source.validate().map_err(|e| e.within("source"))?;
+        self.superseded.validate().map_err(|e| e.within("superseded"))?;
+        validate::field(&self.system, "system", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.system.validate().map_err(|e| e.within("system"))?;
+        self.used_by.validate().map_err(|e| e.within("usedBy"))?;
+        validate::field(&self.version, "version", &[Check::MinLength(1), Check::MaxLength(64)])?;
+        self.version.validate().map_err(|e| e.within("version"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SystemImageArchitecture {
+    #[serde(rename = "aarch64")]
+    Aarch64,
+    #[serde(rename = "x86_64")]
+    X8664,
+}
+
+impl SystemImageArchitecture {
+    pub const ALL: &'static [Self] = &[Self::Aarch64, Self::X8664];
+
+    /// The value on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Aarch64 => "aarch64",
+            Self::X8664 => "x86_64",
+        }
+    }
+}
+
+impl Validate for SystemImageArchitecture {
+    fn validate(&self) -> Result<(), Invalid> {
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SystemImageList {
+    pub images: Vec<SystemImage>,
+}
+
+impl Validate for SystemImageList {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.images.validate().map_err(|e| e.within("images"))?;
         Ok(())
     }
 }

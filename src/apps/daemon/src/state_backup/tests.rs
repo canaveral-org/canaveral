@@ -1,9 +1,19 @@
 use super::*;
+use canaveral_store::Identity;
 use uuid::Uuid;
 
-const INSTALLATION: Uuid = Uuid::from_u128(1);
+pub(super) const INSTALLATION: Uuid = Uuid::from_u128(1);
 
-fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
+pub(super) fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
+    write_content(directory, installation, at, b"content")
+}
+
+pub(super) fn write_content(
+    directory: &Path,
+    installation: Uuid,
+    at: u64,
+    content: &[u8],
+) -> PathBuf {
     let recipient = ed25519_dalek::SigningKey::from_bytes(&[7; 32])
         .verifying_key()
         .to_bytes();
@@ -18,9 +28,16 @@ fn write(directory: &Path, installation: Uuid, at: u64) -> PathBuf {
         &key,
     )
     .unwrap();
-    sealer.write_all(b"content").unwrap();
+    sealer.write_all(content).unwrap();
     sealer.finish().unwrap();
     path
+}
+
+/// One backup of the control node that keeps its state in `state`.
+pub(crate) fn fixture(state: &Path, identity: Identity) -> PathBuf {
+    let directory = state.join(DIRECTORY);
+    private_file::private_state_dir(&directory).unwrap();
+    write(&directory, identity.installation_id, 60)
 }
 
 #[test]
@@ -66,13 +83,22 @@ fn a_start_removes_what_a_crash_left_of_a_backup() {
     let image = directory.path().join(format!("{IMAGE}x"));
     fs::create_dir(&image).unwrap();
     fs::write(image.join("state.sqlite3"), b"not encrypted").unwrap();
-    partial(directory.path()).unwrap().keep().unwrap();
-    remove_unfinished(directory.path()).unwrap();
-    let left: Vec<_> = fs::read_dir(directory.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .collect();
-    assert_eq!(left, [kept]);
+    partial(directory.path(), PARTIAL).unwrap().keep().unwrap();
+    let (_, fetching) = partial(directory.path(), FETCHED).unwrap().keep().unwrap();
+    let left = || {
+        let mut left: Vec<_> = fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        left.sort();
+        left
+    };
+    // The host role of the same machine cleans up after its own copies only,
+    // and the other way round.
+    remove_unfinished(directory.path(), &[IMAGE, PARTIAL]);
+    assert_eq!(left(), [fetching, kept.clone()]);
+    remove_unfinished(directory.path(), &[FETCHED]);
+    assert_eq!(left(), [kept]);
 }
 
 #[test]
@@ -86,6 +112,29 @@ fn copies_only_into_a_folder_that_is_there() {
     copy(&file, &folder).unwrap();
     let copied = folder.join(file.file_name().unwrap());
     assert_eq!(fs::read(copied).unwrap(), fs::read(file).unwrap());
+}
+
+#[test]
+fn a_backup_never_fills_the_disk() {
+    let state = tempfile::tempdir().unwrap();
+    let store = state.path().join(STORE);
+    fs::create_dir(store.parent().unwrap()).unwrap();
+    fs::write(&store, [0; 5000]).unwrap();
+    assert_eq!(store_size(state.path()).unwrap(), 5000);
+    // What is written but not yet moved into the store counts too.
+    fs::write(store.with_extension("sqlite3-wal"), [0; 300]).unwrap();
+    assert_eq!(store_size(state.path()).unwrap(), 5300);
+    assert!(free(state.path()).unwrap() > 0);
+
+    let needed = 2_000_000_000 + LEFT_FREE;
+    assert_eq!(refuse_without_room(2_000_000_000, needed), Ok(()));
+    assert_eq!(
+        refuse_without_room(2_000_000_000, needed - 1),
+        Err(
+            "a backup needs 2269 MB of free disk space and there are 2268 MB; free some space"
+                .into()
+        )
+    );
 }
 
 #[test]

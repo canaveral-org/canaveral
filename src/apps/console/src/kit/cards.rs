@@ -6,11 +6,11 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants as _},
         label::Label,
-        ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
+        ActiveTheme as _, Icon, IconName, StyledExt as _,
     },
     div, point,
     prelude::FluentBuilder as _,
-    px, relative, AnyElement, App, Bounds, DefiniteLength, Div, ElementId, Hsla,
+    px, relative, AnyElement, App, Bounds, ClickEvent, DefiniteLength, Div, ElementId, Hsla,
     InteractiveElement as _, IntoElement, ParentElement, PathBuilder, Pixels, RenderOnce, Role,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, TestSupportExt as _,
     Window,
@@ -63,30 +63,46 @@ fn grid(
     least: f32,
     most: f32,
 ) -> Stateful<Div> {
-    let place = move || {
-        div()
-            .flex()
-            .flex_grow(1.)
-            .flex_basis(super::points(least))
-            .min_w_0()
-            .max_w(super::points(most))
-    };
-    let cards = cards
-        .into_iter()
-        .enumerate()
-        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
-    // Without these the last row would be shared by fewer and wider cards. Rows of
-    // only these have no height, so the space between rows belongs to the cards.
-    let rest = (0..6).map(|_| place());
-    div()
+    let cards = cards.into_iter().enumerate().map(|(index, card)| {
+        let place = place(least, most).mb_4().id(index);
+        place.role(Role::ListItem).child(card).into_any_element()
+    });
+    rows(cards.collect(), least, most)
         .id(id)
         .role(Role::List)
         .aria_label(name)
+}
+
+/// Things in columns of the same width, as many as fit, for inside a card. A
+/// column is between `least` and `most` wide.
+pub fn columns(things: Vec<AnyElement>, least: f32, most: f32) -> impl IntoElement {
+    let things = things.into_iter();
+    let things = things.map(|thing| {
+        let place = place(least, most).mb_4();
+        place.child(thing).into_any_element()
+    });
+    rows(things.collect(), least, most)
+}
+
+fn place(least: f32, most: f32) -> Div {
+    div()
+        .flex()
+        .flex_grow(1.)
+        .flex_basis(super::points(least))
+        .min_w_0()
+        .max_w(super::points(most))
+}
+
+fn rows(places: Vec<AnyElement>, least: f32, most: f32) -> Div {
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place(least, most));
+    div()
         .flex()
         .flex_wrap()
         .gap_x_4()
         .mb(px(-16.))
-        .children(cards)
+        .children(places)
         .children(rest)
 }
 
@@ -382,6 +398,34 @@ pub fn technical(
 ) -> impl IntoElement {
     let open = window.use_keyed_state(id, cx, |_, _| false);
     let is_open = *open.read(cx);
+    let chevron = if is_open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    let hovered = cx.theme().foreground;
+    // The words go on below each other where large text has little room.
+    let surface = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .px_2()
+        .py_1()
+        .border_1()
+        .border_color(gpui_kit::transparent_black())
+        .rounded(px(8.))
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .hover(move |this| this.text_color(hovered))
+        .child(Icon::new(chevron).size_4().flex_none())
+        .child(div().min_w_0().child(text::TECHNICAL));
+    let toggle = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+        open.update(cx, |open, cx| {
+            *open = !*open;
+            cx.notify();
+        });
+    };
     div()
         .id(id)
         .flex()
@@ -389,27 +433,8 @@ pub fn technical(
         .gap_3()
         .child(
             // The words, not the edge of the button, line up with the rest.
-            div().flex().ml(px(-8.)).child(
-                Button::new("toggle")
-                    .ghost()
-                    .small()
-                    .icon(if is_open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    })
-                    .label(text::TECHNICAL)
-                    .accessibility_label(if is_open {
-                        text::TECHNICAL_OPEN
-                    } else {
-                        text::TECHNICAL_CLOSED
-                    })
-                    .on_click(move |_, _, cx| {
-                        open.update(cx, |open, cx| {
-                            *open = !*open;
-                            cx.notify();
-                        });
-                    }),
+            div().flex().min_w_0().ml(px(-9.)).child(
+                super::pressable("toggle", text::TECHNICAL, surface, toggle).expanded(is_open),
             ),
         )
         .when(is_open, |this| this.child(content))
