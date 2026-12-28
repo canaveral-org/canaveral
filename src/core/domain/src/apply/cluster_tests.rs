@@ -68,6 +68,7 @@ fn dimensions(resources: Resources) -> [u64; 4] {
 fn inventory(physical: [u64; 4], at: u64) -> NodeInventory {
     let [cpus, memory, disk, gpu] = physical;
     NodeInventory {
+        features: Default::default(),
         platform: HostPlatform::Linux,
         architecture: "aarch64".into(),
         logical_cpus: u32::try_from(cpus).unwrap(),
@@ -221,6 +222,7 @@ fn put_person(tx: &mut MemoryTransaction, mark: u8, operator: bool) -> (Actor, U
                 expires_at: 20_000,
             },
             revoked: false,
+            generation: 0,
         },
     )
     .unwrap();
@@ -1965,6 +1967,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::EditOrganisationMember { .. }
         | Mutation::IssueSetup { .. }
         | Mutation::IssueFirstOwnerSetup { .. }
+        | Mutation::InviteOperator { .. }
+        | Mutation::RemoveOperator { .. }
+        | Mutation::ChangePassword { .. }
         | Mutation::CreateProject { .. }
         | Mutation::EditProject { .. }
         | Mutation::CreateProjectMember { .. }
@@ -6195,7 +6200,7 @@ fn compose_fence_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            8_015_586_834_740_004_699,
+            4_945_569_380_093_143_678,
         )
     );
 }
@@ -6215,7 +6220,7 @@ fn compose_assign_permanent_stages_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            16_767_605_201_127_570_216,
+            16_712_273_949_335_354_957,
         )
     );
 }
@@ -6253,7 +6258,7 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
             ]
             .map(String::from)
             .to_vec(),
-            5_649_399_953_598_261_663,
+            12_084_209_410_985_601_686,
         )
     );
     let (_, operator) = fixture();
@@ -6270,7 +6275,7 @@ fn compose_unassign_and_removal_stage_the_parent_commit_sequence() {
         plan_golden(&staged(&tx, &remove)),
         (
             ["Subject", "CapacityLedger"].map(String::from).to_vec(),
-            11_383_455_485_608_866_956,
+            15_754_045_198_195_798_192,
         )
     );
 }

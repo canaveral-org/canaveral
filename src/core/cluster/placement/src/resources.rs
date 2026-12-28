@@ -3,6 +3,7 @@
 
 use crate::{NodeCluster, Timestamp, Version};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -32,6 +33,25 @@ pub struct NodeInventory {
     pub virtualisation: Option<VirtualisationInventory>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<NodeHealth>,
+    /// Workload features this node's running software carries out. A node
+    /// that names none runs an earlier version. Names this version does not
+    /// know are kept.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub features: BTreeSet<String>,
+}
+
+impl NodeInventory {
+    pub const MAX_FEATURES: usize = 32;
+
+    pub fn features_valid(&self) -> bool {
+        self.features.len() <= Self::MAX_FEATURES
+            && self.features.iter().all(|name| {
+                (1..=64).contains(&name.len())
+                    && name
+                        .bytes()
+                        .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == b'_')
+            })
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
