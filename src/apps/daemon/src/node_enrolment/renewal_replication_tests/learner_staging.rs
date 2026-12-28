@@ -14,30 +14,47 @@ fn staged_directory(parent: &Path, source: &Path) -> std::path::PathBuf {
     state
 }
 
-/// What the voters hold about `node` from its own reports.
-async fn reported(store: &SqliteStore, node: SubjectId) -> (bool, bool) {
-    // A busy machine can hold up the leader for longer than its lease.
-    let read = tokio::time::timeout(Duration::from_secs(45), async {
+/// Repeats `read` while it finds no leader. A busy machine can hold up the
+/// leader for longer than its lease.
+async fn from_leader<T>(read: impl AsyncFn() -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(45), async {
         loop {
-            let query = Query {
-                actor: Actor::Internal,
-                at: now(),
-                kind: QueryKind::HostContact { node: node.actor() },
-            };
-            match store.read(query).await {
-                Err(canaveral_domain::StoreError::Unavailable) => {
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-                read => break read.unwrap().unwrap(),
+            match read().await {
+                Some(value) => break value,
+                None => tokio::time::sleep(Duration::from_millis(20)).await,
             }
         }
     })
     .await
-    .expect("the voters answer again");
+    .expect("the voters answer again")
+}
+
+async fn current_cluster(store: &SqliteStore) -> Cluster {
+    from_leader(async || match cluster_for(store, true).await {
+        Err(Failure::Api(ErrorCode::Unavailable)) => None,
+        read => Some(read.unwrap()),
+    })
+    .await
+}
+
+/// What the voters hold about `node` from its own reports.
+async fn reported(store: &SqliteStore, node: SubjectId) -> (bool, bool) {
+    let read = from_leader(async || {
+        let query = Query {
+            actor: Actor::Internal,
+            at: now(),
+            kind: QueryKind::HostContact { node: node.actor() },
+        };
+        match store.read(query).await {
+            Err(canaveral_domain::StoreError::Unavailable) => None,
+            read => Some(read.unwrap().unwrap()),
+        }
+    })
+    .await;
     let View::HostContact(contact) = read.value else {
         panic!("host contact read returned another view");
     };
-    let current = cluster_for(store, true).await.unwrap();
+    let current = current_cluster(store).await;
     let record = current
         .nodes
         .iter()
@@ -51,7 +68,7 @@ async fn reported(store: &SqliteStore, node: SubjectId) -> (bool, bool) {
 
 /// When `node` last reported its machine, as the voters know it.
 async fn last_report(store: &SqliteStore, node: SubjectId) -> u64 {
-    let current = cluster_for(store, true).await.unwrap();
+    let current = current_cluster(store).await;
     let record = current
         .nodes
         .iter()
@@ -126,7 +143,7 @@ async fn a_control_node_reports_from_its_own_store_until_it_votes() {
     })
     .await
     .expect("a control node without a vote shows as away");
-    let current = cluster_for(&stores[leader], true).await.unwrap();
+    let current = current_cluster(&stores[leader]).await;
     assert!(current.nodes.iter().any(|record| {
         record.id == joined.subject.node_id
             && record.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE)
