@@ -9401,6 +9401,54 @@ coverage:
         tests:
           - http::tenant_matrix
   - capabilities:
+      - api:listEphemeralChoices
+      - query:EphemeralChoices
+      - feature:ephemeral-choices-without-the-nodes
+      - feature:ios-simulator-borrow
+      - cli:simulator
+      - cli:simulator list
+      - cli:simulator borrow
+      - cli:simulator return
+      - mcp-tool:simulator_list
+      - mcp-tool:simulator_borrow
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::capability_routes::simulator::a_project_borrows_a_simulator_with_the_api_the_client_and_an_agent
+          - canaveral-bin::cli::simulator::tests::a_family_is_its_newest_plain_model_and_a_name_is_exact
+          - canaveral-bin::cli::simulator::tests::an_absent_simulator_is_answered_with_what_there_is
+          - canaveral-bin::cli::simulator::tests::a_request_asks_for_what_the_choice_says
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_simulator_is_offered_to_every_project_but_only_as_what_it_is
+          - canaveral_domain::apply::cluster_tests::ephemeral_tests::a_project_reads_what_it_can_ask_for_without_the_nodes
+  - capabilities:
+      - daemon:simulators
+      - feature:ios-simulators-off-until-the-owner-accepts
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::simulators_are_off_until_the_owner_turns_them_on
+          - canaverald-bin::node_enrolment::simulators::tests::turning_simulators_off_ends_the_borrowed_ones
+  - capabilities:
+      - feature:ios-simulator-leaves-nothing-behind
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::a_borrowed_simulator_goes_with_everything_in_it
+          - canaverald-bin::node_enrolment::simulators::tests::a_restarted_daemon_finds_or_removes_every_simulator_it_started
+          - canaverald-bin::node_enrolment::simulators::tests::a_lease_in_its_last_moments_is_left_to_control
+          - canaverald-bin::node_enrolment::simulators::tests::a_lease_without_its_simulator_or_a_known_device_fails
+  - capabilities:
+      - feature:ios-simulators-stay-within-free-memory
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::simulators::tests::a_simulator_waits_for_memory_but_not_for_ever
+          - canaverald-bin::node_enrolment::simulators::tests::one_offer_starts_one_simulator
+          - canaverald-bin::node_enrolment::simulators::tests::a_full_list_of_devices_fits_one_poll
+  - capabilities:
       - feature:ephemeral-tenant-isolation
       - feature:ephemeral-project-key-action
     checks:
@@ -17816,6 +17864,8 @@ unhosted:
     reason: The default fixture targets x86-64. ARM64 needs the nested KVM lab
   - capability: firecracker-physical-host-reboot
     reason: Requires an authorized reboot with persistent state on a physical Linux host
+  - capability: ios-simulator-native-borrow
+    reason: The a_worker_lends_a_simulator_and_leaves_nothing_behind and a_real_simulator_starts_clean_and_leaves_nothing_behind tests boot real simulators. They need a Mac with Xcode, an installed iOS, idb and free memory, whose owner accepts that simulator apps reach its files
   - capability: container-shared-host-and-macos-native
     reason: Requires the per-organisation Linux execution VM and authorized Linux and physical Mac trials
 
