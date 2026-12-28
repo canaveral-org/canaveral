@@ -36,6 +36,20 @@ coverage:
           - durable::version_is_a_standalone_probe
           - client_binary::version_uses_the_installed_command_name
   - capabilities:
+      - feature:cli-readable-output
+    checks:
+      - job: core/foundation
+        tests:
+          - client_binary::a_pipe_gets_json_unless_it_asks_for_a_table
+          - canaveral-bin::cli::render::tests::only_a_terminal_or_a_request_gets_tables
+          - canaveral-bin::cli::render::tests::tables_align_cut_long_texts_and_never_cut_an_id
+          - canaveral-bin::cli::render::tests::color_is_added_only_on_request_and_does_not_move_columns
+          - canaveral-bin::cli::render::tests::names_cannot_steer_the_terminal
+          - canaveral-bin::cli::render::tests::fields_show_every_value
+          - canaveral-bin::cli::render::tests::listings_say_when_there_is_nothing_or_more
+          - canaveral-bin::cli::permanent::tests::service_rows_count_only_copies_that_are_known_to_be_ready
+          - canaveral-bin::cli::permanent::tests::a_person_sees_why_a_service_waits_and_where_a_route_is_served
+  - capabilities:
       - feature:openapi-probe
     checks:
       - job: core/foundation
@@ -7274,6 +7288,7 @@ coverage:
           - ci-scoping::the parts of a divided suite run every test once
           - ci-scoping::test results name each failure and notice a program that stopped
           - ci-scoping::a failed test runs five more times and never counts as a clean pass
+          - ci-scoping::native suites run the steps of the developer list on a machine of their own
           - ci-scoping::the summary fails on missing results and says when tests were repeated
           - ci-scoping::the round can cost nothing and reaches no key or shared cache
           - coverage-checker::every workflow job runs on a free standard runner
@@ -7512,6 +7527,10 @@ coverage:
           - links::the_cluster_on_this_computer_stays_one_step_away
           - links::an_address_with_a_public_certificate_needs_no_file
           - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::the_last_used_cluster_opens_at_the_next_start
+          - links::a_damaged_last_used_cluster_does_not_open_another
+          - links::a_set_profile_is_not_remembered
+          - links::an_open_console_stays_with_its_cluster
           - links::an_earlier_refusal_does_not_hide_a_false_cluster
           - links::a_link_names_every_saved_cluster_that_it_moves
           - links::a_set_address_does_not_get_the_name_of_a_saved_cluster
@@ -7532,10 +7551,12 @@ coverage:
       - job: core/sdk
         tests:
           - canaveral_sdk::stored::tests::signing_out_keeps_a_newer_session
+          - canaveral_sdk::stored::profiles::tests::a_damaged_profile_does_not_hide_the_others
           - canaveral_sdk::stored::profiles::tests::a_sign_out_in_one_program_keeps_the_newer_session_of_another
           - canaveral_sdk::stored::profiles::tests::changes_wait_for_each_other
           - canaveral_sdk::stored::profiles::tests::profile_names_are_safe_file_names
           - canaveral_sdk::stored::profiles::tests::profiles_keep_their_origin_account_certificate_and_session
+          - canaveral_sdk::stored::profiles::tests::the_last_used_profile_is_one_that_is_still_saved
           - canaveral_sdk::stored::profiles::tests::the_single_session_file_moves_into_the_default_profile_once
   - capabilities:
       - feature:sdk-api-contract
@@ -8186,7 +8207,9 @@ coverage:
           - cluster_map::an_app_that_is_gone_does_not_stay_lit_up
           - cluster_map::a_tile_that_goes_from_under_the_pointer_is_not_lit_up
           - cluster_map::an_app_does_not_stay_lit_up_without_its_button
-          - canaveral_console::model::map::tests::a_card_with_too_little_room_still_shows_the_app_that_is_lit_up
+          - cluster_map::the_keyboard_stays_on_an_app_while_others_go
+          - cluster_map::the_keyboard_stays_on_an_app_in_the_panel_while_others_go
+          - canaveral_console::model::map::tests::a_card_with_too_little_room_still_says_that_the_lit_app_is_there
           - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
           - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
           - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
@@ -13889,6 +13912,22 @@ coverage:
           - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
 
   - capabilities:
+      - feature:download-hosts
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_redirect_to_an_unlisted_host_is_refused_and_named
+          - canaveral_image_cache::download::tests::local_addresses_are_refused_before_any_connection
+          - canaveral_image_cache::download::policy::tests::only_public_addresses_count_as_public
+          - canaveral_image_cache::download::policy::tests::a_listed_name_does_not_allow_names_that_look_like_it
+  - capabilities:
+      - feature:download-rate
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_download_keeps_to_the_rate
+          - canaveral_image_cache::download::policy::tests::downloads_share_one_rate
+  - capabilities:
       - feature:image-qcow2-reader
     checks:
       - job: core/storage-image
@@ -13972,6 +14011,12 @@ coverage:
           - canaveral_network::tests::address_reuse_requires_proven_detach
           - canaveral_network::tests::journal_cuts_keep_intent_and_order_effects
   - capabilities:
+      - feature:project-network-interface-address-follows-ip
+    checks:
+      - job: core/project-network-native
+        tests:
+          - project_network_native::single_node_project_packets
+  - capabilities:
       - feature:project-network-project-scoped-recovery-and-fence
     checks:
       - job: core/project-network
@@ -13981,6 +14026,11 @@ coverage:
           - canaveral_network::tests::fence_tightens_held_project_and_recovery_cannot_reopen_it
           - canaveral_network::tests::absent_attach_releases_pending_slot_after_reopen
           - canaveral_network::tests::journal_cuts_keep_intent_and_order_effects
+  - capabilities:
+      - feature:project-network-bridge-filter-scope
+    checks:
+      - job: core/project-network-native
+        tests: [project_network_native::two_host_project_packets]
   - capabilities:
       - feature:project-network-refuses-ordinary-host-users
     checks:
@@ -14349,6 +14399,8 @@ coverage:
           - canaveral_domain::container::tests::stopped_is_optional_and_leaves_every_other_setting_and_the_launch_alone
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stop_ends_every_replica_and_a_start_brings_the_same_service_back
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_waits_for_a_place_and_says_why
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_planned_stop_or_start_names_no_lost_replica_while_its_host_answers
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_replica_that_has_to_go_is_named_for_as_long_as_its_end_is_unconfirmed
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_while_stopping_replaces_the_old_replicas_after_they_ended
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_start_with_fewer_replicas_retires_the_rest
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::stop::a_stop_during_a_start_and_during_an_edit_leaves_nothing_behind
@@ -16207,6 +16259,20 @@ coverage:
         tests:
           - canaveral_container::runtime::tests::unreleased_proof_requires_prepared_inventory_and_containment
   - capabilities:
+      - container-operation:Runtime.request_exit
+      - feature:host-executor-clean-end-on-request
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::an_exit_request_reaches_only_running_members_that_act_on_it
+          - canaveral_container::stop_task::tests::only_a_first_process_that_catches_or_awaits_term_acts_on_it
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::liveness::tests::a_clean_end_is_bounded_by_its_time_and_by_the_lease
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
+  - capabilities:
       - container-operation:Runtime.fence_execution
       - container-operation:Runtime.observe_current
       - feature:host-executor-enrolled-linux-start-and-lease-loss
@@ -16552,6 +16618,12 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::tests::raft_logs_from_warn_and_the_daemon_from_info
+  - capabilities:
+      - feature:control-ends-after-a-failed-store-write
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::control_ends_after_a_failed_write_and_starts_again
   - capabilities:
       - feature:daemon-outlives-its-closed-log
     checks:
