@@ -520,7 +520,7 @@ async fn edit_the_port_after(cx: &mut TestAppContext, services: FakeResponse) {
     click(cx, window, "edit");
     let edit = dialog(cx, &shell, WEB);
     let target = field(cx, &edit, 2);
-    assert_eq!(target.value(cx), "Example API");
+    assert_eq!(cx.update(|cx| target.value(cx)), "Example API");
 
     fixture.api.reply("listServices", services);
     let screen = route_screen(cx, &shell, WEB);
