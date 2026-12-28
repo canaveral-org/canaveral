@@ -274,12 +274,7 @@ pub(in crate::apply) fn prepare(
     }
 }
 
-fn create(
-    reader: &impl Reader,
-    object: Object,
-    volume_id: Uuid,
-    at: Timestamp,
-) -> Decision<Plan> {
+fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) -> Decision<Plan> {
     let project = scope(object)?;
     required(reader, project_object(project))?;
     if object.id.is_nil() {
