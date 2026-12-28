@@ -18554,12 +18554,24 @@ coverage:
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
           - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
+          - canaveral_console::project_canvas::tests::a_volume_comes_only_where_the_api_takes_one
 
   - capabilities:
       - feature:console-project-canvas
     checks:
       - job: core/console
         tests:
+          - project_canvas::changing::a_drawn_line_becomes_real_once_it_is_applied
+          - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
+          - project_canvas::changing::a_line_without_a_folder_goes_away
+          - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
+          - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
+          - project_canvas::changing::a_draft_goes_when_someone_else_takes_the_volume
+          - canaveral_console::project_canvas::changes::tests::the_changes_of_one_service_go_and_fail_together
+          - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
+          - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
+          - canaveral_console::project_canvas::changes::tests::a_folder_is_one_that_the_api_takes
+          - canaveral_console::api::permanent::tests::volumes_come_and_go_without_touching_the_rest_of_a_service
           - project_canvas::an_admin_sees_the_canvas_first_and_the_list_one_click_away
           - project_canvas::only_an_admin_gets_the_canvas
           - project_canvas::a_selected_service_has_its_panel_beside_the_canvas
