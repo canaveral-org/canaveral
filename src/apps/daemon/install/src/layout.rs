@@ -29,7 +29,7 @@ pub(crate) const SUPERVISOR_ENABLED: &str =
 pub(crate) const NETWORK_UNIT: &str = "canaveral-network.service";
 const NETWORK_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-network.service";
-const MESH_UNIT: &str = "canaveral-mesh.service";
+pub(crate) const MESH_UNIT: &str = "canaveral-mesh.service";
 const MESH_ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral-mesh.service";
 pub(crate) const MESH_SOCKET: &str = "/run/canaveral-mesh/mesh.sock";
 pub const LABEL: &str = "com.canaveral.core";
