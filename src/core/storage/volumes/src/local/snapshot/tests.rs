@@ -553,3 +553,35 @@ fn manifest_golden() {
         PAYLOAD.trim_end()
     );
 }
+
+/// A node can take the whole size of a volume when it makes it. What nothing
+/// was written to takes no room in a copy, and a restore fills such a volume.
+#[test]
+#[cfg(target_os = "linux")]
+fn space_that_a_volume_only_holds_is_not_copied() {
+    let (_dir, engine, snapshots) = filled();
+    let reserve = |identity| {
+        let file = disk(&engine, identity);
+        fs::fallocate(&file, fs::FallocateFlags::empty(), 0, SIZE).unwrap();
+        // What was read stays in memory and would count as written.
+        forget(&file).unwrap();
+        assert!(usage(&file).unwrap().allocated >= SIZE);
+    };
+    let source = engine.snapshot_source(id(2), NO).unwrap();
+    let written = snapshots.plan(&source).unwrap().needed;
+    assert!(written < CHUNK, "{written}");
+    let before = content(&engine, id(1));
+    reserve(id(1));
+    let plan = snapshots.plan(&source).unwrap();
+    let snapshot = create(&engine, &snapshots, 1).unwrap();
+    if plan.cloned {
+        assert!(plan.needed >= SIZE);
+    } else {
+        assert_eq!(plan.needed, written);
+        assert!(snapshot.charged < CHUNK, "{}", snapshot.charged);
+    }
+    made(&engine, 2, other(2), SIZE);
+    reserve(other(2));
+    restore(&engine, &snapshots, 1).unwrap();
+    assert!(content(&engine, other(2)) == before);
+}

@@ -6,9 +6,9 @@
 //! renamed, so a listed snapshot is always complete. Whatever an
 //! interruption leaves under a pending name was never listed and is removed.
 //!
-//! Volumes are sparse and were promised more than they use. A snapshot takes
-//! only what is free beyond those promises, so it is never the reason that a
-//! service finds its disk full.
+//! Volumes can be sparse, and were then promised more than they use. A
+//! snapshot takes only what is free beyond those promises, so it is never the
+//! reason that a service finds its disk full.
 
 use super::{
     no_space, usage, Action, CopyId, Entry, Error, Floors, Identity, Journal, Limits, LocalVolumes,
@@ -451,7 +451,7 @@ impl Snapshots {
     /// What a snapshot of `source` takes, without touching the volume.
     pub fn plan(&self, source: &Source) -> Result<Plan> {
         let listed = self.list()?;
-        let needed = usage(&source.file)?.allocated;
+        let needed = self.needed(&source.file)?;
         let last = |paused: bool| {
             listed.iter().rev().find_map(|(_, snapshot)| {
                 snapshot.as_ref().filter(|snapshot| {
@@ -529,11 +529,11 @@ impl Snapshots {
         let room = self.room(&listed)?;
         let refused = || -> Result<_> {
             Ok(SnapshotError::NoRoom {
-                needed: usage(&source.file)?.allocated,
+                needed: self.needed(&source.file)?,
                 available: self.available(&room)?,
             })
         };
-        if usage(&source.file)?.allocated > self.available(&room)? {
+        if self.needed(&source.file)? > self.available(&room)? {
             return Err(refused()?);
         }
         self.build(id, source, created_at_ms, freeze, pause, &room, stop)
@@ -739,6 +739,23 @@ impl Snapshots {
             taken = taken.saturating_add(logical.saturating_sub(used));
         }
         Ok((stat.f_bavail * stat.f_frsize).saturating_sub(taken))
+    }
+
+    /// The room a snapshot of `file` takes. A volume can hold space that nothing
+    /// was written to yet. A copy leaves that out, as far as nothing has read it
+    /// since the machine started; a clone may share it.
+    fn needed(&self, file: &File) -> Result<u64> {
+        if self.clones {
+            return Ok(usage(file)?.allocated);
+        }
+        let mut needed = 0;
+        let mut next = next_data(file, 0)?;
+        while let Some(data) = next {
+            let hole = fs::seek(file, SeekFrom::Hole(data))?.max(data + 1);
+            needed += hole - data;
+            next = next_data(file, hole)?;
+        }
+        Ok(needed)
     }
 
     fn open_snapshot(&self, id: SnapshotId) -> Result<(Snapshot, File, Vec<Digest>)> {
