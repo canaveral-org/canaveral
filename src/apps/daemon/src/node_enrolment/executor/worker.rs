@@ -1359,11 +1359,14 @@ impl Host {
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
             let owner = SupervisorToken::issue();
-            let record = self
-                .queue
-                .live_execution(intent.generation)
-                .unwrap_or_else(|_| private.clone());
-            let mut store = ss::FileStore::new(record.join("authority"));
+            // A full /run must not stop a healthy workload, so the record
+            // continues on the disk when it cannot be written in memory.
+            let mut store = match self.queue.live_execution(intent.generation) {
+                Ok(memory) => {
+                    ss::FileStore::new(memory.join("authority")).with_fallback(private.clone())
+                }
+                Err(_) => ss::FileStore::new(private.join("authority")),
+            };
             let first = ss::FirstPlacement::from_verified_new_placement(
                 ss::AppliedPlacement { target, placement },
                 owner,

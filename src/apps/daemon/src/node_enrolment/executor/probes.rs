@@ -692,6 +692,7 @@ mod tests {
                 .collect::<std::collections::BTreeMap<_, _>>()
         };
         let before = files(&queue);
+        let flushed = private_file::flushes();
         at(&queue, &intent, 1, RemoteResult::Accepted, SEC);
         let mut previous = RemoteResult::Started;
         for sequence in 1..50 {
@@ -707,6 +708,7 @@ mod tests {
             previous = reported;
         }
         assert_eq!(files(&queue), before);
+        assert_eq!(private_file::flushes(), flushed);
         // The memory-backed directory is gone. Results stay durable, and an
         // older row in memory never hides them.
         let gone = queue.live.clone();

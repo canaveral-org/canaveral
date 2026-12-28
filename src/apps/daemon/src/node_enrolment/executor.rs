@@ -106,7 +106,13 @@ impl Queue {
         let live = if cfg!(test) {
             root.with_extension("live")
         } else {
-            Path::new(LIVE_ROOT).join(format!("{}-{}", queue.dev(), queue.ino()))
+            // A wiped and newly enrolled node can get the same inode again.
+            Path::new(LIVE_ROOT).join(format!(
+                "{}-{}-{}",
+                subject.installation_id,
+                queue.dev(),
+                queue.ino()
+            ))
         };
         Ok(Self {
             root,
@@ -1430,11 +1436,13 @@ pub(super) mod tests {
         let at = |now| Some((boot, Instant(now)));
         queue.save_started(&intent, boot, Instant(3)).unwrap();
         let recorded = files();
+        let flushed = private_file::flushes();
         for now in 1..100 {
             queue.save_started(&intent, boot, Instant(now + 3)).unwrap();
             assert_eq!(queue.result(&dispatch, at(now + 2)), RemoteResult::Started);
         }
         assert_eq!(files(), recorded);
+        assert_eq!(private_file::flushes(), flushed);
         // Nobody looked again, another boot asks, or the row is another
         // execution's: the durable receipt alone has long lapsed.
         assert_eq!(queue.result(&dispatch, at(102)), RemoteResult::Unknown);
@@ -1482,6 +1490,7 @@ pub(super) mod tests {
                 .collect::<std::collections::BTreeMap<_, _>>()
         };
         let before = files(&queue);
+        let flushed = private_file::flushes();
         let armed = |due| {
             Some(recovery::ArmedDeadline {
                 boot: Uuid::from_u128(33),
@@ -1495,6 +1504,7 @@ pub(super) mod tests {
             queue.save_renewed_deadline(&intent, armed(due)).unwrap();
         }
         assert_eq!(files(&queue), before);
+        assert_eq!(private_file::flushes(), flushed);
         // A restarted executor knows how long the workload may have run.
         let reopened = Queue::open_with_clock(queue.root.clone(), subject, None).unwrap();
         assert_eq!(reopened.renewed_deadline(&intent), Some(armed(99)));
