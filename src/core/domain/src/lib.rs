@@ -107,16 +107,17 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
-    plan_lost, plan_visit, process_arguments_valid, process_items_valid,
-    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
-    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
-    ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
-    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
-    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
-    ServiceVolumeRef, VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES,
-    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    folders_valid, plan_lost, plan_visit, process_items_valid, service_volume_destination_valid,
+    slot_withdrawing, start_arguments_valid, ClientPrincipal, ClientTarget, EnvironmentVariable,
+    HealthCheck, ImageName, LostAction, LostPermit, ProjectImage, RegistryBlob,
+    RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
+    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
+    ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction,
+    VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES,
+    MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS, MAX_TEMPORARY_FOLDERS,
     SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
-    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    SERVICE_FOLDERS_FEATURE, SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    TEMPORARY_FOLDER_BYTES,
 };
 pub use container::{EXECUTOR_CONTROL_CHANGE_FEATURE, EXECUTOR_VOLUMES_FEATURE};
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};

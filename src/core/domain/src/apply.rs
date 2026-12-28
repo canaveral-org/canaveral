@@ -875,10 +875,29 @@ pub enum CommandRules {
     ServiceSecrets,
     /// Also recognizes a stopped VM and its SSH keys in an edit.
     VmSettings,
+    /// Also accepts nested volume paths, temporary folders and commands given
+    /// by name.
+    ServiceFolders,
 }
 
 impl CommandRules {
-    pub const CURRENT: Self = Self::VmSettings;
+    pub const CURRENT: Self = Self::ServiceFolders;
+
+    fn service_folders(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings => false,
+            Self::ServiceFolders => true,
+        }
+    }
 
     fn service_volume_destinations(self) -> bool {
         match self {
@@ -890,7 +909,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -902,7 +922,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -917,7 +938,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -930,7 +952,10 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects => false,
-            Self::ServiceClients | Self::ServiceSecrets | Self::VmSettings => true,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -945,7 +970,8 @@ impl CommandRules {
             Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => true,
+            | Self::VmSettings
+            | Self::ServiceFolders => true,
         }
     }
 
@@ -959,7 +985,7 @@ impl CommandRules {
             | Self::ServiceStop
             | Self::RouteRedirects
             | Self::ServiceClients => false,
-            Self::ServiceSecrets | Self::VmSettings => true,
+            Self::ServiceSecrets | Self::VmSettings | Self::ServiceFolders => true,
         }
     }
 
@@ -974,7 +1000,7 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets => false,
-            Self::VmSettings => true,
+            Self::VmSettings | Self::ServiceFolders => true,
         }
     }
 
@@ -988,7 +1014,8 @@ impl CommandRules {
             | Self::RouteRedirects
             | Self::ServiceClients
             | Self::ServiceSecrets
-            | Self::VmSettings => ProjectRules::AdminsBuild,
+            | Self::VmSettings
+            | Self::ServiceFolders => ProjectRules::AdminsBuild,
         }
     }
 }

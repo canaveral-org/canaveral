@@ -1195,9 +1195,10 @@ async fn run(case: Case) {
                                 .into_iter()
                                 .map(|pin| ServiceVolumeRef {
                                     id: pin.id,
-                                    destination: Some("/data".into()),
+                                    destination: Some("/var/lib/data".into()),
                                 })
                                 .collect(),
+                            temporary_folders: None,
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
@@ -2178,6 +2179,7 @@ async fn run(case: Case) {
                         STEADY_SECONDS.to_string(),
                     ]),
                     environment: None,
+                    temporary_folders: None,
                 }],
                 stopped: false,
             }),

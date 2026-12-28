@@ -1583,6 +1583,11 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
+    // Schema 71 accepts nested volume paths, temporary folders and commands
+    // given by name.
+    ServiceFolders {
+        service_folders: RuleCommand,
+    },
     // Schema 69 recognizes a stopped VM and its SSH keys in raw VM patches.
     VmSettings {
         vm_settings: RuleCommand,
@@ -1663,6 +1668,11 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
+            EncodedCommand::ServiceFolders { service_folders } => Self::Command {
+                command: Box::new(service_folders.command),
+                forwarded_by: service_folders.forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
                 forwarded_by: service_clients.forwarded_by,
@@ -1761,6 +1771,16 @@ impl From<EncodedCommand> for Prepared {
 impl From<Prepared> for EncodedCommand {
     fn from(prepared: Prepared) -> Self {
         match prepared {
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceFolders,
+            } => Self::ServiceFolders {
+                service_folders: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
             Prepared::Command {
                 command,
                 forwarded_by,

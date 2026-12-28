@@ -87,7 +87,7 @@ pub fn run(
         pulled.checked_process(),
         Err(ImageProcessRefusal::Volumes)
     ));
-    let process = pulled.process_for_mounts(&volumes).unwrap();
+    let process = pulled.process_for_mounts(&volumes, &[]).unwrap();
     assert_eq!(process.environment["HOME"], "/config");
     let image = pulled.image_digest().clone();
     let spec = ReplicaSpec {
@@ -95,6 +95,7 @@ pub fn run(
             name: member.clone(),
             image: image.clone(),
             working_directory: None,
+            temporary_folders: Vec::new(),
             command: process.command().unwrap(),
             environment: process.environment,
             limits: Limits {
@@ -285,6 +286,7 @@ pub fn recover(
             name: member.clone(),
             image: image.clone(),
             working_directory: None,
+            temporary_folders: Vec::new(),
             command: vec!["/hello".into()],
             environment: Default::default(),
             limits: Limits {

@@ -399,11 +399,21 @@ fn validate_spec(
     kind: PermanentKind,
     spec: &PermanentSpec,
     manager: PermanentManager,
+    rules: CommandRules,
 ) -> Decision<()> {
     if kind != spec.kind() || !manager.enabled() {
         return Err(ErrorCode::InvalidRequest.into());
     }
-    Ok(spec.validate()?)
+    spec.validate()?;
+    // Before schema 71, these values were invalid. Replay that refusal even
+    // if its original receipt was lost. It comes last, as it did then.
+    if !rules.service_folders()
+        && matches!(&spec.workload, PermanentConfig::Service(service)
+            if service.required_features().contains(SERVICE_FOLDERS_FEATURE))
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    Ok(())
 }
 
 fn active_host(reader: &impl Reader, actor: NodeActor) -> Decision<Node> {
@@ -2676,7 +2686,7 @@ pub(super) fn prepare_under(
         &command.mutation
     {
         required(reader, project_object(project))?;
-        validate_spec(kind, spec, *manager)?;
+        validate_spec(kind, spec, *manager, rules)?;
         if rules.service_secrets() {
             secrets::authorise_references(reader, identity, project, None, spec)?;
         }
@@ -2807,6 +2817,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for temporary folders before schema 71, whatever else the
+            // edit has: nothing after this may answer first.
+            if kind == PermanentKind::Service
+                && !rules.service_folders()
+                && merged
+                    .pointer("/workload/config/containers")
+                    .and_then(serde_json::Value::as_array)
+                    .is_some_and(|members| {
+                        members
+                            .iter()
+                            .any(|member| member.get("temporaryFolders").is_some())
+                    })
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Likewise for a VM's `stopped` and `sshKeys` before schema 64.
             if kind == PermanentKind::Vm
                 && !rules.vm_settings()
@@ -2827,10 +2852,13 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for a registry image or a variable before schema 61.
+            // Likewise for a registry image or a variable before schema 61. What
+            // later versions added is not for this rule to refuse.
             if !rules.service_inputs()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
-                    if !service.required_features().is_empty())
+                    if [SERVICE_IMAGE_FEATURE, SERVICE_ENVIRONMENT_FEATURE]
+                        .iter()
+                        .any(|feature| service.required_features().contains(feature)))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
@@ -2857,7 +2885,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            validate_spec(kind, &spec, *manager)?;
+            validate_spec(kind, &spec, *manager, rules)?;
             if rules.service_secrets() {
                 secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
             }
