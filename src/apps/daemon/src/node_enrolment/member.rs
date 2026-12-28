@@ -192,6 +192,15 @@ impl MemberState {
         state
     }
 
+    /// This member while it knows one voter only.
+    #[cfg(test)]
+    pub(super) fn only_at(&self, endpoint: SocketAddr) -> Self {
+        Self {
+            endpoints: vec![endpoint],
+            ..self.clone()
+        }
+    }
+
     /// This member once for each voter, with only that voter's addresses, in
     /// the order it contacts them.
     fn for_each_voter(&self) -> Vec<Self> {

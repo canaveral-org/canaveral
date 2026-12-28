@@ -229,7 +229,7 @@ impl NodeIdentity {
     ) {
         let mut timer = tokio::time::interval(HEARTBEAT);
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        let mut failed = false;
+        let mut last = None;
         loop {
             timer.tick().await;
             if !due().await {
@@ -255,11 +255,11 @@ impl NodeIdentity {
                 signal.notify();
             }
             // A node that left the control nodes is refused every time, while
-            // its host role reports. One line for each outage is enough.
-            if let Some(code) = refused.filter(|_| !failed) {
+            // its host role reports. One line for each reason is enough.
+            if let Some(code) = refused.filter(|_| refused != last) {
                 tracing::warn!(code, "node inventory report failed");
             }
-            failed = refused.is_some();
+            last = refused;
         }
     }
 }

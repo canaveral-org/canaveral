@@ -290,6 +290,67 @@ impl Container<'_> {
         granted.issuer().unwrap()
     }
 
+    /// What the voter at `endpoint` alone answers to requests that change
+    /// what a container has, and whether it logs that its store failed.
+    async fn change(
+        &self,
+        work: PermanentWork,
+        endpoint: SocketAddr,
+    ) -> (Vec<(&'static str, Result<(), Failure>)>, bool) {
+        let member = self.executor.member().unwrap().only_at(endpoint);
+        let nonce = Uuid::new_v4();
+        let Collection::Permanent { project, .. } = work.object.collection else {
+            panic!("a service belongs to a project");
+        };
+        let requests = [
+            ("offers", placement::Request::Poll { nonce, after: None }),
+            (
+                "report",
+                placement::Request::Report {
+                    nonce,
+                    progress: RemoteProgress {
+                        work,
+                        sequence: 1,
+                        result: RemoteResult::Accepted,
+                    },
+                },
+            ),
+            (
+                "volumes",
+                placement::Request::Volume {
+                    nonce,
+                    organisation_id: project.organisation_id,
+                    action: Box::new(canaverald::member_volumes::Request::Next { after: None }),
+                },
+            ),
+            (
+                "networks",
+                placement::Request::NetworkSync {
+                    nonce,
+                    change: Some(placement::NetworkChange::Cleanup {
+                        project,
+                        generation: work.generation(),
+                        retirement: None,
+                    }),
+                    member: None,
+                },
+            ),
+        ];
+        let (subscriber, log) = mesh::tests::condition_log();
+        let _log = tracing::subscriber::set_default(subscriber);
+        let mut answers = vec![];
+        for (name, request) in requests {
+            let (probe, _unused) = mesh::probe_channel();
+            let reply = member::contact_placement(&member, self.key, request, probe).await;
+            answers.push((name, reply.map(drop)));
+        }
+        let failed = log
+            .events()
+            .iter()
+            .any(|(_, condition)| condition == "control_store_unavailable");
+        (answers, failed)
+    }
+
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
         let heartbeat = self.heartbeat();
@@ -673,6 +734,26 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.follow(three.position.index).await;
     container.renew("under three voters").await;
     container.read(work, "under three voters").await;
+    // Only the leader answers what changes a container. Another voter works as
+    // it should, so it logs no fault.
+    for index in (0..voters.len()).filter(|index| *index != old) {
+        let (answers, failed) = container.change(work, endpoints[index]).await;
+        for (name, answer) in answers {
+            assert!(
+                matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))),
+                "{name}: {answer:?}"
+            );
+        }
+        assert!(!failed);
+    }
+    let (answers, _) = container.change(work, endpoints[old]).await;
+    // The leader looks into it. This host takes no volumes.
+    let volumes = answers.iter().find(|(name, _)| *name == "volumes").unwrap();
+    assert!(
+        matches!(volumes.1, Err(Failure::Api(ErrorCode::VolumeNotReady))),
+        "{:?}",
+        volumes.1
+    );
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -684,6 +765,8 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let deposed = container.ask(&voters[old], endpoints[old]).await;
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
+    let (_, failed) = container.change(work, endpoints[old]).await;
+    assert!(failed, "a voter without the others has a fault");
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
     // The host still asks the cut-off voter first when that one led.
