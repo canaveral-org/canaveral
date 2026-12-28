@@ -7870,6 +7870,7 @@ coverage:
       - job: core/sdk
         tests:
           - transport::a_redirect_is_not_followed
+          - machine::only_the_two_known_keys_meet
           - transport::a_request_carries_its_headers_query_and_body
           - transport::a_response_is_limited_in_size_and_time
           - transport::a_watch_uses_its_protocol_and_closes_when_it_is_dropped
@@ -8706,6 +8707,9 @@ coverage:
           - nodes::an_edit_sends_only_what_changed
           - nodes::an_edit_on_an_old_version_says_so_and_reads_again
           - nodes::a_removal_says_why_it_was_refused
+          - nodes::a_machine_is_emptied_and_used_again
+          - cluster_map::emptying_a_machine_says_what_moves_and_what_stops
+          - cluster_map::a_virtual_machine_with_a_disk_is_not_promised_another_machine
           - cluster_map::the_map_says_how_full_each_machine_is_and_what_runs_there
           - cluster_map::a_machine_opens_beside_the_map_and_closes_again
           - cluster_map::a_machine_says_how_much_of_it_each_app_takes
@@ -12643,6 +12647,7 @@ coverage:
       - cli:node log
       - cli:node hardware
       - cli:node report
+      - feature:node-direct-access
     checks:
       - job: core/foundation
         tests:
@@ -12673,6 +12678,10 @@ coverage:
           - canaverald::node_system::look::tests::services_are_read_from_systemctl
           - canaverald::node_system::look::tests::a_log_keeps_the_newest_lines_as_plain_text
           - canaverald::node_system::look::tests::hardware_is_read_from_the_kernel_and_the_network_service
+          - canaverald::node_system::direct::tests::only_a_known_key_reaches_this_one_machine
+          - canaverald::node_system::direct::tests::damaged_keys_open_nothing
+          - canaverald::node_system::direct::tests::a_stranger_keeps_no_process_with_old_keys_alive
+          - canaverald::node_system::direct::tests::a_flood_drops_its_own_connections_first
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12686,6 +12695,9 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_service_restart_names_the_start_that_was_seen
           - canaveral-bin::cli::cluster::tests::an_unsure_service_restart_says_how_to_repeat_it
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
+          - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
+          - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
+          - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
@@ -18641,6 +18653,7 @@ coverage:
           - canaverald::ingress::https::worker::tests::https_renews_without_an_interruption_and_refuses_a_wrong_delivery
           - canaverald::ingress::https::worker::tests::https_serves_up_to_its_connection_limit_at_once
           - canaverald::ingress::https::worker::tests::https_holds_a_request_while_a_refresh_is_late
+          - canaverald::ingress::https::worker::tests::https_waits_only_once_for_a_replica_that_is_silent
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_controller_from_before_https_is_asked_the_earlier_way_and_tried_again
           - canaverald-bin::node_enrolment::ingress::certificates::tests::a_slow_fetch_continues_across_refreshes_and_a_failing_one_waits_longer
       - job: core/linux-https-wire
@@ -19246,10 +19259,15 @@ coverage:
           - project_canvas::changing::an_applied_edit_does_not_touch_the_next_draft
           - project_canvas::changing::a_line_without_a_folder_goes_away
           - project_canvas::changing::a_refused_edit_leaves_the_line_as_a_draft
+          - project_canvas::changing::a_draft_waits_until_the_project_opens_again
+          - project_canvas::changing::what_someone_else_drew_waits_for_them_alone
           - project_canvas::changing::a_refused_service_leaves_the_others_applied
           - project_canvas::changing::a_lost_answer_is_not_called_a_refusal
+          - project_canvas::changing::a_change_with_a_lost_answer_shows_when_it_was_made
           - project_canvas::changing::a_line_is_taken_away_once_that_is_applied
           - project_canvas::changing::a_volume_on_another_machine_gets_no_line
+          - project_canvas::changing::an_operator_reads_that_a_machine_cannot_run_the_service
+          - project_canvas::changing::a_line_is_not_refused_for_what_is_wrong_with_another
           - project_canvas::changing::a_draft_is_not_sent_once_its_service_keeps_data_elsewhere
           - project_canvas::changing::two_drafts_do_not_put_a_service_on_two_machines
           - project_canvas::changing::a_draft_goes_when_someone_else_takes_its_folder
@@ -19259,6 +19277,8 @@ coverage:
           - canaveral_console::project_canvas::changes::tests::a_failed_edit_leaves_what_was_drawn_since_alone
           - canaveral_console::project_canvas::changes::tests::a_change_goes_with_its_line
           - canaveral_console::project_canvas::changes::tests::a_change_that_could_not_be_drawn_is_not_taken_back
+          - canaveral_console::project_canvas::changes::tests::what_is_written_is_read_again
+          - canaveral_console::project_canvas::changes::tests::what_cannot_be_read_is_left_out
           - canaveral_console::project_canvas::changes::tests::a_folder_is_one_that_the_api_takes
           - canaveral_console::api::permanent::tests::volumes_come_and_go_without_touching_the_rest_of_a_service
           - canaveral_console::api::permanent::tests::a_container_that_names_no_volumes_can_get_one
