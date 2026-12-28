@@ -114,7 +114,7 @@ impl ServicePanel {
         let service = self.service.downgrade();
         let made: new_volume::Made = Box::new(move |offer, window, cx| {
             let _ = service.update(cx, |service, cx| {
-                service.give_volume(vec![offer], window, cx);
+                service.give_new_volume(offer, window, cx);
             });
         });
         new_volume::create((organisation, project), machine, made, window, cx);

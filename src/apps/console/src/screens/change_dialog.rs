@@ -16,7 +16,8 @@ use std::{cell::RefCell, ops::Deref, rc::Rc};
 use canaveral_sdk::{Error, ErrorCode, Secret};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, ClickEvent, Context,
-    Entity, IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    Entity, FocusHandle, IntoElement, ParentElement as _, Render, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 use serde_json::Value;
 
@@ -177,6 +178,8 @@ pub struct ChangeDialog {
     note: Vec<String>,
     stage: Stage,
     mutation: Option<MutationId>,
+    /// Of the button that closes it.
+    cancel: FocusHandle,
     /// Runs once the change is done and the dialog has closed.
     on_done: Option<Done>,
     _subscriptions: Vec<Subscription>,
@@ -304,6 +307,7 @@ impl ChangeDialog {
             note: form.note,
             stage: Stage::Editing(None),
             mutation: None,
+            cancel: cx.focus_handle(),
             on_done,
             _subscriptions: subscriptions,
         }
@@ -527,11 +531,11 @@ impl Render for ChangeDialog {
             let submit = cx.listener(|this, _, window, cx| this.submit(window, cx));
             self.main_action("submit", label, ready, submit)
         };
-        let cancel = kit::action(
+        let cancel = kit::action_with_focus(
             "cancel",
             text::CANCEL,
-            None,
             self.can_close(),
+            &self.cancel,
             cx.listener(|this, _, window, cx| {
                 if this.can_close() {
                     kit::close_dialog(window, cx);
@@ -593,6 +597,20 @@ impl Render for ChangeDialog {
                 this.child(kit::problem("problem", &wording, cx))
             })
             .child(kit::row("actions", vec![primary, cancel]))
+    }
+}
+
+/// Puts the focus of the dialog just opened on Cancel, for one that follows
+/// another without being asked for. Enter pressed twice in the first would
+/// otherwise send the second, which nobody has read yet.
+pub fn start_at_cancel(
+    dialog: &Option<WeakEntity<ChangeDialog>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        let cancel = dialog.read(cx).cancel.clone();
+        window.focus(&cancel, cx);
     }
 }
 

@@ -2,22 +2,13 @@
 
 use canaveral_console::model::errors;
 use canaveral_sdk::testing::FakeRequest;
-use common::{NODE_ONE, NODE_TWO, UPLOADS};
-use gpui_kit::test::TestWindowExt as _;
+use common::{single_service as one_copy, NODE_ONE, NODE_TWO, UPLOADS};
+use gpui_kit::{test::TestWindowExt as _, AppContext as _};
 
 use super::*;
 
 const GB: u64 = 1 << 30;
 const FREE: &str = "7a000000-0000-4000-8000-000000000003";
-
-/// example-api with one copy on Node One, and these volumes.
-fn one_copy(volumes: Value) -> Value {
-    let copies = vec![common::copy_report(0, "ready", 0, 0)];
-    let steps = Some(vec![common::placed(0, NODE_ONE)]);
-    let mut service = common::running_service(SERVICE, "example-api", 1, copies, steps);
-    service["spec"]["workload"]["config"]["containers"][0]["volumes"] = volumes;
-    service
-}
 
 /// A volume of 10 GB, once its machine has made it.
 fn volume(id: &str, node: &str, made: bool) -> Value {
@@ -108,6 +99,17 @@ fn change(
     fixture.api.reply("listVolumes", listed(volumes));
     click(cx, window, "submit");
     assert!(!dialog_open(cx, window));
+    // The first read after it can still get an answer from before.
+    for _ in 0..2 {
+        fixture.answer_operator();
+        answer("listRoutes", common::routes());
+        fixture.api.reply("listVolumes", listed(volumes));
+        answer("listServices", services(&service));
+        answer("listNodes", machines(&[NODE_ONE, NODE_TWO]));
+        answer("getService", service.clone());
+    }
+    cx.executor().advance_clock(Duration::from_secs(16));
+    settle(cx);
     sent(fixture, "editService").pop().unwrap()
 }
 
@@ -156,6 +158,9 @@ async fn a_new_volume_goes_where_the_service_runs_and_is_given_once_it_is_ready(
     let tree = said(cx, window);
     expect(&tree, &["20 GB, on Node One", volume_words::GIVE_INTRO]);
     assert!(!tree.contains(volume_words::FOLLOWS), "{tree}");
+    // A second Enter closes it instead of replacing the copy unread.
+    assert_eq!(common::focused(cx, window), "Cancel");
+    press(cx, window, &["shift-tab", "shift-tab"]);
     typed(cx, window, "/etc");
     click(cx, window, "submit");
     expect(&said(cx, window), &[&errors::FOLDER_OF_SYSTEM.what]);
@@ -223,7 +228,7 @@ async fn the_machine_is_chosen_only_when_it_is_not_known(cx: &mut TestAppContext
     click(cx, window, "submit");
     assert!(sent(&fixture, "createVolume").is_empty());
     expect(&said(cx, window), &[&errors::MACHINE_MISSING.what]);
-    common::choose(cx, window, "volume-machine", "Node Two");
+    click(cx, window, NODE_TWO);
     let made = FakeResponse::new(201, volume(FREE, NODE_TWO, false));
     fixture.api.reply("createVolume", made);
     fixture.api.reply("listVolumes", listed(&[]));

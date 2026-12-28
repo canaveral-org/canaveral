@@ -239,6 +239,23 @@ pub fn action(
     )
 }
 
+/// The same button, for one that gets the focus from somewhere else.
+pub fn action_with_focus(
+    id: impl Into<ElementId>,
+    label: &'static str,
+    enabled: bool,
+    focus: &FocusHandle,
+    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    let button = Button::new(id)
+        .outline()
+        .label(label)
+        .track_focus(focus)
+        .disabled(!enabled)
+        .on_click(on_click);
+    div().flex().child(button)
+}
+
 /// A button that is only words until someone points at it, for what is seldom
 /// done and should not be done by mistake.
 pub fn quiet_action(

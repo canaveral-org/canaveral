@@ -367,6 +367,12 @@ impl ServiceScreen {
         self.open(change, form, None, window, cx);
     }
 
+    /// Gives the service a volume that was just made, as the next step.
+    pub fn give_new_volume(&mut self, made: Offer, window: &mut Window, cx: &mut Context<Self>) {
+        self.give_volume(vec![made], window, cx);
+        change_dialog::start_at_cancel(&self.dialog, window, cx);
+    }
+
     /// Opens the dialog that takes a volume, which the app has at `folder`,
     /// from the service. The project keeps it with its data.
     pub fn take_volume(

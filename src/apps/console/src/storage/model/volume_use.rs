@@ -327,7 +327,7 @@ mod tests {
         // One whose machine is not known gets none, new or not.
         for unknown in [5, 9] {
             let service = service("web", &[&[unknown]], Some(ONE));
-            assert_eq!(offered(&service, &volumes), [String::new(); 0]);
+            assert_eq!(offered(&service, &volumes), Vec::<String>::new());
             assert_eq!(
                 place(&service, &volumes, &[]),
                 Err(errors::VOLUME_HOME_UNKNOWN)
