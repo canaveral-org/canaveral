@@ -30,6 +30,7 @@ async fn on_nodes(
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Nodes);
+    click_far(cx, window, "cluster-settings");
     (window, shell)
 }
 
@@ -95,7 +96,7 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
     for expected in [
         words::DEFAULTS_INTRO,
         "container",
-        "2 CPUs, 4.0 GiB memory, 50.0 GiB disk",
+        "2 CPUs, 4.0 GiB memory, 50.0 GiB disk, 0 bytes GPU memory",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -140,14 +141,13 @@ async fn an_operator_reads_and_sets_the_defaults(cx: &mut TestAppContext) {
 async fn an_operator_rotates_a_node_identity(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_operator();
+    fixture.answer_nodes();
     fixture.answer_node();
-    fixture
-        .api
-        .reply("listNodes", FakeResponse::new(200, common::nodes()));
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     let node = Route::Node(NODE_ONE.parse().unwrap());
     visit(cx, window, &shell, node);
+    click(cx, window, "toggle");
     click(cx, window, "rotate");
     let screen = cx.update(|cx| {
         shell
@@ -201,10 +201,10 @@ async fn the_control_set_shows_voters_and_members_awaiting_confirmation(cx: &mut
         cluster::NO_PENDING,
         cluster::PREPARE,
         // The voters, and the leader.
-        "Node One",
+        NODE_ONE,
         "Entry 412, term 2",
         // Node Two last confirmed an older control set.
-        "Node Two, Last confirmed entry 40, term 1",
+        &format!("{NODE_TWO}, Last confirmed entry 40, term 1"),
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -329,6 +329,10 @@ async fn an_open_confirmation_keeps_the_operation_it_showed(cx: &mut TestAppCont
     fixture
         .api
         .reply("getMe", FakeResponse::new(200, common::operator()));
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
     fixture.answer_nodes_with(pending.clone());
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(15));

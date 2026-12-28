@@ -418,7 +418,7 @@ mod tests {
         // The scan itself reaches the route and confirms its removal.
         while reconciler
             .step_with_resolver(&store, false, None, |_, _| {
-                None::<std::future::Ready<Option<ServiceImages>>>
+                None::<std::future::Ready<super::super::ImageLookup>>
             })
             .await
             .unwrap()
@@ -438,7 +438,7 @@ mod tests {
         let mut reconciler = PlacementReconciler::new(controller);
         while reconciler
             .step_with_resolver(&store, true, None, |_, _| {
-                None::<std::future::Ready<Option<ServiceImages>>>
+                None::<std::future::Ready<super::super::ImageLookup>>
             })
             .await
             .unwrap()

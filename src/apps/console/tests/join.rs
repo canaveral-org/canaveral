@@ -10,7 +10,7 @@ use canaveral_console::{
 use canaveral_sdk::{compose_join_string, testing::FakeResponse, JoinMaterial};
 use common::{
     click, click_far, dialog_open, open, operations, retype, settle, spoken, visit, Fixture,
-    RACK_TOKEN,
+    NODE_TWO, RACK_TOKEN,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -23,6 +23,7 @@ async fn on_nodes(cx: &mut TestAppContext, fixture: &Fixture) -> (AnyWindowHandl
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Nodes);
+    click_far(cx, window, "cluster-settings");
     (window, shell)
 }
 
@@ -39,9 +40,12 @@ async fn the_tokens_are_listed_with_what_the_schema_has(cx: &mut TestAppContext)
     let (window, _) = on_nodes(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "A join string sends a node to 192.0.2.10:7443.",
-        "Rack two, Available · virtual machines · expires 16 December 2025",
-        &format!("{}, the default roles · used by Node Two", cluster::UNNAMED),
+        "A join string sends a machine to 192.0.2.10:7443.",
+        "Rack two, Available · vm · expires 16 December 2025",
+        &format!(
+            "{}, Used · the default roles · expires 16 December 2025 · used by machine {NODE_TWO}",
+            cluster::UNNAMED
+        ),
         "Revoke join token Rack two",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");

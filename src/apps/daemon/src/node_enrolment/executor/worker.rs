@@ -18,7 +18,9 @@ mod ingress;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
+use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
+use socket::{Daemon, Served};
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -241,10 +243,13 @@ struct FenceFloor {
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    identity: member::host_trust::Identity,
+    daemon: Option<Daemon>,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     output: Arc<super::output::HostOutput>,
+    usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
     network: Arc<Mutex<Networks>>,
@@ -558,7 +563,14 @@ impl Worker {
     }
 
     fn run_separately(self) -> Result<(), Failure> {
-        let (host, _owner) = self.build_host()?;
+        let served = match (&self.socket, &self.daemon_account) {
+            (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
+            _ => None,
+        };
+        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
+        let _door = served
+            .map(|served| served.open(&host.io, host.queue.clone()))
+            .transpose()?;
         host.run_loop(|| false)
     }
 
@@ -567,15 +579,41 @@ impl Worker {
         state_dir: PathBuf,
         queue: PathBuf,
         config: PathBuf,
+        socket: Option<PathBuf>,
         ca: Vec<u8>,
         control: Arc<FixtureControl>,
     ) -> Result<(), Failure> {
+        // The fixture has one account, so it stands for both sides here.
+        let own = Daemon {
+            account: nix::unistd::geteuid().as_raw(),
+            group: nix::unistd::getegid().as_raw(),
+        };
+        if socket.is_some() {
+            let _stopped = own_queue(&queue)?;
+            member::host_trust::Pin::accept(&state_dir, own.account)?.store(
+                &queue,
+                &state_dir,
+                own.account,
+                false,
+            )?;
+        }
         let (mut host, _owner) = Self {
             state_dir,
             queue,
             config,
+            socket: None,
+            daemon_account: None,
         }
-        .build_host()?;
+        .build_host(socket.as_ref().map(|_| own))?;
+        let _door = socket
+            .map(|socket| {
+                Served {
+                    socket,
+                    daemon: own,
+                }
+                .open(&host.io, host.queue.clone())
+            })
+            .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
         control
@@ -584,10 +622,15 @@ impl Worker {
         host.run_loop(|| control.stop.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    fn build_host(self) -> Result<(Host, File), Failure> {
+    /// `daemon` is set when the daemon has an account of its own.
+    fn build_host(self, daemon: Option<Daemon>) -> Result<(Host, File), Failure> {
         let settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
         let owner = own_queue(&self.queue)?;
+        // A service that waits to write to a paused volume cannot be killed.
+        if let Some(mount) = &settings.volume_mount {
+            mount.resume_left();
+        }
         let restart_cutoffs = settings
             .cgroups()
             .contain_on_restart()
@@ -595,10 +638,17 @@ impl Worker {
         let restart_contained_at =
             BootClock::open().and_then(|clock| clock.sample_non_decreasing());
 
-        let (subject, _) = member::MemberState::read(&self.state_dir)?
-            .ok_or_else(|| local("host_executor_enrolment_missing"))?
-            .local_identity()?;
+        let state = self.state_dir.clone();
+        let identity = match daemon {
+            Some(daemon) => Identity::pinned(state, daemon.account, &self.queue),
+            None => Identity::Shared { state },
+        };
+        let (subject, _) = identity.member()?.local_identity()?;
         let queue = Queue::open(self.queue, subject)?;
+        // A daemon with an account of its own reads them beside the socket.
+        if daemon.is_none() {
+            super::publish_features(&queue.root)?;
+        }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
             if record.subject != subject || record.fenced.len() > fence_floor::MAX_FENCED {
@@ -613,7 +663,7 @@ impl Worker {
         ] {
             private_file::private_state_dir(dir).map_err(engine_unavailable)?;
         }
-        let (runtime, output_reader) = containers::Runtime::open_with_output(
+        let (mut runtime, output_reader) = containers::Runtime::open_with_output(
             &settings.runtime_root,
             settings.container_config()?,
             &container_floors(),
@@ -630,6 +680,13 @@ impl Worker {
             eprintln!("fixture runtime open failed: {_error:?}");
             local("host_executor_containerd_unavailable")
         })?;
+        runtime
+            .bind_host(containers::HostIdentity {
+                installation: subject.installation_id,
+                node: subject.node_id,
+                incarnation: subject.incarnation,
+            })
+            .map_err(engine_unavailable)?;
         if !disjoint_workload_range(settings.range.base, settings.range.prefix) {
             return Err(local("host_executor_project_network_range_conflict"));
         }
@@ -640,20 +697,21 @@ impl Worker {
             conntrack: settings.conntrack.network()?,
             uplink: None,
             denied: Vec::new(),
-            upstream: None,
+            upstream: Vec::new(),
             dns_port: 53,
         };
         let engine = match &settings.routed_network {
             Some(routed) => network::Linux::new_routed(
                 network_config,
-                routed.namespace()?,
+                routed.namespace(daemon)?,
                 routed.interface.clone(),
             ),
             None => network::Linux::new(network_config),
         }
         .map_err(|_| local("host_executor_network_engine_unavailable"))?;
-        let network = network::ProjectNetworks::open(
+        let network = network::ProjectNetworks::open_with_live(
             &settings.network_root,
+            queue.live_network().as_deref(),
             settings.range,
             &network_floors,
             engine,
@@ -676,12 +734,15 @@ impl Worker {
         })?;
         let host = Host {
             state_dir: self.state_dir,
+            identity,
+            daemon,
             queue,
             writers: settings
                 .volume_mount
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
             runtime: Arc::new(Mutex::new(runtime)),
@@ -706,6 +767,8 @@ impl Worker {
     }
 }
 
+type Settling = std::thread::JoinHandle<Option<Result<usize, Failure>>>;
+
 #[derive(Default)]
 struct Reaper {
     next: Option<std::time::Instant>,
@@ -716,11 +779,14 @@ struct Reaper {
     network_sweep: routed::Sweep,
     volumes: volumes::Sweep,
     namespace: NamespaceRetirement,
+    settled: settled::Schedule,
+    settling: Option<Settling>,
 }
 
-struct OutputPoll(tokio::task::JoinHandle<()>);
+/// A background task that ends with the loop that started it.
+struct Background(tokio::task::JoinHandle<()>);
 
-impl Drop for OutputPoll {
+impl Drop for Background {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -739,23 +805,29 @@ impl Host {
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
         let output = Arc::clone(&self.output);
-        let state_dir = self.state_dir.clone();
+        let identity = self.identity.clone();
         let subject = self.queue.subject;
-        let _poll = OutputPoll(self.io.spawn(async move {
+        let _metrics = Background(self.io.spawn(super::usage::run(
+            self.identity.clone(),
+            subject,
+            self.usage.clone(),
+            Arc::clone(&self.output),
+        )));
+        let _poll = Background(self.io.spawn(async move {
             let mut sweep = super::output::Sweep::default();
             loop {
                 let retained =
                     sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(
-                    DEADLINE,
+                let result = tokio::time::timeout(DEADLINE, async {
                     member::poll_output(
-                        &state_dir,
+                        &identity.member()?,
                         subject,
                         retained,
                         |read| output.read(read),
                         |expired| output.expire(expired),
-                    ),
-                )
+                    )
+                    .await
+                })
                 .await;
                 let delay = if matches!(result, Ok(Ok(()))) {
                     Duration::from_millis(250)
@@ -785,6 +857,7 @@ impl Host {
                 && jobs.is_empty()
                 && reaper.query.is_none()
                 && reaper.recovery.is_none()
+                && reaper.settling.is_none()
                 && reaper.network_sweep.idle()
                 && reaper.volumes.idle()
             {
@@ -860,6 +933,7 @@ impl Host {
         } else {
             Vec::new()
         };
+        self.poll_settled(reaper, stopping);
         if stopping {
             return Ok(());
         }
@@ -1125,28 +1199,26 @@ impl Host {
     }
 
     fn member(&self) -> Result<member::MemberState, Failure> {
-        member::MemberState::read(&self.state_dir)?
-            .ok_or_else(|| local("host_executor_enrolment_missing"))
+        self.identity.member()
     }
 
-    fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {
+    fn ask_control(&self, request: placement::Request) -> Result<placement::Reply, Failure> {
         let member = self.member()?;
         let (subject, key) = member.local_identity()?;
         if subject != self.queue.subject {
             return Err(local("host_executor_enrolment_changed"));
         }
         let (probe, _unused) = mesh::probe_channel();
-        let placement::Reply::FenceFloor { fenced, .. } =
-            self.io.block_on(member::contact_placement(
-                &member,
-                &key,
-                placement::Request::FenceFloor {
-                    nonce: Uuid::new_v4(),
-                    executions,
-                },
-                probe,
-            ))?
-        else {
+        self.io
+            .block_on(member::contact_placement(&member, &key, request, probe))
+    }
+
+    fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {
+        let request = placement::Request::FenceFloor {
+            nonce: Uuid::new_v4(),
+            executions,
+        };
+        let placement::Reply::FenceFloor { fenced, .. } = self.ask_control(request)? else {
             return Err(crypto_error());
         };
         Ok(fenced)
@@ -1213,6 +1285,50 @@ impl Host {
         Ok(())
     }
 
+    /// Asks control now and then which finished containers this host may
+    /// forget. The request and the removal have their own thread, so neither
+    /// holds up a scan of the queue.
+    fn poll_settled(&self, reaper: &mut Reaper, stopping: bool) {
+        let now = std::time::Instant::now();
+        let died = || Err(local("host_executor_engine_unavailable"));
+        if let Some(asked) = reaper.settling.take_if(|asked| asked.is_finished()) {
+            let left = asked.join().ok().flatten().unwrap_or_else(died);
+            reaper.settled.record(now, left);
+        }
+        let finished = || Some(self.runtime.try_lock().ok()?.finished());
+        if stopping || reaper.settling.is_some() || !reaper.settled.due(now, finished) {
+            return;
+        }
+        let host = self.clone();
+        match threads::spawn("host-executor-settled", move || host.forget_settled()) {
+            Ok(asked) => reaper.settling = Some(asked),
+            Err(_) => reaper.settled.record(now, died()),
+        }
+    }
+
+    /// Drops the container records of permits control has settled. The queue is
+    /// read with the runtime locked, so an execution that arrives meanwhile
+    /// cannot lose a record.
+    fn forget_settled(&self) -> Result<usize, Failure> {
+        let request = placement::Request::SettledPermits {
+            nonce: Uuid::new_v4(),
+        };
+        let placement::Reply::SettledPermits { through, open, .. } = self.ask_control(request)?
+        else {
+            return Err(crypto_error());
+        };
+        let (through, open) = (settled::permit(through)?, settled::open(open)?);
+        let mut runtime = self.runtime.lock().map_err(engine_unavailable)?;
+        let known = self.queue.known_permits()?;
+        let busy = known
+            .into_iter()
+            .map(settled::permit)
+            .collect::<Result<BTreeSet<_>, _>>()?;
+        runtime
+            .forget_settled(through, &open, |permit| busy.contains(&permit))
+            .map_err(engine_unavailable)
+    }
+
     /// Frees the network receipts of executions that left the queue. The
     /// journal is locked before the queue is read, so an execution that
     /// arrives meanwhile cannot lose a receipt.
@@ -1237,6 +1353,8 @@ impl Host {
             resource_kind: PermanentKind::Service,
         } = work.object.collection
         else {
+            // The container journal takes every record it does not name
+            // otherwise for one of a service.
             return Err(local("host_executor_workload_unsupported"));
         };
         if project.organisation_id != self.settings.organisation {
@@ -1249,22 +1367,7 @@ impl Host {
                 .map_err(engine_unavailable)?,
             project: project.project_id.try_into().map_err(engine_unavailable)?,
         };
-        let execution = containers::Execution {
-            organisation: scope.organisation,
-            workload: intent
-                .dispatch
-                .assignment_id
-                .try_into()
-                .map_err(engine_unavailable)?,
-            generation: NonZeroU64::new(work.generation())
-                .ok_or_else(|| local("host_executor_invalid_work"))?,
-            slot: work.replica,
-            node_incarnation: NonZeroU64::new(work.node().incarnation)
-                .ok_or_else(|| local("host_executor_invalid_work"))?,
-            permit: Uuid::from_u128(work.permit.id.into())
-                .try_into()
-                .map_err(engine_unavailable)?,
-        };
+        let execution = settled::execution(work, intent.dispatch.assignment_id)?;
         if work.permit.id > u64::MAX / 32 - 1 {
             return Err(local("host_executor_invalid_permit"));
         }
@@ -1293,6 +1396,9 @@ impl Host {
         let private = self.queue.root.join(intent.generation.to_string());
         let exit_path = private.join("natural-exit.json");
         if recovering {
+            if let Some(armed) = self.queue.renewed_deadline(&intent) {
+                cut.armed_deadline = armed;
+            }
             if cut.may_have_started
                 && !cut.done
                 && cut.recover_exits(&exit_path, self.restart_contained_at, || {
@@ -1356,7 +1462,14 @@ impl Host {
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
             let owner = SupervisorToken::issue();
-            let mut store = ss::FileStore::new(private.join("authority"));
+            // A full /run must not stop a healthy workload, so the record
+            // continues on the disk when it cannot be written in memory.
+            let mut store = match self.queue.live_execution(intent.generation) {
+                Ok(memory) => {
+                    ss::FileStore::new(memory.join("authority")).with_fallback(private.clone())
+                }
+                Err(_) => ss::FileStore::new(private.join("authority")),
+            };
             let first = ss::FirstPlacement::from_verified_new_placement(
                 ss::AppliedPlacement { target, placement },
                 owner,
@@ -1996,7 +2109,7 @@ impl Host {
                         });
                     if cut.armed_deadline != armed_deadline {
                         cut.armed_deadline = armed_deadline;
-                        save(cut_file, cut, true)?;
+                        self.queue.save_renewed_deadline(intent, armed_deadline)?;
                     }
                     // Dispatch checks inventory before applying a grant.
                     // A workload can exit while the reply is in flight.
@@ -2146,6 +2259,11 @@ impl Host {
                         .dispatch
                         .images
                         .get(&image)
+                        .filter(|pin| {
+                            service.containers.iter().all(|member| {
+                                member.image.key() != image || member.image.is_pinned_by(pin)
+                            })
+                        })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
                     pulled.insert(
                         image,
@@ -2212,7 +2330,7 @@ impl Host {
             return Ok(());
         };
         match liveness::started_until(observed_at, now, lease_due, cutoff, blocking) {
-            Some(until) => self.write_receipt(intent, boot, until, RemoteResult::Started),
+            Some(until) => self.queue.save_started(intent, boot, until),
             None => Ok(()),
         }
     }
@@ -2401,8 +2519,11 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
                     return Err(local("host_executor_destroy_unconfirmed"));
                 }
             }
-            containers::Outcome::Refused(containers::Refusal::StaleExecution)
-                if !may_have_started => {}
+            // Neither one was ever created here. Control has also settled the
+            // second, so its create was refused.
+            containers::Outcome::Refused(
+                containers::Refusal::StaleExecution | containers::Refusal::OperationSealed,
+            ) if !may_have_started => {}
             _ => return Err(local("host_executor_stop_unconfirmed")),
         }
         Ok(())

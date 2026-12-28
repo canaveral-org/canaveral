@@ -1,7 +1,7 @@
 //! The queue of ephemeral requests. An operator sees how many requests wait
 //! in the installation; everyone chooses an organisation and a project and
 //! sees its requests, and the policies that bound them, read only: the
-//! project's for its owner, the organisation's for an owner of it and the
+//! project's for its admin, the organisation's for an owner of it and the
 //! organisation's ceiling for an operator.
 
 use canaveral_sdk::types::{
@@ -281,7 +281,7 @@ impl Render for QueueScreen {
             .gap_6()
             .max_w_128()
             .child(installation)
-            .child(self.choice.clone());
+            .children(ProjectChoice::instead(&self.choice, cx));
         if let Some((list, policies)) = project {
             content = content.child(list).child(policies);
         }

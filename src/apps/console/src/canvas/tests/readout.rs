@@ -1,9 +1,9 @@
 //! A second provider consuming the shared number port type.
 
 use super::super::{
-    Action, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest, Direction,
-    Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Side, SubmissionId, Tone,
-    Zoom,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockVisual, ConnectionRequest,
+    Direction, Port, PortType, Provider, Refusal, Registry, RemovalSubmissionId, Rgb, Side,
+    SubmissionId, Tone, Zoom,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -42,6 +42,8 @@ pub(super) struct ReadoutState {
     pub(super) submission: RefCell<Option<SubmissionId>>,
     pub(super) panic_in_overview: Cell<bool>,
     pub(super) warning: Cell<bool>,
+    pub(super) state: RefCell<Option<BlockState>>,
+    pub(super) copies: Cell<usize>,
 }
 
 struct Readout(Rc<ReadoutState>);
@@ -53,6 +55,10 @@ pub(super) fn register(registry: &mut Registry) -> Rc<ReadoutState> {
             BlockKind {
                 name: KIND,
                 icon: "icons/chart-pie.svg",
+                color: BlockColor {
+                    light: Rgb(0x99500f),
+                    dark: Rgb(0xeda06a),
+                },
                 ports: PORTS,
             },
             Readout(Rc::clone(&state)),
@@ -81,10 +87,13 @@ impl Provider for Readout {
                     share: 0.72,
                 },
             ],
-            state: self.0.warning.get().then(|| BlockState {
-                tone: Tone::Warning,
-                text: "Almost full".into(),
+            state: self.0.state.borrow().clone().or_else(|| {
+                self.0.warning.get().then(|| BlockState {
+                    tone: Tone::Warning,
+                    text: "Almost full".into(),
+                })
             }),
+            copies: vec![Tone::Active; self.0.copies.get()],
             draft: false,
         }
     }

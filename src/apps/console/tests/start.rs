@@ -14,7 +14,8 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{click, field, press, settle, spoken, type_into, Fixture, ADA};
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, OwnedMenuItem,
+    TestAppContext,
 };
 use serde_json::json;
 
@@ -35,6 +36,13 @@ async fn launch(
     opened
 }
 
+/// Whether the application menu has an entry with this name.
+fn in_menu(cx: &mut TestAppContext, name: &str) -> bool {
+    let menus = cx.update(|cx| cx.get_menus()).unwrap();
+    let mut items = menus.iter().flat_map(|menu| &menu.items);
+    items.any(|item| matches!(item, OwnedMenuItem::Action { name: entry, .. } if entry == name))
+}
+
 fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
     cx.update(|cx| shell.read(cx).route())
 }
@@ -49,8 +57,8 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
     let tree = spoken(cx, window);
     assert!(tree.contains("Open project Example Website"), "{tree}");
     // Only an operator can read these, so they are not offered.
-    for hidden in [Route::Installation, Route::Nodes] {
-        let row = format!(r#""label": "{}""#, hidden.title());
+    for hidden in ["Cluster", "Nodes", "Placement", "Installation"] {
+        let row = format!(r#""label": "{hidden}""#);
         assert!(!tree.contains(&row), "{tree}");
     }
     // The start is not a step back to the Connection screen.
@@ -58,6 +66,11 @@ async fn a_signed_in_person_starts_at_their_projects(cx: &mut TestAppContext) {
         .update_window(window, |_, window, _| window.find("back").disabled())
         .unwrap();
     assert_eq!(back, Some(true));
+    // Its key does nothing, and the others keep their places.
+    press(cx, window, &["secondary-2"]);
+    assert_eq!(route(cx, &shell), Route::Projects);
+    press(cx, window, &["secondary-4"]);
+    assert_eq!(route(cx, &shell), Route::Account);
 }
 
 #[gpui_kit::test]
@@ -75,8 +88,34 @@ async fn signing_in_leads_to_the_projects_once(cx: &mut TestAppContext) {
     click(cx, window, "sign-in");
     assert_eq!(route(cx, &shell), Route::Projects);
     // The keyboard still works: the form that had the focus is gone.
+    press(cx, window, &["secondary-4"]);
+    assert_eq!(route(cx, &shell), Route::Account);
+}
+
+/// An operator keeps the whole cluster, by key and button.
+#[gpui_kit::test]
+async fn an_operator_is_offered_the_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture.answer_projects();
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    // The map reads the organisations for itself.
+    fixture.answer_nodes();
+    let organisations = FakeResponse::new(200, common::organisations());
+    fixture.api.reply("listOrganisations", organisations);
+    press(cx, window, &["secondary-2"]);
+    settle(cx);
+    assert_eq!(route(cx, &shell), Route::Nodes);
+    let tree = spoken(cx, window);
+    for tab in ["Placement", "Installation"] {
+        assert!(tree.contains(&format!(r#""label": "{tab}""#)), "{tree}");
+    }
     press(cx, window, &["secondary-1"]);
-    assert_eq!(route(cx, &shell), Route::Connection);
+    click(cx, window, "Cluster");
+    assert_eq!(route(cx, &shell), Route::Nodes);
+    for entry in ["Cluster", "Placement", "Installation"] {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
 }
 
 #[gpui_kit::test]
@@ -109,4 +148,77 @@ async fn a_new_account_stays_where_its_id_is_shown(cx: &mut TestAppContext) {
     assert_eq!(route(cx, &shell), Route::Connection);
     let tree = spoken(cx, window);
     assert!(tree.contains(&text::new_account(&account_id)[0]), "{tree}");
+}
+
+/// Ada Example, who is not an operator, comes back after a session that ended.
+fn sign_in_again(cx: &mut TestAppContext, fixture: &Fixture) {
+    fixture.answer_me();
+    fixture.answer_projects();
+    cx.update(|cx| {
+        let session = canaveral_console::api::Session::global(cx);
+        session.update(cx, |session, cx| session.retry_connection(cx));
+    });
+    settle(cx);
+}
+
+/// The menu follows who is signed in, as the side bar does.
+#[gpui_kit::test]
+async fn the_menu_leaves_out_what_a_person_is_not_offered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    launch(cx, fixture.connection()).await;
+    let hidden = ["Cluster", "Placement", "Installation"];
+    for entry in hidden {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
+    sign_in_again(cx, &fixture);
+    for entry in hidden {
+        assert!(!in_menu(cx, entry), "{entry}");
+    }
+    for entry in ["Projects", "Storage", "Services", "Account"] {
+        assert!(in_menu(cx, entry), "{entry}");
+    }
+}
+
+/// Someone signs in while a place has the focus that they are not offered.
+#[gpui_kit::test]
+async fn keys_still_work_when_a_sign_in_hides_the_place_with_the_focus(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    click(cx, window, "Account");
+    press(cx, window, &["up", "up"]);
+    assert_eq!(common::focused(cx, window), "Cluster");
+
+    sign_in_again(cx, &fixture);
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
+    press(cx, window, &["secondary-1"]);
+    assert_eq!(route(cx, &shell), Route::Projects);
+}
+
+/// Someone signs in while a tab has the focus that they are not offered.
+#[gpui_kit::test]
+async fn keys_still_work_when_a_sign_in_hides_the_tab_with_the_focus(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture
+        .api
+        .reply("getMe", FakeResponse::problem(401, "unauthenticated"));
+    let (window, shell) = launch(cx, fixture.connection()).await;
+    press(cx, window, &["secondary-2", "shift-tab", "right", "right"]);
+    assert_eq!(common::focused(cx, window), Route::Installation.title());
+
+    sign_in_again(cx, &fixture);
+    let tree = spoken(cx, window);
+    let tab = format!(r#""label": "{}""#, Route::Installation.title());
+    assert!(!tree.contains(&tab), "{tree}");
+    press(cx, window, &["secondary-1"]);
+    assert_eq!(route(cx, &shell), Route::Projects);
+    // Out of the place that they are not offered, there is no way back into it.
+    let tree = spoken(cx, window);
+    assert!(!tree.contains(r#""label": "Cluster""#), "{tree}");
 }

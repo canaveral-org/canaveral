@@ -42,7 +42,17 @@ the account you are signed in to.
 | `--profile` | `CANAVERAL_CORE_PROFILE` | Named sign-in (`default`) |
 | `--session-file` | `CANAVERAL_CORE_SESSION_FILE` | A single session file |
 
-The address is HTTPS, or HTTP on loopback only. Without `--api` the CLI uses
+To use a cluster for the first time, ask its admin for a link. They make it with
+`canaveral cluster link`. It holds the cluster's address and certificate, works
+for seven days and is not a sign-in:
+
+```sh
+canaveral cluster connect "canaveral://connect?..." --name "Home lab"
+canaveral --profile home-lab login "ACCOUNT_ID"
+```
+
+The address is HTTPS, or HTTP on loopback only. Without a CA for HTTPS the
+public authorities of your system are trusted. Without `--api` the CLI uses
 the origin and CA of the profile you name with `--profile`, or else
 `http://127.0.0.1:8080`. The default profile supplies only its sign-in. `--profile` and
 `--session-file` cannot be combined. Sign-ins are stored in user-only files
@@ -55,10 +65,13 @@ an SSH port forward.
 | Command | For |
 | --- | --- |
 | `setup`, `login`, `logout`, `whoami`, `account` | Your account |
+| `cluster connect`, `cluster link` | Connect to a cluster with a link |
 | `status`, `installation`, `openapi` | The installation |
 | `recovery-key` | Offline recovery key |
+| `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
+| `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `database`, `volume` | Storage (preview) |
@@ -74,6 +87,23 @@ yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
 while it holds a database, and databases cannot be deleted yet.
 
+## Preview an upgrade
+
+Run the new CLI against the running v0.10.0-rc.1 daemon before replacing it.
+
+```sh
+canaveral upgrade-preview
+```
+
+This read-only comparison covers the projects you can see. Use
+`--organisation ID` to check just one organisation. The report names what it
+could not check: an organisation you are not a member of, a project you may
+not read, and how many projects are hidden from you. Ask an admin of each to
+run the preview. An incomplete report goes to standard error.
+
+The comparison only holds from v0.10.0-rc.1. On a later build, members and
+viewers may already have lost the rights it lists.
+
 ## Exit codes and retries
 
 | Code | Meaning |
@@ -86,6 +116,7 @@ while it holds a database, and databases cannot be deleted yet.
 | 6 | Rate limited |
 | 7 | Network or server failure |
 | 8 | Outcome unknown: the change may have been applied |
+| 9 | Upgrade preview incomplete |
 
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. Setup, login and logout cannot be

@@ -42,8 +42,8 @@ pub(in crate::apply::network) fn publisher(
     })
 }
 
-/// The publication rule (D46). Policy admits project owners only (CVRL-308):
-/// an owner needs the ingress permission to publish and may always withdraw.
+/// The publication rule (D46). Policy admits project admins only (CVRL-308):
+/// an admin needs the ingress permission to publish and may always withdraw.
 /// Any other role is refused, even with a permission kept from before. Under
 /// the earlier rule the permission alone was enough.
 pub(in crate::apply::network) fn may_publish(
@@ -51,9 +51,11 @@ pub(in crate::apply::network) fn may_publish(
     permitted: bool,
     withdrawing: bool,
 ) -> Decision<()> {
-    let owner = publisher.role == ProjectRole::Owner;
+    let owner = publisher.role == ProjectRole::Admin;
     let allowed = match publisher.rules {
-        ProjectRules::OwnersBuild => owner && (withdrawing || permitted),
+        ProjectRules::OwnersBuild | ProjectRules::AdminsBuild => {
+            owner && (withdrawing || permitted)
+        }
         ProjectRules::MembersBuild => (owner && withdrawing) || permitted,
     };
     if allowed {
@@ -305,21 +307,21 @@ mod tests {
         let cases = [
             (
                 "owner withdraws without permission",
-                Owner,
+                Admin,
                 false,
                 true,
                 Ok(()),
             ),
             (
                 "owner publishes without permission",
-                Owner,
+                Admin,
                 false,
                 false,
                 Err(ErrorCode::Forbidden),
             ),
             (
                 "owner publishes with permission",
-                Owner,
+                Admin,
                 true,
                 false,
                 Ok(()),
@@ -378,7 +380,7 @@ mod tests {
         }
         // An entry from before schema 58: the permission alone was enough,
         // and an owner could withdraw without it.
-        for role in [Owner, Member, Viewer] {
+        for role in [Admin, Member, Viewer] {
             for permitted in [false, true] {
                 for withdrawing in [false, true] {
                     let publisher = Publisher {
@@ -387,7 +389,7 @@ mod tests {
                     };
                     assert_eq!(
                         outcome(may_publish(&publisher, permitted, withdrawing)).is_ok(),
-                        permitted || (withdrawing && role == Owner),
+                        permitted || (withdrawing && role == Admin),
                         "{role:?} {permitted} {withdrawing}"
                     );
                 }

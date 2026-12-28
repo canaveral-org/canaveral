@@ -1,8 +1,8 @@
 use gpui_kit::point;
 
 use super::super::{
-    geometry::{snap, Camera, End, Guide, Rect, Route},
-    Side,
+    geometry::{runs, snap, Camera, End, Guide, Rect, Route},
+    BlockRow, Side,
 };
 
 const BLOCK: Rect = Rect {
@@ -81,6 +81,20 @@ fn zooming_keeps_the_place_under_the_pointer_within_the_limits() {
         let now = zoomed.to_canvas(pointer);
         assert!((now.x - fixed.x).abs() < 0.01 && (now.y - fixed.y).abs() < 0.01);
     }
+}
+
+#[test]
+fn a_value_that_was_not_measured_leaves_a_gap() {
+    let values = [f32::NAN, 1., 2., f32::NAN, f32::INFINITY, 0., f32::NAN];
+    let parts: Vec<_> = runs(&values).collect();
+    assert_eq!(parts, [(1, &[1., 2.][..]), (5, &[0.][..])]);
+    assert_eq!(runs(&[f32::NAN; 3]).count(), 0);
+
+    // Its text is only shaped again when something changed.
+    let chart = |values: &[f32]| BlockRow::Chart(values.to_vec());
+    assert_eq!(chart(&values), chart(&values));
+    assert_ne!(chart(&values), chart(&[f32::NAN; 7]));
+    assert_ne!(chart(&values), chart(&values[..6]));
 }
 
 #[test]

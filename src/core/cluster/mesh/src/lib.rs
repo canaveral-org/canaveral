@@ -286,7 +286,11 @@ pub struct AdapterCapabilities {
     pub receive_only_key_overlap: bool,
     /// True when the kernel enforces the grant deadline at the last release
     /// point without the daemon, so a stalled or dead daemon cannot send
-    /// after it. When false, the userspace packet driver checks the deadline
+    /// after it. When false on Linux, WireGuard's socket is on the host: the
+    /// kernel admits nothing new after the deadline, and the worker discards what
+    /// was admitted earlier but still waits for a handshake. If the worker is
+    /// dead, such a packet can leave until WireGuard gives up the handshake.
+    /// When false elsewhere, the userspace packet driver checks the deadline
     /// before each send: a driver that is not scheduled sends nothing, but a
     /// stall between that check and the send syscall can let one datagram per
     /// in-flight send leave after the deadline. Receivers that have applied

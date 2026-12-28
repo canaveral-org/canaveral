@@ -44,14 +44,14 @@ fn route(cx: &mut TestAppContext, shell: &Entity<Shell>) -> Route {
     cx.update(|cx| shell.read(cx).route())
 }
 
-/// Whether the navigation marks `route` as the current screen.
+/// Whether the side bar marks the place that `route` is in.
 fn highlighted(cx: &mut TestAppContext, window: AnyWindowHandle, route: Route) -> bool {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window
-            .find_all_by_role(Role::TreeItem)
+            .find_all_by_role(Role::Tab)
             .into_iter()
-            .find(|row| row.label() == Some(route.title()))
+            .find(|place| place.label() == Some(route.area().title))
             .unwrap()
             .selected()
             == Some(true)

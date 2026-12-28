@@ -97,6 +97,12 @@ pub(super) enum Request {
         nonce: Uuid,
         executions: Vec<Uuid>,
     },
+    /// Which permits this host may still be asked about. A control node that
+    /// does not know the request closes the connection, and the host keeps its
+    /// records.
+    SettledPermits {
+        nonce: Uuid,
+    },
     Volume {
         nonce: Uuid,
         organisation_id: Uuid,
@@ -222,6 +228,14 @@ pub(super) enum Reply {
         recipient: SubjectId,
         fenced: Vec<Uuid>,
     },
+    /// See [`canaveral_domain::View::SettledPermits`].
+    SettledPermits {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        through: Version,
+        open: Vec<PermanentWork>,
+    },
     Volume {
         nonce: Uuid,
         controller: NodeActor,
@@ -268,6 +282,16 @@ pub(super) struct Proof {
     pub remaining_ms: u64,
 }
 
+impl Reply {
+    /// Whether an answer to [`Request::SettledPermits`] can be about `node`: it
+    /// lists only the permits of that host, none issued after the read.
+    pub(super) fn settles(&self, node: NodeActor) -> bool {
+        matches!(self, Self::SettledPermits { through, open, .. }
+            if open.len() <= canaveral_domain::MAX_OPEN_PERMITS
+                && open.iter().all(|work| work.node() == node && work.permit.id <= *through))
+    }
+}
+
 /// start is called only after local intent and control acceptance are durable.
 /// observe must inspect this exact execution and cannot create, start or
 /// destroy anything. An unprovable outcome is RemoteResult::Unknown.
@@ -304,6 +328,9 @@ struct Journal {
 
 pub(super) struct Member {
     journal: Journal,
+    /// Whether the journal file names active work. While it does, every
+    /// change of the journal is saved.
+    recorded: bool,
     /// The member's pinned epoch. Every dispatch must name it exactly.
     epoch: AuthorityEpoch,
     file: std::path::PathBuf,
@@ -376,6 +403,7 @@ impl Member {
         };
         Ok(Self {
             journal,
+            recorded: journal.active.is_some(),
             epoch,
             file,
             after: None,
@@ -428,8 +456,42 @@ impl Member {
 
     fn set(&mut self, journal: Journal) -> Result<(), Failure> {
         save(&self.file, &journal, true)?;
+        self.recorded = journal.active.is_some();
         self.journal = journal;
         Ok(())
+    }
+
+    /// Moves on without a write when nothing would be lost with the process.
+    /// The file then names no active work, as it does between two reports.
+    /// A restarted member polls first, and control's reply carries the
+    /// progress that the next report follows.
+    fn hold(&mut self, journal: Journal) -> Result<(), Failure> {
+        if self.recorded {
+            return self.set(journal);
+        }
+        self.journal = journal;
+        Ok(())
+    }
+
+    /// Queues the next report. Every running execution reports every few
+    /// seconds, so a report that only repeats that it runs is not saved.
+    /// Any other result is a fact the member must not lose.
+    fn queue_report(
+        &mut self,
+        revision: u64,
+        previous: Option<RemoteProgress>,
+        next: RemoteProgress,
+    ) -> Result<(), Failure> {
+        let journal = Journal {
+            revision,
+            active: Some(Stage::Report { progress: next }),
+            ..self.journal
+        };
+        if still_running(previous, next.result) {
+            self.hold(journal)
+        } else {
+            self.set(journal)
+        }
     }
 
     fn retain_observation(&self, dispatch: &RemoteDispatch) -> Result<(), Failure> {
@@ -442,7 +504,13 @@ impl Member {
     }
 
     fn forget_observation(&self, work: PermanentWork) -> Result<(), Failure> {
-        private_file::remove_durable(&self.observation_file(work))
+        let file = self.observation_file(work);
+        // A removal that a power cut undoes costs one more observation, so an
+        // absent file needs no flush.
+        if matches!(file.try_exists(), Ok(false)) {
+            return Ok(());
+        }
+        private_file::remove_durable(&file)
             .map_err(|_| local("could not remove dispatch observation"))
     }
 
@@ -535,7 +603,7 @@ impl Member {
                 }
                 Err(error) => return Err(error),
             }
-            self.set(Journal {
+            self.hold(Journal {
                 active: None,
                 ..self.journal
             })?;
@@ -781,14 +849,14 @@ impl Member {
             && progress.is_some_and(|previous| result == previous.result)
         {
             self.forget_observation(work)?;
-            self.set(Journal {
+            self.hold(Journal {
                 revision,
                 active: None,
                 ..self.journal
             })?;
             return Ok(());
         }
-        if !start && executor.is_some() {
+        if !start && executor.is_some() && !still_running(progress, result) {
             self.retain_observation(&dispatch)?;
         }
         let next = RemoteProgress {
@@ -796,12 +864,7 @@ impl Member {
             sequence: progress.map_or(2, |previous| previous.sequence.saturating_add(1)),
             result,
         };
-        self.set(Journal {
-            revision,
-            active: Some(Stage::Report { progress: next }),
-            ..self.journal
-        })?;
-        Ok(())
+        self.queue_report(revision, progress, next)
     }
 
     /// Control committed this progress: later reports of the same work
@@ -887,12 +950,14 @@ impl Member {
             sequence: progress.map_or(2, |previous| previous.sequence.saturating_add(1)),
             result,
         };
-        self.set(Journal {
-            active: Some(Stage::Report { progress: next }),
-            ..self.journal
-        })?;
-        Ok(())
+        self.queue_report(self.journal.revision, progress, next)
     }
+}
+
+/// Whether `result` only repeats that the execution runs.
+fn still_running(previous: Option<RemoteProgress>, result: RemoteResult) -> bool {
+    let running = |result| matches!(result, RemoteResult::Started | RemoteResult::Probe { .. });
+    running(result) && previous.is_some_and(|previous| running(previous.result))
 }
 
 fn acknowledge_terminal(executor: &dyn Executor, progress: RemoteProgress) -> Result<(), Failure> {
@@ -1036,6 +1101,41 @@ mod tests {
         future::ready,
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+
+    #[test]
+    fn an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame() {
+        let (subject, dispatch) = super::super::executor::tests::fixture();
+        let work = dispatch.work;
+        let last = work.permit.id;
+        let reply = |through, open| Reply::SettledPermits {
+            nonce: Uuid::max(),
+            controller: subject.actor(),
+            recipient: subject,
+            through,
+            open,
+        };
+        assert!(reply(last, vec![work]).settles(subject.actor()));
+        assert!(reply(last, Vec::new()).settles(subject.actor()));
+        // A permit issued after the read, and one of another host.
+        assert!(!reply(last - 1, vec![work]).settles(subject.actor()));
+        let mut again = subject.actor();
+        again.incarnation += 1;
+        assert!(!reply(last, vec![work]).settles(again));
+
+        let mut widest = work;
+        widest.replica = u16::MAX;
+        widest.permit.id = u64::MAX;
+        widest.permit.reservation_revision = Some(u64::MAX);
+        widest.permit.generation = u64::MAX;
+        widest.permit.protection = PermanentProtection::FailoverProtected;
+        widest.permit.node.incarnation = u64::MAX;
+        let mut open = vec![widest; canaveral_domain::MAX_OPEN_PERMITS];
+        let full = reply(u64::MAX, open.clone());
+        assert!(full.settles(widest.node()));
+        assert!(serde_json::to_vec(&full).unwrap().len() < REPLY_BYTES);
+        open.push(widest);
+        assert!(!reply(u64::MAX, open).settles(widest.node()));
+    }
 
     struct FakeExecutor {
         starts: AtomicUsize,
@@ -1232,6 +1332,7 @@ mod tests {
                     architecture: "aarch64".into(),
                     replicas: 1,
                     containers: vec![],
+                    stopped: false,
                 }),
             },
             images: Default::default(),
@@ -1300,6 +1401,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1343,6 +1445,127 @@ mod tests {
         assert_eq!(executor.starts.load(Ordering::SeqCst), 1);
     }
 
+    /// Eight running replicas send about two reports a second between them.
+    /// An SD card cannot take a flushed file for each.
+    #[tokio::test]
+    async fn reports_that_a_replica_still_runs_leave_the_disk_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let directory = tempfile::tempdir().unwrap();
+        let subject = subject();
+        let current = RefCell::new(None::<RemoteProgress>);
+        let lost = Cell::new(false);
+        let mut exchange = |request, _: mesh::Probe| {
+            ready(match request {
+                Request::Poll { nonce, .. } => Ok(Reply::Dispatch {
+                    nonce,
+                    controller: control(),
+                    recipient: subject,
+                    epoch: EPOCH,
+                    revision: 10,
+                    dispatch: Some(Box::new(RemoteDispatch {
+                        progress: *current.borrow(),
+                        ..dispatch()
+                    })),
+                    next_after: None,
+                }),
+                Request::Report { .. } if lost.get() => Err(Failure::Network),
+                Request::Report { nonce, progress } => {
+                    let latest = current.replace(Some(progress));
+                    assert_eq!(
+                        progress.sequence,
+                        latest.map_or(1, |latest| latest.sequence + 1)
+                    );
+                    Ok(Reply::Reported {
+                        nonce,
+                        recipient: subject,
+                        progress,
+                    })
+                }
+                _ => panic!("unexpected lease request"),
+            })
+        };
+        // Every durable write replaces its file, so it changes the inode.
+        let files = || {
+            std::fs::read_dir(directory.path())
+                .unwrap()
+                .map(|entry| entry.unwrap())
+                .map(|entry| (entry.file_name(), entry.metadata().unwrap().ino()))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let running = FakeExecutor::new(RemoteResult::Started);
+        let (probe, mut probes) = mesh::probe_channel();
+        let mut member = Member::open(directory.path(), subject).unwrap();
+        let (result, ()) = tokio::join!(
+            member.pass(&probe, Some(&running), &mut exchange),
+            probing(&probe, &mut probes),
+        );
+        result.unwrap();
+        // The first running report is a new fact, and it is on the disk.
+        let mut reopened = Member::open(directory.path(), subject).unwrap();
+        assert!(matches!(
+            reopened.journal.active,
+            Some(Stage::Report { progress }) if progress.result == RemoteResult::Started
+        ));
+        reopened
+            .pass(&probe, Some(&running), &mut exchange)
+            .await
+            .unwrap();
+        let mut member = reopened;
+        let settled = (files(), private_file::flushes());
+        for _ in 0..50 {
+            for _ in 0..2 {
+                member
+                    .pass(&probe, Some(&running), &mut exchange)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!((files(), private_file::flushes()), settled);
+        }
+        let reported = current.borrow().unwrap().sequence;
+        assert_eq!(reported, 52);
+
+        // A restart loses the queued report. The next one takes its place.
+        member
+            .pass(&probe, Some(&running), &mut exchange)
+            .await
+            .unwrap();
+        assert!(matches!(member.journal.active, Some(Stage::Report { .. })));
+        let mut member = Member::open(directory.path(), subject).unwrap();
+        assert!(member.journal.active.is_none());
+        for _ in 0..2 {
+            member
+                .pass(&probe, Some(&running), &mut exchange)
+                .await
+                .unwrap();
+        }
+        assert_eq!(current.borrow().unwrap().sequence, reported + 1);
+
+        // An exit is saved before it is sent, and a restart sends it.
+        let exit = RemoteResult::Exited {
+            container: 0,
+            exit_status: 3,
+        };
+        let exited = FakeExecutor::new(exit);
+        member
+            .pass(&probe, Some(&exited), &mut exchange)
+            .await
+            .unwrap();
+        lost.set(true);
+        assert!(member
+            .pass(&probe, Some(&exited), &mut exchange)
+            .await
+            .is_err());
+        lost.set(false);
+        let mut member = Member::open(directory.path(), subject).unwrap();
+        member
+            .pass(&probe, Some(&exited), &mut exchange)
+            .await
+            .unwrap();
+        assert_eq!(current.borrow().unwrap().result, exit);
+        assert_eq!(running.starts.load(Ordering::SeqCst), 1);
+        assert_eq!(exited.starts.load(Ordering::SeqCst), 0);
+    }
+
     #[tokio::test]
     async fn stale_local_stage_does_not_block_new_dispatch_after_a_full_scan() {
         let subject = subject();
@@ -1380,6 +1603,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
                     | Request::ProjectEndpointsV2 { .. }
@@ -1543,6 +1767,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }
@@ -1766,6 +1991,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
                 | Request::ProjectEndpointsV2 { .. }

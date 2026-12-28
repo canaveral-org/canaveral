@@ -93,6 +93,7 @@ fn world() -> World {
             installation_name: "Compute".into(),
             node_name: "host".into(),
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 2,

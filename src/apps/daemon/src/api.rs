@@ -46,6 +46,7 @@ pub(crate) mod network;
 mod storage;
 // TODO(CVRL-105): callers outside the Network adapter still use these paths;
 // they move to `api::network::hostname` when the router is composed.
+pub use container::{ImageInspection, ImageRegistry};
 pub(crate) use network::hostname;
 pub use network::hostname::{HostnameTxtResolver, TxtLookup};
 
@@ -75,6 +76,7 @@ pub(crate) struct State<S> {
     pub watch_limits: watch::Admission,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
+    image_lookups: container::ImageLookups,
     pub rate: Arc<Mutex<RateLimit>>,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
@@ -97,6 +99,15 @@ impl<S: Store> State<S> {
     where
         S: 'static,
     {
+        // Every proposal is written to the log of each control node, also one
+        // that apply then refuses. Settle the caller, the access and a retry
+        // here first, by the same rules, so a refused caller costs a read.
+        // Apply settles again, for what changes in between.
+        if command.actor != Actor::Internal {
+            if let Some(applied) = self.replay(command.clone()).await? {
+                return Ok(applied);
+            }
+        }
         let queued = Arc::clone(&self.proposals)
             .try_acquire_owned()
             .map_err(|_| ErrorCode::Unavailable)?;
@@ -162,6 +173,8 @@ enum Endpoint {
     Installation,
     Diagnostics,
     ModelLookup,
+    Models,
+    Model,
     Databases,
     Database,
     Volumes,
@@ -172,10 +185,14 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceMetrics,
+    ImageLookup,
     ControlSet,
     ControlMembership,
     Nodes,
     Placement,
+    WorkQueue,
+    ProjectWorkQueue,
     EphemeralRequests,
     EphemeralRequest,
     CancelEphemeral,
@@ -187,9 +204,12 @@ enum Endpoint {
     OrganisationEphemeralPolicy,
     OrganisationEphemeralCeiling,
     ProjectEphemeralPolicy,
+    ProjectCanvas,
     EphemeralQueue,
     Node,
     NodeUsage,
+    NodesMetrics,
+    NodeMetrics,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -205,14 +225,18 @@ enum Endpoint {
     SetupCredentials,
     SetupCredential,
     FirstOwnerSetup,
+    Operators,
+    Operator,
     Projects,
     Project,
     ProjectMembers,
+    ProjectRoleChanges,
     ProjectMember,
     GrantCandidates,
     Keys,
     Key,
     Me,
+    Password,
     OpenApi,
     Setup,
     Login,
@@ -496,6 +520,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         },
         |local| (local.node_id, Arc::clone(&local.hostname_resolver)),
     );
+    let images = diagnostics.as_ref().and_then(|local| local.images.clone());
     Ok(Arc::new(State {
         archive_failure: std::sync::Mutex::new(None),
         store,
@@ -516,6 +541,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
+        image_lookups: container::ImageLookups::new(images),
     }))
 }
 
@@ -548,9 +574,11 @@ struct Ids {
     join_token_id: Option<Uuid>,
     request_id: Option<Uuid>,
     resource_id: Option<Uuid>,
+    model_id: Option<Uuid>,
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
+    operator_id: Option<Uuid>,
     project_id: Option<Uuid>,
     project_member_id: Option<Uuid>,
     key_id: Option<Uuid>,
@@ -609,6 +637,8 @@ impl Endpoint {
             },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::Models | Self::Model => Collection::Models,
+            Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
                 project: ids.project()?,
             },
@@ -622,6 +652,9 @@ impl Endpoint {
                 organisation_id: ids.organisation()?,
             },
             Self::ProjectMember | Self::ProjectMembers => Collection::ProjectMembers {
+                project: ids.project()?,
+            },
+            Self::ProjectRoleChanges => Collection::ProjectRoleChanges {
                 project: ids.project()?,
             },
             Self::Key | Self::Keys => Collection::ProjectKeys {
@@ -644,6 +677,7 @@ impl Endpoint {
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_) => ids.resource_id,
             Self::Node => ids.node_id,
+            Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
             Self::Organisation => ids.organisation_id,
             Self::OrganisationMember => ids.organisation_member_id,
@@ -651,6 +685,7 @@ impl Endpoint {
             Self::ProjectMember => ids.project_member_id,
             Self::Key => ids.key_id,
             Self::SetupCredential => ids.setup_id,
+            Self::Operator => ids.operator_id,
             _ => return Err(ErrorCode::Internal.into()),
         };
         Ok(Object {
@@ -711,7 +746,10 @@ async fn dispatch<S: Store + 'static>(
         let mut response =
             get(&state, endpoint, &ids, credentials.actor, parts.uri.query()).await?;
         if environment::times_list(endpoint)
-            || matches!(endpoint, Endpoint::JoinTokens | Endpoint::SetupCredentials)
+            || matches!(
+                endpoint,
+                Endpoint::JoinTokens | Endpoint::SetupCredentials | Endpoint::Operators
+            )
         {
             timing_headers(&state, &mut response, None).await?;
         }
@@ -740,6 +778,9 @@ async fn dispatch<S: Store + 'static>(
     let request = Request::from_parts(parts, body);
     if matches!(endpoint, Endpoint::Login) {
         return identity::sign_in(&state, &credentials, &ids, request, id).await;
+    }
+    if matches!(endpoint, Endpoint::Password) {
+        return identity::change_password(&state, credentials.actor, request, id).await;
     }
     let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
@@ -909,7 +950,10 @@ pub(crate) async fn body<T: DeserializeOwned>(request: Request) -> ApiResult<T> 
     bounded_body(request, 16 * 1024).await
 }
 
-async fn bounded_body<T: DeserializeOwned>(request: Request, limit: usize) -> ApiResult<T> {
+pub(crate) async fn bounded_body<T: DeserializeOwned>(
+    request: Request,
+    limit: usize,
+) -> ApiResult<T> {
     let bytes = bounded_bytes(request, limit).await?;
     serde_json::from_slice(&bytes).map_err(|_| ErrorCode::InvalidRequest.into())
 }
@@ -1051,9 +1095,11 @@ async fn get<S: Store>(
             }
             Ok(Json(material).into_response())
         }
+        View::WorkQueue(queue) => Ok(Json(queue).into_response()),
         View::Placement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPlacement(explanation) => Ok(Json(explanation).into_response()),
         View::EphemeralPolicy(policy) => Ok(Json(policy).into_response()),
+        View::ProjectCanvas(canvas) => Ok(Json(canvas).into_response()),
         View::EphemeralQueue(summary) => Ok(Json(summary).into_response()),
         _ => Err(ErrorCode::Internal.into()),
     }
@@ -1392,9 +1438,11 @@ mod tests {
             join_token_id: id(2),
             request_id: id(3),
             resource_id: id(4),
+            model_id: id(13),
             organisation_id: id(5),
             organisation_member_id: id(6),
             setup_id: id(7),
+            operator_id: id(7),
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
@@ -1517,6 +1565,7 @@ mod tests {
             (
                 storage::BINDINGS,
                 &[
+                    "addModel",
                     "bindDatabase",
                     "clearVolumeHold",
                     "createDatabase",
@@ -1524,12 +1573,16 @@ mod tests {
                     "deleteVolume",
                     "discardVolumeCopy",
                     "getDatabase",
+                    "getModel",
                     "getVolume",
                     "getVolumeRecovery",
                     "growVolume",
                     "listDatabases",
+                    "listModels",
                     "listVolumes",
                     "lookUpModel",
+                    "removeModel",
+                    "setModelNodes",
                 ],
             ),
             (
@@ -1545,7 +1598,9 @@ mod tests {
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceMetrics",
                     "listServices",
+                    "lookupImage",
                     "manageService",
                 ],
             ),

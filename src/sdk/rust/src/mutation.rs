@@ -324,8 +324,8 @@ pub(crate) async fn read(call: &Call) -> Result<ApiResponse, Error> {
 }
 
 /// Send a mutation from the state that earlier sends of it left behind. Every
-/// way out is a 2xx, a refusal that establishes the outcome, or
-/// [`Error::UncertainMutation`].
+/// way out is a 2xx, a refusal that establishes the outcome, a refused
+/// certificate before anything was sent, or [`Error::UncertainMutation`].
 pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
     let request = call.request();
     let mut automatic = if call.replayable() {
@@ -375,6 +375,13 @@ pub(crate) async fn send(call: &Call) -> Result<ApiResponse, Error> {
                 retry_after,
             } => {
                 let mut progress = call.progress();
+                // The connection ended before the request, so this attempt
+                // changed nothing. An earlier one still may have.
+                let unsent = error.certificate_problem().is_some();
+                if unsent && dispatch == 1 && progress.dispatches == 1 {
+                    *progress = Progress::default();
+                    return Err(error);
+                }
                 let delay = retry_after.max(retry_delay(progress.failures));
                 progress.failures += 1;
                 progress.unresolved(reason, error, delay);
@@ -407,8 +414,39 @@ fn uncertain(call: &Call, progress: &Progress) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{FakeApi, FakeResponse};
+    use crate::{
+        testing::{FakeApi, FakeResponse},
+        CertificateProblem,
+    };
     use serde_json::json;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_certificate_settles_only_a_change_that_was_never_sent() {
+        let api = FakeApi::new();
+        let refused = CertificateProblem::Untrusted;
+        let create = || {
+            let call = api
+                .client()
+                .create_organisation(Uuid::new_v4(), crate::Body::raw(json!({})));
+            async move { call.send().await.unwrap_err() }
+        };
+        api.refuse_certificate("createOrganisation", refused);
+        let error = create().await;
+        assert!(matches!(error, Error::Transport(_)), "{error:?}");
+        assert_eq!(error.certificate_problem(), Some(refused));
+        assert_eq!(api.requests().len(), 1, "no attempt can go better");
+
+        // The first answer was lost, so the change may have been made.
+        api.disconnect("createOrganisation");
+        api.refuse_certificate("createOrganisation", refused);
+        let error = create().await;
+        assert_eq!(error.certificate_problem(), None);
+        let Error::UncertainMutation(error) = error else {
+            panic!("a refused certificate settled an earlier attempt");
+        };
+        assert!(error.can_retry());
+        assert_eq!(error.cause.certificate_problem(), Some(refused));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn nothing_is_replayed_after_the_receipt_window() {

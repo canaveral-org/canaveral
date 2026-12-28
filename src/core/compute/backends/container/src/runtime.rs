@@ -6,12 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use uuid::Uuid;
 
+mod settled;
+
 const MAX_SPEC_BYTES: usize = 16 * 1024;
 const MAX_INVENTORY_NAMES: usize = 32;
 const MAX_OBJECT_NAME: usize = 128;
 const MAX_REPLICAS: usize = 1024;
 const MAX_RECEIPTS: usize = 4096;
 const RESERVED_REFUSALS: usize = 64;
+
+/// How much this journal may hold. Only tests lower it.
+struct Capacity {
+    replicas: usize,
+    receipts: usize,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EngineMember {
@@ -279,6 +287,9 @@ struct Entry {
     evidence: Vec<Lifecycle>,
     replica_evidence: Lifecycle,
     exclusion: Option<ExclusionProof>,
+    /// See [`Receipt::kind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     /// Recorded by every `CNVREPL5` entry. [`upgrade_previous`] records
     /// `cnv` for the `CNVREPL4` entries 0.10.0-rc.1 journaled, which keep the
     /// objects they already issued.
@@ -355,6 +366,33 @@ struct Receipt {
     execution: Execution,
     operation: Operation,
     outcome: Outcome,
+    /// What the execution runs, when that is not a service. No release has
+    /// written one: every host so far refuses other work before a create. One
+    /// that runs another kind must name it here and in its [`Entry`], because
+    /// control settles service permits only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+}
+
+impl Operation {
+    /// Only these take a replica away, so nothing may keep them from it.
+    fn contains(&self) -> bool {
+        matches!(self, Self::Mutate(Effect::Stop | Effect::Destroy))
+    }
+}
+
+impl Receipt {
+    /// An earlier version stored these refusals of a stop or destroy, although
+    /// it had sent nothing. The same request may ask again.
+    fn may_ask_again(&self, request: Request, operation: &Operation) -> bool {
+        self.execution == request.execution
+            && &self.operation == operation
+            && operation.contains()
+            && matches!(
+                self.outcome,
+                Outcome::Refused(Refusal::Ownership | Refusal::Capacity)
+            )
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -366,6 +404,9 @@ struct State {
     floor: Option<OperationId>,
     cache_prunes: BTreeMap<OperationId, ImageDigest>,
     sequence: u64,
+    /// Absent until the first removal. An older host ignores and drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled: Option<settled::Settled>,
 }
 
 /// A single owner of a private runtime journal and its engine namespace set.
@@ -376,6 +417,8 @@ pub struct Runtime {
     root: Uuid,
     committed_prefix: Option<OperationId>,
     execution_floors: BTreeMap<Execution, OperationId>,
+    host: Option<HostIdentity>,
+    capacity: Capacity,
     supervisor_key: Option<[u8; 32]>,
     prepared_images: Option<Vec<PulledImage>>,
     #[cfg(target_os = "linux")]
@@ -383,6 +426,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn root(&self) -> Uuid {
+        self.root
+    }
+
     pub(crate) fn build(
         path: &Path,
         organisation: Id,
@@ -400,6 +448,7 @@ impl Runtime {
                 floor: None,
                 cache_prunes: BTreeMap::new(),
                 sequence: 0,
+                settled: None,
             },
             upgrade_previous,
         )?;
@@ -414,6 +463,11 @@ impl Runtime {
             root,
             committed_prefix: None,
             execution_floors: BTreeMap::new(),
+            host: None,
+            capacity: Capacity {
+                replicas: MAX_REPLICAS,
+                receipts: MAX_RECEIPTS,
+            },
             supervisor_key,
             prepared_images: None,
             #[cfg(target_os = "linux")]
@@ -479,6 +533,7 @@ impl Runtime {
     ) -> Result<VolumeMount, Error> {
         if project.organisation != self.state.organisation
             || execution.organisation != project.organisation
+            || self.settled(execution)
         {
             return Err(Error::PrivateDirectory);
         }
@@ -876,6 +931,7 @@ impl Runtime {
                 .execution_floors
                 .get(&execution)
                 .is_some_and(|floor| operation <= *floor)
+            || self.settled(execution)
     }
 
     fn reply(
@@ -897,6 +953,14 @@ impl Runtime {
         {
             return Ok(Some(Outcome::Refused(Refusal::OperationSealed)));
         }
+        if self
+            .state
+            .receipts
+            .get(&request.operation)
+            .is_some_and(|receipt| receipt.may_ask_again(request, operation))
+        {
+            self.state.receipts.remove(&request.operation);
+        }
         if let Some(receipt) = self.state.receipts.get(&request.operation) {
             return Ok(Some(
                 if receipt.execution == request.execution && &receipt.operation == operation {
@@ -906,19 +970,42 @@ impl Runtime {
                 },
             ));
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS {
+        // A full journal still takes a stop and a destroy of each replica it
+        // holds. Otherwise a full host could never be emptied.
+        let full = self.full() && !operation.contains();
+        if full && self.state.receipts.len() >= self.capacity.receipts + RESERVED_REFUSALS {
             return Err(Error::ReceiptCapacity);
         }
         let refusal = if request.execution.organisation != self.state.organisation {
             Some(Refusal::Ownership)
-        } else if self.state.receipts.len() >= MAX_RECEIPTS {
+        } else if full {
             Some(Refusal::Capacity)
         } else {
             None
         };
         refusal
-            .map(|refusal| self.record(request, operation.clone(), Outcome::Refused(refusal)))
+            .map(|refusal| self.refuse(request, operation.clone(), refusal))
             .transpose()
+    }
+
+    fn full(&self) -> bool {
+        self.state.receipts.len() >= self.capacity.receipts
+    }
+
+    /// Stores the refusal, so that a repeated request gets the same answer.
+    /// A stop or destroy looks again when ownership was in doubt, and adds
+    /// nothing to a full journal unless it reaches the engine.
+    fn refuse(
+        &mut self,
+        request: Request,
+        operation: Operation,
+        refusal: Refusal,
+    ) -> Result<Outcome, Error> {
+        let outcome = Outcome::Refused(refusal);
+        if operation.contains() && (refusal == Refusal::Ownership || self.full()) {
+            return Ok(outcome);
+        }
+        self.record(request, operation, outcome)
     }
 
     fn record(
@@ -933,6 +1020,7 @@ impl Runtime {
                 execution: request.execution,
                 operation,
                 outcome: outcome.clone(),
+                kind: None,
             },
         );
         self.journal.store(&self.state)?;
@@ -1050,11 +1138,7 @@ impl Runtime {
             return Ok(outcome);
         }
         let Some(index) = self.find(request.execution) else {
-            return self.record(
-                request,
-                operation,
-                Outcome::Refused(Refusal::StaleExecution),
-            );
+            return self.refuse(request, operation, Refusal::StaleExecution);
         };
         let entry = &self.state.replicas[index];
         if let Some(mut pending) = entry.pending {
@@ -1080,7 +1164,7 @@ impl Runtime {
                 | (Phase::Stopped, Effect::Destroy)
         );
         if !allowed {
-            return self.record(request, operation, Outcome::Refused(Refusal::WrongPhase));
+            return self.refuse(request, operation, Refusal::WrongPhase);
         }
         let target = entry.target(self.root, self.namespace_owner(entry.execution));
         let probe = self.engine.probe(&target);
@@ -1088,7 +1172,7 @@ impl Runtime {
             return Ok(Outcome::Held);
         };
         if probe.states.contains(&EngineMember::Foreign) {
-            return self.record(request, operation, Outcome::Refused(Refusal::Ownership));
+            return self.refuse(request, operation, Refusal::Ownership);
         }
         if effect == Effect::Start && probe.directory_authority_lost {
             return Ok(Outcome::Held);
@@ -1446,7 +1530,7 @@ impl Runtime {
                     || entry.execution.node_incarnation > request.execution.node_incarnation)
         }) {
             Some(Refusal::StaleExecution)
-        } else if self.state.replicas.len() == MAX_REPLICAS {
+        } else if self.state.replicas.len() >= self.capacity.replicas {
             Some(Refusal::Capacity)
         } else {
             None
@@ -1482,6 +1566,7 @@ impl Runtime {
             evidence: vec![Lifecycle::Unknown; spec.containers.len()],
             replica_evidence: Lifecycle::Unknown,
             exclusion: None,
+            kind: None,
             spec,
             directory_spec_digests: BTreeMap::new(),
             network,

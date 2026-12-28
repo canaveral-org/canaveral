@@ -56,6 +56,7 @@ pub enum Action {
     ReadNode,
     EditNode,
     ManageCluster,
+    ManageOperators,
     ListOrganisations,
     ReadOrganisation,
     CreateOrganisation,
@@ -118,8 +119,38 @@ pub fn operator_decision(operator: bool, action: Action) -> Result<(), ErrorCode
 pub enum ProjectRules {
     /// Members build too. Only for log entries from before store schema 58.
     MembersBuild,
-    /// Only owners build (CVRL-308).
+    /// Only admins build. Legacy viewers cannot borrow.
     OwnersBuild,
+    /// Only admins build. Legacy viewers have member access.
+    AdminsBuild,
+}
+
+impl ProjectRules {
+    pub const CURRENT: Self = Self::AdminsBuild;
+
+    pub fn effective_role(self, role: ProjectRole) -> ProjectRole {
+        match self {
+            Self::AdminsBuild => match role {
+                ProjectRole::Viewer => ProjectRole::Member,
+                ProjectRole::Admin | ProjectRole::Member => role,
+            },
+            Self::MembersBuild | Self::OwnersBuild => role,
+        }
+    }
+
+    pub fn may_hold_publication(self, role: ProjectRole) -> bool {
+        match self {
+            Self::MembersBuild => role != ProjectRole::Viewer,
+            Self::OwnersBuild | Self::AdminsBuild => role == ProjectRole::Admin,
+        }
+    }
+
+    fn members_build(self) -> bool {
+        match self {
+            Self::MembersBuild => true,
+            Self::OwnersBuild | Self::AdminsBuild => false,
+        }
+    }
 }
 
 pub fn authorise(
@@ -127,7 +158,7 @@ pub fn authorise(
     action: Action,
     visibility: Visibility,
 ) -> Result<(), ErrorCode> {
-    authorise_under(ProjectRules::OwnersBuild, principal, action, visibility)
+    authorise_under(ProjectRules::CURRENT, principal, action, visibility)
 }
 
 /// [`authorise`] for a command that was logged under `rules`.
@@ -150,7 +181,7 @@ pub fn authorise_under(
 
     if matches!(
         action,
-        ManageCluster | ReadNode | EditNode | ConfigureIngress
+        ManageCluster | ManageOperators | ReadNode | EditNode | ConfigureIngress
     ) {
         return match principal {
             Session { operator: true, .. } => Ok(()),
@@ -165,7 +196,7 @@ pub fn authorise_under(
                 ..
             }
             | Session {
-                project: Some(ProjectRole::Owner),
+                project: Some(ProjectRole::Admin),
                 ..
             } => Ok(()),
             _ => Err(ErrorCode::NotFound),
@@ -180,6 +211,18 @@ pub fn authorise_under(
         };
     }
 
+    let principal = match principal {
+        Session {
+            operator,
+            organisation,
+            project,
+        } => Session {
+            operator,
+            organisation,
+            project: project.map(|role| rules.effective_role(role)),
+        },
+        _ => principal,
+    };
     let allowed = match (principal, action) {
         (Anonymous, SignIn)
         | (Setup { usable: true } | Session { .. }, RedeemSetup)
@@ -224,7 +267,7 @@ pub fn authorise_under(
         ) => true,
         (
             Session {
-                project: Some(ProjectRole::Owner | ProjectRole::Member),
+                project: Some(ProjectRole::Admin | ProjectRole::Member),
                 ..
             },
             UseProject | UseEphemeral,
@@ -235,10 +278,10 @@ pub fn authorise_under(
                 ..
             },
             WritePermanent | WriteVolume | WriteDatabase | PublishIngress,
-        ) => rules == ProjectRules::MembersBuild,
+        ) => rules.members_build(),
         (
             Session {
-                project: Some(ProjectRole::Owner),
+                project: Some(ProjectRole::Admin),
                 ..
             },
             WritePermanent
@@ -368,12 +411,12 @@ mod tests {
         ];
         let decide = |project, action| authorise(session(project), action, Visibility::Visible);
         for action in use_actions {
-            for role in [ProjectRole::Owner, ProjectRole::Member] {
+            for role in [ProjectRole::Admin, ProjectRole::Member, ProjectRole::Viewer] {
                 assert_eq!(decide(Some(role), action), Ok(()), "{role:?} {action:?}");
             }
         }
         for action in build_actions {
-            assert_eq!(decide(Some(ProjectRole::Owner), action), Ok(()));
+            assert_eq!(decide(Some(ProjectRole::Admin), action), Ok(()));
             for role in [Some(ProjectRole::Member), Some(ProjectRole::Viewer), None] {
                 assert_eq!(
                     decide(role, action),
@@ -382,11 +425,11 @@ mod tests {
                 );
             }
         }
-        // The earlier rule differs in exactly the four build actions of a
-        // member, and gives nobody else anything.
+        // Older entries preserve viewers' restrictions. Before schema 58
+        // members could also build.
         for action in use_actions.into_iter().chain(build_actions) {
             for role in [
-                Some(ProjectRole::Owner),
+                Some(ProjectRole::Admin),
                 Some(ProjectRole::Member),
                 Some(ProjectRole::Viewer),
                 None,
@@ -405,7 +448,15 @@ mod tests {
                             | Action::WriteDatabase
                             | Action::PublishIngress
                     );
-                let expected = if built { Ok(()) } else { decide(role, action) };
+                let expected = if built {
+                    Ok(())
+                } else if role == Some(ProjectRole::Viewer)
+                    && matches!(action, Action::UseProject | Action::UseEphemeral)
+                {
+                    Err(ErrorCode::Forbidden)
+                } else {
+                    decide(role, action)
+                };
                 assert_eq!(earlier, expected, "{role:?} {action:?}");
             }
         }

@@ -9,10 +9,12 @@ use std::{thread, time::Duration};
 #[cfg(feature = "daemon-integration")]
 pub mod daemon;
 mod fixture;
+pub mod shop;
+pub mod walk;
 
+pub use canaveral_console::window_options;
 use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,
-    window_options,
 };
 use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
@@ -137,9 +139,14 @@ pub fn operations(fixture: &Fixture) -> Vec<String> {
         .collect()
 }
 
-/// Chooses `option` in the picker `id`, as a person does: open it, then click
-/// the option in its menu.
-pub fn choose(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str, option: &str) {
+/// Chooses `option` in the picker or the menu `id`, as a person does: open it,
+/// then click the option.
+pub fn choose(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+    option: &str,
+) {
     click(cx, window, id);
     let mut context = VisualTestContext::from_window(window, cx);
     let centre = context.update(|window, cx| {
@@ -214,6 +221,20 @@ pub fn click_within(
     settle(cx);
 }
 
+/// What the bar above the screen says about the session, if anything.
+pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let id = gpui_kit::ElementId::from("session");
+        let elements = window.elements();
+        let notice = elements
+            .iter()
+            .find(|element| element.path().last() == Some(&id));
+        notice.map(|notice| notice.label().expect("it has words").to_string())
+    })
+    .unwrap()
+}
+
 /// Whether a dialog is open, after its frames are drawn.
 pub fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     cx.update_window(window, |_, window, cx| {
@@ -244,9 +265,19 @@ pub fn focused(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     .unwrap()
 }
 
-/// Scrolls the screen until the control with this id shows, then clicks it and
+/// Scrolls the screen to its end, then clicks the control with this id and
 /// waits for the SDK, for a control below the fold.
 pub fn click_far(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
+    press_far(cx, window, id);
+    settle(cx);
+}
+
+/// Clicks a control below the fold, without waiting for what follows.
+pub fn press_far(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
@@ -254,30 +285,18 @@ pub fn click_far(
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
-        let shown = |window: &gpui_kit::Window| {
-            window
-                .elements()
-                .iter()
-                .any(|element| element.path().last() == Some(&id) && element.visible())
+        // A wheel over the middle of the screen, right of the navigation.
+        let event = gpui_kit::ScrollEvent {
+            position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
+                gpui_kit::px(0.),
+                gpui_kit::px(-100_000.),
+            )),
+            ..Default::default()
         };
-        for _ in 0..100 {
-            if shown(window) {
-                break;
-            }
-            // A wheel over the middle of the screen, right of the navigation.
-            let event = gpui_kit::ScrollEvent {
-                position: gpui_kit::point(gpui_kit::px(800.), gpui_kit::px(400.)),
-                delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(
-                    gpui_kit::px(0.),
-                    gpui_kit::px(-200.),
-                )),
-                ..Default::default()
-            };
-            window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
-            window.render_frame(cx);
-        }
+        window.dispatch_event(gpui_kit::InputEvent::to_platform_input(event), cx);
+        window.render_frame(cx);
         window.click(id, cx);
     })
     .unwrap();
-    settle(cx);
 }

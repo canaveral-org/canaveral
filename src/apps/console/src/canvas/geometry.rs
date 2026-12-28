@@ -126,6 +126,17 @@ impl Camera {
         )
     }
 
+    /// Where an area of the canvas is in the viewport.
+    pub fn project(self, area: Rect) -> Rect {
+        let start = self.to_view(point(area.x, area.y));
+        Rect {
+            x: start.x,
+            y: start.y,
+            width: area.width * self.zoom,
+            height: area.height * self.zoom,
+        }
+    }
+
     pub fn to_canvas(self, at: Place) -> Place {
         point(
             at.x / self.zoom + self.origin.x,
@@ -176,6 +187,15 @@ impl Camera {
                 center.y - viewport.y / zoom / 2.,
             ),
             zoom,
+        }
+    }
+
+    /// Shows this place in the middle.
+    pub fn centered(self, at: Place, viewport: Place) -> Self {
+        let (x, y) = (viewport.x / self.zoom, viewport.y / self.zoom);
+        Self {
+            origin: point(at.x - x / 2., at.y - y / 2.),
+            ..self
         }
     }
 
@@ -411,6 +431,20 @@ fn turned(end: End) -> End {
             height: end.block.width,
         },
     }
+}
+
+/// The values that were measured one after another, each with the place of its
+/// first in the whole.
+pub(super) fn runs(values: &[f32]) -> impl Iterator<Item = (usize, &[f32])> {
+    let mut start = 0;
+    values
+        .split(|value| !value.is_finite())
+        .map(move |run| {
+            let first = start;
+            start += run.len() + 1;
+            (first, run)
+        })
+        .filter(|(_, run)| !run.is_empty())
 }
 
 /// A line that shows what a moved block is in line with.

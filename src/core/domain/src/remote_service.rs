@@ -56,6 +56,10 @@ pub enum RemotePlacement {
         object: Object,
         generation: Version,
         images: Option<ServiceImages>,
+        /// Why there are none, as a sentence for the service's admins. The
+        /// proposer words it, so every voter stores the same text.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<String>,
     },
     Reserve {
         object: Object,

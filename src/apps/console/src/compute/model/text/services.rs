@@ -2,31 +2,34 @@
 //! each of its copies does and what stands in the way of one that waits.
 
 use canaveral_sdk::types::{
-    Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer, PermanentHealthCheck,
-    PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
-    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, ServiceResource,
+    EnvironmentVariable, Id, Node, PermanentCondition, PermanentConditionType, PermanentContainer,
+    PermanentHealthCheck, PermanentManager, PermanentResourceAmounts, PermanentRestartPolicy,
+    PermanentServiceConfigArchitecture, PermanentState, PlacementBlockReason, RegistryImageRef,
+    ServiceImage, ServiceResource,
 };
 
 use super::permanent;
 use crate::model::{
     format,
-    services::{self, Copy, CopyState, LastError},
+    look::Tone,
+    services::{self, Copy, CopyState, LastError, Rest},
 };
 
 pub const LIST: &str = "Services";
 pub const LOADING: &str = "Loading services…";
 pub const EMPTY: &str = "This project has no service.";
 pub const EMPTY_THEN: &str =
-    "A service runs containers and keeps them running. Create one from JSON here, or with the command canaveral permanent service create.";
+    "A service runs a container and keeps it running. Choose New service, and name the image to run.";
+pub const NEW: &str = "New service";
 pub const NEW_JSON_TITLE: &str = "New service from JSON";
 
-pub const DETAILS_SECTION: &str = "Details";
+pub const PANEL: &str = "Service";
 pub const SERVICE_LOADING: &str = "Loading the service…";
-pub const COPIES_SECTION: &str = "Copies";
 pub const COPIES_LIST: &str = "Copies of the service";
-pub const COPIES: &str = "Copies";
 pub const CONTAINER: &str = "Container";
-pub const IMAGE: &str = "Image ID";
+pub const IMAGE: &str = "Image";
+pub const IMAGE_ID: &str = "Image ID";
+pub const VARIABLES: &str = "Variables";
 pub const PORTS: &str = "Ports";
 pub const HEALTH_CHECK: &str = "Health check";
 pub const RESOURCES: &str = "Asks for";
@@ -37,11 +40,11 @@ pub const NONE: &str = "None";
 
 pub const CHANGE_COPIES: &str = "Change copies";
 pub const COPIES_INTRO: &str = "The installation starts or stops copies until there are this many. It stops the ones with the highest numbers first.";
+pub const COPIES_LATER_INTRO: &str = "The service gets this many copies when it starts again.";
 pub const COPIES_FIELD: &str = "Number of copies, from 1 to 32";
 pub const CHANGE_CONTAINER: &str = "Change container";
-pub const CONTAINERS: &str = "Containers";
-pub const CHANGE: &str = "Change";
 pub const CONTAINER_INTRO: &str = "Saving replaces every copy with one that has the new settings. What this form does not show is kept as it is.";
+pub const CONTAINER_LATER_INTRO: &str = "The service has the new settings when it starts again. What this form does not show is kept as it is.";
 pub const RESOURCES_FIELD: &str =
     "Each copy asks for: CPU millicores, memory, disk and GPU memory, separated by commas";
 pub const PORTS_FIELD: &str = "Ports: a name and a number each, separated by commas";
@@ -54,17 +57,20 @@ pub const EDIT_JSON_TITLE: &str = "Edit service as JSON";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_TITLE: &str = "Remove service";
 pub const REMOVE_INTRO: &str = "This cannot be undone.";
-pub const GAPS_SECTION: &str = "Not offered yet";
-/// What a person may look for here and not find, because the API does not
-/// offer it yet.
-pub const NO_STOP: &str = "No operation of the API stops or starts a service, so there is no Stop or Start here. A service always runs at least one copy.";
+pub const STOP: &str = "Stop";
+pub const STOP_TITLE: &str = "Stop service";
+pub const STOP_INTRO: &str = "It stays stopped until someone starts it again.";
+pub const START: &str = "Start";
+pub const START_TITLE: &str = "Start service";
+pub const START_INTRO: &str = "It starts with the settings it has now.";
+pub const STOPPING: &str = "Stopping";
+pub const STOPPED: &str = "Stopped";
+pub const NO_COPY: &str = "No copy runs.";
+/// A node out of contact may still run one.
+pub const NO_COPY_REPORTED: &str = "No node reports a copy.";
 
 pub const LAST_ERROR_SECTION: &str = "Last error";
 pub const LAST_ERROR_LOADING: &str = "Asking the nodes what the service wrote…";
-
-pub const LOGS_SECTION: &str = "Logs";
-/// Said where the logs of a copy will be.
-pub const LOGS_LATER: &str = "The Console cannot show logs yet. The command canaveral permanent service logs reads the end of what each copy wrote.";
 
 const HEALTHY: fn(&CopyState) -> bool = |state| *state == CopyState::Healthy;
 const BROKEN: fn(&CopyState) -> bool =
@@ -78,6 +84,11 @@ fn copies_word(count: usize) -> &'static str {
     }
 }
 
+/// Copies by their number, such as "2 copies".
+pub fn count(copies: usize) -> String {
+    format!("{copies} {}", copies_word(copies))
+}
+
 /// How a service does, such as "2 of 3 copies healthy, 1 broken".
 pub fn status(service: &ServiceResource) -> String {
     status_of(service, &services::copies(service))
@@ -85,12 +96,21 @@ pub fn status(service: &ServiceResource) -> String {
 
 /// How a service does whose `copies` are known better than from its own
 /// answer.
-fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
+pub fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
     if service.state == PermanentState::Deleting {
         return match copies.len() {
             0 => "Being removed".into(),
             left => format!("Being removed, {left} {} left", copies_word(left)),
         };
+    }
+    match services::rest(service) {
+        // The API says how many copies are left, and counts more than reports.
+        Some(Rest::Stopping) => return STOPPING.into(),
+        Some(Rest::Stopped(since)) => {
+            let since = since.map(|since| format!(" since {}", format::moment(since)));
+            return format!("{STOPPED}{}", since.unwrap_or_default());
+        }
+        None => {}
     }
     let wanted = service.spec.workload.config.replicas as usize;
     let mut text = format!(
@@ -117,13 +137,7 @@ fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
             text = format!("{text}, {count} {word}");
         }
     }
-    // The list leaves placement out, and still says this.
-    let unresolved = service.replica_steps.is_none()
-        && service
-            .conditions
-            .iter()
-            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved);
-    if unresolved {
+    if waits_for_images(service) {
         text = format!(
             "{text}, {}",
             permanent::block_reason(&PlacementBlockReason::ImagesUnresolved)
@@ -134,6 +148,94 @@ fn status_of(service: &ServiceResource, copies: &[Copy]) -> String {
 
 pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
+}
+
+/// Whether its images are not resolved yet. The list of services leaves the
+/// placement of each copy out, and still says this.
+fn waits_for_images(service: &ServiceResource) -> bool {
+    service.replica_steps.is_none()
+        && service
+            .conditions
+            .iter()
+            .any(|condition| condition.r#type == PermanentConditionType::ReferenceUnresolved)
+}
+
+/// How a service does in a few words, such as "2 of 3 healthy. Starting", and
+/// how each of its copies does. The worst copy decides.
+pub fn standing(service: &ServiceResource) -> (Tone, String, Vec<Tone>) {
+    let mut copies = services::copies(service);
+    if waits_for_images(service) {
+        for copy in &mut copies {
+            if copy.state == CopyState::Unreported {
+                copy.state = CopyState::Blocked(PlacementBlockReason::ImagesUnresolved);
+            }
+        }
+    }
+    let wanted = copies
+        .iter()
+        .filter(|copy| copy.state != CopyState::Removing);
+    let states: Vec<_> = wanted.map(|copy| copy_standing(&copy.state)).collect();
+    let tones = states.iter().map(|(_, tone, _)| *tone).collect();
+    if service.state == PermanentState::Deleting {
+        return (Tone::Busy, "Being removed".into(), tones);
+    }
+    let count = service.spec.workload.config.replicas as usize;
+    match services::rest(service) {
+        Some(Rest::Stopping) => return (Tone::Busy, STOPPING.into(), tones),
+        // It keeps its number of copies for when it starts again.
+        Some(Rest::Stopped(_)) => return (Tone::Idle, STOPPED.into(), vec![Tone::Idle; count]),
+        None => {}
+    }
+    let healthy = services::count(&copies, HEALTHY);
+    let Some((_, tone, words)) = states.into_iter().max_by_key(|(rank, ..)| *rank) else {
+        return (Tone::Idle, "No copies".into(), tones);
+    };
+    let words = match (count, healthy) {
+        (1, _) => words,
+        // The number already says that some are not healthy.
+        (_, healthy) if healthy == count || words == NOT_YET => {
+            format!("{healthy} of {count} healthy")
+        }
+        _ => format!("{healthy} of {count} healthy. {words}"),
+    };
+    (tone, words, tones)
+}
+
+const NOT_YET: &str = "Not healthy yet";
+
+/// How bad a state of a copy is next to the others, and what it is.
+fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
+    let (rank, tone, words) = match copy {
+        CopyState::Healthy => (0, Tone::Active, "Healthy"),
+        CopyState::Removing => (0, Tone::Busy, "Being removed"),
+        CopyState::Stopping => (0, Tone::Busy, STOPPING),
+        CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
+        CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
+        CopyState::Starting => (2, Tone::Busy, "Starting"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
+        CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
+        CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
+        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Blocked(reason) => {
+            let reason = permanent::block_reason(reason);
+            let mut letters = reason.chars();
+            let first = letters.next().into_iter().flat_map(char::to_uppercase);
+            return (5, Tone::Warning, first.chain(letters).collect());
+        }
+        CopyState::Stopped => (6, Tone::Danger, STOPPED),
+        CopyState::Broken => (7, Tone::Danger, "Keeps stopping"),
+    };
+    (rank, tone, words.into())
+}
+
+/// The ports of a service, such as "http 8080", when it has any.
+pub fn ports_of(service: &ServiceResource) -> Option<String> {
+    let containers = service.spec.workload.config.containers.iter();
+    let ports: Vec<_> = containers
+        .flat_map(|container| &container.ports)
+        .map(|port| format!("{} {}", port.name, port.port))
+        .collect();
+    (!ports.is_empty()).then(|| ports.join(", "))
 }
 
 pub fn open(service: &ServiceResource) -> String {
@@ -148,20 +250,39 @@ fn times(count: u64) -> String {
     }
 }
 
+/// The state of a copy in a word or two.
+pub fn copy_state(state: &CopyState) -> String {
+    match state {
+        CopyState::Healthy => "Healthy",
+        CopyState::Starting => "Starting",
+        CopyState::Unhealthy => "Not healthy yet",
+        CopyState::Broken => "Broken",
+        CopyState::Stopped => STOPPED,
+        CopyState::Stopping => STOPPING,
+        CopyState::Uncertain => "Unknown",
+        CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "Waiting",
+        CopyState::Removing => "Being removed",
+        CopyState::Unreported => "Not reported yet",
+        CopyState::Other(other) => return other.clone(),
+    }
+    .into()
+}
+
+/// The number of a copy as people count, from 1. The API counts from 0.
+fn number(replica: u64) -> u64 {
+    replica.saturating_add(1)
+}
+
+pub fn copy_name(copy: &Copy) -> String {
+    format!("Copy {}", number(copy.replica))
+}
+
 pub fn copy_main(copy: &Copy) -> String {
-    let state = match &copy.state {
-        CopyState::Healthy => "healthy",
-        CopyState::Starting => "starting",
-        CopyState::Unhealthy => "not healthy yet",
-        CopyState::Broken => "broken",
-        CopyState::Stopped => "stopped",
-        CopyState::Uncertain => "unknown",
-        CopyState::Waiting | CopyState::Replacing | CopyState::Blocked(_) => "waiting",
-        CopyState::Removing => "being removed",
-        CopyState::Unreported => "not reported yet",
-        CopyState::Other(other) => return format!("Copy {}: {other}", copy.replica),
-    };
-    format!("Copy {}: {state}", copy.replica)
+    format!(
+        "{}: {}",
+        copy_name(copy),
+        copy_state(&copy.state).to_lowercase()
+    )
 }
 
 /// The name of a node, or its ID where the account may not list the nodes.
@@ -175,9 +296,15 @@ fn node(id: Id, nodes: &[Node]) -> String {
 /// Where a copy is, and what is wrong with it.
 pub fn copy_detail(copy: &Copy, nodes: &[Node]) -> String {
     let mut parts = Vec::new();
-    if let Some(id) = copy.node {
-        parts.push(format!("On {}.", node(id, nodes)));
-    }
+    parts.extend(copy.node.map(|id| format!("On {}.", node(id, nodes))));
+    parts.push(copy_note(copy));
+    parts.retain(|part| !part.is_empty());
+    parts.join(" ")
+}
+
+/// What is wrong with a copy, if anything is.
+pub fn copy_note(copy: &Copy) -> String {
+    let mut parts = Vec::new();
     match &copy.state {
         CopyState::Healthy if copy.exits > 0 => {
             parts.push(format!("It stopped {} before.", times(copy.exits)));
@@ -215,6 +342,7 @@ pub fn copy_detail(copy: &Copy, nodes: &[Node]) -> String {
             parts.push(format!("Not placed: {}.", permanent::block_reason(reason)));
         }
         CopyState::Removing => parts.push("It is no longer wanted.".into()),
+        CopyState::Stopping => parts.push("It gets time to finish first.".into()),
     }
     parts.join(" ")
 }
@@ -236,6 +364,14 @@ fn amounts(amounts: &PermanentResourceAmounts) -> String {
     parts.join(", ")
 }
 
+/// Whether a container names its image in a registry.
+fn public_image(service: &ServiceResource) -> bool {
+    let containers = &service.spec.workload.config.containers;
+    containers
+        .iter()
+        .any(|container| matches!(container.image, ServiceImage::RegistryImageRef(_)))
+}
+
 /// What stands in the way of copies that no node can take, and what lifts it:
 /// a sentence for each reason with how many copies it holds, then the advice.
 pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
@@ -253,6 +389,13 @@ pub fn blocked(service: &ServiceResource, copies: &[Copy]) -> Vec<String> {
                     "The service is made for {}. It needs a node with that processor.",
                     architecture(&config.architecture)
                 ),
+                ImagesUnresolved if public_image(service) => format!(
+                    "Check the name and digest of the image, that everyone may download it, and that it exists for {}. The installation keeps trying.",
+                    architecture(&config.architecture)
+                ),
+                HostOutdated => {
+                    "Ask the operator to update Canaveral on the nodes. The service starts by itself after that.".into()
+                }
                 ImagesUnresolved => format!(
                     "Check that the operator has added the image for this project, and that it exists for {}. The installation keeps trying.",
                     architecture(&config.architecture)
@@ -301,6 +444,24 @@ pub fn managed(service: &ServiceResource) -> Vec<String> {
     }
 }
 
+/// What stopping a service ends, and what it leaves.
+pub fn stopping() -> Vec<String> {
+    vec![
+        "Traffic to it ends at once. Then each copy gets time to finish.".into(),
+        "Kept: its settings, its number of copies, and its volumes with their data.".into(),
+    ]
+}
+
+/// What starting a service brings back.
+pub fn starting(service: &ServiceResource) -> Vec<String> {
+    let copies = service.spec.workload.config.replicas as usize;
+    vec![format!(
+        "{} gets {} again.",
+        service.spec.name,
+        count(copies)
+    )]
+}
+
 /// What the removal of a service takes away, and what it leaves.
 pub fn removal(service: &ServiceResource) -> Vec<String> {
     let copies = service.spec.workload.config.replicas;
@@ -321,12 +482,12 @@ pub fn removal(service: &ServiceResource) -> Vec<String> {
 /// Which copies a last error is of.
 pub fn error_of(copies: &[u64]) -> String {
     match copies {
-        [one] => format!("Copy {one}"),
+        [one] => format!("Copy {}", number(*one)),
         copies => format!(
             "Copies {}",
             copies
                 .iter()
-                .map(u64::to_string)
+                .map(|copy| number(*copy).to_string())
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -353,6 +514,33 @@ pub fn architecture(architecture: &PermanentServiceConfigArchitecture) -> String
         PermanentServiceConfigArchitecture::Aarch64 => "ARM64 (aarch64)".into(),
         PermanentServiceConfigArchitecture::Unknown(other) => format!("Other ({other})"),
     }
+}
+
+/// An image by the name that people know, with its registry.
+pub fn image_name(image: &RegistryImageRef) -> String {
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    let tag: String = tag.collect();
+    format!("{}/{}{tag}", image.registry, image.repository)
+}
+
+/// Enough of a digest to tell two images apart.
+pub fn short_digest(digest: &str) -> String {
+    let (kind, value) = digest.split_once(':').unwrap_or(("", digest));
+    let start: String = value.chars().take(12).collect();
+    format!("{kind}:{start}")
+}
+
+/// The variables of a container, each with the start of its value.
+fn environment(variables: &[EnvironmentVariable]) -> String {
+    const SHOWN: usize = 40;
+    let one = |variable: &EnvironmentVariable| {
+        let mut value: String = variable.value.chars().take(SHOWN).collect();
+        if value.len() < variable.value.len() {
+            value.push('…');
+        }
+        format!("{}={value}", variable.name)
+    };
+    variables.iter().map(one).collect::<Vec<_>>().join(", ")
 }
 
 fn ports(container: &PermanentContainer) -> String {
@@ -402,13 +590,40 @@ fn uncertain(condition: &PermanentCondition) -> String {
         "no_executor" | "remote_executor_refused"
     );
     match services::subject(condition) {
-        Some((replica, _)) if refused => format!("A node refused to start copy {replica}."),
-        _ => permanent::condition(condition),
+        Some((replica, _)) if refused => {
+            format!("A node refused to start copy {}.", number(replica))
+        }
+        // Its message has the number that the API gives the copy.
+        Some((replica, _)) => format!(
+            "Its node is not sure of copy {} ({}).",
+            number(replica),
+            condition.reason
+        ),
+        _ => self::condition(condition),
+    }
+}
+
+/// A condition in a sentence. The API starts what it says of one copy with
+/// the number that it gives the copy.
+fn condition(condition: &PermanentCondition) -> String {
+    let of_copy = condition.message.as_deref().and_then(|message| {
+        let rest = message.strip_prefix("Replica ")?;
+        let end = rest.find(|one: char| !one.is_ascii_digit());
+        let (replica, rest) = rest.split_at(end.unwrap_or(rest.len()));
+        let copy = number(replica.parse().ok()?);
+        Some(format!("Copy {copy}{}", rest.trim_end_matches('.')))
+    });
+    match of_copy {
+        Some(message) => permanent::condition(&PermanentCondition {
+            message: Some(message),
+            ..condition.clone()
+        }),
+        None => permanent::condition(condition),
     }
 }
 
 /// The conditions that the copies and the state do not say already.
-fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String> {
+pub fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String> {
     use PermanentConditionType::*;
     // The copy says it, unless none does.
     let said = |condition: &PermanentCondition| {
@@ -429,7 +644,11 @@ fn other_conditions(service: &ServiceResource, copies: &[Copy]) -> Option<String
         })
         .map(|condition| match condition.r#type {
             HostUncertain => uncertain(condition),
-            _ => permanent::condition(condition),
+            // Why the image is not there, in a sentence.
+            ReferenceUnresolved if condition.message.is_some() => {
+                condition.message.clone().unwrap_or_default()
+            }
+            _ => self::condition(condition),
         })
         .collect();
     (!others.is_empty()).then(|| others.join(" "))
@@ -448,18 +667,20 @@ fn volumes(container: &PermanentContainer) -> String {
         .join(", ")
 }
 
-/// Every part of a service, under a plain label: first how its `copies` do.
-/// Its name is the title of its screen.
-pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str, String)> {
+/// The settings of a service, under plain labels.
+pub fn details(service: &ServiceResource) -> Vec<(&'static str, String)> {
     let config = &service.spec.workload.config;
-    let mut details = vec![(COPIES, status_of(service, copies))];
-    if let Some(conditions) = other_conditions(service, copies) {
-        details.push((permanent::CONDITIONS, conditions));
-    }
-    details.push((ARCHITECTURE, architecture(&config.architecture)));
+    let mut details = vec![(ARCHITECTURE, architecture(&config.architecture))];
     for container in &config.containers {
         details.push((CONTAINER, container.name.clone()));
-        details.push((IMAGE, container.image.id.to_string()));
+        details.push(match &container.image {
+            ServiceImage::RegistryImageRef(image) => (
+                IMAGE,
+                format!("{} ({})", image_name(image), short_digest(&image.digest)),
+            ),
+            // Only its ID is known.
+            ServiceImage::ImageRef(image) => (IMAGE_ID, image.id.to_string()),
+        });
         details.push((PORTS, ports(container)));
         details.push((
             HEALTH_CHECK,
@@ -470,6 +691,13 @@ pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str,
                 .next()
                 .map_or_else(|| NONE.into(), health_check),
         ));
+        if let Some(variables) = container
+            .environment
+            .as_deref()
+            .filter(|all| !all.is_empty())
+        {
+            details.push((VARIABLES, environment(variables)));
+        }
         details.push((RESOURCES, amounts(&container.resources)));
         details.push((RESTARTS, restart_policy(&container.restart_policy)));
         if !container.volumes.is_empty() {
@@ -485,4 +713,132 @@ pub fn details(service: &ServiceResource, copies: &[Copy]) -> Vec<(&'static str,
         (permanent::ID, service.id.to_string()),
     ]);
     details
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{json, Value};
+
+    use super::*;
+
+    const ID: &str = "4d000000-0000-4000-8000-000000000001";
+
+    /// A service with one copy for each of `copies`, which its node reports so.
+    fn service(state: &str, copies: &[&str]) -> ServiceResource {
+        let steps: Vec<_> = (0..copies.len())
+            .map(|replica| {
+                json!({ "replica": replica,
+                "remotePlacement": { "state": "placed", "nodeId": ID } })
+            })
+            .collect();
+        let observed: Vec<Value> = copies
+            .iter()
+            .enumerate()
+            .map(|(replica, state)| {
+                json!({ "replica": replica, "generation": 2, "state": state, "exits": 0,
+                        "restarts": 0, "permitId": 2, "sequence": 1, "stopEvidence": null })
+            })
+            .collect();
+        serde_json::from_value(json!({
+            "id": ID, "version": 3, "generation": 2, "state": state,
+            "managedBy": { "kind": "direct" }, "drift": null, "conditions": [],
+            "observed": observed, "replicaSteps": steps,
+            "project": { "organisationId": ID, "projectId": ID },
+            "spec": { "name": "web", "schemaVersion": 1, "workload": {
+                "kind": "service",
+                "config": { "architecture": "x86_64", "replicas": copies.len(),
+                            "containers": [] },
+            } },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_card_says_how_a_service_does_by_its_worst_copy() {
+        let says = |state, copies: &[&str]| {
+            let (tone, words, squares) = standing(&service(state, copies));
+            // A square for each copy that is wanted.
+            let wanted = if state == "deleting" { 0 } else { copies.len() };
+            assert_eq!(squares.len(), wanted);
+            (tone, words)
+        };
+        assert_eq!(
+            says("desired", &["ready"]),
+            (Tone::Active, "Healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "ready"]),
+            (Tone::Active, "2 of 2 healthy".into())
+        );
+        // The number says it already.
+        assert_eq!(
+            says("desired", &["ready", "not_ready"]),
+            (Tone::Warning, "1 of 2 healthy".into())
+        );
+        assert_eq!(
+            says("desired", &["not_ready"]),
+            (Tone::Warning, NOT_YET.into())
+        );
+        assert_eq!(
+            says("desired", &["ready", "starting", "not_ready"]),
+            (Tone::Warning, "1 of 3 healthy".into())
+        );
+        assert_eq!(
+            says("deleting", &["ready"]),
+            (Tone::Busy, "Being removed".into())
+        );
+    }
+
+    #[test]
+    fn a_card_says_that_someone_stopped_the_service() {
+        let mut service = service("desired", &["ready", "ready"]);
+        service.spec.workload.config.stopped = Some(true);
+        let (tone, words, squares) = standing(&service);
+        assert_eq!((tone, words.as_str()), (Tone::Busy, "Stopping"));
+        assert_eq!(squares, [Tone::Busy; 2]);
+        service.observed.clear();
+        service.conditions =
+            serde_json::from_value(json!([{ "type": "stopped", "reason": "stopped_on_request" }]))
+                .unwrap();
+        let (tone, words, squares) = standing(&service);
+        assert_eq!((tone, words.as_str()), (Tone::Idle, "Stopped"));
+        assert_eq!(squares, [Tone::Idle; 2]);
+    }
+
+    #[test]
+    fn a_card_says_that_images_are_not_resolved_yet() {
+        let mut service = service("desired", &["ready"]);
+        // As the list answers: without the placement.
+        service.replica_steps = None;
+        service.observed.clear();
+        assert_eq!(standing(&service).1, "Not reported yet");
+        service.conditions =
+            serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
+        assert_eq!(standing(&service).0, Tone::Warning);
+        assert_eq!(standing(&service).1, "Its images are not resolved yet");
+    }
+
+    #[test]
+    fn a_condition_of_a_copy_has_the_number_that_the_copy_has_on_screen() {
+        let said = |message: &str| {
+            let read = serde_json::from_value(serde_json::json!({
+                "type": "volume_not_ready", "reason": "node_unreachable", "message": message,
+            }));
+            condition(&read.unwrap())
+        };
+        assert_eq!(
+            said("Replica 0 is waiting for contact with the node that holds its volume."),
+            "A volume is not ready (node_unreachable): Copy 1 is waiting for contact with the node that holds its volume."
+        );
+        assert_eq!(
+            said("Replica 9, permit 2"),
+            "A volume is not ready (node_unreachable): Copy 10, permit 2."
+        );
+        for other in ["Replica sets are full", "The disk of Replica 1 is full"] {
+            assert_eq!(
+                said(other),
+                format!("A volume is not ready (node_unreachable): {other}.")
+            );
+        }
+    }
 }

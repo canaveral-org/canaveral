@@ -5,30 +5,39 @@
 //! zooming never shapes text again.
 
 use gpui_kit::{
-    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, BoxShadow, ContentMask, FontWeight,
-    Hsla, PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
+    fill, point, px, quad, rgb, size, App, BorderStyle, Bounds, ContentMask, FontWeight, Hsla,
+    PathBuilder, Pixels, Rgba, ShapedLine, SharedString, TransformationMatrix, Window,
 };
 
 use super::{
-    geometry::{Camera, Guide, Place, Rect, Route, GRID},
-    scene::{row_height, Node, Scene, Tip, FOOT, HEAD, PAD, WIDTH},
+    geometry::{runs, Camera, Guide, Place, Rect, Route, GRID},
+    map::Map,
+    scene::{row_height, Item, Node, Scene, Tip, FOOT, HEAD, LABEL, PAD, WIDTH},
     view::{CanvasView, Gesture},
-    BlockId, BlockRow, ConnectionState, Direction, Side, Tone,
+    BlockRow, BlockVisual, ConnectionState, Direction, Side, Tone,
 };
 use crate::model::palette::{Appearance, Palette, Rgb};
 
 /// Below this zoom a block shows only its name and state, larger.
-const OVERVIEW: f32 = 0.55;
+pub(super) const OVERVIEW: f32 = 0.55;
+/// Below this zoom a state has a shape of its own, because its word is small.
+const SHAPES: f32 = 0.75;
 /// Below this zoom a name would be too small to read.
 pub(super) const NAMELESS: f32 = 0.3;
 
-const RADIUS: f32 = 10.;
+const RADIUS: f32 = 14.;
 const BEND: f32 = 10.;
 const MARGIN: f32 = 14.;
+const TILE: f32 = 32.;
+/// The side of the square for a copy, and the space before the next.
+const COPY: f32 = 8.;
+const COPY_GAP: f32 = 4.;
 
 #[derive(Clone)]
 struct Colors {
-    canvas: Hsla,
+    appearance: Appearance,
+    fade: f32,
+    canvas: Rgba,
     card: Hsla,
     tile: Hsla,
     edge: Hsla,
@@ -40,7 +49,7 @@ struct Colors {
     accent: Hsla,
     warning: Hsla,
     danger: Hsla,
-    shadow: bool,
+    healthy: Hsla,
 }
 
 fn mix(from: Rgba, to: Rgba, share: f32) -> Rgba {
@@ -62,22 +71,18 @@ impl Colors {
         let canvas = base(palette.canvas);
         let faded = |colour| mix(base(colour), canvas, fade).into();
         Self {
-            canvas: canvas.into(),
+            appearance,
+            fade,
+            canvas,
             card: faded(palette.raised),
-            tile: faded(match appearance {
-                Appearance::Light => palette.grouped,
-                Appearance::Dark => palette.selected,
-            }),
-            edge: match appearance {
-                Appearance::Light => faded(palette.selected),
-                // A dark edge would be lost between the card and its row lines.
-                Appearance::Dark => mix(
-                    mix(base(palette.edge), base(palette.control_edge), 0.22),
-                    canvas,
-                    fade,
-                )
-                .into(),
-            },
+            tile: faded(palette.tile),
+            // The palette's own edge would be lost against the card.
+            edge: mix(
+                mix(base(palette.edge), base(palette.control_edge), 0.22),
+                canvas,
+                fade,
+            )
+            .into(),
             strong: faded(palette.control_edge),
             ink: faded(palette.ink),
             quiet: faded(palette.quiet),
@@ -91,14 +96,25 @@ impl Colors {
             accent: faded(palette.accent),
             warning: faded(palette.warning),
             danger: faded(palette.danger),
-            shadow: appearance == Appearance::Light,
+            healthy: faded(palette.good),
         }
+    }
+
+    fn kind(&self, node: &Node) -> Hsla {
+        let Some(color) = node.color else {
+            return self.quiet;
+        };
+        let Rgb(color) = match self.appearance {
+            Appearance::Light => color.light,
+            Appearance::Dark => color.dark,
+        };
+        mix(rgb(color), self.canvas, self.fade).into()
     }
 
     fn tone(&self, tone: Tone) -> Hsla {
         match tone {
             Tone::Idle | Tone::Busy => self.quiet,
-            Tone::Active => self.ink,
+            Tone::Active => self.healthy,
             Tone::Warning => self.warning,
             Tone::Danger => self.danger,
         }
@@ -116,25 +132,33 @@ pub(super) struct Texts {
 }
 
 const INNER: f32 = WIDTH - MARGIN * 2.;
-const BESIDE_ICON: f32 = 56.;
+const BESIDE_ICON: f32 = MARGIN + TILE + 12.;
+
+/// How wide the squares of the copies are, with the space before them.
+fn copies_width(copies: usize) -> f32 {
+    match copies {
+        1..=BlockVisual::MOST_COPIES => 8. + copies as f32 * (COPY + COPY_GAP) - COPY_GAP,
+        _ => 0.,
+    }
+}
 
 impl Texts {
     fn new(node: &Node, window: &Window) -> Self {
         let shape = |text: &str, size, weight, room| shape(text, size, weight, room, window);
         let beside = WIDTH - BESIDE_ICON - MARGIN;
         let row = |name: &str, value: &str| {
-            let value = shape(value, 11., FontWeight::NORMAL, INNER * 0.6);
+            let value = shape(value, 12., FontWeight::NORMAL, INNER * 0.6);
             let room = INNER - f32::from(value.width) - 8.;
-            (shape(name, 11., FontWeight::NORMAL, room), value)
+            (shape(name, 12., FontWeight::NORMAL, room), value)
         };
         Self {
-            label: shape(&node.visual.label, 13., FontWeight::SEMIBOLD, beside),
+            label: shape(&node.visual.label, 14., FontWeight::SEMIBOLD, beside),
             small: shape(&node.overview, 22., FontWeight::SEMIBOLD, WIDTH - 68. - 12.),
             detail: node
                 .visual
                 .detail
                 .as_ref()
-                .map(|text| shape(text, 11., FontWeight::NORMAL, beside)),
+                .map(|text| shape(text, 12., FontWeight::NORMAL, beside)),
             rows: node
                 .visual
                 .rows
@@ -146,11 +170,10 @@ impl Texts {
                     BlockRow::Chart(_) => None,
                 })
                 .collect(),
-            state: node
-                .visual
-                .state
-                .as_ref()
-                .map(|state| shape(&state.text, 11., FontWeight::NORMAL, INNER - 14.)),
+            state: node.visual.state.as_ref().map(|state| {
+                let room = INNER - 14. - copies_width(node.visual.copies.len());
+                shape(&state.text, 12., FontWeight::NORMAL, room)
+            }),
         }
     }
 }
@@ -201,6 +224,14 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     };
 
     pen.background(viewport);
+    pen.layer(|pen| {
+        for frame in &scene.frames {
+            let area = scene.frame_area(frame, moved);
+            if area.meets(&shown) {
+                pen.frame(&frame.label, area);
+            }
+        }
+    });
 
     // Lines of the selected blocks come last, over the others.
     let mut routes = Vec::new();
@@ -213,9 +244,9 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         let ends = [line.start, line.end].map(|tip| scene.nodes[tip.node].id);
         let selected = view.selected_line == Some(line.id);
         if connecting.is_none() && (selected || ends.iter().any(|id| view.selection.contains(id))) {
-            marked.push((route, &line.state, selected));
+            marked.push((route, line, selected));
         } else {
-            routes.push((route, &line.state));
+            routes.push((route, line));
         }
     }
     pen.colors = if connecting.is_some() {
@@ -226,16 +257,27 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     pen.layer(|pen| {
         // Many lines close together would weigh more than the blocks.
         let near = ((0.5 - camera.zoom) * 1.2).clamp(0., 0.4);
-        let color = pen.colors.line.blend(pen.colors.canvas.opacity(near));
-        for (route, state) in &routes {
-            pen.line(route, state, color, 1.5, view.pulse);
+        let color = pen
+            .colors
+            .line
+            .blend(Hsla::from(pen.colors.canvas).opacity(near));
+        for (route, line) in &routes {
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => color,
+            };
+            pen.line(route, &line.drawn, color, 1.5, view.pulse);
         }
     });
     pen.colors = &colors;
     pen.layer(|pen| {
-        for (route, state, selected) in &marked {
+        for (route, line, selected) in &marked {
             let width = if *selected { 2.5 } else { 1.75 };
-            pen.line(route, state, pen.colors.ink, width, view.pulse);
+            let color = match line.removal {
+                Some(_) => pen.colors.tone(Tone::Danger),
+                None => pen.colors.ink,
+            };
+            pen.line(route, &line.drawn, color, width, view.pulse);
         }
     });
 
@@ -250,17 +292,31 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     let (upper, lower): (Vec<_>, Vec<_>) = visible.into_iter().partition(on_top);
     for index in lower.into_iter().chain(upper) {
         let node = &scene.nodes[index];
-        let takes_part = connecting.is_none_or(|connect| {
-            connect.from.node == index
-                || (0..node.dots.len()).any(|dot| connect.fits(Tip { node: index, dot }))
-        });
+        let takes_part = view.matches(node.id)
+            && connecting.is_none_or(|connect| {
+                connect.from.node == index
+                    || (0..node.dots.len()).any(|dot| connect.fits(Tip { node: index, dot }))
+            });
         pen.colors = if takes_part { &colors } else { &faded };
         let area = node.area.moved(moved(node.id));
-        pen.layer(|pen| pen.node(view, node, area, takes_part));
-        // The ports sit on the edge, over it.
+        let touch = Touch {
+            selected: view.selection.contains(&node.id),
+            current: view.current == Some(node.id),
+            hovered: view.hovered == Some(node.id),
+            focused: view.focused,
+        };
+        pen.layer(|pen| pen.node(touch, node, area));
+        // The ports sit on the edge, over it. One without a line only shows
+        // when it can be of use, which keeps a canvas at rest calm.
+        let wanted = connecting.is_some()
+            || view.hovered == Some(node.id)
+            || view.selection.contains(&node.id);
         pen.layer(|pen| {
-            for (dot, _) in node.dots.iter().enumerate() {
-                pen.port(view, Tip { node: index, dot }, moved(node.id));
+            for (dot, port) in node.dots.iter().enumerate() {
+                let tip = Tip { node: index, dot };
+                if wanted || port.connected || view.hovered_port == Some(tip) {
+                    pen.port(view, tip, moved(node.id));
+                }
             }
         });
     }
@@ -291,6 +347,44 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
     if let Some(tip) = view.named_port() {
         pen.layer(|pen| pen.port_name(scene, tip));
     }
+    if let Some(map) = view.map() {
+        pen.layer(|pen| pen.map(view, &map));
+    }
+}
+
+/// Draws one block at its natural size, as it is on a canvas at rest.
+pub(super) fn paint_alone(
+    node: &Node,
+    appearance: Appearance,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &App,
+) {
+    let colors = Colors::new(appearance, 0.);
+    let mut pen = Pen {
+        scale: window.scale_factor(),
+        window,
+        cx,
+        bounds,
+        camera: Camera {
+            origin: Place::default(),
+            zoom: 1.,
+        },
+        colors: &colors,
+    };
+    pen.layer(|pen| pen.node(Touch::default(), node, node.area));
+}
+
+/// What a person does with a block right now.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    selected: bool,
+    /// The keys go on from this block, also when it was taken out of the
+    /// selection.
+    current: bool,
+    hovered: bool,
+    /// The canvas has the focus.
+    focused: bool,
 }
 
 struct Pen<'a> {
@@ -340,13 +434,7 @@ impl Pen<'_> {
 
     /// An area of the canvas in the viewport.
     fn project(&self, area: Rect) -> Rect {
-        let origin = self.camera.to_view(point(area.x, area.y));
-        Rect {
-            x: origin.x,
-            y: origin.y,
-            width: area.width * self.camera.zoom,
-            height: area.height * self.camera.zoom,
-        }
+        self.camera.project(area)
     }
 
     /// The nearest device pixel.
@@ -614,7 +702,30 @@ impl Pen<'_> {
             .paint_svg(bounds, path.into(), None, transformation, color, cx);
     }
 
-    fn node(&mut self, view: &CanvasView, node: &Node, area: Rect, lively: bool) {
+    /// The ground of a group, with its label.
+    fn frame(&mut self, label: &str, area: Rect) {
+        let zoom = self.camera.zoom;
+        let area = self.project(area);
+        let (ink, edge) = (self.colors.ink, self.colors.edge);
+        let bounds = self.area(area);
+        self.window.paint_quad(quad(
+            bounds,
+            px((RADIUS + 8.) * zoom),
+            ink.opacity(0.03),
+            px(1.),
+            edge,
+            BorderStyle::Solid,
+        ));
+        if zoom < NAMELESS {
+            return;
+        }
+        let room = area.width / zoom - 32.;
+        let line = shape(label, 12., FontWeight::MEDIUM, room, self.window);
+        let middle = area.y + (LABEL / 2. + 7.) * zoom;
+        self.text(&line, area.x + 16. * zoom, middle, self.colors.quiet);
+    }
+
+    fn node(&mut self, touch: Touch, node: &Node, area: Rect) {
         let zoom = self.camera.zoom;
         let colors = self.colors;
         let area = {
@@ -627,30 +738,13 @@ impl Pen<'_> {
             }
         };
         let radius = RADIUS * zoom;
-        let selected = view.selection.contains(&node.id);
+        let selected = touch.selected;
         let state = node.visual.state.as_ref();
         let small = zoom < OVERVIEW;
 
-        if colors.shadow && lively && !small {
-            let shadow = |down: f32, blur: f32, strength| BoxShadow {
-                color: gpui_kit::black().opacity(strength),
-                offset: point(px(0.), px(down * zoom)),
-                blur_radius: px(blur * zoom),
-                spread_radius: px(0.),
-                inset: false,
-            };
-            let bounds = self.area(area);
-            self.window.paint_drop_shadows(
-                bounds,
-                px(radius).into(),
-                &[shadow(1., 2., 0.05), shadow(4., 12., 0.05)],
-            );
-        }
-        // The keys go on from this block, also when it was taken out of the
-        // selection.
-        let current = view.focused && view.current == Some(node.id);
+        let current = touch.focused && touch.current;
         if selected || current {
-            let strong = view.focused && selected;
+            let strong = touch.focused && selected;
             let ring = colors.ink.opacity(if strong { 0.16 } else { 0.08 });
             self.fill(area.grown(4.), radius + 4., ring);
         }
@@ -661,11 +755,29 @@ impl Pen<'_> {
             (1.5, colors.ink)
         } else if let Some(state) = alarm {
             (1.5, colors.tone(state.tone))
-        } else if current || view.hovered == Some(node.id) || node.visual.draft {
+        } else if current || touch.hovered || node.visual.draft {
             (1., colors.strong)
         } else {
             (1., colors.edge)
         };
+        if matches!(node.id, Item::Group(_)) {
+            // The edge of another card below it, as there are more.
+            let below = self.area(Rect {
+                x: area.x + 8. * zoom,
+                y: area.y + 5. * zoom,
+                width: area.width - 16. * zoom,
+                ..area
+            });
+            let card = quad(
+                below,
+                px(radius),
+                colors.card,
+                px(1.),
+                colors.edge,
+                BorderStyle::Solid,
+            );
+            self.window.paint_quad(card);
+        }
         let bounds = self.area(area);
         self.window.paint_quad(quad(
             bounds,
@@ -686,14 +798,14 @@ impl Pen<'_> {
             return;
         }
         let at = |x: f32, y: f32| point(area.x + x * zoom, area.y + y * zoom);
-        let tile = at(MARGIN, 13.);
-        self.tile(node, tile, 30.);
+        let tile = at(MARGIN, (HEAD - TILE) / 2.);
+        self.tile(node, tile, TILE);
 
         match &texts.detail {
             Some(detail) => {
-                let place = at(BESIDE_ICON, 20.5);
+                let place = at(BESIDE_ICON, 20.);
                 self.text(&texts.label, place.x, place.y, colors.ink);
-                let place = at(BESIDE_ICON, 37.);
+                let place = at(BESIDE_ICON, 37.5);
                 self.text(detail, place.x, place.y, colors.quiet);
             }
             None => {
@@ -712,7 +824,9 @@ impl Pen<'_> {
             }
             match row {
                 BlockRow::Text { .. } => {}
-                BlockRow::Meter { share, .. } => self.meter(at(MARGIN, top + 19.), *share),
+                BlockRow::Meter { share, .. } => {
+                    self.meter(at(MARGIN, top + 19.), *share, colors.kind(node));
+                }
                 BlockRow::Chart(values) => {
                     let place = at(MARGIN, top);
                     self.chart(
@@ -723,6 +837,7 @@ impl Pen<'_> {
                             height: (row_height(row) - 8.) * zoom,
                         },
                         values,
+                        colors.kind(node),
                     );
                 }
             }
@@ -749,6 +864,39 @@ impl Pen<'_> {
                 _ => colors.quiet,
             };
             self.text(text, place.x, place.y, color);
+            self.copies(node, at(WIDTH - MARGIN, top + FOOT / 2.));
+        }
+    }
+
+    /// A square for each copy, up to `end`. One that does not run is hollow.
+    fn copies(&mut self, node: &Node, end: Place) {
+        let zoom = self.camera.zoom;
+        let copies = &node.visual.copies;
+        if copies.len() > BlockVisual::MOST_COPIES {
+            return;
+        }
+        let color = self.colors.kind(node);
+        for (index, tone) in copies.iter().rev().enumerate() {
+            let side = COPY * zoom;
+            let area = self.area(Rect {
+                x: end.x - side - index as f32 * (COPY + COPY_GAP) * zoom,
+                y: end.y - side / 2.,
+                width: side,
+                height: side,
+            });
+            let inside = if matches!(tone, Tone::Active | Tone::Warning) {
+                color
+            } else {
+                self.colors.card
+            };
+            self.window.paint_quad(quad(
+                area,
+                px(2. * zoom),
+                inside,
+                px(1.25 * zoom),
+                color,
+                BorderStyle::Solid,
+            ));
         }
     }
 
@@ -760,7 +908,7 @@ impl Pen<'_> {
         let middle = area.center();
         if zoom < NAMELESS {
             let side = 40. * zoom;
-            self.icon(node.icon, middle, side, colors.quiet);
+            self.icon(node.icon, middle, side, colors.kind(node));
         } else {
             let tile = point(area.x + MARGIN * zoom, middle.y - 20. * zoom);
             self.tile(node, tile, 40.);
@@ -781,17 +929,17 @@ impl Pen<'_> {
             width: side * zoom,
             height: side * zoom,
         };
-        self.fill(area, 7. * zoom, self.colors.tile);
+        self.fill(area, 8. * zoom, self.colors.tile);
         self.icon(
             node.icon,
             area.center(),
-            side * 0.55 * zoom,
-            self.colors.ink,
+            side * 0.5 * zoom,
+            self.colors.kind(node),
         );
     }
 
-    /// The mark of a state has a shape of its own, so it does not depend on
-    /// its colour.
+    /// Beside its word, a state is a dot. From far away there is no word, so
+    /// trouble then has a shape of its own and does not depend on its colour.
     fn mark(&mut self, at: Place, radius: f32, tone: Tone) {
         let color = self.colors.tone(tone);
         match tone {
@@ -799,8 +947,19 @@ impl Pen<'_> {
             Tone::Idle => self.circle(at, radius, self.colors.card, radius * 0.4, color),
             Tone::Busy => {
                 self.circle(at, radius, self.colors.card, radius * 0.4, color);
-                self.circle(at, radius * 0.4, color, 0., color);
+                let half = self.area(Rect {
+                    x: at.x - radius,
+                    y: at.y - radius,
+                    width: radius,
+                    height: radius * 2.,
+                });
+                let whole = self.area(Rect::between(at, at).grown(radius));
+                self.window
+                    .with_content_mask(Some(ContentMask { bounds: half }), |window| {
+                        window.paint_quad(fill(whole, color).corner_radii(px(radius)));
+                    });
             }
+            _ if self.camera.zoom >= SHAPES => self.circle(at, radius, color, 0., color),
             Tone::Warning | Tone::Danger => {
                 let mut path = PathBuilder::fill();
                 let place = |x: f32, y: f32| {
@@ -824,7 +983,7 @@ impl Pen<'_> {
         }
     }
 
-    fn meter(&mut self, at: Place, share: f32) {
+    fn meter(&mut self, at: Place, share: f32, color: Hsla) {
         let zoom = self.camera.zoom;
         let bar = Rect {
             x: at.x,
@@ -843,11 +1002,11 @@ impl Pen<'_> {
                 width: (bar.width * share).max(bar.height),
                 ..bar
             };
-            self.fill(filled, 2. * zoom, self.colors.strong);
+            self.fill(filled, 2. * zoom, color);
         }
     }
 
-    fn chart(&mut self, area: Rect, values: &[f32]) {
+    fn chart(&mut self, area: Rect, values: &[f32], color: Hsla) {
         let finite = || values.iter().copied().filter(|value| value.is_finite());
         let low = finite().fold(f32::INFINITY, f32::min);
         let high = finite().fold(f32::NEG_INFINITY, f32::max);
@@ -856,28 +1015,43 @@ impl Pen<'_> {
         }
         let range = (high - low).max(f32::EPSILON);
         let place = |index: usize, value: f32| {
-            let value = if value.is_finite() { value } else { low };
-            let x = area.x + area.width * index as f32 / (values.len() - 1) as f32;
-            let y = area.bottom() - (value - low) / range * area.height;
-            self.bounds.origin + point(px(x), px(y))
+            point(
+                area.x + area.width * index as f32 / (values.len() - 1) as f32,
+                area.bottom() - (value - low) / range * area.height,
+            )
         };
-        let mut line = PathBuilder::stroke(px(1.5 * self.camera.zoom));
+        let bottom = |at: Place| point(at.x, area.bottom());
+        let origin = self.bounds.origin;
+        let on = |at: Place| origin + point(px(at.x), px(at.y));
+        let width = 1.5 * self.camera.zoom;
+        let mut line = PathBuilder::stroke(px(width));
         let mut below = PathBuilder::fill();
-        below.move_to(self.bounds.origin + point(px(area.x), px(area.bottom())));
-        for (index, &value) in values.iter().enumerate() {
-            let at = place(index, value);
-            if index == 0 {
-                line.move_to(at);
-            } else {
-                line.line_to(at);
+        let mut lines = false;
+        for (first, run) in runs(values) {
+            let start = place(first, run[0]);
+            if run.len() == 1 {
+                self.circle(start, width, color, 0., color);
+                continue;
             }
-            below.line_to(at);
+            lines = true;
+            line.move_to(on(start));
+            below.move_to(on(bottom(start)));
+            below.line_to(on(start));
+            let mut end = start;
+            for (index, &value) in run.iter().enumerate().skip(1) {
+                end = place(first + index, value);
+                line.line_to(on(end));
+                below.line_to(on(end));
+            }
+            below.line_to(on(bottom(end)));
+            below.close();
         }
-        below.line_to(self.bounds.origin + point(px(area.right()), px(area.bottom())));
-        below.close();
+        if !lines {
+            return;
+        }
         if let (Ok(below), Ok(line)) = (below.build(), line.build()) {
-            self.window.paint_path(below, self.colors.tile);
-            self.window.paint_path(line, self.colors.quiet);
+            self.window.paint_path(below, color.opacity(0.16));
+            self.window.paint_path(line, color);
         }
     }
 
@@ -948,6 +1122,60 @@ impl Pen<'_> {
         self.straight(from, to, 0.5, self.colors.accent);
     }
 
+    /// Everything on the canvas in one corner, with the part that shows.
+    fn map(&mut self, view: &CanvasView, map: &Map) {
+        let colors = self.colors;
+        let panel = |pen: &mut Self, area: Rect, radius, inside: Hsla, border, edge: Hsla| {
+            let bounds = pen.area(area);
+            let style = BorderStyle::Solid;
+            pen.window
+                .paint_quad(quad(bounds, px(radius), inside, px(border), edge, style));
+        };
+        panel(self, map.place, 10., colors.card, 1., colors.edge);
+        for node in &view.scene.nodes {
+            let area = map.project(node.area.moved(view.moved(node.id)));
+            // One that is far away still is a dot.
+            let area = Rect {
+                width: area.width.max(2.),
+                height: area.height.max(2.),
+                ..area
+            };
+            let state = node.visual.state.as_ref().map(|state| state.tone);
+            let color = match state {
+                Some(tone @ (Tone::Warning | Tone::Danger)) => colors.tone(tone),
+                _ => colors.line,
+            };
+            if view.selection.contains(&node.id) {
+                self.fill(area.grown(1.5), 2.5, colors.ink);
+            }
+            let color = color.opacity(if view.matches(node.id) { 1. } else { 0.3 });
+            // A round corner costs four more pieces to draw, and there can be
+            // hundreds of blocks.
+            let small = area.width.min(area.height) < 5.;
+            self.fill(area, if small { 0. } else { 1.5 }, color);
+        }
+        let shown = map.project(self.camera.shown(view.viewport()));
+        let place = map.place.grown(-2.);
+        let within = |x: f32, y: f32| {
+            point(
+                x.clamp(place.x, place.right()),
+                y.clamp(place.y, place.bottom()),
+            )
+        };
+        let shown = Rect::between(
+            within(shown.x, shown.y),
+            within(shown.right(), shown.bottom()),
+        );
+        panel(
+            self,
+            shown,
+            4.,
+            colors.ink.opacity(0.06),
+            1.5,
+            colors.strong,
+        );
+    }
+
     fn band(&mut self, area: Rect) {
         let bounds = self.area(self.project(area));
         let ink = self.colors.ink;
@@ -964,7 +1192,7 @@ impl Pen<'_> {
 
 impl CanvasView {
     /// How far a block is from its place while it is being moved.
-    pub(super) fn moved(&self, id: BlockId) -> Place {
+    pub(super) fn moved(&self, id: Item) -> Place {
         match &self.gesture {
             Gesture::Drag(drag) if self.selection.contains(&id) => drag.by,
             _ => Place::default(),

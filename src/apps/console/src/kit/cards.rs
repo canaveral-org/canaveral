@@ -1,0 +1,446 @@
+//! Cards, the panel beside the work, and what a place shows while it is empty.
+
+use std::rc::Rc;
+
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants as _},
+        label::Label,
+        ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
+    },
+    div, point,
+    prelude::FluentBuilder as _,
+    px, AnyElement, App, Bounds, Div, ElementId, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathBuilder, Pixels, RenderOnce, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, TestSupportExt as _, Window,
+};
+
+use super::{
+    look::{hsla, palette, symbol_tile, Symbol},
+    OnSelect,
+};
+use crate::model::text;
+
+/// Cards beside each other, as many as fit, read out as one list.
+pub fn cards(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> impl IntoElement {
+    grid(id, name, cards)
+}
+
+/// The same for cards of very different heights, such as one with a form: each
+/// is as tall as what it holds.
+pub fn uneven_cards(
+    id: &'static str,
+    name: &'static str,
+    cards: Vec<AnyElement>,
+) -> impl IntoElement {
+    grid(id, name, cards).items_start()
+}
+
+fn grid(id: &'static str, name: &'static str, cards: Vec<AnyElement>) -> Stateful<Div> {
+    let place = move || {
+        div()
+            .flex()
+            .flex_grow(1.)
+            .flex_basis(px(260.))
+            .min_w_0()
+            .max_w(px(400.))
+    };
+    let cards = cards
+        .into_iter()
+        .enumerate()
+        .map(|(index, card)| place().mb_4().id(index).role(Role::ListItem).child(card));
+    // Without these the last row would be shared by fewer and wider cards. Rows of
+    // only these have no height, so the space between rows belongs to the cards.
+    let rest = (0..6).map(|_| place());
+    div()
+        .id(id)
+        .role(Role::List)
+        .aria_label(name)
+        .flex()
+        .flex_wrap()
+        .gap_x_4()
+        .mb(px(-16.))
+        .children(cards)
+        .children(rest)
+}
+
+/// One thing on a surface of its own. With `on_open` the whole card is the
+/// button that opens it, named by `name`.
+pub fn card(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    on_open: Option<OnSelect>,
+    children: Vec<AnyElement>,
+) -> impl IntoElement {
+    Card {
+        id: id.into(),
+        name: name.into(),
+        on_open,
+        children,
+    }
+}
+
+#[derive(IntoElement)]
+struct Card {
+    id: ElementId,
+    name: SharedString,
+    on_open: Option<OnSelect>,
+    children: Vec<AnyElement>,
+}
+
+impl RenderOnce for Card {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The same surface as a machine on the map of the cluster.
+        let surface = super::card::card(cx)
+            .flex()
+            .flex_col()
+            .gap_4()
+            .w_full()
+            .min_w_0()
+            .p_4()
+            .children(self.children);
+        let Some(on_open) = self.on_open else {
+            return surface
+                .id(self.id)
+                .test_support()
+                .role(Role::Group)
+                .aria_label(self.name)
+                .into_any_element();
+        };
+        let hover = cx.theme().input;
+        let surface = surface.hover(|style| style.border_color(hover));
+        super::pressable(self.id, self.name, surface, move |_, window, cx| {
+            on_open(window, cx);
+        })
+        .into_any_element()
+    }
+}
+
+/// Someone, by the first letters of their name. It is only a picture: the name
+/// stands beside it.
+pub fn person(name: &str, cx: &App) -> impl IntoElement {
+    let words = name.split_whitespace();
+    let letters: String = words
+        .filter_map(|word| word.chars().next())
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size_12()
+        .rounded_full()
+        .bg(hsla(palette(cx).tile))
+        .font_semibold()
+        .child(letters)
+}
+
+/// The top of a card: what it is, by its symbol, its name and a quiet line.
+pub fn card_head(
+    symbol: Symbol,
+    title: impl Into<SharedString>,
+    detail: impl Into<SharedString>,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .min_w_0()
+        .child(symbol_tile(symbol, cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .font_semibold()
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .truncate()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(detail.into()),
+                ),
+        )
+}
+
+/// A quiet line or two of text on a card.
+pub fn card_text(id: &'static str, text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    Label::new(text)
+        .id(id)
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+}
+
+/// A few words of less weight, which are never cut off.
+pub fn quiet(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    div()
+        .flex_none()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(text.into())
+}
+
+/// A name of less weight, which is cut off where there is no room for it.
+pub fn quiet_name(name: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .max_w_64()
+        .truncate()
+        .text_xs()
+        .text_color(hsla(palette(cx).quiet))
+        .child(name.into())
+}
+
+/// Words that a screen reader reads on their own. Inside a card that opens as a
+/// whole they are part of its name instead.
+pub fn spoken(
+    id: impl Into<ElementId>,
+    words: impl Into<SharedString>,
+    shown: impl IntoElement,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Label)
+        .aria_label(words)
+        .min_w_0()
+        .child(shown)
+}
+
+/// The name of a card that starts with a picture instead of a symbol.
+pub fn card_title(title: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .min_w_0()
+        .truncate()
+        .font_semibold()
+        .child(title.into())
+}
+
+/// Details of one thing, at the right of the work it belongs to. Its close
+/// button and Escape both call `on_close`.
+pub fn side_panel(
+    id: &'static str,
+    name: impl Into<SharedString>,
+    on_close: impl Fn(&mut Window, &mut App) + 'static,
+    children: Vec<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let name = name.into();
+    let on_close = Rc::new(on_close);
+    let escape = on_close.clone();
+    let content = div()
+        .flex()
+        .flex_col()
+        .gap_6()
+        .p_4()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .id("panel-title")
+                        .role(Role::Heading)
+                        .aria_level(2)
+                        .aria_label(name.clone())
+                        .min_w_0()
+                        .truncate()
+                        .font_semibold()
+                        .child(name.clone()),
+                )
+                .child(
+                    Button::new("close-panel")
+                        .ghost()
+                        .icon(IconName::Close)
+                        .tooltip(text::CLOSE)
+                        .on_click(move |_, window, cx| on_close(window, cx)),
+                ),
+        )
+        .children(children);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Complementary)
+        .aria_label(name)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                escape(window, cx);
+            }
+        })
+        .flex()
+        .flex_none()
+        .flex_col()
+        .w(px(360.))
+        .h_full()
+        .bg(hsla(palette(cx).grouped))
+        .child(super::scrolling("panel-content", content))
+}
+
+/// What only someone who looks for it needs, such as identifiers. It is
+/// closed until it is asked for, and stays as it was left while its screen is
+/// there.
+pub fn technical(
+    id: &'static str,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let open = window.use_keyed_state(id, cx, |_, _| false);
+    let is_open = *open.read(cx);
+    div()
+        .id(id)
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            // The words, not the edge of the button, line up with the rest.
+            div().flex().ml(px(-8.)).child(
+                Button::new("toggle")
+                    .ghost()
+                    .small()
+                    .icon(if is_open {
+                        IconName::ChevronDown
+                    } else {
+                        IconName::ChevronRight
+                    })
+                    .label(text::TECHNICAL)
+                    .accessibility_label(if is_open {
+                        text::TECHNICAL_OPEN
+                    } else {
+                        text::TECHNICAL_CLOSED
+                    })
+                    .on_click(move |_, _, cx| {
+                        open.update(cx, |open, cx| {
+                            *open = !*open;
+                            cx.notify();
+                        });
+                    }),
+            ),
+        )
+        .when(is_open, |this| this.child(content))
+}
+
+/// What a place shows while there is nothing in it: a drawing of what will be
+/// there, what it is for, and the next step.
+pub fn empty(
+    id: &'static str,
+    symbol: Symbol,
+    title: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    action: Option<AnyElement>,
+    cx: &App,
+) -> impl IntoElement {
+    let (title, text) = (title.into(), text.into());
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::Group)
+        .aria_label(format!("{title} {text}"))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_6()
+        .w_full()
+        .py_8()
+        .child(outline(symbol, cx))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_1()
+                .max_w_96()
+                .text_center()
+                .child(div().font_semibold().child(title))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(text),
+                ),
+        )
+        .children(action)
+}
+
+/// Three blocks that are not there yet, joined as they would be on a canvas,
+/// with the symbol in the middle one.
+fn outline(symbol: Symbol, cx: &App) -> impl IntoElement {
+    let color = hsla(palette(cx).control_edge);
+    div()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w(px(232.))
+        .h(px(88.))
+        .child(
+            gpui_kit::canvas(
+                |_, _, _| (),
+                move |bounds, (), window, _| paint_outline(bounds, color, window),
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .child(symbol_tile(symbol, cx))
+}
+
+fn paint_outline(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let middle = bounds.center();
+    let half = |width: f32, height: f32, x: f32, y: f32| {
+        let center = middle + point(px(x), px(y));
+        Bounds {
+            origin: center - point(px(width), px(height)),
+            size: gpui_kit::size(px(width * 2.), px(height * 2.)),
+        }
+    };
+    let center = half(40., 32., 0., 0.);
+    let sides = [half(26., 18., -86., 20.), half(26., 18., 86., -20.)];
+    for block in [center, sides[0], sides[1]] {
+        dashed(block, color, window);
+    }
+    for (from, to) in [
+        (sides[0].right_center(), center.left_center()),
+        (center.right_center(), sides[1].left_center()),
+    ] {
+        let mut line = PathBuilder::stroke(px(1.5));
+        let half = (from.x + to.x) / 2.;
+        line.move_to(from);
+        line.cubic_bezier_to(to, point(half, from.y), point(half, to.y));
+        if let Ok(line) = line.build() {
+            window.paint_path(line, color);
+        }
+    }
+}
+
+fn dashed(bounds: Bounds<Pixels>, color: Hsla, window: &mut Window) {
+    let radius = px(10.);
+    let round = point(radius, radius);
+    let (left, right) = (bounds.left(), bounds.right());
+    let (top, bottom) = (bounds.top(), bounds.bottom());
+    let mut edge = PathBuilder::stroke(px(1.5)).dash_array(&[px(4.), px(4.)]);
+    edge.move_to(point(left + radius, top));
+    for (straight, corner) in [
+        (point(right - radius, top), point(right, top + radius)),
+        (point(right, bottom - radius), point(right - radius, bottom)),
+        (point(left + radius, bottom), point(left, bottom - radius)),
+        (point(left, top + radius), point(left + radius, top)),
+    ] {
+        edge.line_to(straight);
+        edge.arc_to(round, px(0.), false, true, corner);
+    }
+    if let Ok(edge) = edge.build() {
+        window.paint_path(edge, color);
+    }
+}

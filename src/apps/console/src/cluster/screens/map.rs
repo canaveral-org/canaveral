@@ -1,0 +1,822 @@
+//! The map of the cluster, at the top of the Nodes screen: a card for each
+//! machine, and beside them the work that no machine has.
+
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeUsage};
+use gpui_kit::{
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, Context, ElementId, Entity,
+    FocusHandle, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+};
+
+use crate::{
+    api::{self, Live},
+    kit::{
+        self,
+        card::{card, outline},
+        gauge::gauge,
+        hue,
+        machine::machine,
+        mark::mark,
+        meter::meter,
+        tile::{square, tile},
+        Icon,
+    },
+    model::{
+        errors::Wording,
+        live::LiveState,
+        map::{
+            self, ClusterMap, Condition, Kind, Layout, Machine, Tile, Waiting, Work, BESIDE, GAP,
+        },
+        route::Route,
+        text::map as words,
+        tone::Tone,
+    },
+};
+
+use super::Navigate;
+
+/// The most tiles that a card shows. The rest is a number.
+const TILES: usize = 6;
+const SQUARES: usize = 12;
+
+/// Opens the dialog that adds a machine.
+pub type Add = Rc<dyn Fn(&mut Window, &mut gpui_kit::App)>;
+
+/// What is reserved on the machines in `of`.
+struct Usage {
+    of: Vec<Id>,
+    live: Entity<Live<HashMap<Id, NodeUsage>>>,
+    _observing: Subscription,
+}
+
+pub struct MapView {
+    navigate: Navigate,
+    add: Add,
+    nodes: Entity<Live<Vec<Node>>>,
+    usage: Option<Usage>,
+    /// What the machines use now.
+    metrics: Entity<Live<HashMap<Id, NodeMetrics>>>,
+    work: Entity<Live<Work>>,
+    /// The machine whose panel is open.
+    pub(super) selected: Option<Id>,
+    /// Of the card of each machine that was drawn.
+    cards: HashMap<Id, FocusHandle>,
+    /// The width that the map was drawn in last.
+    width: Option<Pixels>,
+    _observing: [Subscription; 3],
+}
+
+impl MapView {
+    pub fn new(
+        nodes: Entity<Live<Vec<Node>>>,
+        navigate: Navigate,
+        add: Add,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let work = api::cluster_work(cx);
+        let metrics = api::node_metrics(cx);
+        let mut this = Self {
+            _observing: [
+                cx.observe(&nodes, |this, _, cx| {
+                    this.follow(cx);
+                    cx.notify();
+                }),
+                cx.observe(&work, |_, _, cx| cx.notify()),
+                cx.observe(&metrics, |_, _, cx| cx.notify()),
+            ],
+            navigate,
+            add,
+            nodes,
+            usage: None,
+            metrics,
+            work,
+            selected: None,
+            cards: HashMap::new(),
+            width: None,
+        };
+        this.follow(cx);
+        this
+    }
+
+    /// Reads what is reserved on the machines there are, and starts anew only
+    /// when one came or went.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let Some(nodes) = self.nodes.read(cx).state().loaded() else {
+            return;
+        };
+        let mut of: Vec<_> = nodes.iter().map(|node| node.id).collect();
+        of.sort_unstable();
+        if self.usage.as_ref().is_some_and(|usage| usage.of == of) {
+            return;
+        }
+        let live = api::node_usages(of.clone(), cx);
+        self.usage = Some(Usage {
+            of,
+            _observing: cx.observe(&live, |_, _, cx| cx.notify()),
+            live,
+        });
+    }
+
+    /// What the map knows of one machine.
+    pub(super) fn machine(&self, id: Id, cx: &App) -> Option<Machine> {
+        let machines = self.map(cx)?.machines;
+        machines.into_iter().find(|machine| machine.id == id)
+    }
+
+    pub(super) fn card_focus(&self, id: Id) -> Option<FocusHandle> {
+        self.cards.get(&id).cloned()
+    }
+
+    /// The map as it is known now, once the machines are.
+    pub fn map(&self, cx: &gpui_kit::App) -> Option<ClusterMap> {
+        let nodes = self.nodes.read(cx).state().loaded()?;
+        let none = HashMap::new();
+        let usage = self.usage.as_ref();
+        let usage = usage.and_then(|usage| usage.live.read(cx).state().loaded());
+        let unmeasured = HashMap::new();
+        let metrics = self.metrics.read(cx).state().loaded();
+        let metrics = metrics.unwrap_or(&unmeasured);
+        let work = self.work.read(cx).state().loaded();
+        let clock = SystemTime::now().duration_since(UNIX_EPOCH);
+        let clock = clock.map_or(0, |time| time.as_secs());
+        Some(map::map(
+            nodes,
+            usage.unwrap_or(&none),
+            metrics,
+            work,
+            clock,
+        ))
+    }
+
+    /// Draws nothing, and finds out how wide the map may be.
+    fn measure(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.weak_entity();
+        canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                // After this frame, which is already laid out.
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |view, cx| {
+                        if view.width != Some(width) {
+                            view.width = Some(width);
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .w_full()
+        .h(px(0.))
+    }
+
+    fn head(&self, map: &ClusterMap, width: Pixels, cx: &Context<Self>) -> impl IntoElement {
+        let work = self.work.read(cx).state();
+        let known = work.loaded().is_some_and(|work| work.hidden == 0);
+        let (tone, text) = words::summary(map, known);
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_4()
+            .gap_y_1()
+            .child(
+                div()
+                    .id("cluster-summary")
+                    .role(Role::Status)
+                    .aria_label(SharedString::from(text.clone()))
+                    .flex_1()
+                    // Beside an open panel there may be less than that.
+                    .min_w(px(280.).min(width))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(mark(tone, 9.))
+                    .child(div().min_w_0().text_sm().child(text)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(kit::colors(cx).quiet)
+                    .child(words::RINGS),
+            )
+    }
+
+    fn card(
+        &mut self,
+        machine: &Machine,
+        layout: Layout,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let gone = machine.condition.is_gone();
+        let navigate = self.navigate.clone();
+        let route = Route::Node(machine.id);
+        let selected = self.selected == Some(machine.id);
+        let focus = self
+            .cards
+            .entry(machine.id)
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        let surface = if gone { outline(cx) } else { card(cx) };
+        let id = ElementId::Name(format!("open-{}", machine.id).into());
+        let name = words::machine_name(machine);
+        let surface = surface
+            .when(selected, |this| this.border_color(kit::colors(cx).ink))
+            .w(px(layout.card))
+            .flex()
+            .flex_col()
+            .hover(|style| style.border_color(kit::colors(cx).strong))
+            .map(|this| {
+                if layout.dense {
+                    this.p(px(10.)).gap(px(9.)).child(self.small(machine, cx))
+                } else {
+                    this.p(px(16.)).gap(px(14.)).child(self.roomy(machine, cx))
+                }
+            });
+        kit::pressable(id, name, surface, move |_, window, cx| {
+            navigate(route, window, cx);
+        })
+        .expanded(selected)
+        .focus(focus)
+    }
+
+    /// The drawing, the name and how the machine is.
+    fn title(&self, machine: &Machine, dense: bool, cx: &Context<Self>) -> impl IntoElement {
+        let colors = kit::colors(cx);
+        let tone = machine.condition.tone();
+        let lamp = match tone {
+            Tone::Idle => colors.strong,
+            tone => kit::mark::color(tone, cx),
+        };
+        let gone = machine.condition.is_gone();
+        let said = words::condition(machine.condition);
+        let below = said.unwrap_or_else(|| {
+            // The rest of what it is has its place below.
+            if machine.only_control || (dense && machine.control) {
+                words::CONTROL.into()
+            } else {
+                words::about(machine)
+            }
+        });
+        let (drawing, name, small) = if dense {
+            (34., 12., 10.5)
+        } else {
+            (54., 14., 12.)
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(if dense { 8. } else { 12. }))
+            .child(
+                div()
+                    .flex_none()
+                    .when(gone, |this| this.opacity(0.5))
+                    .child(self::machine(machine.shape, drawing, lamp)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(name))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .when(gone, |this| this.text_color(colors.quiet))
+                            .child(machine.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .when(dense, |this| this.truncate())
+                            .text_size(px(small))
+                            .text_color(match tone {
+                                Tone::Warning | Tone::Danger => kit::mark::color(tone, cx),
+                                _ => colors.quiet,
+                            })
+                            .child(words::unbroken(&below)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .self_start()
+                    .pt(px(4.))
+                    .child(mark(tone, if dense { 7. } else { 9. })),
+            )
+    }
+
+    fn roomy(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
+        let colors = kit::colors(cx);
+        let gauge = |name, of: map::Gauge, color| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(6.))
+                .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(colors.quiet)
+                        .child(name),
+                )
+        };
+        let disk = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .gap(px(6.))
+            .map(|this| match machine.disk {
+                Some(share) => this
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .child(words::disk(share)),
+                    )
+                    .child(meter(share.fraction(), colors.strong, cx)),
+                None => this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(colors.quiet)
+                        .child(words::NOT_REPORTED),
+                ),
+            })
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(colors.quiet)
+                    .child(words::DISK),
+            );
+        let gone = machine.condition.is_gone();
+        let gauges = div()
+            .flex()
+            .gap(px(16.))
+            .when(gone, |this| this.opacity(0.65))
+            .child(gauge(
+                words::PROCESSOR,
+                machine.processor,
+                hue::processor(cx),
+            ))
+            .child(gauge(words::MEMORY, machine.memory, hue::memory(cx)))
+            .when(machine.disk.is_some() || !machine.only_control, |this| {
+                this.child(disk)
+            });
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.))
+            .child(self.title(machine, false, cx))
+            .when(!machine.only_control || measured(machine), |this| {
+                this.child(gauges)
+            })
+            .children(machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(colors.quiet)
+                    .child(words::unmeasured(why))
+            }))
+            .when(machine.only_control, |this| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(kit::colors(cx).quiet)
+                        .child(words::no_apps(machine)),
+                )
+            })
+            .when(!machine.only_control || !machine.tiles.is_empty(), |this| {
+                this.child(self.tiles(machine, cx))
+            })
+            .when(
+                !machine.takes_apps && !machine.only_control && !gone,
+                |this| {
+                    this.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(kit::colors(cx).quiet)
+                            .child(words::NO_ROOM_SET),
+                    )
+                },
+            )
+            .into_any_element()
+    }
+
+    fn tiles(&self, machine: &Machine, cx: &Context<Self>) -> impl IntoElement {
+        let tiles = &machine.tiles;
+        let gone = machine.condition.is_gone();
+        let quiet = kit::colors(cx).quiet;
+        // One more in place of a number that would say "+1".
+        let shown = if tiles.len() == TILES + 1 {
+            TILES + 1
+        } else {
+            TILES
+        };
+        let more = tiles.len().saturating_sub(shown);
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .min_h(px(24.))
+            .items_center()
+            .when(gone, |this| this.opacity(0.75))
+            .children(tiles.iter().take(shown).map(|tile| tile_of(tile, cx)))
+            .when(more > 0, |this| {
+                this.child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(quiet)
+                        .child(words::more(more)),
+                )
+            })
+            .when(machine.empty, |this| {
+                this.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(quiet)
+                        .child(words::NOTHING_HERE),
+                )
+            })
+    }
+
+    /// A card among many: two small rings and a square for each thing.
+    fn small(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
+        let colors = kit::colors(cx);
+        let gone = machine.condition.is_gone();
+        let gauge = |of: map::Gauge, color| {
+            let text = of.used.map(|share| format!("{}%", share.percent()));
+            let text = text.unwrap_or_else(|| "–".into());
+            div()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
+                .child(div().text_size(px(11.)).child(text))
+        };
+        let tiles = &machine.tiles;
+        let shown = if tiles.len() == SQUARES + 1 {
+            SQUARES + 1
+        } else {
+            SQUARES
+        };
+        let more = tiles.len().saturating_sub(shown);
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(9.))
+            .child(self.title(machine, true, cx))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(14.))
+                    .when(gone, |this| this.opacity(0.65))
+                    .map(|this| {
+                        if machine.only_control && !measured(machine) {
+                            // As high as the rings of the others.
+                            return this.child(
+                                div()
+                                    .h(px(18.))
+                                    .text_size(px(11.))
+                                    .text_color(colors.quiet)
+                                    .child(words::NO_APPS),
+                            );
+                        }
+                        this.child(gauge(machine.processor, hue::processor(cx)))
+                            .child(gauge(machine.memory, hue::memory(cx)))
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .h(px(12.))
+                    .when(gone, |this| this.opacity(0.75))
+                    .children(
+                        tiles
+                            .iter()
+                            .take(shown)
+                            .map(|item| square(hue::hue(item.colour, cx), item.tone)),
+                    )
+                    .when(more > 0, |this| {
+                        this.child(
+                            div()
+                                .text_size(px(10.))
+                                .text_color(colors.quiet)
+                                .child(words::more(more)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// The place where the next machine goes.
+    fn add_card(&self, layout: Layout, cx: &Context<Self>) -> impl IntoElement {
+        let colors = kit::colors(cx);
+        let add = self.add.clone();
+        let surface = outline(cx)
+            .w(px(layout.card))
+            .min_h(px(if layout.dense { 88. } else { 120. }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap_1()
+            .text_sm()
+            .text_color(colors.quiet)
+            .hover(|style| style.text_color(colors.ink).border_color(colors.strong))
+            .child(format!("+ {}", words::ADD));
+        kit::pressable("add-machine", words::ADD, surface, move |_, window, cx| {
+            add(window, cx);
+        })
+    }
+
+    /// Which colour is which app, where the cards have no room for names.
+    fn legend(&self, map: &ClusterMap, cx: &Context<Self>) -> AnyElement {
+        let machines = map.machines.iter().flat_map(|machine| &machine.tiles);
+        let mut apps: Vec<&Tile> = Vec::new();
+        for tile in machines.filter(|tile| tile.kind != Kind::Volume || tile.name.is_none()) {
+            if !apps.iter().any(|known| known.app == tile.app) {
+                apps.push(tile);
+            }
+        }
+        apps.sort_by_key(|tile| &tile.name);
+        div()
+            .id("apps")
+            .role(Role::List)
+            .aria_label(words::APPS)
+            .flex()
+            .flex_wrap()
+            .gap_x(px(14.))
+            .gap_y(px(6.))
+            .children(apps.into_iter().enumerate().map(|(index, item)| {
+                let name = words::tile(item);
+                div()
+                    .id(index)
+                    .role(Role::ListItem)
+                    .aria_label(SharedString::from(name.clone()))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .child(square(hue::hue(item.colour, cx), Tone::Good))
+                    .child(name)
+            }))
+            .into_any_element()
+    }
+
+    fn waiting(&self, waiting: &[Waiting], cx: &Context<Self>) -> impl IntoElement {
+        let quiet = kit::colors(cx).quiet;
+        let rows = waiting.iter().enumerate().map(|(index, item)| {
+            div()
+                .id(index)
+                .role(Role::ListItem)
+                .aria_label(SharedString::from(words::waiting_name(item)))
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(px(4.))
+                .child(tile_of(&item.tile, cx))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(quiet)
+                        .child(words::reason(&item.reason)),
+                )
+        });
+        self.aside("waiting", words::WAITING, cx)
+            .child(div().flex().flex_col().gap(px(12.)).children(rows))
+    }
+
+    fn elsewhere(&self, tiles: &[Tile], cx: &Context<Self>) -> impl IntoElement {
+        let quiet = kit::colors(cx).quiet;
+        let tiles = tiles.iter().enumerate().map(|(index, item)| {
+            div()
+                .id(index)
+                .role(Role::ListItem)
+                .aria_label(SharedString::from(words::tile_name(item)))
+                .max_w_full()
+                .child(tile_of(item, cx))
+        });
+        self.aside("elsewhere", words::ELSEWHERE, cx)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(quiet)
+                    .child(words::ELSEWHERE_WHY),
+            )
+            .child(div().flex().flex_wrap().gap(px(6.)).children(tiles))
+    }
+
+    /// A group of what is on no machine.
+    fn aside(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        cx: &Context<Self>,
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
+        outline(cx)
+            .id(id)
+            .role(Role::List)
+            .aria_label(name)
+            .p(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(name),
+            )
+    }
+
+    /// What could not be read or is not drawn, below the map.
+    fn notes(&self, cx: &Context<Self>) -> Vec<AnyElement> {
+        let usage = self.usage.as_ref().map(|usage| &usage.live);
+        let usage = usage.and_then(|live| match live.read(cx).state() {
+            LiveState::Failed(why) => {
+                Some(failed("retry-usage", words::USAGE_FAILED, why, live, cx))
+            }
+            _ => None,
+        });
+        let work = match self.work.read(cx).state() {
+            LiveState::Loaded(work) => {
+                words::hidden(work.hidden).map(|text| note("map-note", text, cx).into_any_element())
+            }
+            LiveState::Loading => {
+                Some(note("map-note", words::WORK_LOADING.into(), cx).into_any_element())
+            }
+            LiveState::Failed(why) => Some(failed(
+                "retry-work",
+                words::WORK_FAILED,
+                why,
+                &self.work,
+                cx,
+            )),
+            _ => None,
+        };
+        let metrics = match self.metrics.read(cx).state() {
+            LiveState::Failed(why) => {
+                let (what, live) = (words::METRICS_FAILED, &self.metrics);
+                Some(failed("retry-metrics", what, why, live, cx))
+            }
+            _ => None,
+        };
+        usage.into_iter().chain(metrics).chain(work).collect()
+    }
+}
+
+fn part(share: Option<map::Share>) -> Option<f32> {
+    share.map(map::Share::fraction)
+}
+
+/// Whether there is a number to fill a ring with.
+pub(super) fn measured(machine: &Machine) -> bool {
+    machine.processor.used.is_some() || machine.memory.used.is_some()
+}
+
+/// The tile of what runs somewhere, as the map and the panel draw it.
+pub(super) fn tile_of(item: &Tile, cx: &App) -> AnyElement {
+    let glyph = match item.kind {
+        Kind::App => None,
+        Kind::Vm => Some(Icon::Cpu),
+        Kind::Volume => Some(Icon::HardDrive),
+    };
+    let color = hue::hue(item.colour, cx);
+    tile(words::tile(item), color, glyph, item.copies, item.tone, cx).into_any_element()
+}
+
+fn note(id: impl Into<ElementId>, text: String, cx: &App) -> impl IntoElement {
+    div()
+        .id(id)
+        .role(Role::Status)
+        .aria_label(SharedString::from(text.clone()))
+        .text_size(px(12.))
+        .text_color(kit::colors(cx).quiet)
+        .child(text)
+}
+
+/// That something could not be read, why, and the button `retry`.
+fn failed<T: Send + 'static>(
+    retry: &'static str,
+    what: &str,
+    why: &Wording,
+    live: &Entity<Live<T>>,
+    cx: &App,
+) -> AnyElement {
+    let live = live.clone();
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(note(
+            (retry, 0_usize),
+            format!("{what} {} {}", why.what, why.then),
+            cx,
+        ))
+        .child(kit::button(
+            retry,
+            crate::model::text::TRY_AGAIN,
+            move |_, _, cx| live.update(cx, |live, cx| live.reload(cx)),
+        ))
+        .into_any_element()
+}
+
+impl Render for MapView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Two of them take many requests, so they rest while another screen is
+        // open.
+        self.metrics.update(cx, |live, cx| live.seen(cx));
+        self.work.update(cx, |live, cx| live.seen(cx));
+        if let Some(usage) = &self.usage {
+            usage.live.update(cx, |live, cx| live.seen(cx));
+        }
+        let measure = self.measure(cx);
+        let Some(map) = self.map(cx) else {
+            let nodes = self.nodes.clone();
+            return div()
+                .relative()
+                .child(measure)
+                .child(kit::live(
+                    "nodes-data",
+                    self.nodes.read(cx).state(),
+                    kit::LiveText {
+                        loading: words::LOADING,
+                        empty: vec![words::EMPTY.into()],
+                    },
+                    move |_, _, cx| nodes.update(cx, |live, cx| live.reload(cx)),
+                    |_| div().into_any_element(),
+                    cx,
+                ))
+                .into_any_element();
+        };
+        let on_none = !map.waiting.is_empty() || !map.elsewhere.is_empty();
+        // Before the first frame the window is all there is to go by.
+        let width = self
+            .width
+            .unwrap_or_else(|| window.viewport_size().width - px(260.));
+        let layout = map::layout(width.into(), map.machines.len(), on_none);
+        let removed = |machine: &&Machine| machine.condition == Condition::Removed;
+        let (gone, there): (Vec<_>, Vec<_>) = map.machines.iter().partition(removed);
+        let cards: Vec<_> = there
+            .into_iter()
+            .map(|machine| self.card(machine, layout, cx).into_any_element())
+            .collect();
+        let gone: Vec<_> = gone
+            .into_iter()
+            .map(|machine| self.card(machine, layout, cx).into_any_element())
+            .collect();
+        let machines = div()
+            .id("nodes")
+            .role(Role::List)
+            .aria_label(words::MAP)
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_wrap()
+            .gap(px(GAP))
+            .children(cards)
+            .child(self.add_card(layout, cx))
+            .children(gone);
+        let waiting = (!map.waiting.is_empty()).then(|| self.waiting(&map.waiting, cx));
+        let elsewhere = (!map.elsewhere.is_empty()).then(|| self.elsewhere(&map.elsewhere, cx));
+        let body = div().flex().gap(px(GAP * 2.));
+        let body = if layout.beside {
+            let aside = div()
+                .flex()
+                .flex_col()
+                .gap(px(GAP))
+                .w(px(BESIDE))
+                .flex_none();
+            body.child(machines)
+                .child(aside.children(waiting).children(elsewhere))
+        } else {
+            // Before the machines, which may be many.
+            body.flex_col()
+                .children(waiting)
+                .child(machines)
+                .children(elsewhere)
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(measure)
+            .child(self.head(&map, width, cx))
+            .when(layout.dense, |this| this.child(self.legend(&map, cx)))
+            .child(body)
+            .children(self.notes(cx))
+            .into_any_element()
+    }
+}

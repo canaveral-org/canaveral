@@ -40,8 +40,8 @@ export const FILES = [
 const SIGNATURE_FILES = ['Contents/_CodeSignature/CodeResources', 'Contents/CodeResources'];
 
 const USAGE = `Usage: node tools/release/console-app.mjs <command>
-  build --output <new directory>
-  check --app <path> [--signature adhoc|developer-id]
+  build --output <new directory> [--branch <ref that must hold the commit>]
+  check --app <path> [--signature adhoc|developer-id] [--without-running]
   zip --app <path> --output <directory>`;
 
 /** The version in the Console's own manifest, which is apart from the release version of the workspace. */
@@ -61,6 +61,12 @@ export function buildNumber(commit, root = ROOT) {
   const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
   if (git(['rev-parse', '--is-shallow-repository']) !== 'false') throw new Error('The checkout is shallow, so its commits cannot be counted. Fetch the whole history.');
   return Number(git(['rev-list', '--count', '--first-parent', commit]));
+}
+
+/** Refuses a commit that is not one of `branch` itself, because its number belongs to another build too. */
+export function checkOnBranch(commit, branch, root = ROOT) {
+  const commits = execFileSync('git', ['rev-list', '--first-parent', branch, '--'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  if (!commits.split('\n').includes(commit)) throw new Error(`${commit} is not a commit of ${branch}, so its build number is not its own.`);
 }
 
 const escape = text => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
@@ -117,10 +123,10 @@ function writeIcon(output, exec) {
   }
 }
 
-/** The licence files the bundle carries, as name to bytes. */
-export function notices() {
+/** The licence files that a package for `target` carries, as name to bytes. */
+export function notices(target = TARGET) {
   const own = readFileSync(join(CONSOLE, 'THIRD_PARTY_NOTICES.md'));
-  const closure = dependencyClosure(CONSOLE, TARGET, { [EXECUTABLE]: EXECUTABLE });
+  const closure = dependencyClosure(CONSOLE, target, { [EXECUTABLE]: EXECUTABLE });
   return {
     LICENSE: readFileSync(join(ROOT, 'LICENSE')),
     [STD_NOTICES]: rustStdNotices(CONSOLE).bytes,
@@ -154,8 +160,12 @@ function filesOf(directory, prefix = '') {
 /**
  * Refuses a bundle that is not a complete, runnable and correctly signed
  * Console for Apple silicon. Returns its version, build and commit.
+ *
+ * With `run: false` nothing of the app is executed. Every job that holds a key
+ * needs that: what the app starts can outlive the check and read the key of a
+ * later step.
  */
-export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), ROOT], exec = runCommand } = {}) {
+export function checkApp(app, { signature = 'adhoc', run = true, privatePaths = [homedir(), ROOT], exec = runCommand } = {}) {
   if (!lstatSync(app).isDirectory()) throw new Error(`${app} is not an app bundle.`);
   const found = filesOf(app).filter(path => !SIGNATURE_FILES.includes(path));
   const missing = FILES.filter(path => !found.includes(path)), extra = found.filter(path => !FILES.includes(path));
@@ -178,6 +188,11 @@ export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), 
   checkPlatformFloor(EXECUTABLE, bytes, TARGET);
   for (const path of privatePaths) if (bytes.includes(path)) throw new Error(`${EXECUTABLE} contains a path of the build machine.`);
 
+  // The version check below would find a library that only the build machine has.
+  const libraries = [...exec('otool', ['-L', executable]).matchAll(/^\t(.+) \(compatibility/gm)].map(match => match[1]);
+  const foreign = libraries.filter(path => !/^\/(?:System\/Library|usr\/lib)\//.test(path));
+  if (!libraries.length || foreign.length) throw new Error(`The app needs libraries that macOS does not have: ${foreign.join(', ') || 'none are listed'}.`);
+
   // The signature is read and verified before anything of the app runs.
   const kind = machoSignature(bytes) === 'adhoc' ? 'adhoc' : developerIdAuthority(exec, app) ? 'developer-id' : 'of someone else';
   if (kind !== signature) throw new Error(`The app's signature is ${kind}, not ${signature}.`);
@@ -190,6 +205,7 @@ export function checkApp(app, { signature = 'adhoc', privatePaths = [homedir(), 
   const granted = [...exec('codesign', ['-d', '--entitlements', '-', '--xml', app]).matchAll(entitlements)].map(match => match[1]);
   if (granted.length) throw new Error(`The app has entitlements it does not need: ${granted.join(', ')}.`);
 
+  if (!run) return build;
   const printed = execFileSync(executable, ['--version'], { encoding: 'utf8', env: {}, timeout: 30_000 });
   if (printed !== versionLine(build)) throw new Error(`The app reports ${JSON.stringify(printed)}, not ${JSON.stringify(versionLine(build))}.`);
   return build;
@@ -205,8 +221,9 @@ export function zipApp(app, directory, build, exec = runCommand) {
 }
 
 /** Compiles the release binary with the build number and commit in it, and without paths of this machine. */
-function compile({ build, commit }) {
+export function compile({ build, commit }) {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
+  const output = process.env.CARGO_TARGET_DIR ?? join(CONSOLE, 'target');
   execFileSync('cargo', ['build', '--release', '--locked', '--bin', EXECUTABLE], {
     cwd: CONSOLE,
     stdio: 'inherit',
@@ -215,13 +232,13 @@ function compile({ build, commit }) {
       MACOSX_DEPLOYMENT_TARGET: TARGETS[TARGET].macos,
       CANAVERAL_CONSOLE_BUILD: String(build),
       CANAVERAL_CONSOLE_COMMIT: commit,
-      CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${ROOT}=/canaveral`].join('\x1f'),
+      CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${ROOT}=/canaveral`, `--remap-path-prefix=${output}=/target`].join('\x1f'),
       // Either path can hold a space. The cc crate reads quotes only when it is told to.
       CC_SHELL_ESCAPED_FLAGS: '1',
       CFLAGS: `'-ffile-prefix-map=${cargoHome}=/cargo' '-ffile-prefix-map=${ROOT}=/canaveral'`,
     },
   });
-  return join(process.env.CARGO_TARGET_DIR ?? join(CONSOLE, 'target'), 'release', EXECUTABLE);
+  return join(output, 'release', EXECUTABLE);
 }
 
 function options(args, names) {
@@ -231,9 +248,11 @@ function options(args, names) {
 
 const commands = {
   build(args) {
-    const { output } = options(args, ['output']);
+    const { output, branch } = options(args, ['output', 'branch']);
     if (!output) throw new Error(USAGE);
-    const commit = cleanCommit(), build = { version: consoleVersion(), build: buildNumber(commit), commit };
+    const commit = cleanCommit();
+    if (branch) checkOnBranch(commit, branch);
+    const build = { version: consoleVersion(), build: buildNumber(commit), commit };
     const directory = resolve(output);
     mkdirSync(directory);
     let binary;
@@ -244,10 +263,10 @@ const commands = {
     return `Built ${app}, version ${build.version}, build ${build.build}.\n${zipApp(app, directory, build)}`;
   },
   check(args) {
-    const { app, signature } = options(args, ['app', 'signature']);
+    const run = !args.includes('--without-running'), { app, signature } = options(args.filter(arg => arg !== '--without-running'), ['app', 'signature']);
     if (!app) throw new Error(USAGE);
-    const { version, build } = checkApp(resolve(app), { signature });
-    return `${app} is complete and runs: version ${version}, build ${build}.`;
+    const { version, build } = checkApp(resolve(app), { signature, run });
+    return `${app} is complete${run ? ' and runs' : ''}: version ${version}, build ${build}.`;
   },
   zip(args) {
     const { app, output } = options(args, ['app', 'output']);

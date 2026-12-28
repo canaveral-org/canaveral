@@ -323,6 +323,7 @@ mod tests {
                         architecture: "aarch64".into(),
                         containers: Vec::new(),
                         replicas: 1,
+                        stopped: false,
                     }),
                 },
                 version: 1,
@@ -511,6 +512,7 @@ mod tests {
             created_at: 1,
             version: 1,
             inventory: NodeInventory {
+                features: Default::default(),
                 platform: HostPlatform::Linux,
                 architecture: "aarch64".into(),
                 logical_cpus: 1,

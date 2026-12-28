@@ -99,21 +99,29 @@ async fn read(store: &SqliteStore, actor: Actor, kind: QueryKind) -> Result<View
 }
 
 async fn recorded(store: &SqliteStore, command: &CommandV2) -> Result<bool, Failure> {
-    match read(
+    let reply = read(
         store,
         command.actor,
         QueryKind::Replay(Box::new(command.clone())),
     )
-    .await?
-    {
-        View::Replay(Some(Outcome::V1(Applied::Recorded { .. }))) => Ok(true),
-        View::Replay(Some(Outcome::V1(Applied::Resource(_))))
+    .await;
+    was_recorded(reply, command)
+}
+
+fn was_recorded(reply: Result<View, Failure>, command: &CommandV2) -> Result<bool, Failure> {
+    match reply {
+        // No room for a new operation, so this one has no receipt. Whether the
+        // run is still this host's is decided next, and apply refuses the rest.
+        Err(Failure::Api(ErrorCode::ReceiptQuotaExceeded)) => Ok(false),
+        Err(error) => Err(error),
+        Ok(View::Replay(Some(Outcome::V1(Applied::Recorded { .. })))) => Ok(true),
+        Ok(View::Replay(Some(Outcome::V1(Applied::Resource(_)))))
             if matches!(command.mutation, Mutation::UpdatePermanentRun { .. }) =>
         {
             Ok(true)
         }
-        View::Replay(None) => Ok(false),
-        _ => Err(Failure::Api(ErrorCode::Unavailable)),
+        Ok(View::Replay(None)) => Ok(false),
+        Ok(_) => Err(Failure::Api(ErrorCode::Unavailable)),
     }
 }
 
@@ -341,6 +349,16 @@ mod tests {
             Mutation::UpdatePermanentRun { work: reported, update: PermanentRunUpdate::AbandonVmStart { execution: source, .. } }
             if reported == work && source == execution)
         );
+        // A full quota is no receipt. It must not hide from the host that the
+        // run is no longer its own.
+        let absent = command(subject, &stop, bootstrap).unwrap();
+        for (code, unrecorded) in [
+            (ErrorCode::ReceiptQuotaExceeded, true),
+            (ErrorCode::Unavailable, false),
+        ] {
+            let reply = was_recorded(Err(Failure::Api(code)), &absent);
+            assert_eq!(matches!(reply, Ok(false)), unrecorded, "{code:?}");
+        }
         stop.report.stop_evidence = Some(StopEvidence::ExitConfirmed);
         assert!(
             matches!(command(subject, &stop, bootstrap).unwrap().mutation, Mutation::ReportPermanent { object, report }

@@ -11,6 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::common::private_folder;
 use canaveral_console::{
     api,
     model::{live::LiveState, session::Session},
@@ -183,7 +184,7 @@ fn assert_listener_closed(address: SocketAddr) {
 
 #[gpui_kit::test]
 async fn loads_installation_and_recovers_after_daemon_restart(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = private_folder();
     let (daemon, address) = Daemon::start(work.path(), ([127, 0, 0, 1], 0).into());
     let api_url = format!("http://{address}");
     let origin = ApiOrigin::new(api_url.parse().unwrap()).unwrap();

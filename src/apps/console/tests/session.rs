@@ -32,7 +32,7 @@ use canaveral_sdk::{
     stored::{Profile, ProfileName, SessionStore},
     testing::FakeResponse,
     types::OrganisationListItem,
-    ApiOrigin, Body, ClientOptions, ConfigError, CredentialKind, Credentials, Error, ErrorCode,
+    ApiOrigin, Body, ClientOptions, CredentialKind, Credentials, Error, ErrorCode,
 };
 use common::{open, settle, Fixture};
 use gpui_kit::{
@@ -118,13 +118,24 @@ async fn the_account_screen_shows_who_is_signed_in(cx: &mut TestAppContext) {
     for expected in [
         "Signed in as Ada Example",
         "Ada Example",
-        "15 December 2025",
-        text::OPERATOR,
+        "Account made on 15 December 2025",
         "Example Lab, Owner",
         "Example Works, Member",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    let notice = common::notice(cx, window);
+    assert_eq!(notice, None, "nothing needs attention");
+
+    // An organisation opens from here.
+    fixture.api.reply(
+        "getOrganisation",
+        FakeResponse::new(200, common::organisation()),
+    );
+    fixture.answer_owner_reads();
+    common::click(cx, window, format!("open-{}", common::LAB));
+    let route = cx.update(|cx| shell.read(cx).route());
+    assert_eq!(route, Route::Organisation(common::LAB.parse().unwrap()));
 }
 
 #[gpui_kit::test]
@@ -201,7 +212,7 @@ async fn a_session_for_another_installation_is_not_used(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
-async fn an_expired_session_can_be_tried_again(cx: &mut TestAppContext) {
+async fn an_expired_session_ends_with_a_new_sign_in(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture
         .api
@@ -209,14 +220,17 @@ async fn an_expired_session_can_be_tried_again(cx: &mut TestAppContext) {
     let (window, _) = open(cx, fixture.connection()).await;
     settle(cx);
     assert_eq!(state(cx), model::Session::Expired);
+    let notice = common::notice(cx, window);
+    assert_eq!(notice.as_deref(), Some("Session ended"));
 
     // The person signs in again with the command line tool.
+    // The Console notices by itself, so it does not offer to try again.
+    let tree = common::spoken(cx, window);
+    assert!(!tree.contains(text::TRY_AGAIN), "{tree}");
     fixture.answer_me();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("try-again", cx);
-    })
-    .unwrap();
+    fixture.save_session_for(fixture.api.client().origin());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
     settle(cx);
     assert!(matches!(state(cx), model::Session::SignedIn(_)));
 }
@@ -243,7 +257,7 @@ async fn a_list_refused_for_an_expired_session_ends_it(cx: &mut TestAppContext) 
 async fn an_unreachable_installation_loses_the_connection(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.api.disconnect("getMe");
-    open(cx, fixture.connection()).await;
+    let (window, _) = open(cx, fixture.connection()).await;
     settle(cx);
     let model::Session::ConnectionLost(wording) = state(cx) else {
         panic!("{:?}", state(cx));
@@ -252,6 +266,8 @@ async fn an_unreachable_installation_loses_the_connection(cx: &mut TestAppContex
         wording.what,
         "The Console could not reach the installation."
     );
+    let notice = common::notice(cx, window);
+    assert_eq!(notice.as_deref(), Some("Connection lost"));
 }
 
 fn address(cx: &mut TestAppContext) -> String {
@@ -273,10 +289,11 @@ fn save_profile(fixture: &Fixture, name: &str, origin: &str, ca_certificate: Opt
     fixture
         .profiles
         .save(&Profile {
-            name: ProfileName::new(name).unwrap(),
-            origin: ApiOrigin::new(origin.parse().unwrap()).unwrap(),
-            account: None,
             ca_certificate: ca_certificate.map(<[u8]>::to_vec),
+            ..Profile::new(
+                ProfileName::new(name).unwrap(),
+                ApiOrigin::new(origin.parse().unwrap()).unwrap(),
+            )
         })
         .unwrap();
 }
@@ -382,13 +399,11 @@ async fn the_settings_choose_origin_and_ca_in_order(cx: &mut TestAppContext) {
                 errors::store(canaveral_sdk::stored::StoreError::UnreadableCaCertificate).unwrap(),
             )),
         ),
-        // Without either, an https address cannot be used.
+        // Without either, the public authorities decide.
         (
             named("bare"),
-            "http://127.0.0.1:8080",
-            model::Session::SignedOut(SignedOut::Unusable(errors::config(
-                ConfigError::CaCertificateRequired,
-            ))),
+            "https://canaveral.example",
+            model::Session::SignedOut(SignedOut::NotSignedIn),
         ),
     ];
     for (settings, shown, expected) in cases {

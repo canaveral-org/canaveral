@@ -27,6 +27,7 @@ impl Resource {
             Self::Permanent(value) => serde_json::to_value(value),
             Self::Volume(value) => serde_json::to_value(value),
             Self::Database(value) => serde_json::to_value(value),
+            Self::Model(value) => serde_json::to_value(value),
             Self::Ephemeral(value) => {
                 let mut body = serde_json::to_value(value)?;
                 let object = body.as_object_mut().expect("ephemeral request object");
@@ -48,11 +49,40 @@ impl Resource {
                 Ok(body)
             }
             Self::Project(value) => serde_json::to_value(value),
-            Self::ProjectMember(value) => serde_json::to_value(value),
+            Self::ProjectMember(value) => {
+                let mut body = serde_json::to_value(value)?;
+                body["role"] = project_role(value.role).into();
+                Ok(body)
+            }
+            Self::ProjectRoleChange(value) => Ok(serde_json::json!({
+                "id": value.id,
+                "project": value.project,
+                "organisationMemberId": value.organisation_member_id,
+                "displayName": value.display_name,
+                "changedBy": {
+                    "organisationMemberId": value.changed_by.organisation_member_id,
+                    "displayName": value.changed_by.display_name,
+                },
+                "from": value.from.map(project_role),
+                "to": value.to.map(project_role),
+                "changedAt": value.changed_at,
+            })),
             Self::ProjectKey(value) => serde_json::to_value(value),
             Self::SetupAudit(value) => serde_json::to_value(value),
+            Self::Operator(value) => {
+                let mut body = serde_json::to_value(value)?;
+                body["displayName"] = serde_json::to_value(&value.display_name)?;
+                Ok(body)
+            }
             Self::Account(value) => serde_json::to_value(value),
         }
+    }
+}
+
+fn project_role(role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Admin => "admin",
+        ProjectRole::Member | ProjectRole::Viewer => "member",
     }
 }
 
@@ -145,6 +175,11 @@ impl WatchMessage {
     pub fn change(record: ChangeRecord, sealed_cursor: String) -> serde_json::Result<Option<Self>> {
         let subject = match record.subject {
             Subject::Account(_) => return Ok(None),
+            // Models have no watch: their copies report progress all the time.
+            Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            }) => return Ok(None),
             Subject::Installation => match &record.change {
                 Change::Upsert {
                     resource: Resource::Installation(value),
@@ -156,6 +191,10 @@ impl WatchMessage {
                 },
                 _ => return Ok(None),
             },
+            Subject::Object(Object {
+                collection: Collection::ProjectRoleChanges { .. } | Collection::Operators,
+                ..
+            }) => return Ok(None),
             Subject::Object(object) => WireSubject::from(object),
         };
         let frame = match record.change {
@@ -197,7 +236,10 @@ impl From<Object> for WireSubject {
                 PermanentKind::Route => "route",
             },
             Collection::Ephemeral { .. } => "ephemeral",
-            Collection::LiveVolumes { .. }
+            Collection::ProjectRoleChanges { .. }
+            | Collection::Models
+            | Collection::Operators
+            | Collection::LiveVolumes { .. }
             | Collection::VolumeReferences { .. }
             | Collection::VolumeEngineFloors { .. }
             | Collection::PermanentLive { .. }

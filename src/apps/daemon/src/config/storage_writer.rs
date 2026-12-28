@@ -623,7 +623,7 @@ async fn service_volume_set_binds_only_verified_writers_for_the_committed_permit
     // pulled or executed by this fixture.
     assert!(matches!(
         launch::replica_spec_with_volumes(service, &BTreeMap::new(), 64, bindings),
-        Err(launch::LaunchRefusal::ImageMissing(id)) if id == service.containers[0].image.id
+        Err(launch::LaunchRefusal::ImageMissing(id)) if id == service.containers[0].image.key()
     ));
 
     stop(&f, work).await;

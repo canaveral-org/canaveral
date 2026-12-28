@@ -590,7 +590,8 @@ mod linux {
                     name: "app".into(),
                     image: ImageRef {
                         id: Uuid::from_u128(6),
-                    },
+                    }
+                    .into(),
                     resources: Resources::default(),
                     volumes: vec![ServiceVolumeRef {
                         id: volume,
@@ -602,7 +603,9 @@ mod linux {
                     restart_policy: RestartPolicy::OnFailure,
                     command: None,
                     args: None,
+                    environment: None,
                 }],
+                stopped: false,
             };
             // Exercise the runtime index only. No mount or guest ownership is required.
             let mut pins = DirectoryBindings::new();

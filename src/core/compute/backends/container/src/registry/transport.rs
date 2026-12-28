@@ -147,6 +147,8 @@ impl<'a> Session<'a> {
         match response.status() {
             StatusCode::OK => Ok(response),
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(PullError::Authentication),
+            StatusCode::NOT_FOUND => Err(PullError::NotFound),
+            StatusCode::TOO_MANY_REQUESTS => Err(PullError::RateLimited),
             _ => Err(PullError::Status),
         }
     }
@@ -156,11 +158,15 @@ impl<'a> Session<'a> {
         self.client
             .check_url(&endpoint, PullError::Authentication)?;
         let scope = format!("repository:{}:pull", self.name.repository);
+        // Only our own scope is ever asked for. Amazon's challenge names a scope
+        // that says nothing about a repository. One for another repository is
+        // refused before a login is sent.
+        let foreign = |asked: &str| asked.starts_with("repository:") && asked != scope;
         if endpoint.query().is_some()
             || challenge
                 .scope
-                .as_ref()
-                .is_some_and(|value| *value != scope)
+                .as_deref()
+                .is_some_and(|asked| asked.split(' ').any(foreign))
         {
             return Err(PullError::Authentication);
         }
@@ -409,13 +415,24 @@ fn content_type(headers: &HeaderMap) -> Option<&str> {
         })
 }
 
-fn check_blob_type(headers: &HeaderMap, blob: &Blob) -> Result<(), PullError> {
+pub(super) fn check_blob_type(headers: &HeaderMap, blob: &Blob) -> Result<(), PullError> {
     if single_header(headers, CONTENT_TYPE.as_str())?.is_some_and(|media| {
         let media = media
             .split_once(';')
             .map_or(media, |(media, _)| media)
             .trim();
-        media != "application/octet-stream" && media != blob.media_type
+        // The digest decides what the bytes are; this only names a wrong
+        // answer, such as a sign-in page, before reading it. Quay sends some
+        // layers from Amazon S3, which uses the second name for a file without
+        // a type. Amazon ECR sends the empty layer under a gzip name.
+        ![
+            "application/octet-stream",
+            "binary/octet-stream",
+            "application/gzip",
+            "application/x-gzip",
+        ]
+        .contains(&media)
+            && media != blob.media_type
     }) {
         return Err(PullError::MediaType);
     }

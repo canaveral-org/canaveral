@@ -18,7 +18,7 @@ use super::common::{
 /// own only. Another organisation comes first by name here.
 #[gpui_kit::test]
 async fn an_operator_starts_in_an_organisation_of_their_own(cx: &mut TestAppContext) {
-    let work = tempfile::tempdir().unwrap();
+    let work = common::private_folder();
     let (daemon, address) = Daemon::start(work.path());
     let origin = ApiOrigin::new(format!("http://{address}").parse().unwrap()).unwrap();
     let anonymous =
