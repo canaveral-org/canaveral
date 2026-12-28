@@ -80,7 +80,7 @@ async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
         )
         .await
         .assert_status(204);
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let path = format!("{}/routes/{}/hostname", f.project_path(), id(995));
     let verify_path = format!("{path}/verification");
     let body = json!({"routeGeneration":1,"nodes":[f.node]});
@@ -241,7 +241,7 @@ async fn hostname_claim_verifies_replays_hides_and_withdraws_via_http() {
 async fn http_refuses_new_cvl_names_before_proposal_and_keeps_committed_ones() {
     let f = Fixture::build_with_ingress(true).await;
     ingress_cases::seed_hostnames(&f, false).await;
-    let owner_actor = session_actor(f.auth("project_owner"));
+    let owner_actor = session_actor(f.auth("project_admin"));
     let route = |n| Object {
         collection: Collection::Permanent {
             project: f.project,
@@ -319,7 +319,7 @@ async fn http_refuses_new_cvl_names_before_proposal_and_keeps_committed_ones() {
     assert_eq!(legacy_claim.hostname, "legacy.cvl");
 
     let server = f.serve().await;
-    let owner = f.auth("project_owner");
+    let owner = f.auth("project_admin");
     let routes = format!("{}/routes", f.project_path());
     let path = |n: u128| format!("{routes}/{}", id(n));
     let body = |hostname: &str| json!({ "spec": spec(hostname) });
