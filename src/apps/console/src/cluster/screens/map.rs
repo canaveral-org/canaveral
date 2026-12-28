@@ -528,7 +528,7 @@ impl MapView {
                 .flex_col()
                 .items_center()
                 .gap(kit::points(6.))
-                .child(gauge(part(of.used), part(of.reserved), 54., color, cx))
+                .child(gauge(name, part(of.used), part(of.reserved), 54., color))
                 .child(
                     div()
                         .text_size(kit::points(11.))
@@ -662,14 +662,14 @@ impl MapView {
     fn small(&self, machine: &Machine, cx: &Context<Self>) -> AnyElement {
         let colors = kit::colors(cx);
         let gone = machine.condition.is_gone();
-        let gauge = |of: map::Gauge, color| {
+        let gauge = |name, of: map::Gauge, color| {
             let text = of.used.map(|share| format!("{}%", share.percent()));
             let text = text.unwrap_or_else(|| "–".into());
             div()
                 .flex()
                 .items_center()
                 .gap(kit::points(5.))
-                .child(gauge(part(of.used), part(of.reserved), 18., color, cx))
+                .child(gauge(name, part(of.used), part(of.reserved), 18., color))
                 .child(div().text_size(kit::points(11.)).child(text))
         };
         let tiles = &machine.tiles;
@@ -696,8 +696,16 @@ impl MapView {
                                     .child(words::NO_APPS),
                             );
                         }
-                        this.child(gauge(machine.processor, hue::processor(cx)))
-                            .child(gauge(machine.memory, hue::memory(cx)))
+                        this.child(gauge(
+                            words::PROCESSOR,
+                            machine.processor,
+                            hue::processor(cx),
+                        ))
+                        .child(gauge(
+                            words::MEMORY,
+                            machine.memory,
+                            hue::memory(cx),
+                        ))
                     }),
             )
             .child(
