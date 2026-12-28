@@ -68,6 +68,7 @@ pub(in crate::apply) fn internal_command(mutation: &Mutation) -> bool {
     matches!(
         mutation,
         Mutation::AdmitEphemeral { .. }
+            | Mutation::AdmitOfferedEphemeral { .. }
             | Mutation::ReadyEphemeral { .. }
             | Mutation::FailEphemeral { .. }
             | Mutation::ExpireEphemeral { .. }
@@ -203,6 +204,27 @@ pub(super) fn assigned(reader: &impl Reader, lease_id: Uuid) -> Decision<Option<
         }
         _ => Err(StoreError::Corrupt.into()),
     }
+}
+
+/// Every request that still holds capacity on `node`, ended ones included
+/// until the node confirms that they are gone.
+pub(in crate::apply) fn on_node(
+    reader: &impl Reader,
+    node: NodeActor,
+) -> Decision<Vec<EphemeralRequest>> {
+    let ledger = mutation::cluster_view::ledger(&OwnerView::reader(reader), node.node_id)?;
+    let mut found = Vec::new();
+    for (id, reservation) in &ledger.reservations {
+        if reservation.bucket != Bucket::Ephemeral {
+            continue;
+        }
+        if let Some(value) = assigned(reader, *id)? {
+            if value.lease.is_some_and(|lease| lease.node == node) {
+                found.push(value);
+            }
+        }
+    }
+    Ok(found)
 }
 
 pub(in crate::apply) fn fence_lease(
@@ -363,8 +385,14 @@ pub(in crate::apply) fn prepare(
             records::stage(&mut plan, QueueKey, queue);
             put_request(&mut plan, value)?;
         }
-        Mutation::AdmitEphemeral { expected, lease_id } => {
-            if choose(reader, at)? != Some(*expected) {
+        Mutation::AdmitEphemeral { expected, lease_id }
+        | Mutation::AdmitOfferedEphemeral { expected, lease_id } => {
+            let holds = if matches!(command.mutation, Mutation::AdmitEphemeral { .. }) {
+                choose(reader, at)? == Some(*expected)
+            } else {
+                still_admissible(reader, at, expected)?
+            };
+            if !holds {
                 return Err(ErrorCode::EphemeralAdmissionChanged.into());
             }
             let mut value = live(

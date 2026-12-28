@@ -146,6 +146,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         // The lease may be on any node; the domain checks the actor's active
         // control role.
         Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }
         | Mutation::CancelEphemeralPreemption { .. }
@@ -261,6 +262,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::AdvanceClock { .. }
         | Mutation::RemotePlacement { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::ExpireEphemeral { .. }
         | Mutation::NoticeEphemeralPreemption { .. }

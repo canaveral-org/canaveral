@@ -44,9 +44,9 @@ use records::{
 pub(super) use cleanup::{maintain, record_terminal, scan_expiry};
 #[cfg(any(test, feature = "testing"))]
 pub(super) use invariants::check_invariants;
-pub(super) use lifecycle::{bind, guard, internal_command};
+pub(super) use lifecycle::{bind, guard, internal_command, on_node};
 pub(super) use policy::{ceiling, read_policy};
-pub(super) use queue::{choose, explain, queue, relative_queue_deadline, waiting};
+pub(super) use queue::{choose, choose_offered, explain, queue, relative_queue_deadline, waiting};
 // The records the store keeps for Environment.
 pub(super) use hold::{Hold, HoldRef};
 pub(super) use queue::{Queue, Service};

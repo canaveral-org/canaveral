@@ -1730,6 +1730,14 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             scheduler_control(reader, identity)?;
             View::EphemeralAdmission(environment::choose(reader, at)?)
         }
+        QueryKind::PlanOfferedEphemeral(ref offers) => {
+            scheduler_control(reader, identity)?;
+            View::EphemeralAdmission(environment::choose_offered(reader, at, offers)?)
+        }
+        QueryKind::NodeEphemerals { node } => {
+            scheduler_control(reader, identity)?;
+            View::NodeEphemerals(environment::on_node(reader, node)?)
+        }
         QueryKind::ScanEphemeralExpiry(cursor) => {
             scheduler_control(reader, identity)?;
             View::EphemeralExpiry(environment::scan_expiry(reader, at, cursor)?)

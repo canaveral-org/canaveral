@@ -78,6 +78,8 @@ enum Operation {
         about = "Accept this host's control nodes for an executor that serves its daemon on a socket"
     )]
     HostExecutorTrustControl(crate::node_enrolment::executor::TrustControl),
+    #[command(about = "Run microVMs on this enrolled Linux worker, as root")]
+    MicrovmHost(crate::node_enrolment::microvm::Host),
     #[command(about = "Replace this node's local mesh key while the daemon is stopped")]
     MeshRotateLocal {
         #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
@@ -204,6 +206,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             worker.run().await?;
             Ok(None)
         }
+        Operation::MicrovmHost(host) => {
+            host.run().await?;
+            Ok(None)
+        }
         Operation::MeshRotateLocal { state_dir, system } => {
             let state = config::state_path(system, state_dir)?;
             crate::node_enrolment::mesh::IdentityFile::rotate(&state)?;
@@ -276,6 +282,7 @@ mod tests {
             "host-executor",
             "host-executor-clear-namespace",
             "host-executor-trust-control",
+            "microvm-host",
             "mesh-rotate-local",
             "vm-placement",
             "status",

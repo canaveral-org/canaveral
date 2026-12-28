@@ -607,7 +607,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

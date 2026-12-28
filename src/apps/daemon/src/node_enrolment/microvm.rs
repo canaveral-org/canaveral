@@ -1,0 +1,179 @@
+//! MicroVMs between a worker and control. The worker's microVM process opens
+//! every connection: it says what it can start now and what became of its
+//! leases, and control answers with every lease the node still holds.
+
+use super::*;
+use canaveral_domain::{
+    EphemeralImage, EphemeralKind, EphemeralOffer, EphemeralRequest, Resources, WorkloadKind,
+};
+use canaverald::ephemeral_scheduler::Offers;
+use std::{collections::BTreeSet, path::PathBuf};
+
+/// Bounds that keep a poll within one request frame.
+pub(super) const MAX_IMAGES: usize = 32;
+pub(super) const MAX_IMAGE_NAME: usize = 128;
+pub(super) const MAX_REPORTS: usize = 16;
+pub(super) const REPLY_BYTES: usize = 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Poll {
+    /// Absent while the node cannot start a microVM.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) capacity: Option<Capacity>,
+    pub(super) reports: Vec<Report>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Capacity {
+    pub(super) vcpus: u16,
+    pub(super) memory_mib: u64,
+    pub(super) images: BTreeSet<EphemeralImage>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Report {
+    pub(super) project: ProjectScope,
+    pub(super) request_id: Uuid,
+    pub(super) generation: u64,
+    pub(super) lease_id: Uuid,
+    pub(super) outcome: LeaseOutcome,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum LeaseOutcome {
+    /// The guest's agent answered.
+    Ready,
+    /// The microVM ended early or never started, and nothing of it is left.
+    Failed,
+    /// The lease had ended, and nothing of the microVM is left.
+    Removed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Leases {
+    /// The committed clock, read after the leases.
+    pub(super) at: canaveral_domain::Timestamp,
+    pub(super) leases: Vec<EphemeralRequest>,
+}
+
+impl Report {
+    fn mutation(self) -> Mutation {
+        let Self {
+            project,
+            request_id,
+            generation,
+            lease_id,
+            outcome,
+        } = self;
+        match outcome {
+            LeaseOutcome::Ready => Mutation::ReadyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            },
+            LeaseOutcome::Failed => Mutation::FailEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            },
+            LeaseOutcome::Removed => Mutation::DestroyEphemeral {
+                project,
+                request_id,
+                generation,
+                lease_id,
+            },
+        }
+    }
+}
+
+/// Answer one poll of an authenticated node.
+pub(super) async fn answer(
+    store: &canaveral_store::SqliteStore,
+    signal: Option<&canaverald::ChangeSignal>,
+    offers: &Offers,
+    controller: NodeActor,
+    node: NodeActor,
+    poll: Poll,
+) -> Result<Leases, Failure> {
+    let valid = poll.reports.len() <= MAX_REPORTS
+        && poll.capacity.as_ref().is_none_or(|capacity| {
+            capacity.images.len() <= MAX_IMAGES
+                && capacity
+                    .images
+                    .iter()
+                    .all(|image| image.name.len() <= MAX_IMAGE_NAME)
+        });
+    if !valid {
+        return Err(Failure::Api(ErrorCode::InvalidRequest));
+    }
+    for report in poll.reports {
+        let id = Uuid::new_v4();
+        let operation = Operation {
+            id,
+            fingerprint: Fingerprint::of(id.as_bytes()),
+        };
+        let actor = Actor::Node(node);
+        match control::propose(store, signal, actor, report.mutation(), Some(operation)).await {
+            // The request moved on. The leases below say how.
+            Ok(_) | Err(Failure::Api(ErrorCode::EphemeralTransition | ErrorCode::NotFound)) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    match poll.capacity {
+        Some(capacity) => offers.record(EphemeralOffer {
+            node,
+            kind: EphemeralKind::LinuxSandbox,
+            workload_kind: WorkloadKind::General,
+            largest: Resources {
+                cpu_millicores: u64::from(capacity.vcpus) * 1000,
+                memory_bytes: capacity.memory_mib.saturating_mul(1 << 20),
+                // The node's disk budget bounds this.
+                disk_bytes: u64::MAX,
+                gpu_memory_bytes: 0,
+            },
+            images: capacity.images,
+        }),
+        None => offers.withdraw(node.node_id),
+    }
+    let reply = store
+        .read(Query {
+            actor: Actor::Node(controller),
+            at: 0,
+            kind: QueryKind::NodeEphemerals { node },
+        })
+        .await
+        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        .map_err(Failure::Api)?;
+    let View::NodeEphemerals(leases) = reply.value else {
+        return Err(crypto_error());
+    };
+    Ok(Leases {
+        at: placement::committed_clock(store).await?,
+        leases,
+    })
+}
+
+/// Runs microVMs on this enrolled Linux worker.
+#[derive(clap::Args)]
+pub(crate) struct Host {
+    #[arg(long, env = "CANAVERAL_CORE_STATE_DIR")]
+    pub(super) state_dir: PathBuf,
+    /// The node's microVM settings and images. Without the file the node
+    /// offers no image.
+    #[arg(long, default_value = "/etc/canaveral/microvm.json")]
+    pub(super) config: PathBuf,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Host {
+    pub(crate) async fn run(self) -> Result<(), Failure> {
+        Err(local("microvm_host_requires_linux"))
+    }
+}

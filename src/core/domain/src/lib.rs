@@ -54,9 +54,10 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralKind, EphemeralLease,
-    EphemeralNotice, EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope,
-    EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralImage, EphemeralKind,
+    EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy, EphemeralPreemption,
+    EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState, ImageSource, LeaseScope,
+    LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,

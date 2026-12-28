@@ -54,6 +54,7 @@ during setup. Move it offline and keep it secret.
 | `host-executor` | Run the container supervisor (Linux). |
 | `host-executor-clear-namespace` | Remove a stale container namespace. Stop the executor first. |
 | `host-executor-trust-control` | Accept this host's control nodes for an executor behind a socket. Stop the executor first. |
+| `microvm-host` | Run [microVMs](#microvms) on this enrolled worker (Linux, as root). |
 | `vm-placement` | Export this host's VM supervisor placement pins. |
 
 `--output json` works with every command. `--version` prints the version,
@@ -112,6 +113,37 @@ Other variables:
 | `CANAVERAL_HOST_EXECUTOR_SOCKET` | Socket of `host-executor`, when it runs under an account of its own |
 
 Logs are JSON lines on stderr.
+
+## MicroVMs
+
+A worker with `/dev/kvm` runs sandbox requests as microVMs while
+`canaverald microvm-host` runs beside its daemon, as root. The process
+downloads the engine this version pins and checks its digest. It reads
+`/etc/canaveral/microvm.json`, or the file from `--config`. Only root may be
+able to change it:
+
+```json
+{
+  "vcpus": 4,
+  "memoryMib": 8192,
+  "images": [
+    {
+      "project": { "organisationId": "…", "projectId": "…" },
+      "name": "small",
+      "directory": "/var/lib/canaveral-images/small"
+    }
+  ]
+}
+```
+
+`vcpus` and `memoryMib` are the largest microVM the node starts. The node's
+ephemeral budget bounds all of them together. An image directory is the output
+of `tools/build/microvm-image/build.sh`. A request uses the image by its name
+and asks for whole processors and whole mebibytes. Without internet access, set
+`engineArchive` to a local copy of the engine's release archive.
+
+A node without KVM logs `microvm_host_kvm_missing` and gets no requests.
+Control hands out requests only while it has one voter.
 
 ## State and backups
 

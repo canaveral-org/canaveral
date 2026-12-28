@@ -2015,6 +2015,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::SubmitEphemeral { .. }
         | Mutation::CancelEphemeral { .. }
         | Mutation::AdmitEphemeral { .. }
+        | Mutation::AdmitOfferedEphemeral { .. }
         | Mutation::ReadyEphemeral { .. }
         | Mutation::RenewEphemeral { .. }
         | Mutation::ReleaseEphemeral { .. }

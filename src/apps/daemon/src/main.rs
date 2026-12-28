@@ -12,6 +12,8 @@ mod local_cli;
 #[cfg(unix)]
 mod local_status;
 #[cfg(unix)]
+mod microvm_scheduler;
+#[cfg(unix)]
 mod node_enrolment;
 #[cfg(unix)]
 mod private_file;

@@ -516,6 +516,7 @@ pub(crate) fn handler_owner(mutation: &Mutation) -> Owner {
         | M::SubmitEphemeral { .. }
         | M::CancelEphemeral { .. }
         | M::AdmitEphemeral { .. }
+        | M::AdmitOfferedEphemeral { .. }
         | M::ReadyEphemeral { .. }
         | M::RenewEphemeral { .. }
         | M::ReleaseEphemeral { .. }

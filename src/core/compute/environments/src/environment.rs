@@ -310,6 +310,53 @@ pub struct EphemeralRequest {
     pub lease: Option<EphemeralLease>,
 }
 
+/// An image a node keeps for one project.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EphemeralImage {
+    pub project: ProjectScope,
+    pub name: String,
+    pub architecture: String,
+}
+
+/// What a node says it can start now. A node without KVM makes no offer, so
+/// it is never planned for this work.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EphemeralOffer {
+    pub node: NodeActor,
+    pub kind: EphemeralKind,
+    pub workload_kind: WorkloadKind,
+    /// The largest environment the node starts.
+    pub largest: Resources,
+    pub images: BTreeSet<EphemeralImage>,
+}
+
+impl EphemeralOffer {
+    pub fn covers(&self, project: ProjectScope, spec: &EphemeralSpec) -> bool {
+        let resources = spec.resources;
+        let whole = |amount: u64, unit: u64| amount != 0 && amount.is_multiple_of(unit);
+        // A microVM gets whole processors, whole mebibytes and whole sectors.
+        let shaped = self.kind != EphemeralKind::LinuxSandbox
+            || (whole(resources.cpu_millicores, 1000)
+                && whole(resources.memory_bytes, 1 << 20)
+                && whole(resources.disk_bytes, 512));
+        shaped
+            && spec.kind == self.kind
+            && spec.workload_kind == self.workload_kind
+            && spec.image_source == ImageSource::Installation
+            && spec.access.is_empty()
+            && resources.cpu_millicores <= self.largest.cpu_millicores
+            && resources.memory_bytes <= self.largest.memory_bytes
+            && resources.disk_bytes <= self.largest.disk_bytes
+            && resources.gpu_memory_bytes <= self.largest.gpu_memory_bytes
+            && self.images.contains(&EphemeralImage {
+                project,
+                name: spec.image.clone(),
+                architecture: spec.architecture.clone(),
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EphemeralAdmission {

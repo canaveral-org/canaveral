@@ -3,8 +3,8 @@
 use super::{journal, spec, MediaRefusal, ResolvedBoot};
 use canaveral_agent_protocol::boot::sandbox_command_line;
 use canaveral_domain::{
-    EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource, NodeActor,
-    ProjectScope, Timestamp, Version, WorkloadKind,
+    EphemeralImage, EphemeralKind, EphemeralRequest, EphemeralState, Fingerprint, ImageSource,
+    NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
     Architecture, Boot, ContinuousInstant, Driver, DriverError, InstanceHandle, Network, Probe,
@@ -12,6 +12,7 @@ use canaveral_vm::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeSet,
     fs::{self, File, OpenOptions},
     io,
     os::unix::{
@@ -290,6 +291,52 @@ impl LinuxMicroVm {
     /// time spent in the read, queue or driver.
     pub fn clock_sample(&self) -> Result<ContinuousInstant, LeaseError> {
         Ok(self.provider.now()?)
+    }
+
+    /// The images this node can start.
+    pub fn images(&self) -> BTreeSet<EphemeralImage> {
+        self.images
+            .iter()
+            .map(|image| EphemeralImage {
+                project: image.project,
+                name: image.name.clone(),
+                architecture: match image.architecture {
+                    Architecture::X86_64 => "x86_64",
+                    Architecture::Aarch64 => "aarch64",
+                }
+                .into(),
+            })
+            .collect()
+    }
+
+    /// Every lease this node has a journal for.
+    pub fn leases(&self) -> Result<Vec<Uuid>, LeaseError> {
+        let mut leases = Vec::new();
+        for entry in fs::read_dir(&self.root)? {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
+                leases.extend(
+                    path.file_stem()
+                        .and_then(|stem| stem.to_str()?.parse::<Uuid>().ok()),
+                );
+            }
+        }
+        Ok(leases)
+    }
+
+    /// Remove the microVM and the journal of a lease that control no longer
+    /// counts on this node.
+    pub fn forget(&self, lease_id: Uuid) -> Result<(), LeaseError> {
+        let _lock = self.lock(lease_id)?;
+        let path = self.root.join(format!("{lease_id}.json"));
+        if let Some(mut record) = journal::read::<Record>(&path)? {
+            self.remove(&path, &mut record)?;
+            fs::remove_file(&path)?;
+        }
+        Ok(())
     }
 
     /// Open the agent channel of a lease whose guest is ready. The stream

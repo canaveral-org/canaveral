@@ -1797,6 +1797,7 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
+            | Reply::MicroVmV1 { .. }
             | Reply::OutputOfferV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
@@ -2017,15 +2018,13 @@ pub(super) async fn send_metrics(
         .min()
 }
 
+/// Connect to control with this node's certificate, for a process beside the
+/// daemon that reads the enrolment from disk.
 #[cfg(target_os = "linux")]
-pub(super) async fn poll_output(
+pub(super) async fn connect_as(
     state: &MemberState,
     expected: SubjectId,
-    retained: Vec<canaverald::container_output::Slot>,
-    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
-    expire: impl Fn(Vec<canaverald::container_output::Slot>),
-) -> Result<(), Failure> {
-    use canaverald::container_output::{Tail, FRAME_BYTES};
+) -> Result<tokio_rustls::client::TlsStream<TcpStream>, Failure> {
     let (subject, key) = state.local_identity()?;
     if subject != expected {
         return Err(crypto_error());
@@ -2033,7 +2032,7 @@ pub(super) async fn poll_output(
     let Phase::Active { certificate } = &state.phase else {
         return Err(crypto_error());
     };
-    let mut stream = connect(
+    let stream = connect(
         &state.endpoints,
         &state.authorities,
         Some((&key, certificate)),
@@ -2045,6 +2044,19 @@ pub(super) async fn poll_output(
         &state.authorities,
         state.checkpoint.as_ref(),
     )?;
+    Ok(stream)
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn poll_output(
+    state: &MemberState,
+    expected: SubjectId,
+    retained: Vec<canaverald::container_output::Slot>,
+    read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
+    expire: impl Fn(Vec<canaverald::container_output::Slot>),
+) -> Result<(), Failure> {
+    use canaverald::container_output::{Tail, FRAME_BYTES};
+    let mut stream = connect_as(state, expected).await?;
     write_frame(
         &mut stream,
         &Request::OutputPollV1 {
