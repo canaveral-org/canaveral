@@ -310,6 +310,32 @@ async fn project_admin_and_member_commands_send_public_wire_roles() {
         assert_eq!(updated["role"], wire);
     }
 
+    // Text output also says what the person can do from now on. It goes to
+    // stderr, and JSON output has nothing besides the member.
+    for (role, expected) in [
+        (
+            "admin",
+            "is now an admin of this project. They can build in it",
+        ),
+        (
+            "member",
+            "is now a member of this project. They can use its apps",
+        ),
+    ] {
+        let mut edit = scope.to_vec();
+        edit.extend(["update", &member, "--version", "1", role]);
+        let told = session.run_with_output("text", &edit).await;
+        assert!(told.status.success());
+        let note = String::from_utf8_lossy(&told.stderr);
+        assert!(note.contains(expected), "{note}");
+        let shown: Value = serde_json::from_slice(&told.stdout).unwrap();
+        assert_eq!(shown["role"], role);
+        let quiet = session.run(&edit).await;
+        assert!(quiet.status.success());
+        assert!(quiet.stderr.is_empty());
+    }
+    assert_eq!(api.requests().len(), 4);
+
     let mut demote = scope.to_vec();
     demote.extend(["update", &member, "--version", "3", "member"]);
     let refused = session.run(&demote).await;
