@@ -26,6 +26,7 @@ mod preemption;
 mod queue;
 mod records;
 pub(crate) use records::memory_assignment_ids;
+pub(super) use records::{generation_counter, is_generation_counter};
 
 use hold::*;
 // Shadows the Identity `grant` that `super::*` brings in.
@@ -44,7 +45,7 @@ use records::{
 pub(super) use cleanup::{maintain, record_terminal, scan_expiry};
 #[cfg(any(test, feature = "testing"))]
 pub(super) use invariants::check_invariants;
-pub(super) use lifecycle::{bind, guard, internal_command, on_node};
+pub(super) use lifecycle::{bind, guard, internal_command, on_node, raise_version};
 pub(super) use policy::{ceiling, read_policy};
 pub(super) use queue::{
     choices, choose, choose_offered, explain, line, open_to, queue, relative_queue_deadline,

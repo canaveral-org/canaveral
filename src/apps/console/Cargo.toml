@@ -34,6 +34,18 @@ tempfile = "3"
 # The runtime the SDK's futures run on. See src/bridge.rs.
 tokio = { version = "1", features = ["rt-multi-thread", "time"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Whether the person has asked the system for more contrast. GPUI does not say.
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "NSAccessibility",
+    "NSWorkspace",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The same, from the desktop portal. GPUI Kit uses this version too.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
+futures-util = { version = "0.3", default-features = false }
+
 [dev-dependencies]
 canaveral-sdk = { path = "../../sdk/rust", features = ["stored-credentials", "testing"] }
 gpui-kit = { version = "~1.0", features = ["test-support"] }

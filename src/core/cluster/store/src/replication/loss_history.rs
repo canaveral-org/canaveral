@@ -712,6 +712,17 @@ pub(crate) fn discard_evidence(tx: &Connection, through: u64) -> StorageResult<(
     Ok(())
 }
 
+/// Drop every unresolved loss proposal of a control node that a restore
+/// replaces. Its log is gone, so none of them can still commit.
+pub(super) fn supersede(tx: &Connection) -> StorageResult<()> {
+    save_anchor(tx, None)?;
+    tx.execute_batch("DELETE FROM loss_positions; DELETE FROM loss_pins;")
+        .map_err(sql_error)?;
+    tx.execute("DELETE FROM raft_state WHERE key = ?1", [COMMITTED])
+        .map_err(sql_error)?;
+    Ok(())
+}
+
 pub(crate) fn pins_in(tx: &Connection, first: u64, last: u64) -> StorageResult<bool> {
     tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM loss_pins WHERE position BETWEEN ?1 AND ?2)",
