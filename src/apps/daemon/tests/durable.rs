@@ -6,6 +6,11 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[cfg(target_os = "linux")]
+#[path = "durable/microvm_host.rs"]
+mod microvm_host;
+#[path = "durable/secrets.rs"]
+mod secrets;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -41,6 +46,28 @@ struct WorkingDirectory {
 }
 
 impl WorkingDirectory {
+    /// The names in the runtime directory of a running daemon, once it has
+    /// written its status report. A start removes the old report, and each
+    /// write goes through a `.tmp` file that a kill can leave behind.
+    async fn settled_runtime_files(&self) -> std::collections::BTreeSet<String> {
+        timeout(TIMEOUT, async {
+            loop {
+                let names: std::collections::BTreeSet<_> =
+                    std::fs::read_dir(self.path().join("run"))
+                        .unwrap()
+                        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                        .filter(|name| !name.starts_with(".tmp"))
+                        .collect();
+                if names.contains("status.json") {
+                    return names;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the daemon wrote no status report")
+    }
+
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let config = root.path().join("config.json");
@@ -436,7 +463,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
         .await;
     let key_id = key["key"]["id"].as_str().unwrap();
     let port = daemon.address.port();
-    let setup_files = std::fs::read_dir(work.path().join("run")).unwrap().count();
+    let setup_files = work.settled_runtime_files().await;
     daemon.kill().await;
     daemon.logs.await.unwrap();
     let local = work.local_status().await;
@@ -490,10 +517,7 @@ async fn acknowledged_cli_writes_survive_sigkill() {
             .await["items"][0]["id"],
         key_id
     );
-    assert_eq!(
-        std::fs::read_dir(work.path().join("run")).unwrap().count(),
-        setup_files
-    );
+    assert_eq!(work.settled_runtime_files().await, setup_files);
     daemon.stop("-TERM").await;
 }
 
@@ -1419,9 +1443,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (61, 47));
+    assert_eq!((schema, raft), (68, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP49");
+    assert_eq!(snapshot, "CNVSNP56");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -1570,6 +1594,67 @@ async fn a_daemon_outlives_the_readers_of_its_output() {
     assert!(signalled.success());
     let ended = timeout(TIMEOUT, process.wait()).await.unwrap().unwrap();
     assert!(ended.success(), "{ended}");
+}
+
+/// Raft never goes on after a failed write, and every request fails then. The
+/// daemon ends itself, so that its service manager starts it again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn control_ends_after_a_failed_write_and_starts_again() {
+    use rustix::process::{prlimit, Pid, Resource, Rlimit};
+    for command in [Daemon::command, Daemon::replicated_command] {
+        let work = &WorkingDirectory::new();
+        // An operator session belongs to one address, so both starts share it.
+        let command = command(work, replication_address().port());
+        // A write past the limit then fails, instead of ending the process.
+        let mut limited = Command::new("/bin/sh");
+        limited
+            .args(["-c", "trap '' XFSZ; exec \"$@\"", "sh", BIN])
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut daemon = Daemon::from_child(limited.spawn().unwrap()).await;
+        daemon.login(work).await;
+        let created = daemon
+            .cli(work, &["org", "create", "Kept", "--self-owner"])
+            .await;
+
+        prlimit(
+            Pid::from_raw(daemon.process.id().unwrap() as i32),
+            Resource::Fsize,
+            Rlimit {
+                current: Some(1),
+                maximum: Some(1),
+            },
+        )
+        .unwrap();
+        // Control writes its clock every second.
+        let ended = timeout(TIMEOUT, daemon.process.wait())
+            .await
+            .expect("control kept running on a store that can't go on")
+            .unwrap();
+        assert_eq!(ended.code(), Some(2));
+        let logs = daemon.logs.await.unwrap().join("\n");
+        assert!(logs.contains("control_store_stopped"), "{logs}");
+        assert!(
+            logs.contains("control ended because its store could not read or save its data"),
+            "{logs}"
+        );
+
+        let mut again = Command::new(BIN);
+        again
+            .args(command.as_std().get_args())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let daemon = Daemon::from_child(again.spawn().unwrap()).await;
+        let kept = daemon.cli(work, &["org", "list"]).await;
+        assert_eq!(kept["items"][0]["id"], created["organisation"]["id"]);
+        daemon.stop("-TERM").await;
+    }
 }
 
 #[tokio::test]
@@ -1873,6 +1958,217 @@ async fn start_reporting_host(host: &WorkingDirectory) -> Child {
         )
     });
     child
+}
+
+/// Containers pin the single control node they start under, so another one
+/// would stop them for good. Every other membership change stays possible.
+#[tokio::test]
+async fn another_control_node_is_refused_while_a_service_exists() {
+    let control = WorkingDirectory::new();
+    let host = WorkingDirectory::new();
+    let mut daemon = Daemon::from_child(
+        Daemon::replicated_command(&control, 0)
+            .args(["--enrolment-bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    daemon.login(&control).await;
+    let candidate = join_replication_fixture(&daemon, &control, &host).await;
+    let shown = daemon.cli(&control, &["node", "show", &candidate]).await;
+    let version = shown["version"].as_u64().unwrap().to_string();
+    let roles = control.path().join("roles.json");
+    std::fs::write(&roles, br#"{"control":true,"host":[]}"#).unwrap();
+    let roles = roles.to_str().unwrap();
+    #[rustfmt::skip]
+    let grant = ["node", "update", &candidate, "--version", &version, "--roles-file", roles];
+    daemon.cli(&control, &grant).await;
+    let reserved = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let learner = learner_request(&host, reserved.local_addr().unwrap()).await;
+    let identity = learner["AddLearner"]["peer"]["identity"].clone();
+
+    let session: Value = serde_json::from_slice(&std::fs::read(&control.session).unwrap()).unwrap();
+    let token = session["token"].as_str().unwrap();
+    let client = Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(8))
+        .build()
+        .unwrap();
+    let send =
+        |method: reqwest::Method, path: String, version: Option<u64>, op: Uuid, body: Value| {
+            let mut request = client
+                .request(method, format!("{}/api/v1{path}", daemon.origin()))
+                .bearer_auth(token)
+                .header("Operation-Id", op.to_string());
+            if let Some(version) = version {
+                request = request.header("If-Match", format!("\"{version}\""));
+            }
+            if !body.is_null() {
+                request = request.json(&body);
+            }
+            async move {
+                let response = request.send().await.unwrap();
+                let status = response.status().as_u16();
+                let body = response.bytes().await.unwrap();
+                (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+            }
+        };
+    let submit = |op, body| {
+        let path = "/installation/control-membership".to_owned();
+        send(reqwest::Method::PUT, path, None, op, body)
+    };
+    let current = async || {
+        let status = daemon.cli(&control, &["node", "control-set"]).await;
+        let current = &status["current"];
+        json!({"term":current["term"],"index":current["index"],"leader":current["leader"]})
+    };
+    let prepare = async |op, change: &Value| {
+        let revision = current().await;
+        submit(
+            op,
+            json!({"action":"prepare","expectedRevision":revision,"change":change}),
+        )
+        .await
+    };
+    let apply = async |op| {
+        let revision = current().await;
+        submit(op, json!({"action":"apply","expectedRevision":revision})).await
+    };
+    let withdraw = async |op, prepared: &Value| {
+        let position = &prepared["position"];
+        submit(op, json!({"action":"withdraw","intentPosition":position})).await
+    };
+    let refused = |(status, body): (u16, Value)| {
+        assert_eq!(status, 409, "{body}");
+        assert_eq!(body["code"], "parent_not_empty", "{body}");
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Container services"), "{body}");
+    };
+
+    let organisation = Uuid::new_v4();
+    let owner = json!({"name":"Example","firstOwnerId":Uuid::new_v4(),"setup":null});
+    let path = format!("/organisations/{organisation}");
+    let (status, body) = send(reqwest::Method::PUT, path, None, Uuid::new_v4(), owner).await;
+    assert_eq!(status, 201, "{body}");
+    let project = format!("/organisations/{organisation}/projects/{}", Uuid::new_v4());
+    let owner = json!({"name":"Web","firstOwnerId":Uuid::new_v4()});
+    let (status, body) = send(
+        reqwest::Method::PUT,
+        project.clone(),
+        None,
+        Uuid::new_v4(),
+        owner,
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let create_service = async || {
+        let service = format!("{project}/services/{}", Uuid::new_v4());
+        let spec = json!({"spec": common::exchanges::service_spec()});
+        let (status, body) = send(
+            reqwest::Method::PUT,
+            service.clone(),
+            None,
+            Uuid::new_v4(),
+            spec,
+        )
+        .await;
+        assert_eq!(status, 201, "{body}");
+        service
+    };
+
+    // A service that arrives after the intent still holds the change back.
+    let held = Uuid::new_v4();
+    let (status, prepared) = prepare(held, &learner).await;
+    assert_eq!(status, 200, "{prepared}");
+    let service = create_service().await;
+    assert_eq!(prepare(held, &learner).await, (200, prepared.clone()));
+    refused(apply(held).await);
+    let (status, withdrawn) = withdraw(held, &prepared).await;
+    assert_eq!((status, &withdrawn["withdrawn"]), (200, &json!(true)));
+    refused(prepare(Uuid::new_v4(), &learner).await);
+
+    // The control node's own addresses can still change.
+    let mut own = identity.clone();
+    own["node_id"] = current().await["leader"].clone();
+    let endpoints = json!({"UpdateEndpoints":{"identity":own,"leaf_spki":null,
+        "endpoints":{"replication":[],"enrolment":[],"api":daemon.address}}});
+    let moved = Uuid::new_v4();
+    let (status, body) = prepare(moved, &endpoints).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(moved).await;
+    assert_eq!(status, 200, "{body}");
+
+    // Removing the service releases the change.
+    let read = |service: &str| {
+        send(
+            reqwest::Method::GET,
+            service.to_owned(),
+            None,
+            Uuid::new_v4(),
+            Value::Null,
+        )
+    };
+    let version = read(&service).await.1["version"].as_u64();
+    let (status, body) = send(
+        reqwest::Method::DELETE,
+        service.clone(),
+        version,
+        Uuid::new_v4(),
+        Value::Null,
+    )
+    .await;
+    assert!((200..300).contains(&status), "{status} {body}");
+    timeout(TIMEOUT, async {
+        while read(&service).await.0 != 404 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the service was not removed");
+    let added = Uuid::new_v4();
+    let (status, body) = prepare(added, &learner).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(added).await;
+    assert_eq!(status, 200, "{body}");
+
+    // Nobody could finish a change that keeps none of the current voters.
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    let (status, body) = prepare(Uuid::new_v4(), &replace).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
+
+    // Beside a service, a learner can neither join nor replace the only
+    // voter, but it can leave.
+    create_service().await;
+    let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
+    refused(prepare(Uuid::new_v4(), &promote).await);
+    refused(prepare(Uuid::new_v4(), &replace).await);
+    // The command line passes the explanation on.
+    let request = control.path().join("promote.json");
+    let revision = current().await;
+    let body = json!({"action":"prepare","expectedRevision":revision,"change":promote});
+    std::fs::write(&request, body.to_string()).unwrap();
+    let output = Command::new(common::client_binary())
+        .args(["--api", &daemon.origin(), "--session-file"])
+        .arg(&control.session)
+        .args(["node", "membership"])
+        .arg(&request)
+        .args(["--operation-id", &Uuid::new_v4().to_string()])
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    let explained = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{explained}");
+    assert!(explained.contains("Container services"), "{explained}");
+    let left = Uuid::new_v4();
+    let (status, body) = prepare(left, &json!({"RemoveLearner":{"identity":identity}})).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = apply(left).await;
+    assert_eq!(status, 200, "{body}");
+    daemon.stop("-TERM").await;
 }
 
 #[tokio::test]
@@ -2392,8 +2688,9 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         replicas.push((daemon, raft, join));
     }
 
+    let refusal = std::cell::RefCell::new(String::new());
     let follow = |live: Vec<SocketAddr>, op, body: Value| {
-        let submit = &submit;
+        let (submit, refusal) = (&submit, &refusal);
         async move {
             let mut candidates = live.iter().copied().cycle();
             let mut target = candidates.next().unwrap();
@@ -2410,6 +2707,8 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
                             target = hint
                                 .filter(|address| live.contains(address))
                                 .unwrap_or_else(|| candidates.next().unwrap());
+                            let problem = response.text().await.unwrap_or_default();
+                            refusal.replace(format!("{body}: {problem}"));
                         }
                         Err(error) if error.is_connect() || error.is_timeout() => {
                             target = candidates.next().unwrap();
@@ -2437,6 +2736,7 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let follow = &follow;
         let submit = &submit;
         let ca_files = &ca_files;
+        let refusal = &refusal;
         async move {
             let mut committed_archive = false;
             timeout(TIMEOUT, async {
@@ -2510,12 +2810,18 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
                         }
                     } else {
                         assert_eq!(problem["code"], "operation_conflict");
+                        refusal.replace(format!("{problem}: {}", control_set(live[0]).await));
                     }
                     tokio::time::sleep(Duration::from_millis(70 + seed % 61)).await;
                 }
             })
             .await
-            .expect("voter transition did not finish");
+            .unwrap_or_else(|_| {
+                panic!(
+                    "voter transition {op} did not finish; last refusal {}",
+                    refusal.borrow()
+                )
+            });
         }
     };
     let mut live = vec![leader.address];
@@ -2616,6 +2922,16 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
+        secrets::assert_refused_with_several_voters(
+            &client,
+            token,
+            organisation,
+            [follower.address, leader.address],
+        )
+        .await;
+    }
+    for work in [&control, &hosts[0], &hosts[1]] {
+        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
     }
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
@@ -2975,6 +3291,36 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
     assert_eq!(refused.status(), 400, "{}", refused.text().await.unwrap());
     let problem: Value = refused.json().await.unwrap();
     assert_eq!(problem["code"], "invalid_request");
+
+    // Two voters become one. The old pair must sign the configuration it
+    // leaves, so the departing voter signs too.
+    let elected = wait_for_raft_leader(surviving_work, |leader| leader["status"] == "known").await;
+    let (surviving, other) = if seed & 2 != 0 {
+        (&voters[2], &voters[1])
+    } else {
+        (&voters[1], &voters[2])
+    };
+    // A departing voter soon refuses reads, so the one that stays goes first.
+    let (last, departing, live) = if elected["nodeId"] == *surviving {
+        (surviving, other, vec![survivor.address, second.address])
+    } else {
+        (other, surviving, vec![second.address, survivor.address])
+    };
+    let shrink = Uuid::new_v4();
+    let change = json!({"Transition":{"voters":[last],
+        "departing":{(departing.as_str().unwrap()):"Remove"}}});
+    let prepared = follow(
+        live.clone(),
+        shrink,
+        json!({"action":"prepare","expectedRevision":fixed,"change":change}),
+    )
+    .await;
+    assert_eq!(prepared.status(), 200, "{}", prepared.text().await.unwrap());
+    finalize(live.clone(), shrink, fixed, false).await;
+    assert_eq!(
+        control_set(live[0]).await["current"]["voterSets"],
+        json!([[last]])
+    );
     second.stop("-TERM").await;
     survivor.stop("-TERM").await;
     eprintln!(
@@ -3710,7 +4056,7 @@ fn assert_absent(name: &str, bytes: &[u8], needles: &[Vec<u8>]) {
             !bytes
                 .windows(needle.len())
                 .any(|window| window == needle.as_slice()),
-            "{name} holds private recovery key material"
+            "{name} holds secret material"
         );
     }
 }
@@ -3873,4 +4219,98 @@ async fn recovery_key_lifecycle_keeps_private_keys_on_the_operator_machine() {
         }
     }
     assert!(scanned > 0);
+}
+
+/// The list of allowed hosts names none that exists, so no request leaves this
+/// machine, and the refusal is what comes back.
+#[tokio::test]
+async fn a_joined_machine_reports_and_removes_its_models() {
+    let (control, member) = (WorkingDirectory::new(), WorkingDirectory::new());
+    let mut daemon = Daemon::from_child(
+        Daemon::command(&control, 0)
+            .args(["--enrolment-bind", "127.0.0.1:0"])
+            .spawn()
+            .unwrap(),
+    )
+    .await;
+    daemon.login(&control).await;
+    let node = join_replication_fixture(&daemon, &control, &member).await;
+    std::fs::write(
+        &member.config,
+        br#"{"installed_join":true,"control":false,"model_download_hosts":["files.example.invalid"]}"#,
+    )
+    .unwrap();
+    member.stage_managed_join().await;
+
+    let session: Value = serde_json::from_slice(&std::fs::read(&control.session).unwrap()).unwrap();
+    let token = session["token"].as_str().unwrap();
+    let client = Client::new();
+    let model = format!("{}/api/v1/models/{}", daemon.origin(), Uuid::new_v4());
+    let call = |method: Method| {
+        client
+            .request(method, &model)
+            .bearer_auth(token)
+            .header("Operation-Id", Uuid::new_v4().to_string())
+    };
+    let added = call(Method::PUT)
+        .json(&json!({
+            "repository": "example/tiny",
+            "revision": "0".repeat(40),
+            "license": null,
+            "files": [{"path": "tiny.gguf", "sizeBytes": 5, "sha256": "a".repeat(64)}],
+            "nodes": [node],
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        added.status().is_success(),
+        "{}",
+        added.text().await.unwrap()
+    );
+
+    let mut child = member.managed_serve().spawn().unwrap();
+    let shown = timeout(TIMEOUT, async {
+        loop {
+            let shown: Value = call(Method::GET)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if shown["copies"][0]["progress"]["status"] == "refused" {
+                return shown;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not report its copy");
+    assert_eq!(shown["copies"][0]["nodeId"], node.as_str());
+    assert_eq!(shown["copies"][0]["progress"]["reason"], "host_not_allowed");
+
+    let version = shown["version"].as_u64().unwrap();
+    let removed = call(Method::DELETE)
+        .header("If-Match", format!("\"{version}\""))
+        .send()
+        .await
+        .unwrap();
+    assert!(
+        removed.status().is_success(),
+        "{}",
+        removed.text().await.unwrap()
+    );
+    // A machine asks again when it starts.
+    child.kill().await.unwrap();
+    let mut child = member.managed_serve().spawn().unwrap();
+    timeout(TIMEOUT, async {
+        while call(Method::GET).send().await.unwrap().status() != reqwest::StatusCode::NOT_FOUND {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the machine did not remove its copy");
+    child.kill().await.unwrap();
+    daemon.stop("-TERM").await;
 }

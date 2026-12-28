@@ -1,6 +1,8 @@
 use super::routed::{attach, connect_transit, controller, host, LINK, TRANSIT};
 use super::*;
 use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 /// A home: this fixture's namespace is the machine, `card0` its network
 /// card, and `ROUTER` both the home router and everything behind it.
@@ -11,6 +13,10 @@ const OTHER_CARD: &str = "card1";
 const ON_LINK: &str = "198.51.100.9";
 const HOST_PUBLIC: &str = "198.51.100.2";
 const DOCKER_USER: &str = "DOCKER-USER";
+/// The public resolvers, both behind the router.
+pub(super) const RESOLVERS: [&str; 2] = [PUBLIC, "93.184.216.53"];
+/// More records than one datagram carries.
+const MANY: u8 = 100;
 const TAKEOVERS: usize = 5;
 
 /// Answers every TCP connection to any address of its namespace.
@@ -22,12 +28,88 @@ pub(super) fn serve() {
     }
 }
 
+/// Opens `count` flows to `address`, one per port.
+pub(super) fn flows(address: Ipv4Addr, count: u16) {
+    let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+    for port in 0..count {
+        // An ICMP answer to an earlier packet shows up here.
+        let _ = socket.send_to(b"flow", (address, 20_000 + port));
+    }
+}
+
+/// Both resolvers, over UDP and TCP. The first one says nothing about
+/// `silent` names and fails for `broken` ones, the second only knows the
+/// rest, and neither answers `lost`.
+pub(super) fn resolve() {
+    let mut threads = Vec::new();
+    for (index, address) in RESOLVERS.into_iter().enumerate() {
+        let index = u8::try_from(index).unwrap() + 1;
+        let udp = std::net::UdpSocket::bind((address, 53)).unwrap();
+        let tcp = TcpListener::bind((address, 53)).unwrap();
+        threads.push(std::thread::spawn(move || {
+            let mut query = [0; 512];
+            loop {
+                let (count, client) = udp.recv_from(&mut query).unwrap();
+                if let Some(reply) = public_answer(index, &query[..count], false) {
+                    udp.send_to(&reply, client).unwrap();
+                }
+            }
+        }));
+        threads.push(std::thread::spawn(move || {
+            for client in tcp.incoming() {
+                let mut client = client.unwrap();
+                let mut length = [0; 2];
+                client.read_exact(&mut length).unwrap();
+                let mut query = vec![0; usize::from(u16::from_be_bytes(length))];
+                client.read_exact(&mut query).unwrap();
+                if let Some(reply) = public_answer(index, &query, true) {
+                    let length = u16::try_from(reply.len()).unwrap().to_be_bytes();
+                    client
+                        .write_all(&[&length, reply.as_slice()].concat())
+                        .unwrap();
+                }
+            }
+        }));
+    }
+    println!("ready");
+    for thread in threads {
+        thread.join().unwrap();
+    }
+}
+
+fn public_answer(resolver: u8, query: &[u8], tcp: bool) -> Option<Vec<u8>> {
+    let label = &query[13..13 + usize::from(query[12])];
+    let end = 12
+        + query[12..]
+            .windows(5)
+            .position(|end| end == [0, 0, 1, 0, 1])?
+        + 5;
+    let mut reply = query[..end].to_vec();
+    reply[2..4].copy_from_slice(&[0x81, 0x80]);
+    reply[6..12].fill(0);
+    let records = match (label, resolver) {
+        (b"lost", _) | (b"silent", 1) => return None,
+        (b"broken", 1) => {
+            reply[3] = 0x82;
+            return Some(reply);
+        }
+        (b"many", _) => MANY,
+        _ => 1,
+    };
+    reply[7] = records;
+    for _ in 0..records {
+        reply.extend([0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
+        reply.extend([203, 0, 113, resolver * 10 + u8::from(tcp)]);
+    }
+    Some(reply)
+}
+
 /// Sends to `address` without a pause until it is stopped.
-pub(super) fn flood(address: Ipv4Addr) {
+pub(super) fn flood(address: Ipv4Addr, ports: std::ops::Range<u16>) {
     let socket = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
     println!("ready");
     loop {
-        for port in 20_000..20_016 {
+        for port in ports.clone() {
             // An ICMP answer to an earlier packet shows up here.
             let _ = socket.send_to(b"flood", (address, port));
         }
@@ -126,6 +208,14 @@ fn counted(guest: Option<&Guest>, table: &str, chain: &str, needle: &str) -> u64
         .sum()
 }
 
+fn wait_until(done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(2), "nothing sent");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
 /// Counts new connections that arrive for anything but a public address.
 fn watch(guest: Option<&Guest>, public: &str) {
     let rules = format!(
@@ -187,6 +277,128 @@ fn link_index() -> String {
     link[0]["ifindex"].to_string()
 }
 
+/// Public names over the link, for `ask` and not for `beside` in the same
+/// project. `close` closes the link at the end.
+/// A routing or firewall change on the machine triggers the check by itself,
+/// and the check's own work does not trigger it for ever.
+fn changes_trigger_the_check(path: &mut InternetPath, resolvers: &[Ipv4Addr], denied: &[Ipv4Addr]) {
+    let changes = InternetChanges::listen().unwrap();
+    let (checks, stop) = (Mutex::new(Vec::new()), AtomicBool::new(false));
+    let mut slowest = Duration::ZERO;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !stop.load(Ordering::Relaxed) {
+                if changes.wait(Duration::from_millis(100)).unwrap() {
+                    let result = path.open(resolvers, denied);
+                    checks.lock().unwrap().push((Instant::now(), result.ok()));
+                }
+            }
+        });
+        let mut after = |wanted: Internet, change: &dyn Fn()| {
+            let start = Instant::now();
+            change();
+            let end = loop {
+                let last = checks.lock().unwrap().last().copied();
+                match last {
+                    Some((end, Some(result))) if end > start && result == wanted => break end,
+                    _ => std::thread::sleep(Duration::from_millis(1)),
+                }
+                if start.elapsed() > Duration::from_secs(5) {
+                    stop.store(true, Ordering::Relaxed);
+                    panic!("no check came to {wanted:?}, the last was {last:?}");
+                }
+            };
+            slowest = slowest.max(end - start);
+        };
+        let vpn_rule = |action: &str, priority: &[&str]| {
+            let rule = ["not", "fwmark", "51820", "table", "51820"];
+            ip(&[&["-4", "rule", action], &rule[..], priority].concat());
+        };
+        for _ in 0..5 {
+            let vpn = Internet::Closed(InternetBlock::UnsupportedLink);
+            after(vpn, &|| {
+                ip(&["route", "replace", "default", "dev", "vpn0"]);
+            });
+            after(Internet::Open, &|| default_route("192.168.7.1", CARD));
+            // Where the kernel puts it, and before the link's own rules.
+            for priority in [&[][..], &["priority", "100"]] {
+                after(vpn, &|| vpn_rule("add", priority));
+                after(Internet::Open, &|| vpn_rule("del", priority));
+            }
+            after(Internet::Closed(InternetBlock::Firewall), &|| {
+                super::nft(&["add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }"]);
+            });
+            after(Internet::Open, &|| {
+                super::nft(&["delete", "table", "inet", "strict"]);
+            });
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        let settled = checks.lock().unwrap().len();
+        std::thread::sleep(Duration::from_millis(500));
+        let quiet = checks.lock().unwrap().len() == settled;
+        stop.store(true, Ordering::Relaxed);
+        assert!(quiet, "the check triggers itself");
+    });
+    println!("native packet proof: 40 routing and firewall changes were each checked by themselves, the slowest within {} ms", slowest.as_millis());
+    assert!(slowest < Duration::from_secs(1), "{slowest:?}");
+}
+
+fn public_names(
+    resolver: &DnsServer,
+    router: &Guest,
+    ask: &Guest,
+    beside: &Guest,
+    close: impl FnOnce(),
+) {
+    let _resolvers = Server::start_as(&["--resolvers"], Some(router));
+    routed::nft(
+        router,
+        &["add chain inet seen queries { type filter hook input priority 300; policy accept; }; add rule inet seen queries udp dport 53 counter; add rule inet seen queries tcp dport 53 tcp flags syn counter"],
+    );
+    let queries = || counted(Some(router), "seen", "queries", "counter");
+    let query = |guest: &Guest, mode: &str, name: &str| {
+        routed::routed_client(guest, &[mode, "10.128.0.1", name], || {
+            resolver.poll_project(|_, _, _| None).unwrap();
+        })
+    };
+    let (udp, tcp) = ("--dns", "--routed-tcp-answer");
+    assert_eq!(query(ask, udp, "www.example"), "203.0.113.10");
+    assert_eq!(query(ask, tcp, "www.example"), "203.0.113.11");
+    for name in ["broken.example", "silent.example"] {
+        assert_eq!(query(ask, udp, name), "203.0.113.20", "{name}");
+        assert_eq!(query(ask, tcp, name), "203.0.113.21", "{name}");
+    }
+    assert_eq!(query(ask, udp, "lost.example"), "rcode 2");
+    // Cut over UDP, whole over TCP.
+    assert_eq!(query(ask, udp, "many.example"), "rcode 0");
+    assert_eq!(
+        query(ask, tcp, "many.example"),
+        vec!["203.0.113.11"; MANY.into()].join(" ")
+    );
+    // The first resolver got every question, the second one those of
+    // `broken`, `silent` and `lost`.
+    let asked = queries();
+    assert_eq!(asked, 9 + 5, "queries at the resolvers");
+    for mode in [udp, tcp] {
+        for name in [
+            "printer",
+            "nas.local",
+            "nas.home.arpa",
+            "4.3.20.172.in-addr.arpa",
+        ] {
+            assert_eq!(query(ask, mode, name), "rcode 3", "{name}");
+        }
+        assert_eq!(query(ask, mode, "missing.cvl"), "rcode 2");
+        assert_eq!(query(beside, mode, "www.example"), "rcode 5");
+    }
+    close();
+    for mode in [udp, tcp] {
+        assert_eq!(query(ask, mode, "www.example"), "rcode 2");
+    }
+    assert_eq!(queries(), asked, "a query left that had to stay");
+    println!("native packet proof: public names go to the configured resolvers over the link, only for the workload that asked, and fail when the link is closed");
+}
+
 pub(super) fn run() {
     // The machine: a card at home, a second card, a tailnet-style tunnel, a
     // published container. Docker has turned forwarding on.
@@ -197,10 +409,12 @@ pub(super) fn run() {
     card(OTHER_CARD, &other_router, "192.168.8");
     for (router, address) in [
         (&router, PUBLIC),
+        (&router, RESOLVERS[1]),
         (&router, CONTROL),
         (&router, "169.254.169.254"),
         (&router, "100.100.100.100"),
         (&other_router, PUBLIC),
+        (&other_router, RESOLVERS[1]),
     ] {
         let address = format!("{address}/32");
         ip(&["-n", router.0, "addr", "add", &address, "dev", "lo"]);
@@ -209,6 +423,9 @@ pub(super) fn run() {
     ip(&["addr", "add", &format!("{HOST_PUBLIC}/24"), "dev", CARD]);
     let neighbour = format!("{ON_LINK}/24");
     ip(&["-n", router.0, "addr", "add", &neighbour, "dev", "lan"]);
+    // A card that is off has an address, and no broadcast address.
+    ip(&["link", "add", "spare", "type", "dummy"]);
+    ip(&["addr", "add", "203.0.113.2/24", "dev", "spare"]);
     default_route("192.168.7.1", CARD);
     ip(&["tuntap", "add", "dev", "vpn0", "mode", "tun"]);
     ip(&["addr", "add", "100.64.0.2/32", "dev", "vpn0"]);
@@ -292,26 +509,29 @@ pub(super) fn run() {
         Ipv4Addr::new(10, 128, 16, 2),
         Egress::None,
     );
-    let mut refused = attachment(asking, 301, "routed", Egress::Outbound);
-    refused.replica = "routed-301".to_owned().try_into().unwrap();
-    let clock = lab.driver.clock().unwrap();
-    refused.deadline = Some(Deadline {
-        millis: n(clock.millis.get() + 60_000),
-        ..clock
-    });
-    lab.id += 1;
-    assert_eq!(
-        lab.driver
-            .execute(
-                n(lab.id),
-                Command::AttachRouted(refused, ask_address),
-                Some(&ask.ns()),
-                &lab.floors
-            )
-            .unwrap(),
-        Outcome::Refused(Refusal::InvalidTarget),
-        "attached a workload that asked before the link exists"
-    );
+    let mut refuse = |link: &str| {
+        let mut refused = attachment(asking, 301, "routed", Egress::Outbound);
+        refused.replica = "routed-301".to_owned().try_into().unwrap();
+        let clock = lab.driver.clock().unwrap();
+        refused.deadline = Some(Deadline {
+            millis: n(clock.millis.get() + 60_000),
+            ..clock
+        });
+        lab.id += 1;
+        assert_eq!(
+            lab.driver
+                .execute(
+                    n(lab.id),
+                    Command::AttachRouted(refused, ask_address),
+                    Some(&ask.ns()),
+                    &lab.floors
+                )
+                .unwrap(),
+            Outcome::Refused(Refusal::InvalidTarget),
+            "attached a workload that asked beside {link}"
+        );
+    };
+    refuse("no link");
     let project_rules =
         || String::from_utf8(routed::nft(&mesh, &["-s", "list", "ruleset"])).unwrap();
     // Every table but the link's own.
@@ -327,6 +547,51 @@ pub(super) fn run() {
         before.iter().all(|table| !table.contains("cvl-wan")),
         "a project that did not ask names the link"
     );
+
+    // Preparing the link changes nothing for the machine: its table of
+    // connections stays empty although it makes one. In the mesh the rules of
+    // every project read connection state, and those of the link do not.
+    let state = tempfile::tempdir().unwrap();
+    let resolvers = RESOLVERS.map(|address| address.parse().unwrap());
+    let denied = [CONTROL.parse().unwrap()];
+    let tracked = || {
+        std::fs::read_to_string("/proc/sys/net/netfilter/nf_conntrack_count")
+            .map_or(0, |count| count.trim().parse::<u32>().unwrap())
+    };
+    let forwards = || setting(&format!("net.ipv4.conf.{CARD}.forwarding"));
+    let forwarded = setting("net.ipv4.ip_forward");
+    set("net.ipv4.ip_forward", "0");
+    let mut path = open_path(&mesh, state.path(), false);
+    let connect = || {
+        let _router = Server::start(Some(&router));
+        assert_eq!(reached(None, &["192.168.7.1"]), ["192.168.7.1"]);
+        tracked()
+    };
+    assert_eq!(connect(), 0, "something else tracks connections");
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(connect(), 0, "a prepared link tracks connections");
+    assert_eq!(forwards(), "0");
+    let mesh_side = || {
+        let list = ["-s", "list", "table", "inet", "cvl_internet"];
+        String::from_utf8(routed::nft(&mesh, &list)).unwrap()
+    };
+    assert!(!mesh_side().contains(" ct "), "{}", mesh_side());
+    refuse("a prepared link");
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(forwards(), "1");
+    assert_ne!(connect(), 0, "the test sees no tracking");
+    // Nobody asks any more.
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(forwards(), "0");
+    let host_rules = || String::from_utf8(super::nft(&["-s", "list", "ruleset"]).stdout).unwrap();
+    for rules in [host_rules(), mesh_side()] {
+        for stateful in [" ct ", " nat ", "masquerade"] {
+            assert!(!rules.contains(stateful), "{stateful} in {rules}");
+        }
+    }
+    path.remove().unwrap();
+    set("net.ipv4.ip_forward", &forwarded);
+    println!("native packet proof: a prepared link tracks no connections, forwards nothing and is no way out for a workload");
 
     // The link opens on a machine where Docker drops forwarded traffic.
     iptables(&["-N", DOCKER_USER]);
@@ -352,21 +617,21 @@ pub(super) fn run() {
         "172.17.0.2:17423",
     ];
     iptables(&publish);
-    let state = tempfile::tempdir().unwrap();
-    let probes = [PUBLIC.parse().unwrap()];
-    let denied = [CONTROL.parse().unwrap()];
     let mut path = open_path(&mesh, state.path(), false);
     ip(&["link", "add", "cvl-wan-host", "type", "dummy"]);
-    assert!(matches!(path.open(&probes, &denied), Err(Error::Engine)));
+    assert!(matches!(path.open(&resolvers, &denied), Err(Error::Engine)));
     // The link of someone else is still there.
     ip(&["link", "del", "cvl-wan-host"]);
     assert_eq!(
-        path.open(&probes, &denied).unwrap(),
+        path.open(&resolvers, &denied).unwrap(),
         Internet::Closed(InternetBlock::Firewall)
     );
     let mut path = open_path(&mesh, state.path(), true);
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
-    assert_eq!(iptables(&["-S"]).matches("canaveral-internet").count(), 2);
+    let exceptions = || iptables(&["-S"]).matches("canaveral-internet").count();
+    assert_eq!(path.prepare(&resolvers, &denied).unwrap(), Internet::Ready);
+    assert_eq!(exceptions(), 0, "a prepared link changed Docker's rules");
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(exceptions(), 2);
     assert_eq!(
         project_tables(),
         before,
@@ -504,6 +769,63 @@ pub(super) fn run() {
     ip(&args);
     println!("native packet proof: only the workload that asked reaches the internet, and none reaches the machine, its networks, the mesh, metadata, control or another project");
 
+    // Many distributions drop an answer that has no route back.
+    let strict = mesh
+        .command(Path::new("/usr/sbin/sysctl"))
+        .args(["-qw", "net.ipv4.conf.cvl-wan.rp_filter=1"])
+        .status()
+        .unwrap();
+    assert!(strict.success());
+    public_names(&lab.driver.dns_server(), &router, &ask, &beside, || {
+        path.close().unwrap();
+    });
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    // The mesh namespace itself sends nothing else over the link.
+    let direct = [
+        "-n",
+        mesh.0,
+        "route",
+        "add",
+        PUBLIC,
+        "via",
+        "169.254.242.1",
+        "dev",
+        "cvl-wan",
+    ];
+    ip(&direct);
+    let own = || counted(Some(&mesh), "cvl_internet", "own_output", "drop");
+    let dropped = own();
+    assert_eq!(reached(Some(&mesh), &[PUBLIC]), [""; 0]);
+    assert!(own() > dropped);
+    ip(&["-n", mesh.0, "route", "del", PUBLIC]);
+
+    // One workload cannot fill the connection table the machine shares.
+    let over = || counted(Some(&mesh), "cvl_internet", "forward", "ct count over");
+    let refused = over();
+    let flows = ask
+        .command(&std::env::current_exe().unwrap())
+        .args(["--flows", PUBLIC, "1500"])
+        .status()
+        .unwrap();
+    assert!(flows.success());
+    let refused = over() - refused;
+    assert!((476..=540).contains(&refused), "{refused} flows refused");
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "over its limit");
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(
+        reached(Some(&ask), &[PUBLIC]),
+        [""; 0],
+        "a check forgot the open connections"
+    );
+    let flushed = mesh
+        .command(Path::new("/usr/sbin/conntrack"))
+        .arg("-F")
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(flushed.success());
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+
     // A too large packet: the machine itself reports the smaller path MTU.
     ip(&["link", "set", "dev", CARD, "mtu", "1400"]);
     let ping = ask
@@ -575,18 +897,29 @@ pub(super) fn run() {
     assert!(counted(None, "cvl_internet", "arrive", "nfproto") > dropped);
     // The next reconcile restores the missing table and keeps the link.
     let index = link_index();
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     routed::nft(&mesh, &["list", "table", "inet", "cvl_internet"]);
     let mut path = open_path(&mesh, state.path(), true);
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(link_index(), index, "a restart built the link again");
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     println!("native packet proof: the host's side alone refuses every target, and a restart keeps the link");
 
     // An incomplete link is built again.
     ip(&["-n", mesh.0, "addr", "flush", "dev", "cvl-wan"]);
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_ne!(link_index(), index);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+
+    // Someone else's link in place of ours, while our rules are still there.
+    ip(&["link", "del", "cvl-wan-host"]);
+    ip(&["link", "add", "cvl-wan-host", "type", "dummy"]);
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetNotClosed)
+    ));
+    ip(&["link", "del", "cvl-wan-host"]);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
 
     // The machine's own rules send a public address to a private one behind
@@ -656,7 +989,7 @@ pub(super) fn run() {
     path.close().unwrap();
     assert!(!iptables(&["-S"]).contains("canaveral-internet"));
     set("net.ipv4.ip_forward", "0");
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(setting("net.ipv4.ip_forward"), "0");
     assert_eq!(setting(&format!("net.ipv4.conf.{CARD}.forwarding")), "1");
     assert_eq!(
@@ -710,7 +1043,7 @@ pub(super) fn run() {
     set("net.ipv4.ip_forward", "1");
     assert_eq!(reached(Some(&router), &["172.17.0.2"]), ["172.17.0.2"]);
     set("net.ipv4.ip_forward", "0");
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     let earlier = arrivals();
     assert_eq!(reached(Some(&router), &["172.17.0.2"]), [""; 0]);
     assert_eq!(arrivals(), earlier, "the guard did not return");
@@ -728,7 +1061,7 @@ pub(super) fn run() {
         [""; 0],
         "traffic before a decision"
     );
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     assert_eq!(setting(&format!("net.ipv4.conf.{CARD}.forwarding")), "0");
     assert_eq!(
@@ -744,22 +1077,20 @@ pub(super) fn run() {
     default_route("192.168.8.9", OTHER_CARD);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "another gateway");
     // A VPN takes over again and again, as the default route and as the two
-    // halves, while the workload never stops sending. Docker's drop policy
-    // would hide a leak.
-    iptables(&["-P", "FORWARD", "ACCEPT"]);
+    // halves, while the workload never stops sending. The first time beside
+    // Docker's drop policy, then without it, because it would hide a leak.
     let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
     let sent = || counted(None, "left", "sent", OTHER_CARD);
     let takeovers = [&["default"][..], &["0.0.0.0/1", "128.0.0.0/1"]];
     let rounds = std::iter::repeat_n(takeovers, TAKEOVERS).flatten();
     for (round, routes) in rounds.enumerate() {
+        if round == takeovers.len() {
+            iptables(&["-P", "FORWARD", "ACCEPT"]);
+        }
         default_route("192.168.8.1", OTHER_CARD);
         let before = sent();
-        assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
-        let opened = Instant::now();
-        while sent() == before {
-            assert!(opened.elapsed() < Duration::from_secs(2), "nothing sent");
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+        wait_until(|| sent() > before);
         for route in routes {
             ip(&["route", "replace", route, "dev", "vpn0"]);
         }
@@ -767,7 +1098,7 @@ pub(super) fn run() {
             assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
         }
         assert_eq!(
-            path.open(&probes, &denied).unwrap(),
+            path.open(&resolvers, &denied).unwrap(),
             Internet::Closed(InternetBlock::UnsupportedLink)
         );
         if round < takeovers.len() {
@@ -782,7 +1113,7 @@ pub(super) fn run() {
     drop(flood);
     iptables(&["-P", "FORWARD", "DROP"]);
     default_route("192.168.7.1", CARD);
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     // Another card whose router has the same address, without Docker's policy.
     let twin = |action| {
@@ -854,7 +1185,7 @@ pub(super) fn run() {
     // Another firewall that drops, and the machine's own reload.
     super::nft(&["add table inet strict; add chain inet strict forward { type filter hook forward priority 0; policy drop; }"]);
     assert_eq!(
-        path.open(&probes, &denied).unwrap(),
+        path.open(&resolvers, &denied).unwrap(),
         Internet::Closed(InternetBlock::Firewall)
     );
     super::nft(&["flush", "ruleset"]);
@@ -870,21 +1201,132 @@ pub(super) fn run() {
     );
     assert_eq!(arrivals(), earlier, "after the machine's rules are gone");
     iptables(&["-P", "FORWARD", "ACCEPT"]);
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    // The machine's own public address, when the rules go while the link is
+    // open: others reach the machine there, a workload does not.
+    super::nft(&["flush", "ruleset"]);
+    assert_eq!(reached(Some(&router), &[HOST_PUBLIC]), [HOST_PUBLIC]);
+    assert_eq!(
+        reached(Some(&ask), &[HOST_PUBLIC]),
+        [""; 0],
+        "the machine itself, after a flush"
+    );
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    // Someone flushes everything while a VPN takes over and the workload
+    // never stops sending: before the link noticed the VPN, and afterwards
+    // together with the routing rules.
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let left = |link| counted(None, "left", "out", link);
+    for noticed in [false, true] {
+        ip(&["route", "replace", "default", "dev", "vpn0"]);
+        if noticed {
+            assert_eq!(
+                path.open(&resolvers, &denied).unwrap(),
+                Internet::Closed(InternetBlock::UnsupportedLink)
+            );
+            for _ in 0..3 {
+                ip(&["rule", "del", "iif", "cvl-wan-host"]);
+            }
+        }
+        super::nft(&[
+            "flush ruleset; add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out iifname cvl-wan-host oifname vpn0 counter; add rule inet left out iifname cvl-wan-host oifname card0 counter",
+        ]);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        default_route("192.168.7.1", CARD);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "without rules");
+        assert_eq!((left("vpn0"), left(CARD)), (0, 0), "after a flush");
+        assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+        wait_until(|| left(CARD) > 0);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    }
+    drop(flood);
+    // A VPN that adds two routing rules without a priority and relies on
+    // their order, as wg-quick does: the machine still reaches its own
+    // network directly, and the workload never goes through the VPN.
+    let flood = Server::start_as(&["--flood", PUBLIC], Some(&ask));
+    let vpn = [
+        &["not", "fwmark", "51820", "table", "51820"][..],
+        &["table", "main", "suppress_prefixlength", "0"],
+    ];
+    ip(&["route", "add", "default", "dev", "vpn0", "table", "51820"]);
+    for rule in vpn {
+        ip(&[&["-4", "rule", "add"], rule].concat());
+    }
+    let route = |to| String::from_utf8(ip(&["route", "get", to]).stdout).unwrap();
+    assert!(
+        route("192.168.7.9").contains(CARD),
+        "{}",
+        route("192.168.7.9")
+    );
+    assert!(route(PUBLIC).contains("vpn0"), "{}", route(PUBLIC));
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+    assert_eq!(
+        path.open(&resolvers, &denied).unwrap(),
+        Internet::Closed(InternetBlock::UnsupportedLink)
+    );
+    super::nft(&["delete", "table", "inet", "cvl_internet"]);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+    assert_eq!(left("vpn0"), 0, "a VPN with rules of its own");
+    for rule in vpn {
+        ip(&[&["-4", "rule", "del"], rule].concat());
+    }
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    drop(flood);
+    super::nft(&["delete", "table", "inet", "left"]);
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
-    // Closing affects only the workload that asked.
+    changes_trigger_the_check(&mut path, &resolvers, &denied);
+
+    // Someone on the network keeps sending to the port of the probes.
+    let stranger = Server::start_as(&["--flood", HOST_PUBLIC, "266"], Some(&router));
+    for _ in 0..10 {
+        assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    }
+    drop(stranger);
+    let taken = std::net::UdpSocket::bind("0.0.0.0:266").unwrap();
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetProbePort(_))
+    ));
+    drop(taken);
+
+    // Probes that never arrive prove nothing: the link closes.
+    super::nft(&["add table inet early; add chain inet early arrive { type filter hook prerouting priority -400; policy accept; }; add rule inet early arrive iifname cvl-wan-host ip daddr 10.0.0.0/8 drop"]);
+    assert!(matches!(
+        path.open(&resolvers, &denied),
+        Err(Error::InternetNotIsolated { .. })
+    ));
+    assert_eq!(
+        reached(Some(&ask), &[PUBLIC]),
+        [""; 0],
+        "not proven isolated"
+    );
+    assert!(matches!(
+        path.prepare(&resolvers, &denied),
+        Err(Error::InternetNotIsolated { .. })
+    ));
+    super::nft(&["delete", "table", "inet", "early"]);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+    println!("native packet proof: the link opens only after every probe to a denied address was seen and refused");
+
+    // Closing affects only the workload that asked. The mesh side refuses by
+    // itself, also when the link comes up again.
     path.close().unwrap();
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0]);
+    ip(&["link", "set", "dev", "cvl-wan-host", "up"]);
+    assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0]);
+    let refused = "oifname \"cvl-wan\" counter";
+    assert!(counted(Some(&mesh), "cvl_internet", "forward", refused) > 0);
     assert_eq!(reached(Some(&ask), &["10.128.0.3"]), ["10.128.0.3"]);
     assert_eq!(setting(&format!("net.ipv4.conf.{CARD}.forwarding")), "0");
     assert!(mesh_gate_accepts(&mesh));
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
     // Docker starts later and turns forwarding on for the whole machine.
     set("net.ipv4.ip_forward", "1");
-    assert_eq!(path.open(&probes, &denied).unwrap(), Internet::Open);
+    assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&router), &["172.17.0.2"]), ["172.17.0.2"]);
 
     for handle in [ask_handle, beside_handle, plain_handle] {
@@ -896,6 +1338,7 @@ pub(super) fn run() {
     let leftovers = String::from_utf8(super::nft(&["list", "ruleset"]).stdout).unwrap()
         + &project_rules()
         + &String::from_utf8(ip(&["-n", mesh.0, "rule", "show"]).stdout).unwrap()
+        + &String::from_utf8(ip(&["rule", "show"]).stdout).unwrap()
         + &String::from_utf8(ip(&["link", "show"]).stdout).unwrap();
     assert!(
         !leftovers.contains("cvl_internet")

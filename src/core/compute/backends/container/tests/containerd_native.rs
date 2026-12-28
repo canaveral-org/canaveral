@@ -5,6 +5,9 @@ mod native_directories;
 #[path = "support/native_registry.rs"]
 mod native_registry;
 #[cfg(target_os = "linux")]
+#[path = "support/native_reuse.rs"]
+mod native_reuse;
+#[cfg(target_os = "linux")]
 #[path = "support/registry.rs"]
 mod registry_fixture;
 
@@ -29,7 +32,7 @@ mod linux {
     const DEADLINE_CASE: &str = "containerd_cgroup_watchdog_stops_without_engine_call";
     const FIXTURE: &str = "CNV_CONTAINER_FIXTURE";
     const IMAGE: &str =
-        "registry-1.docker.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
+        "mirror.gcr.io/library/busybox@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478";
     const NAMESPACE: &str = "org-00000000000000000000000000000001";
 
     pub(super) fn require_started(root: &Path, outcome: Result<Outcome, Error>) {
@@ -126,6 +129,53 @@ mod linux {
         }
     }
 
+    fn check_privileges(task: &Path) {
+        let status = std::fs::read_to_string(task.join("status")).unwrap();
+        for pair in [
+            ("Uid:", "65534	65534	65534	65534"),
+            ("CapEff:", "0000000000000000"),
+            ("CapPrm:", "0000000000000000"),
+            ("CapBnd:", "0000000000000000"),
+            ("NoNewPrivs:", "1"),
+            ("Seccomp:", "2"),
+        ] {
+            assert!(
+                status.lines().any(|line| line
+                    .strip_prefix(pair.0)
+                    .is_some_and(|value| value.trim() == pair.1)),
+                "runc did not enforce {}",
+                pair.0
+            );
+        }
+        let mounts = std::fs::read_to_string(task.join("mountinfo")).unwrap();
+        assert!(
+            mounts.lines().any(|record| {
+                let record: Vec<_> = record.split_whitespace().collect();
+                record[4] == "/" && record[5].split(',').any(|value| value == "nosuid")
+            }),
+            "the root honours file capabilities and set-user-ID files"
+        );
+    }
+
+    /// The image's program is set-user-ID root and carries a file capability,
+    /// and still runs without either.
+    fn check_marked_program(root: &Path) {
+        use std::os::unix::fs::MetadataExt;
+
+        let listing = ctr(root, &["tasks", "list"]);
+        let row = listing.lines().nth(1).unwrap();
+        let pid = row.split_whitespace().nth(1).unwrap();
+        let task = PathBuf::from(format!("/proc/{pid}"));
+        let program = task.join("root/hello");
+        let file = std::fs::metadata(&program).unwrap();
+        assert_eq!((file.uid(), file.mode() & 0o7777), (0, 0o4755));
+        let mut value = [0; 64];
+        let size = rustix::fs::getxattr(&program, "security.capability", &mut value[..]).unwrap();
+        assert_eq!(value[..size][..6], [1, 0, 0, 2, 0, 4]);
+        check_privileges(&task);
+        println!("file capability and set-user-ID bit of an image program have no effect");
+    }
+
     fn check_isolation(root: &Path, parent: &Path) {
         let listing = ctr(root, &["tasks", "list"]);
         let mut count = 0;
@@ -140,23 +190,7 @@ mod linux {
             };
             let pid = pid.parse::<u32>().unwrap();
             let task = PathBuf::from(format!("/proc/{pid}"));
-            let status = std::fs::read_to_string(task.join("status")).unwrap();
-            for pair in [
-                ("Uid:", "65534	65534	65534	65534"),
-                ("CapEff:", "0000000000000000"),
-                ("CapPrm:", "0000000000000000"),
-                ("CapBnd:", "0000000000000000"),
-                ("NoNewPrivs:", "1"),
-                ("Seccomp:", "2"),
-            ] {
-                assert!(
-                    status.lines().any(|line| line
-                        .strip_prefix(pair.0)
-                        .is_some_and(|value| value.trim() == pair.1)),
-                    "runc did not enforce {}",
-                    pair.0
-                );
-            }
+            check_privileges(&task);
             assert_eq!(
                 std::fs::read_to_string(task.join("oom_score_adj"))
                     .unwrap()
@@ -271,6 +305,8 @@ mod linux {
         if arguments.iter().any(|arg| arg == "--list") {
             println!("{CASE}: test");
             println!("{REGISTRY_CASE}: test");
+            println!("{}: test", crate::native_reuse::CASE);
+            println!("{}: test", crate::native_reuse::REBOOT_CASE);
             println!("{NETWORK_CASE}: test");
             println!("{DEADLINE_CASE}: test");
             println!("{}: test", crate::native_directories::CASE);
@@ -290,28 +326,30 @@ mod linux {
         let root = PathBuf::from(root);
         let registry_only = arguments.iter().any(|arg| arg == "--registry-only");
         let directories_only = arguments.iter().any(|arg| arg == "--directories-only");
+        let reuse_only = arguments.iter().any(|arg| arg == "--reuse-only");
+        let after_reboot = arguments.iter().any(|arg| arg == "--after-reboot");
         if !arguments.iter().any(|arg| arg == "--privileged") {
-            for registry in [true, false] {
-                if directories_only && !registry {
-                    continue;
-                }
+            // The reuse case goes last: it leaves its image for the reboot case.
+            let passes: &[&[&str]] = if directories_only {
+                &[&["--registry-only", "--directories-only"]]
+            } else if after_reboot {
+                &[&["--registry-only", "--after-reboot"]]
+            } else {
+                &[&["--registry-only"], &[], &["--reuse-only"]]
+            };
+            for pass in passes {
                 let mut child = Command::new("sudo");
                 child
                     .args(["-n", "env"])
                     .arg(format!("{FIXTURE}={}", root.display()));
-                if registry {
+                if !pass.is_empty() {
                     child.arg(format!(
                         "SSL_CERT_FILE={}",
                         root.join("registry-ca.pem").display()
                     ));
                 }
                 child.arg(env::current_exe().unwrap()).arg("--privileged");
-                if registry {
-                    child.arg("--registry-only");
-                }
-                if directories_only {
-                    child.arg("--directories-only");
-                }
+                child.args(*pass);
                 assert!(
                     child.status().unwrap().success(),
                     "native containerd acceptance failed"
@@ -377,6 +415,19 @@ mod linux {
             organisation: id(1),
             project: id(8),
         };
+        let reuse_request = |operation| {
+            let mut request = request(operation, 1);
+            request.execution.workload = id(11);
+            request
+        };
+        if after_reboot {
+            crate::native_reuse::after_reboot(&root, project, &reuse_request, open, &floors);
+            return;
+        }
+        if reuse_only {
+            crate::native_reuse::run(&root, project, &reuse_request, open, &floors);
+            return;
+        }
         if registry_only || directories_only {
             let directory_request = |operation| {
                 let mut request = request(operation, 1);
@@ -409,6 +460,7 @@ mod linux {
                 containers: vec![ContainerSpec {
                     name: "hello".to_owned().try_into().unwrap(),
                     image: image.clone(),
+                    working_directory: None,
                     command: vec!["/hello".into()],
                     environment: BTreeMap::new(),
                     limits: Limits {
@@ -448,6 +500,7 @@ mod linux {
                 panic!("registry replica observation refused");
             };
             assert_eq!(probe.replica, Lifecycle::Running);
+            check_marked_program(&root);
             assert_eq!(
                 runtime.stop(request(1103), &floors).unwrap(),
                 Outcome::Applied(Effect::Stop)
@@ -471,10 +524,12 @@ mod linux {
             ContainerSpec {
             name: name.to_owned().try_into().unwrap(),
             image: image.clone(),
-            command: ["/bin/sh", "-ec",
-                "mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
+            // As an image says it: a folder of its own, and a bare name.
+            working_directory: Some("/bin".into()),
+            command: ["sh", "-ec",
+                "[ \"$(pwd)\" = /bin ]; mkdir /tmp/ordinary; echo ready >/tmp/ordinary/file; rm /tmp/ordinary/file; rmdir /tmp/ordinary; exec /bin/sleep 120"]
                 .into_iter().map(str::to_owned).collect(),
-            environment: BTreeMap::new(),
+            environment: [("PATH".into(), "/bin".into())].into(),
             limits: Limits { cpu_millis: 500, memory_bytes: 32 << 20, processes: 32 },
             ports: Vec::new(), volumes: Vec::new(), secrets: Vec::new(),
         }
@@ -530,6 +585,16 @@ mod linux {
             .iter()
             .all(|member| member.lifecycle == Lifecycle::Running));
         check_isolation(&root, &cgroup);
+        let usage = runtime.usage_reader(cgroup.clone());
+        let used = usage.read(request(4, 1).execution);
+        assert!(used.cpu_micros.is_some_and(|micros| micros > 0), "{used:?}");
+        assert!(
+            used.memory_bytes
+                .is_some_and(|bytes| (1..64 << 20).contains(&bytes)),
+            "{used:?}"
+        );
+        // This replica has no network.
+        assert_eq!(used.network, None);
         let cache = member("web").image;
         assert_eq!(
             runtime
@@ -551,6 +616,8 @@ mod linux {
             matches!(stopped.replica, Lifecycle::Absent { sequence: 1.. }),
             "{stopped:?}"
         );
+        // A stopped replica has no numbers, not zeros.
+        assert_eq!(usage.read(request(4, 1).execution), ReplicaUsage::default());
         assert_eq!(
             runtime.destroy(request(8, 1), &floors).unwrap(),
             Outcome::Applied(Effect::Destroy)
@@ -607,6 +674,7 @@ mod linux {
                 println!("native in-task x86-64 fork, creat and open syscalls confirmed");
                 println!("native shell writes to stdout and stderr under set -e");
                 println!("native libc positional writes and sendfile response bytes confirmed");
+                println!("native port 80 without a capability confirmed");
                 println!("native preadv2, pwritev2 and clone3 syscalls return ENOSYS");
                 for name in [
                     "unshare",
@@ -617,6 +685,7 @@ mod linux {
                     "mknod",
                     "PID limit",
                     "tmpfs limit",
+                    "/run tmpfs limit",
                     "unprivileged socket(AF_NETLINK, NETLINK_ROUTE)",
                     "/proc/uptime mask",
                 ] {
@@ -736,6 +805,19 @@ mod linux {
             std::fs::read(format!("/proc/{pid}/root/etc/resolv.conf")).unwrap(),
             contents
         );
+        // Only the interfaces of the replica's own namespace count.
+        let usage = runtime.usage_reader(cgroup.clone());
+        assert_eq!(usage.read(request(1203, 3).execution).network, None);
+        assert!(Command::new("nsenter")
+            .arg(format!("--net={}", namespace.0.display()))
+            .args(["ip", "link", "add", "usage0", "type", "dummy"])
+            .status()
+            .unwrap()
+            .success());
+        assert_eq!(
+            usage.read(request(1203, 3).execution).network,
+            Some(NetworkTotals::default())
+        );
         watchdog.renew(boottime_ns() + 250_000_000).unwrap();
         let until = Instant::now() + Duration::from_secs(8);
         while !watchdog.frozen_and_empty().unwrap() {
@@ -764,7 +846,7 @@ mod linux {
         // A fresh journal against the same engine, as on a re-joined host,
         // reads the namespace the first journal labelled as another journal's.
         assert_eq!(
-            runtime.namespace_claim(request(1206, 3).execution).unwrap(),
+            runtime.namespace_claim().unwrap(),
             NamespaceClaim::ThisJournal
         );
         drop(runtime);
@@ -773,19 +855,14 @@ mod linux {
         std::fs::create_dir(&rejoined).unwrap();
         std::fs::set_permissions(&rejoined, std::fs::Permissions::from_mode(0o700)).unwrap();
         let mut fresh = open_at(&rejoined);
-        let NamespaceClaim::OtherJournal(previous) =
-            fresh.namespace_claim(request(1206, 3).execution).unwrap()
-        else {
+        let NamespaceClaim::OtherJournal(previous) = fresh.namespace_claim().unwrap() else {
             panic!("a fresh journal did not read the namespace as another journal's");
         };
         println!("a fresh journal reads the namespace as another journal's");
         // The operator's clear removes the emptied namespace and its images.
         let cleared = fresh.clear_foreign_namespace(previous).unwrap();
         assert!(cleared.is_ok(), "namespace clear refused: {cleared:?}");
-        assert_eq!(
-            fresh.namespace_claim(request(1206, 3).execution).unwrap(),
-            NamespaceClaim::Absent
-        );
+        assert_eq!(fresh.namespace_claim().unwrap(), NamespaceClaim::Absent);
         assert!(ctr(&root, &["namespaces", "list", "--quiet"])
             .lines()
             .all(|name| name != NAMESPACE));

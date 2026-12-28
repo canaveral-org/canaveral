@@ -169,6 +169,7 @@ fn service_spec() -> PermanentSpec {
                 ports: vec![ServicePort {
                     name: "http".into(),
                     port: 8080,
+                    clients: None,
                 }],
                 health_check: None,
                 restart_policy: RestartPolicy::Never,
@@ -178,6 +179,7 @@ fn service_spec() -> PermanentSpec {
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     }
 }
@@ -189,6 +191,7 @@ fn route_spec() -> PermanentSpec {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "app.example.com".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: SERVICE,

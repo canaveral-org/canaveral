@@ -302,6 +302,8 @@ struct TestGate {
     refuse_appends: AtomicBool,
     /// Refuses appends whose leader commit reaches this index; 0 is off.
     withhold_commit: std::sync::atomic::AtomicU64,
+    /// Stores the next final voter list, then withholds its commit.
+    withhold_stored_uniform: AtomicBool,
     saw_command: AtomicBool,
     empty_appends: std::sync::atomic::AtomicUsize,
     refuse_membership_appends: AtomicBool,
@@ -596,6 +598,7 @@ impl ConsensusGate for TestGate {
             Record::Session {
                 session,
                 revoked: false,
+                generation: 0,
             },
         )?;
         rows.put(
@@ -725,6 +728,14 @@ impl ConsensusGate for TestGate {
             }
             if entries.is_empty() {
                 self.empty_appends.fetch_add(1, Ordering::Relaxed);
+            }
+            if self.withhold_stored_uniform.load(Ordering::Acquire) {
+                let mut uniform = entries
+                    .iter()
+                    .filter(|entry| entry.voter_sets.is_some_and(|sets| sets.len() == 1));
+                if let Some(index) = uniform.next_back().and_then(|entry| entry.index) {
+                    self.withhold_commit.store(index, Ordering::Release);
+                }
             }
             if entries.iter().any(|entry| entry.command.is_some()) {
                 self.saw_command.store(true, Ordering::Release);
@@ -4399,6 +4410,36 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             Some(peer),
             CommandRules::ServiceInputs,
         ),
+        (
+            serde_json::json!({"service_stop": {"command": bare}}),
+            None,
+            CommandRules::ServiceStop,
+        ),
+        (
+            serde_json::json!({"service_clients": {"command": bare}}),
+            None,
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"service_clients": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"route_redirects": {"command": bare}}),
+            None,
+            CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"route_redirects": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
+        ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
         // Copying an entry to another voter never changes its rule.
@@ -4421,7 +4462,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceInputs, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceSecrets, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4430,6 +4471,10 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"owners_build": {"command": bare, "later": true}}),
         serde_json::json!({"admins_build": {"command": bare, "later": true}}),
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
+        serde_json::json!({"service_stop": {"command": bare, "later": true}}),
+        serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -5476,13 +5521,13 @@ async fn durable_gate_records_self_vote_and_holds_through_apply() {
 
 #[test]
 fn replication_has_no_clock_lease_authority() {
-    // Six metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
-    // supply local diagnostics, `running` reads the server state, and
+    // Seven metrics readers are known. `has_leader`, `local_role_term` and `leader_contact_age`
+    // supply local diagnostics, `running` reads the server state, `stopped` waits for its end, and
     // `unmatched` and `await_matched` read the matched log ids of the
     // leader's acknowledged replication. None of them is a lease.
     let raft = include_str!("../raft.rs");
     assert_eq!(raft.matches("let metrics = raft.metrics();").count(), 5);
-    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 1);
+    assert_eq!(raft.matches("let mut changes = raft.metrics();").count(), 2);
     let source = [
         include_str!("mod.rs").to_owned(),
         include_str!("membership.rs").to_owned(),
@@ -5693,6 +5738,46 @@ async fn slow_snapshot_install_keeps_channel_live_and_rechecks_removed_peer() {
         REFUSED,
         "seed {seed}: accepted snapshot acknowledgement from removed peer"
     );
+    group.close().await;
+}
+
+/// The leader times how long each other node takes to store a write. One that
+/// takes too long gets no vote until its latest writes are quick again.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_stores_writes_too_slowly_gets_no_vote() {
+    let group = Group::start_config(184, 4, 3, GateMode::Test, true).await;
+    let leader = group.node(0);
+    let learner = group.id(3);
+    let mut version = 1;
+    for (one_way, writes, blocker) in [(80, 12, Some(PromotionBlocker::SlowWrites)), (25, 32, None)]
+    {
+        let one_way = Duration::from_millis(one_way);
+        group.network.set_latency(group.id(0), learner, one_way);
+        group.network.set_latency(learner, group.id(0), one_way);
+        for _ in 0..writes {
+            leader.propose(edit(version)).await.unwrap();
+            version += 1;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let progress = leader.view().await.unwrap().progress[&learner];
+        let took = progress.write_time.unwrap();
+        assert!((2 * one_way..3 * one_way).contains(&took), "{took:?}");
+        assert_eq!(progress.promotion_blocker, blocker);
+    }
+    // Only the leader sends writes.
+    let follower = group.node(1).view().await.unwrap();
+    assert_eq!(follower.progress[&learner].write_time, None);
+
+    // An answer that comes too late counts as the whole wait.
+    let late = Duration::from_millis(crate::raft::RPC_DEADLINE_MS);
+    group.network.set_latency(learner, group.id(0), 2 * late);
+    for _ in 0..12 {
+        leader.propose(edit(version)).await.unwrap();
+        version += 1;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let progress = leader.view().await.unwrap().progress[&learner];
+    assert_eq!(progress.write_time, Some(late));
     group.close().await;
 }
 
@@ -6764,6 +6849,9 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
             old.committed_trust_evidence(fork).await,
             Err(MembershipError::EvidenceUnavailable)
         );
+        // Cut off, it still holds the last committed roster as applied.
+        let applied = old.applied_control_snapshot().await.unwrap().unwrap();
+        assert_eq!(applied.membership, revision);
         fork
     });
     assert_eq!(result, Err(MembershipError::Unavailable));
@@ -6781,6 +6869,46 @@ async fn uncommitted_membership_fork_never_yields_trust_evidence() {
     );
     assert_eq!(old.view().await.unwrap().committed.revision, Some(revision));
     assert!(!old.gate_faulted());
+
+    // The new leader commits the same change in place of the fork. Every node
+    // then has one checkpoint to sign for it, and still none for the fork.
+    let mut current = revision;
+    let joint = loop {
+        match group
+            .node(leader)
+            .apply_membership(intent.operation_id, current)
+            .await
+        {
+            Err(MembershipError::CheckpointRequired(position)) => {
+                let view = group.node(leader).view().await.unwrap();
+                current = view.committed.revision.unwrap();
+                if position == log_position(current) {
+                    break position;
+                }
+                archive_test_checkpoint(group.node(leader), position)
+                    .await
+                    .unwrap();
+            }
+            other => panic!("the joint membership needs a checkpoint: {other:?}"),
+        }
+    };
+    assert_ne!(joint, fork);
+    let mut checkpoints = Vec::new();
+    for index in 0..3 {
+        group.applied(index, joint.index).await;
+        let node = group.node(index);
+        let evidence = node.committed_trust_evidence(joint).await.unwrap();
+        checkpoints.push(
+            evidence
+                .checkpoint_bytes(evidence.predecessor_digest())
+                .unwrap(),
+        );
+        assert_eq!(
+            node.committed_trust_evidence(fork).await,
+            Err(MembershipError::EvidenceUnavailable)
+        );
+    }
+    assert!(checkpoints.iter().all(|bytes| bytes == &checkpoints[0]));
     group.close().await;
 }
 
@@ -8254,25 +8382,14 @@ async fn committed_voter_can_still_forward_a_replicated_session_verifier() {
     group.close().await;
 }
 
-#[tokio::test(start_paused = true)]
-async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner() {
+/// An execution that no store knows, so a read that is admitted ends in the
+/// domain's own refusal.
+fn endpoint_consumer(node: canaveral_domain::NodeActor) -> canaveral_domain::PermanentWork {
     use canaveral_domain::{
-        Collection, ErrorCode, NodeActor, Object, PermanentKind, PermanentProtection,
-        PermanentWork, ProjectScope, ReportPermit,
+        Collection, Object, PermanentKind, PermanentProtection, PermanentWork, ProjectScope,
+        ReportPermit,
     };
-    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
-    let local = group.node(0);
-    let revision = local
-        .applied_control_snapshot()
-        .await
-        .unwrap()
-        .unwrap()
-        .membership;
-    let node = NodeActor {
-        node_id: group.id(0),
-        incarnation: 1,
-    };
-    let consumer = PermanentWork {
+    PermanentWork {
         object: Object {
             id: Uuid::from_u128(77),
             collection: Collection::Permanent {
@@ -8291,7 +8408,25 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             node,
             generation: 1,
         },
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_endpoint_read_checks_the_applied_revision_beside_a_learner() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let mut group = Group::start_group(277, 1, GateMode::Test, true).await;
+    let local = group.node(0);
+    let revision = local
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
     };
+    let consumer = endpoint_consumer(node);
     let result = local
         .read_project_endpoints(revision, node, consumer)
         .await
@@ -8321,7 +8456,7 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
             .read_project_endpoints(wrong, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        Err(ErrorCode::Unavailable)
     );
 
     // The mesh's project slices are read only at the applied position the
@@ -8357,13 +8492,79 @@ async fn project_endpoint_read_checks_applied_single_voter_and_refuses_a_learner
         .unwrap()
         .unwrap()
         .membership;
+    // A learner has no vote, so the leader still answers, under the new
+    // revision only.
     assert_eq!(
         local
             .read_project_endpoints(with_learner, node, consumer)
             .await
             .unwrap(),
-        Err(ErrorCode::ServiceClockUnavailable)
+        result
     );
+    assert_eq!(
+        local
+            .read_project_endpoints(revision, node, consumer)
+            .await
+            .unwrap(),
+        Err(ErrorCode::Unavailable)
+    );
+    group.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn project_endpoints_come_from_a_leader_that_a_quorum_confirms() {
+    use canaveral_domain::{ErrorCode, NodeActor};
+    let group = Group::start_group(278, 3, GateMode::Test, true).await;
+    let revision = group
+        .node(0)
+        .applied_control_snapshot()
+        .await
+        .unwrap()
+        .unwrap()
+        .membership;
+    let node = NodeActor {
+        node_id: group.id(0),
+        incarnation: 1,
+    };
+    let consumer = endpoint_consumer(node);
+    let read = |index: usize| {
+        let store = group.node(index);
+        async move {
+            let plain = store
+                .read_project_endpoints(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            let named = store
+                .read_project_endpoints_with_aliases(revision, node, consumer)
+                .await
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(plain, named);
+            plain
+        }
+    };
+    let admitted = |code| matches!(code, ErrorCode::NotFound | ErrorCode::InvalidCredentials);
+    assert!(admitted(read(0).await));
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+
+    // The leader has not noticed yet that nobody follows it any more.
+    for other in [1, 2] {
+        group.network.cut(group.id(0), group.id(other), true);
+        group.network.cut(group.id(other), group.id(0), true);
+    }
+    assert_eq!(
+        group.node(0).raft.metrics().borrow_watched().state,
+        ServerState::Leader
+    );
+    // Another node does not wait for the leader that it still knows.
+    let asked = tokio::time::Instant::now();
+    assert_eq!(read(1).await, ErrorCode::Unavailable);
+    assert!(asked.elapsed() < Duration::from_millis(crate::raft::RPC_DEADLINE_MS));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
+    let successor = group.leader(0).await;
+    assert!(admitted(read(successor).await));
+    assert_eq!(read(0).await, ErrorCode::Unavailable);
     group.close().await;
 }
 

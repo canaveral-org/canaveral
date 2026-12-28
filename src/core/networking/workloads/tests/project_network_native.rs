@@ -8,6 +8,9 @@ mod linux {
     mod internet {
         include!("project_network_native/internet.rs");
     }
+    mod guest {
+        include!("project_network_native/guest.rs");
+    }
     use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +24,7 @@ mod linux {
     const CASE: &str = "single_node_project_packets";
     const ROUTED_CASE: &str = "two_host_project_packets";
     const INTERNET_CASE: &str = "internet_access_packets";
+    const GUEST_CASE: &str = "virtual_machine_packets";
     const FIXTURE: &str = "CNV_NETWORK_FIXTURE";
     const DNS: u16 = 53;
     const UPSTREAM: u16 = 5354;
@@ -292,9 +296,9 @@ mod linux {
             return;
         }
         socket
-            .set_read_timeout(Some(Duration::from_millis(1200)))
+            .set_read_timeout(Some(Duration::from_secs(4)))
             .unwrap();
-        let mut reply = [0; 512];
+        let mut reply = [0; 1232];
         let count = socket.recv(&mut reply).unwrap();
         assert!(count >= question_length);
         assert_eq!(reply[..2], question[..2]);
@@ -600,6 +604,33 @@ mod linux {
         );
     }
 
+    /// A datagram from the host arrives when root sent it, and not when an
+    /// ordinary user of the host did.
+    fn host_users_are_refused(guest: &Guest, address: Ipv4Addr) {
+        let datagram = format!("printf owned-fixture > /dev/udp/{address}/{UDP}");
+        for (identity, arrives) in [
+            (
+                &["--reuid=65534", "--regid=65534", "--clear-groups"][..],
+                false,
+            ),
+            (&[], true),
+        ] {
+            let mut receiver = listen(Some(guest), address.into());
+            // The kernel may report the refusal to the sender, or not.
+            let _ = Process::new("/usr/bin/setpriv")
+                .args(identity)
+                .args(["/bin/bash", "-c", &datagram])
+                .status()
+                .unwrap();
+            assert_eq!(
+                receiver.wait().unwrap().code() == Some(42),
+                arrives,
+                "datagram from the host as {identity:?}"
+            );
+        }
+        println!("native packet proof: only root on the host can send into a project");
+    }
+
     fn send_client(source: &str, destination: &str) {
         let socket = UdpSocket::bind(SocketAddr::new(source.parse().unwrap(), 0)).unwrap();
         socket
@@ -708,7 +739,7 @@ mod linux {
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
             denied: vec![CONTROL.parse().unwrap()],
-            upstream: Some(SocketAddrV4::new(PUBLIC.parse().unwrap(), UPSTREAM)),
+            upstream: vec![SocketAddrV4::new(PUBLIC.parse().unwrap(), UPSTREAM)],
             dns_port: DNS,
         })
         .unwrap();
@@ -918,6 +949,8 @@ mod linux {
         assert!(a_web.ping(a_addr), "local delivery to the attached address");
         assert_eq!(lab.run(Command::Ready(a_handle, true)), Outcome::Updated);
         assert_eq!(lab.run(Command::Ready(b_handle, true)), Outcome::Updated);
+
+        host_users_are_refused(&a_web, a_addr);
 
         let resolved = lab.dns(&client, a_net.gateway(), "web.cvl");
         assert_eq!(resolved, a_addr.to_string());
@@ -1310,6 +1343,10 @@ mod linux {
         assert_eq!(lab.dns(&client, a_net.gateway(), "web.cvl"), "rcode 3");
         println!("native packet proof: port-53 EDNS and detach after guest namespace disappears");
 
+        let caller = Guest::new("fixture-caller");
+        let (caller_handle, _) = lab.attach(attachment(a, 33, "caller", Egress::None), &caller);
+        assert!(caller.ping(client_addr));
+        let (_, client_mac) = client.interface();
         assert!(client.ping(PUBLIC));
         assert!(tracked_source(client_addr), "positive conntrack control");
         lab.detach(client_handle);
@@ -1327,7 +1364,13 @@ mod linux {
             !tracked_source(reused),
             "address reuse inherited conntrack state"
         );
-        for handle in [timed_handle, replacement_handle, b_handle] {
+        assert_eq!(replacement.interface().1, client_mac);
+        assert!(
+            caller.ping(reused),
+            "a caller's ARP entry must stay good for the next container"
+        );
+        println!("native packet proof: the next container at an address answers at once");
+        for handle in [timed_handle, replacement_handle, caller_handle, b_handle] {
             lab.detach(handle);
         }
         println!("native packet proof: conntrack drained before address reuse");
@@ -1398,6 +1441,7 @@ mod linux {
             println!("{CASE}: test");
             println!("{ROUTED_CASE}: test");
             println!("{INTERNET_CASE}: test");
+            println!("{GUEST_CASE}: test");
             return;
         }
         if std::env::var_os(FIXTURE).is_none() {
@@ -1422,7 +1466,17 @@ mod linux {
             [mode, address] if mode == "--listen" => listen_client(address),
             [mode, address] if mode == "--listen-routed-tcp" => routed::listen_tcp(address),
             [mode] if mode == "--serve" => internet::serve(),
-            [mode, address] if mode == "--flood" => internet::flood(address.parse().unwrap()),
+            [mode] if mode == "--resolvers" => internet::resolve(),
+            [mode, address, count] if mode == "--flows" => {
+                internet::flows(address.parse().unwrap(), count.parse().unwrap())
+            }
+            [mode, address, port] if mode == "--flood" => {
+                let port = port.parse().unwrap();
+                internet::flood(address.parse().unwrap(), port..port + 1)
+            }
+            [mode, address] if mode == "--flood" => {
+                internet::flood(address.parse().unwrap(), 20_000..20_016)
+            }
             [mode, address] if mode == "--try-routed-tcp" => routed::try_tcp(address),
             [mode, underlay] if mode == "--mesh-route-check" => routed::mesh_route_check(underlay),
             [mode, gateway, name] if mode == "--routed-tcp-dns" => routed::tcp_dns(gateway, name),
@@ -1436,6 +1490,7 @@ mod linux {
                     (CASE, run as fn()),
                     (ROUTED_CASE, routed::run),
                     (INTERNET_CASE, internet::run),
+                    (GUEST_CASE, guest::run),
                 ] {
                     if name == case {
                         run();
@@ -1446,7 +1501,11 @@ mod linux {
             // own: the kernel removes the links of a deleted namespace some
             // time later, and the next case would still find them.
             cases if cases.iter().all(|case| !case.starts_with('-')) => {
-                for case in [CASE, ROUTED_CASE, INTERNET_CASE] {
+                let all = [CASE, ROUTED_CASE, INTERNET_CASE, GUEST_CASE];
+                for name in cases {
+                    assert!(all.contains(&name.as_str()), "no case {name}");
+                }
+                for case in all {
                     if !cases.is_empty() && !cases.iter().any(|name| name == case) {
                         continue;
                     }

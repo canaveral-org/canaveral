@@ -168,7 +168,9 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         ObserveHostnameNode { route, .. } => {
             return permanent::internal_path(route, "hostname-observe")
         }
-        CheckHostnameWrappingKey { .. } | UpdateHostnameAcmeAccount { .. } => {
+        CheckHostnameWrappingKey { .. }
+        | SetCertificateClock { .. }
+        | UpdateHostnameAcmeAccount { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -223,6 +225,23 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         BindDatabase { object, .. } => {
             return database::access(object, route(OperationId::BindDatabase), false)
+        }
+        RegisterSecretsKey { .. } => {
+            return Ok(Access {
+                action: Action::Internal,
+                target: Target::Public,
+                method: None,
+                path: String::new(),
+            })
+        }
+        CreateSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::CreateSecret), true)
+        }
+        ReplaceSecret { object, .. } => {
+            return secrets::access(object, route(OperationId::ReplaceSecret), false)
+        }
+        DeleteSecret { object } => {
+            return secrets::access(object, route(OperationId::DeleteSecret), false)
         }
         CreateVolume { object, .. } => {
             return storage::access(object, route(OperationId::CreateVolume), true)
@@ -294,7 +313,10 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             });
         }
-        ObserveHost { .. } | ReportInventory { .. } | ConfirmControlSet { .. } => {
+        ObserveHost { .. }
+        | ReportInventory { .. }
+        | ReportModel { .. }
+        | ConfirmControlSet { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -346,6 +368,13 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[],
         ),
+        AddModel { id, .. } => (route(OperationId::AddModel), Target::Installation, &[id]),
+        SetModelNodes { id, .. } => (
+            route(OperationId::SetModelNodes),
+            Target::Installation,
+            &[id],
+        ),
+        RemoveModel { id } => (route(OperationId::RemoveModel), Target::Installation, &[id]),
         CreateJoinToken { id, .. } => (
             route(OperationId::CreateJoinToken),
             Target::Installation,
@@ -385,6 +414,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 | CreateOrganisationMember { .. }
                 | IssueSetup { .. }
                 | IssueFirstOwnerSetup { .. }
+                | InviteOperator { .. }
                 | SignIn { .. }
                 | SubmitEphemeral { .. }
                 | RenewEphemeral { .. }
@@ -413,6 +443,11 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 &[project.organisation_id, project.project_id],
             ),
         },
+        PlaceCanvasBlocks { project, .. } => (
+            route(OperationId::PlaceCanvasBlocks),
+            Target::Project(project),
+            &[project.organisation_id, project.project_id],
+        ),
         SubmitEphemeral {
             project,
             request_id,
@@ -460,6 +495,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             ],
         ),
         AdmitEphemeral { .. }
+        | AdmitOfferedEphemeral { .. }
         | ReadyEphemeral { .. }
         | ExpireEphemeral { .. }
         | NoticeEphemeralPreemption { .. }
@@ -522,6 +558,16 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Organisation(organisation_id),
             &[organisation_id],
         ),
+        InviteOperator { operator_id, .. } => (
+            route(OperationId::InviteOperator),
+            Target::Installation,
+            &[operator_id],
+        ),
+        RemoveOperator { operator_id } => (
+            route(OperationId::RemoveOperator),
+            Target::Object(obj(Collection::Operators, operator_id)),
+            &[operator_id],
+        ),
         CreateProject { project, .. } => (
             route(OperationId::CreateProject),
             Target::Organisation(project.organisation_id),
@@ -581,6 +627,7 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             });
         }
         EditMe { .. } => (route(OperationId::EditMe), Target::Public, &[]),
+        ChangePassword { .. } => (route(OperationId::ChangePassword), Target::Public, &[]),
         RedeemSetup { .. } | AcceptSetup { .. } => {
             (route(OperationId::RedeemSetup), Target::Public, &[])
         }
@@ -638,9 +685,17 @@ pub(super) fn prepare_under(
             *time,
             action,
         ),
+        Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
+        | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::RegisterSecretsKey { .. }
+        | Mutation::CreateSecret { .. }
+        | Mutation::ReplaceSecret { .. }
+        | Mutation::DeleteSecret { .. } => secrets::prepare(reader, command),
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::DeleteVolume { .. }
@@ -786,8 +841,17 @@ pub(super) fn prepare_under(
         | Mutation::IssueFirstOwnerSetup { .. }
         | Mutation::RedeemSetup { .. }
         | Mutation::AcceptSetup { .. } => identity::setup::prepare(reader, identity, command),
-        Mutation::SignIn { .. } | Mutation::SignOut | Mutation::EditMe { .. } => {
-            identity::session::prepare(reader, identity, command)
+        Mutation::SignIn { .. }
+        | Mutation::SignOut
+        | Mutation::EditMe { .. }
+        | Mutation::ChangePassword { .. } => identity::session::prepare(reader, identity, command),
+        Mutation::InviteOperator { .. } | Mutation::RemoveOperator { .. } => {
+            identity::operator::prepare(reader, identity, command)
+        }
+        Mutation::PlaceCanvasBlocks { project, places } => {
+            identity::canvas::place(reader, *project, places, |place| {
+                Ok(object_resource(reader, block_object(*project, place))?.is_some())
+            })
         }
         Mutation::CreateOrganisation { .. }
         | Mutation::EditOrganisation { .. }
@@ -863,6 +927,24 @@ pub(super) fn bumped(mut value: Resource) -> Decision<Resource> {
     Ok(value)
 }
 
+/// What a block on a project's canvas stands for.
+fn block_object(project: ProjectScope, place: &CanvasPlace) -> Object {
+    let permanent = |resource_kind| Collection::Permanent {
+        project,
+        resource_kind,
+    };
+    Object {
+        collection: match place.kind {
+            CanvasKind::Service => permanent(PermanentKind::Service),
+            CanvasKind::Vm => permanent(PermanentKind::Vm),
+            CanvasKind::Route => permanent(PermanentKind::Route),
+            CanvasKind::Volume => Collection::Volumes { project },
+            CanvasKind::Database => Collection::Databases { project },
+        },
+        id: place.id,
+    }
+}
+
 /// Composition for Identity's tenant commands: other owners' facts go in,
 /// and their records about a removed project or member are forgotten in the
 /// same plan, after Identity's own writes.
@@ -893,6 +975,7 @@ fn tenant(
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || secrets::count(reader, project)? != 0
             {
                 ProjectEmpty::InUse
             } else {

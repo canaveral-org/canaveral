@@ -19,6 +19,7 @@ fn service() -> ServiceSpec {
             ports: vec![ServicePort {
                 name: "http".into(),
                 port: 80,
+                clients: None,
             }],
             health_check: Some(HealthCheck {
                 port: "http".into(),
@@ -34,6 +35,7 @@ fn service() -> ServiceSpec {
             args: None,
             environment: None,
         }],
+        stopped: false,
     }
 }
 

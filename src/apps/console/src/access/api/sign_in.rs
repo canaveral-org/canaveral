@@ -8,7 +8,7 @@
 
 use canaveral_sdk::{
     setup_account_id,
-    stored::{Profile, ProfileName, ProfileStore, SessionStore},
+    stored::{ProfileName, ProfileStore, SessionStore},
     types::{
         BearerSession, Id, SessionCreated, SessionPut, SessionPutDelivery, SetupRedeem,
         SetupRedeemNewAccount,
@@ -54,6 +54,7 @@ impl Session {
             return;
         }
         self.new_account = None;
+        self.made_link = None;
         self.start(cx, async move {
             sign_out(&client, &signing.store, credentials).await
         });
@@ -132,6 +133,8 @@ impl Session {
         match result {
             Ok(()) => {
                 self.attempt = Attempt::Idle;
+                // A first sign-in is what saves the profile.
+                self.connection.remember = true;
                 // The files changed, so this reads the new generation too: the
                 // poll finds nothing to do afterwards.
                 self.connect(cx);
@@ -179,12 +182,7 @@ async fn sign_in(
                 .is_https()
                 .then_some(signing.ca_certificate)
                 .flatten();
-            profiles.save(&Profile {
-                name,
-                origin: origin.clone(),
-                account: Some(account_id),
-                ca_certificate,
-            })?;
+            return profiles.signed_in(&name, &origin, account_id, ca_certificate, &token);
         }
         signing.store.save(&origin, &token)
     })
@@ -211,9 +209,9 @@ pub(super) async fn sign_out(
 }
 
 /// Runs file work off the SDK's runtime threads.
-pub(super) async fn blocking(
-    work: impl FnOnce() -> Result<(), canaveral_sdk::stored::StoreError> + Send + 'static,
-) -> Result<(), Wording> {
+pub(super) async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, canaveral_sdk::stored::StoreError> + Send + 'static,
+) -> Result<T, Wording> {
     tokio::task::spawn_blocking(work)
         .await
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
@@ -230,7 +228,8 @@ fn setup_failed(error: &Error, account_id: Id) -> Wording {
         error,
         Error::Transport(_) | Error::UncertainMutation(_) | Error::Closed { .. }
     ) || error.code() == Some(&ErrorCode::Unavailable);
-    if lost {
+    // Nothing is sent to a server whose certificate is refused.
+    if lost && error.certificate_problem().is_none() {
         errors::setup_uncertain(&account_id.to_string())
     } else {
         errors::describe(error)

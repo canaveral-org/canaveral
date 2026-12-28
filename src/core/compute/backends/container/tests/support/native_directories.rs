@@ -42,6 +42,11 @@ pub fn run(
         fs::set_permissions(path, fs::Permissions::from_mode(0o777)).unwrap();
     }
 
+    // Owned by root, so running it would raise the process above its user.
+    let planted = config.join("planted");
+    fs::copy(root.join("registry-hello"), &planted).unwrap();
+    fs::set_permissions(&planted, fs::Permissions::from_mode(0o4755)).unwrap();
+
     let bind = |runtime: &mut Runtime, destination, source: &Path, read_only| {
         runtime.bind_directory(project, execution, &member, destination, source, read_only)
     };
@@ -82,19 +87,14 @@ pub fn run(
         pulled.checked_process(),
         Err(ImageProcessRefusal::Volumes)
     ));
-    assert!(matches!(
-        pulled.process_for_mounts(&volumes, Some(&["CMD-SHELL", "/check"])),
-        Err(ImageProcessRefusal::Healthcheck)
-    ));
-    let process = pulled
-        .process_for_mounts(&volumes, Some(&["CMD", "/check"]))
-        .unwrap();
+    let process = pulled.process_for_mounts(&volumes).unwrap();
     assert_eq!(process.environment["HOME"], "/config");
     let image = pulled.image_digest().clone();
     let spec = ReplicaSpec {
         containers: vec![ContainerSpec {
             name: member.clone(),
             image: image.clone(),
+            working_directory: None,
             command: process.command().unwrap(),
             environment: process.environment,
             limits: Limits {
@@ -284,6 +284,7 @@ pub fn recover(
         containers: vec![ContainerSpec {
             name: member.clone(),
             image: image.clone(),
+            working_directory: None,
             command: vec!["/hello".into()],
             environment: Default::default(),
             limits: Limits {

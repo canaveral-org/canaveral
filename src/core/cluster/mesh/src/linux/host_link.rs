@@ -22,10 +22,7 @@ pub fn prepare_host_link(namespace: &Path, interface: &str, owner: &str) -> io::
     let namespace = open_namespace(namespace)?;
     let ready = inside(&namespace, || match netlink::link(interface)? {
         None => Ok(false),
-        // A creation that was interrupted before the link got its mark.
-        Some(link) if from_host(&link) && link.owner.is_empty() && !link.up => {
-            mark(interface, owner)
-        }
+        Some(link) if unmarked(&link) => mark(interface, owner),
         Some(link) if from_host(&link) && link.owner == owner => Ok(true),
         Some(link) => {
             let index =
@@ -48,19 +45,48 @@ pub fn prepare_host_link(namespace: &Path, interface: &str, owner: &str) -> io::
     inside(&namespace, || mark(interface, owner))
 }
 
-/// Remove the owner's link from the namespace. Returns whether it was there.
+/// Remove the owner's link from the namespace, also one that an interrupted
+/// creation left without its mark. Returns whether it was there.
 pub fn remove_host_link(namespace: &Path, interface: &str, owner: &str) -> io::Result<bool> {
-    inside(&open_namespace(namespace)?, || match wire::owned_wireguard(
-        netlink::link(interface)?,
-        interface,
-        owner,
-    )? {
-        Some(index) => {
-            netlink::route()?.command(wire::DEL_LINK, 0, &wire::link_request(index, None))?;
-            Ok(true)
-        }
-        None => Ok(false),
+    inside(&open_namespace(namespace)?, || {
+        let index = match netlink::link(interface)? {
+            Some(link) if unmarked(&link) => Some(link.index),
+            link => wire::owned_wireguard(link, interface, owner)?,
+        };
+        let Some(index) = index else {
+            return Ok(false);
+        };
+        netlink::route()?.command(wire::DEL_LINK, 0, &wire::link_request(index, None))?;
+        Ok(true)
     })
+}
+
+/// The owner's mark on `interface` in the namespace, empty on a link without
+/// one, or `None` without a link. The caller may be in that namespace.
+pub fn host_link_mark(namespace: &Path, interface: &str) -> io::Result<Option<String>> {
+    inside(&any_namespace(namespace)?.into(), || {
+        Ok(netlink::link(interface)?.map(|link| link.owner))
+    })
+}
+
+/// Take the owner's link down, which also drops what waits in it for a
+/// handshake. The next mesh worker brings it up. Returns whether it was there.
+/// The caller may be in that namespace, as what systemd runs after the worker is.
+pub fn close_host_link(namespace: &Path, interface: &str, owner: &str) -> io::Result<bool> {
+    inside(
+        &any_namespace(namespace)?.into(),
+        || match wire::owned_wireguard(netlink::link(interface)?, interface, owner)? {
+            Some(index) => {
+                netlink::route()?.command(
+                    wire::NEW_LINK,
+                    0,
+                    &wire::link_request(index, Some(false)),
+                )?;
+                Ok(true)
+            }
+            None => Ok(false),
+        },
+    )
 }
 
 /// The index of the link the host prepared in the calling thread's namespace.
@@ -102,6 +128,11 @@ fn from_host(link: &wire::Link) -> bool {
     link.kind == "wireguard" && link.group == Some(wire::HOST_LINK_GROUP)
 }
 
+/// What a creation leaves that was interrupted before the link got its mark.
+fn unmarked(link: &wire::Link) -> bool {
+    from_host(link) && link.owner.is_empty() && !link.up
+}
+
 fn mark(interface: &str, owner: &str) -> io::Result<bool> {
     let link = netlink::link(interface)?.ok_or_else(wire::malformed)?;
     context(
@@ -111,20 +142,26 @@ fn mark(interface: &str, owner: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Open a network namespace other than the caller's own.
-fn open_namespace(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn any_namespace(path: &Path) -> io::Result<File> {
     let file = context(
         File::open(path),
         format_args!("open mesh network namespace {}", path.display()),
     )?;
     // SAFETY: NS_GET_NSTYPE takes no argument and only reads the descriptor.
     let kind = unsafe { libc::ioctl(file.as_raw_fd(), libc::NS_GET_NSTYPE) };
-    if kind != libc::CLONE_NEWNET {
-        return Err(io::Error::new(
+    if kind == libc::CLONE_NEWNET {
+        Ok(file)
+    } else {
+        Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} is not a network namespace", path.display()),
-        ));
+        ))
     }
+}
+
+/// Open a network namespace other than the caller's own.
+pub(super) fn open_namespace(path: &Path) -> io::Result<OwnedFd> {
+    let file = any_namespace(path)?;
     let (own, other) = (
         std::fs::metadata("/proc/thread-self/ns/net")?,
         file.metadata()?,
@@ -139,7 +176,7 @@ fn open_namespace(path: &Path) -> io::Result<OwnedFd> {
 }
 
 /// Run `work` on a thread of its own in `namespace`.
-fn inside<T: Send>(
+pub(super) fn inside<T: Send>(
     namespace: &OwnedFd,
     work: impl FnOnce() -> io::Result<T> + Send,
 ) -> io::Result<T> {

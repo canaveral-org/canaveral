@@ -1,15 +1,15 @@
 use crate::{
-    Account, Actor, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy, EphemeralPreemption,
-    EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken, KeyAction,
-    LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles, NodeTenancy,
-    Organisation, OrganisationMember, OrganisationRole, OrganisationState, PasswordHash,
-    PermanentManager, PermanentResource, PermanentSpec, PlacementHold, PlacementRequest, Project,
-    ProjectKey, ProjectMember, ProjectRole, PublicControlCa, PublicNodeIdentity, ReplicaReport,
-    Session, SetupAudit, SetupGrant, Verifier,
+    Account, Actor, CanvasPlace, ControlCaIssuer, EphemeralAdmission, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, Installation, JoinToken,
+    KeyAction, LeaseScope, Node, NodeActor, NodeBudgets, NodeDefaults, NodeInventory, NodeRoles,
+    NodeTenancy, Operator, Organisation, OrganisationMember, OrganisationRole, OrganisationState,
+    PasswordHash, PermanentManager, PermanentResource, PermanentSpec, PlacementHold,
+    PlacementRequest, Project, ProjectKey, ProjectMember, ProjectRole, PublicControlCa,
+    PublicNodeIdentity, ReplicaReport, Session, SetupAudit, SetupGrant, Verifier,
 };
 pub use canaveral_domain_foundation::{
-    issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem, ProjectScope, Timestamp,
-    Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Collection, ErrorCode, Fingerprint, Object, Problem,
+    ProjectScope, Timestamp, Version, CLOCK_TICK_CAP,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -25,6 +25,8 @@ pub enum Resource {
     Permanent(Box<PermanentResource>),
     Volume(Box<crate::Volume>),
     Database(Box<crate::Database>),
+    Model(Box<crate::Model>),
+    Secret(Box<crate::Secret>),
     Organisation(Organisation),
     OrganisationMember(OrganisationMember),
     Project(Project),
@@ -32,6 +34,7 @@ pub enum Resource {
     ProjectRoleChange(ProjectRoleChange),
     ProjectKey(ProjectKey),
     SetupAudit(SetupAudit),
+    Operator(Operator),
     Account(Account),
 }
 
@@ -70,6 +73,8 @@ impl Resource {
             Self::Permanent(value) => value.version,
             Self::Volume(value) => value.version,
             Self::Database(value) => value.version,
+            Self::Model(value) => value.version,
+            Self::Secret(value) => value.version,
             Self::Ephemeral(value) => value.version,
             Self::Organisation(value) => value.version,
             Self::OrganisationMember(value) => value.version,
@@ -78,6 +83,7 @@ impl Resource {
             Self::ProjectRoleChange(_) => 1,
             Self::ProjectKey(value) => value.version,
             Self::SetupAudit(value) => value.version,
+            Self::Operator(value) => value.version,
             Self::Account(value) => value.version,
         }
     }
@@ -91,6 +97,8 @@ impl Resource {
             Self::Permanent(value) => value.version = version,
             Self::Volume(value) => value.version = version,
             Self::Database(value) => value.version = version,
+            Self::Model(value) => value.version = version,
+            Self::Secret(value) => value.version = version,
             Self::Ephemeral(value) => value.version = version,
             Self::Organisation(value) => value.version = version,
             Self::OrganisationMember(value) => value.version = version,
@@ -99,6 +107,7 @@ impl Resource {
             Self::ProjectRoleChange(_) => unreachable!("role changes are append-only"),
             Self::ProjectKey(value) => value.version = version,
             Self::SetupAudit(value) => value.version = version,
+            Self::Operator(value) => value.version = version,
             Self::Account(value) => value.version = version,
         }
     }
@@ -111,6 +120,24 @@ impl Resource {
     rename_all_fields = "camelCase"
 )]
 pub enum Mutation {
+    AddModel {
+        id: Uuid,
+        spec: Box<crate::ModelSpec>,
+        nodes: Vec<Uuid>,
+    },
+    SetModelNodes {
+        id: Uuid,
+        nodes: Vec<Uuid>,
+    },
+    RemoveModel {
+        id: Uuid,
+    },
+    /// A node says what it holds of one model.
+    ReportModel {
+        node: NodeActor,
+        id: Uuid,
+        report: crate::ModelReport,
+    },
     SetHostnameLimits {
         limits: crate::HostnameLimits,
     },
@@ -149,6 +176,11 @@ pub enum Mutation {
         identity_revision: Option<Version>,
         withdrawn: bool,
     },
+    /// The leader's time of day. Certificate dates are compared with it: the
+    /// service clock stands still while control is off.
+    SetCertificateClock {
+        time_of_day: Timestamp,
+    },
     CheckHostnameWrappingKey {
         check: crate::HostnameWrappingKeyCheck,
     },
@@ -180,6 +212,11 @@ pub enum Mutation {
         observations: crate::IngressObservations,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         challenge_ack: Option<Version>,
+        /// The node serves HTTPS, so its hostnames get backend access. The
+        /// entry decides: without it, apply gives the result it gave before
+        /// schema 66.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        serves_https: bool,
     },
     SetIngressLimits {
         limits: crate::IngressLimits,
@@ -224,6 +261,26 @@ pub enum Mutation {
     BindDatabase {
         object: Object,
         service_id: Option<Uuid>,
+    },
+    /// The control leader names the key that seals every secret. The first
+    /// key stays: a different one is refused.
+    RegisterSecretsKey {
+        key_id: crate::SecretsKeyId,
+    },
+    CreateSecret {
+        object: Object,
+        name: String,
+        sealed: crate::SealedSecret,
+    },
+    /// `revision` is the one `sealed` was bound to. Only the next one is
+    /// accepted, or the value could never be opened again.
+    ReplaceSecret {
+        object: Object,
+        revision: Version,
+        sealed: crate::SealedSecret,
+    },
+    DeleteSecret {
+        object: Object,
     },
     CreateVolume {
         object: Object,
@@ -520,6 +577,23 @@ pub enum Mutation {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         note: Option<String>,
     },
+    /// Invites an operator with a one-time setup credential.
+    InviteOperator {
+        operator_id: Uuid,
+        setup: SetupGrant,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+    },
+    /// Takes the operator role away, or cancels an open invitation.
+    RemoveOperator {
+        operator_id: Uuid,
+    },
+    /// Replaces the caller's password. A control voter checked the current
+    /// one against `checked_version` of the account.
+    ChangePassword {
+        checked_version: Version,
+        password: PasswordHash,
+    },
     CreateProject {
         project: ProjectScope,
         name: String,
@@ -577,6 +651,11 @@ pub enum Mutation {
         scope: EphemeralScope,
         policy: EphemeralPolicy,
     },
+    /// Moves blocks on a project's canvas; the others stay where they are.
+    PlaceCanvasBlocks {
+        project: ProjectScope,
+        places: Vec<CanvasPlace>,
+    },
     SubmitEphemeral {
         project: ProjectScope,
         request_id: Uuid,
@@ -587,7 +666,15 @@ pub enum Mutation {
         request_id: Uuid,
         generation: u64,
     },
+    /// Admits the head of the queue as planned from committed state alone.
     AdmitEphemeral {
+        expected: EphemeralAdmission,
+        lease_id: Uuid,
+    },
+    /// Admits the request the scheduler planned from the nodes' current
+    /// offers. Offers are not committed, so this checks that the plan still
+    /// holds instead of planning again.
+    AdmitOfferedEphemeral {
         expected: EphemeralAdmission,
         lease_id: Uuid,
     },

@@ -3,16 +3,19 @@
 
 use axum::{
     body::{Body, Bytes},
-    extract::ws::{Message, WebSocket, WebSocketUpgrade},
+    extract::{
+        ws::{Message, WebSocket, WebSocketUpgrade},
+        Path,
+    },
     http::{HeaderMap, Method, StatusCode, Uri},
     response::IntoResponse,
     routing::{any, get},
     Router,
 };
 use canaveral_sdk::{
-    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, ClientOptions,
-    CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream, UncertainReason,
-    Uuid, WatchScope, MAX_FRAME_BYTES,
+    generate_credential, ApiOrigin, CanaveralClient, CapabilitySession, CertificateProblem,
+    ClientOptions, CredentialKind, Credentials, Error, ErrorCode, ListOptions, NetworkStream,
+    UncertainReason, Uuid, WatchScope, MAX_FRAME_BYTES,
 };
 use futures_util::{future::BoxFuture, StreamExt};
 use serde_json::{json, Value};
@@ -328,15 +331,34 @@ async fn https_trusts_the_given_authority_and_no_other() {
             let _ = connection.shutdown().await;
         }
     });
-    let client = |authority: String| {
-        let origin = ApiOrigin::new(format!("https://localhost:{port}").parse().unwrap());
+    let client = |host: &str, authority: Option<&String>| {
+        let origin = ApiOrigin::new(format!("https://{host}:{port}").parse().unwrap());
         let mut options = ClientOptions::new(origin.unwrap(), Credentials::anonymous());
-        options.ca_certificate = Some(authority.into_bytes());
+        options.ca_certificate = authority.map(|authority| authority.clone().into_bytes());
         CanaveralClient::new(options).unwrap()
     };
-    assert_eq!(client(trusted).get_me().await.unwrap().data, json!({}));
-    let error = client(other).get_me().await.unwrap_err();
-    assert!(matches!(error, Error::Transport(_)));
+    let answer = client("localhost", Some(&trusted)).get_me().await;
+    assert_eq!(answer.unwrap().data, json!({}));
+    // During a change of authority a cluster can hand out both.
+    let both = format!("{other}{trusted}");
+    assert!(client("localhost", Some(&both)).get_me().await.is_ok());
+    for (host, authority, problem) in [
+        ("localhost", Some(&other), CertificateProblem::Untrusted),
+        // The public authorities did not sign it either.
+        ("localhost", None, CertificateProblem::Untrusted),
+        (
+            "127.0.0.1",
+            Some(&trusted),
+            CertificateProblem::OtherAddress,
+        ),
+    ] {
+        let error = client(host, authority).get_me().await.unwrap_err();
+        assert!(matches!(error, Error::Transport(_)));
+        assert_eq!(error.certificate_problem(), Some(problem));
+    }
+    let change = client("localhost", Some(&other)).sign_out().await;
+    let problem = change.unwrap_err().certificate_problem();
+    assert_eq!(problem, Some(CertificateProblem::Untrusted));
 }
 
 const CAPABILITY_STREAM: &str =
@@ -639,4 +661,47 @@ async fn the_fake_api_scripts_a_network_stream() {
     assert_eq!(fake.receive_binary().await.unwrap(), b"abc");
     assert_eq!(stream.read().await.unwrap().unwrap(), b"hi");
     assert_eq!(stream.read().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn a_service_connection_needs_no_request_and_a_refusal_is_an_api_error() {
+    const CONNECT: &str = "/organisations/{o}/projects/{p}/services/{s}/ports/{port}/connect";
+    let ids = [1, 2, 3].map(Uuid::from_u128);
+    let route = move |Path(path): Path<(Uuid, Uuid, Uuid, String)>, upgrade: WebSocketUpgrade| async move {
+        assert_eq!((path.0, path.1, path.2), (ids[0], ids[1], ids[2]));
+        if path.3 != "http" {
+            let problem = json!({
+                "type": "about:blank", "title": "Closed", "status": 403,
+                "code": "client_port_closed",
+            });
+            return (StatusCode::FORBIDDEN, problem.to_string()).into_response();
+        }
+        upgrade
+            .protocols(["canaveral.connect.v1"])
+            .on_upgrade(|mut socket| async move {
+                event(&mut socket, json!({"type": "open"})).await;
+                event(&mut socket, json!({"type": "credit", "bytes": 100})).await;
+                assert_eq!(binary(&mut socket).await, b"hello");
+                let problem = json!({
+                    "type": "about:blank", "title": "Lost", "status": 503,
+                    "code": "client_copy_lost",
+                });
+                event(&mut socket, json!({"type": "problem", "problem": problem})).await;
+                socket.send(Message::Close(None)).await.unwrap();
+                linger(socket).await;
+            })
+    };
+    let (client, _) = serve(Router::new().route(CONNECT, get(route)), |_| {}).await;
+    let connect = |port| client.connect_service(ids[0], ids[1], ids[2], port);
+    let Err(Error::Api(error)) = connect("admin").await else {
+        panic!("expected a refusal");
+    };
+    assert_eq!(error.status, 403);
+    assert_eq!(error.problem.code, ErrorCode::ClientPortClosed);
+    let mut stream = connect("http").await.unwrap();
+    stream.write(b"hello").await.unwrap();
+    let Err(Error::Api(error)) = stream.read().await else {
+        panic!("expected a problem");
+    };
+    assert_eq!(error.problem.code, ErrorCode::ClientCopyLost);
 }

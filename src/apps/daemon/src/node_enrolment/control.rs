@@ -96,6 +96,29 @@ impl Cluster {
         Ok(())
     }
 
+    /// Checks the certificate of a host whose identity and key are known.
+    ///
+    /// A voter that leaves takes its authority along, and the hosts that it
+    /// enrolled show a certificate that nobody can check until their next
+    /// report replaces it. That is no refusal: a refused host closes its
+    /// private network, its ports and its names at once.
+    fn verify_host(
+        &self,
+        leaf: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+    ) -> Result<(), Failure> {
+        let verified =
+            self.client_verifier()?
+                .verify_client_cert(leaf, intermediates, UnixTime::now());
+        match verified {
+            Ok(_) => Ok(()),
+            Err(rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer)) => {
+                Err(Failure::Api(ErrorCode::Unavailable))
+            }
+            Err(_) => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        }
+    }
+
     fn trust(&self) -> Trust {
         let material = JoinMaterial::from_nodes(self.installation_id, &self.nodes);
         let (endpoints, authorities) = self.checkpoint.as_ref().map_or(
@@ -213,7 +236,7 @@ async fn cluster_from_applied(
     })
 }
 
-async fn propose(
+pub(super) async fn propose(
     store: &impl Store,
     signal: Option<&ChangeSignal>,
     actor: Actor,
@@ -236,6 +259,39 @@ async fn propose(
     match outcome {
         Applied::Rejected(code) => Err(Failure::Api(code)),
         outcome => Ok(outcome),
+    }
+}
+
+/// The refusal or the committed outcome of a command, without proposing it.
+/// `None` is new work that its caller may ask for.
+async fn settled(
+    store: &impl Store,
+    actor: Actor,
+    mutation: &Mutation,
+    operation: Option<&Operation>,
+) -> Result<Option<Applied>, Failure> {
+    let at = now();
+    let command = CommandV2 {
+        actor,
+        at,
+        operation: operation.cloned(),
+        if_match: None,
+        mutation: mutation.clone(),
+    };
+    let view = store
+        .read(Query {
+            actor,
+            at,
+            kind: QueryKind::Replay(Box::new(command)),
+        })
+        .await
+        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
+        .map_err(Failure::Api)?;
+    match view.value {
+        View::Replay(None) => Ok(None),
+        View::Replay(Some(Outcome::V1(Applied::Rejected(code)))) => Err(Failure::Api(code)),
+        View::Replay(Some(Outcome::V1(outcome))) => Ok(Some(outcome)),
+        _ => Err(Failure::Api(ErrorCode::Internal)),
     }
 }
 
@@ -515,6 +571,9 @@ pub(crate) struct Listener {
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
+    pub(crate) clients: Arc<canaverald::client_stream::Relay>,
+    pub(crate) metrics: Arc<canaverald::metrics::Hub>,
+    pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
     #[cfg(test)]
@@ -544,6 +603,9 @@ impl Listener {
             renewal_lane: None,
             local_placement_probe: None,
             output: Arc::default(),
+            clients: Arc::default(),
+            metrics: Arc::default(),
+            microvms: Arc::default(),
             #[cfg(test)]
             fail_once: false,
             #[cfg(test)]
@@ -859,6 +921,9 @@ pub(crate) async fn listen(
                 let renewal_lane = Arc::clone(&renewal_lane);
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
+                let clients = Arc::clone(&listener.clients);
+                let metrics = Arc::clone(&listener.metrics);
+                let microvms = Arc::clone(&listener.microvms);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
                     let tls = tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream)).await;
@@ -869,7 +934,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -976,6 +1041,12 @@ struct Admission {
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
+    clients: std::sync::Mutex<MemberWindow>,
+    metrics: std::sync::Mutex<MemberWindow>,
+    microvms: std::sync::Mutex<MemberWindow>,
+    /// Connections to agents, apart from the polls that announce them.
+    microvm_agents: std::sync::Mutex<MemberWindow>,
+    models: std::sync::Mutex<MemberWindow>,
     ingress: std::sync::Mutex<ingress_control::RefreshWindow>,
     ingress_withdrawals: std::sync::Mutex<MemberWindow>,
     placement_attestations: std::sync::Mutex<BTreeMap<Uuid, MeshPlacementAdmission>>,
@@ -1106,6 +1177,14 @@ impl Default for Admission {
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
+            // One request for every connection to a copy on the host, so a
+            // web page that opens many at once still gets through.
+            clients: MemberWindow::new(128).into(),
+            metrics: MemberWindow::new(8).into(),
+            // One poll each second, and up to four while a lease changes.
+            microvms: MemberWindow::new(32).into(),
+            microvm_agents: MemberWindow::new(64).into(),
+            models: MemberWindow::new(32).into(),
             ingress: std::sync::Mutex::default(),
             ingress_withdrawals: MemberWindow::new(64).into(),
             placement_attestations: std::sync::Mutex::default(),
@@ -1331,6 +1410,9 @@ struct Services<'a> {
     renewal_lane: &'a Arc<renewal::Lane>,
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
+    clients: &'a canaverald::client_stream::Relay,
+    metrics: &'a canaverald::metrics::Hub,
+    microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
 }
 
@@ -1419,6 +1501,33 @@ fn epoch_refusal(local_epoch: u64, request: &Request) -> Option<(Reply, &'static
     Some((reply, "newer_epoch"))
 }
 
+/// The host that holds this certificate now, and the organisation whose
+/// services it runs. The TLS session alone may rest on older membership.
+async fn dedicated_host(
+    services: Services<'_>,
+    leaf: &CertificateDer<'static>,
+    intermediates: &[CertificateDer<'static>],
+) -> Result<(SubjectId, Uuid), Failure> {
+    let current = cluster_for(services.store, services.replicated).await?;
+    let (subject, _) = current.authenticate(leaf)?;
+    current
+        .client_verifier()?
+        .verify_client_cert(leaf, intermediates, UnixTime::now())
+        .map_err(|_| crypto_error())?;
+    if !current.authorities().contains(&services.ca.certificate) || current.epoch != EPOCH {
+        return Err(crypto_error());
+    }
+    let host = current
+        .nodes
+        .iter()
+        .find(|node| node.id == subject.node_id)
+        .ok_or_else(crypto_error)?;
+    let NodeTenancy::Dedicated { organisation_id } = host.cluster.tenancy else {
+        return Err(crypto_error());
+    };
+    Ok((subject, organisation_id))
+}
+
 async fn connection(
     mut stream: tokio_rustls::server::TlsStream<TcpStream>,
     peer_addr: SocketAddr,
@@ -1466,6 +1575,21 @@ async fn connection(
         };
         return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
+    if let Request::Checkpoint { anchor } = request {
+        let reply = match peer {
+            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
+                Ok(proof) => Reply::Checkpoint { proof },
+                Err(Failure::Api(code)) => Reply::Rejected { code },
+                Err(_) => Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+            },
+            _ => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+    }
     // TLS can complete using applied credentials during a cut. Heartbeats
     // refresh trust inside their own request budget below.
     let refreshed;
@@ -1487,7 +1611,57 @@ async fn connection(
     } else {
         captured
     };
-    if let Request::OutputPollV1 { retained } = request {
+    if let Request::MetricsV1 { part, now } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        Admission::node_request(&limits.metrics, subject.node_id)?;
+        let host = captured
+            .nodes
+            .iter()
+            .find(|node| node.id == subject.node_id)
+            .ok_or_else(crypto_error)?;
+        let organisation = match host.cluster.tenancy {
+            NodeTenancy::Dedicated { organisation_id } => Some(organisation_id),
+            NodeTenancy::Shared => None,
+        };
+        return super::metrics::serve(
+            &mut stream,
+            services.metrics,
+            subject.actor(),
+            organisation,
+            part,
+            now,
+        )
+        .await;
+    }
+    if let Request::ModelsV1 { request } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        let answer = match Admission::node_request(&limits.models, subject.node_id) {
+            Ok(()) => super::models::answer(store.as_ref(), signal, subject.actor(), request).await,
+            Err(error) => Err(error),
+        };
+        let reply = match answer {
+            Ok(reply) => Reply::ModelsV1 { reply },
+            Err(Failure::Api(code)) => Reply::Rejected { code },
+            Err(_) => Reply::Rejected {
+                code: ErrorCode::Unavailable,
+            },
+        };
+        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+    }
+    let output_session = matches!(request, Request::OutputPollV2 { .. });
+    if let Request::OutputPollV1 { retained } | Request::OutputPollV2 { retained } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
         let (accepted, _) = captured.authenticate(leaf)?;
@@ -1504,23 +1678,7 @@ async fn connection(
             .await;
         }
         let _poll = poll.expect("poll admitted");
-        let current = cluster_for(store, replicated).await?;
-        let (subject, _) = current.authenticate(leaf)?;
-        current
-            .client_verifier()?
-            .verify_client_cert(leaf, intermediates, UnixTime::now())
-            .map_err(|_| crypto_error())?;
-        if !current.authorities().contains(&ca.certificate) || current.epoch != EPOCH {
-            return Err(crypto_error());
-        }
-        let host = current
-            .nodes
-            .iter()
-            .find(|node| node.id == subject.node_id)
-            .ok_or_else(crypto_error)?;
-        let NodeTenancy::Dedicated { organisation_id } = host.cluster.tenancy else {
-            return Err(crypto_error());
-        };
+        let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
         return super::output::serve(
             &mut stream,
             store.as_ref(),
@@ -1528,9 +1686,55 @@ async fn connection(
             ca.node,
             subject.actor(),
             organisation_id,
-            retained,
+            super::output::Poll {
+                retained,
+                session: output_session,
+            },
         )
         .await;
+    }
+    if let Request::MicroVmV1 { poll } = request {
+        let reply = match peer {
+            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
+                Ok(leases) => Reply::MicroVmV1 { leases },
+                Err(Failure::Api(code)) => Reply::Rejected { code },
+                Err(_) => Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+            },
+            None => Reply::Rejected {
+                code: ErrorCode::InvalidCredentials,
+            },
+        };
+        return write_frame(&mut stream, &reply, super::microvm::REPLY_BYTES).await;
+    }
+    if let Request::MicroVmAgentV1 { ticket } = request {
+        let chain = peer.ok_or_else(crypto_error)?;
+        let budget = &services.limits.microvm_agents;
+        let node = microvm_node(services, captured, &chain, budget).await?;
+        let Some(waiting) = services.microvms.waiting(node, ticket) else {
+            let code = ErrorCode::NotFound;
+            return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
+        };
+        write_frame(&mut stream, &Reply::MicroVmAgentV1 {}, REPLY_LIMIT).await?;
+        let _ = waiting.send(stream);
+        return Ok(());
+    }
+    if matches!(request, Request::ClientPollV1) {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (accepted, _) = captured.authenticate(leaf)?;
+        let poll = services.clients.polls.try_acquire();
+        let admitted = Admission::node_request(&limits.clients, accepted.node_id);
+        let (Ok(_poll), Ok(())) = (poll, admitted) else {
+            let reply = Reply::Rejected {
+                code: ErrorCode::RateLimited,
+            };
+            return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
+        };
+        let (subject, organisation_id) = dedicated_host(services, leaf, intermediates).await?;
+        let node = subject.actor();
+        return super::client_stream::serve(stream, services.clients, node, organisation_id).await;
     }
     if let Request::IngressV1 { request } = request {
         let reply = match peer {
@@ -1605,21 +1809,6 @@ async fn connection(
         };
         note_store_answer(services, MESH_PLAN, &reply, named).await;
         return write_frame(&mut stream, &reply, mesh::REPLY_BYTES).await;
-    }
-    if let Request::Checkpoint { anchor } = request {
-        let reply = match peer {
-            Some(chain) if replicated => match checkpoint_reply(services, &chain, anchor).await {
-                Ok(proof) => Reply::Checkpoint { proof },
-                Err(Failure::Api(code)) => Reply::Rejected { code },
-                Err(_) => Reply::Rejected {
-                    code: ErrorCode::Unavailable,
-                },
-            },
-            _ => Reply::Rejected {
-                code: ErrorCode::InvalidCredentials,
-            },
-        };
-        return write_frame(&mut stream, &reply, REPLY_LIMIT).await;
     }
     if let Request::Heartbeat { envelope, attempt } = request {
         let (reply, cause) = match peer {
@@ -1728,6 +1917,46 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
+async fn microvm_reply(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    poll: super::microvm::Poll,
+) -> Result<super::microvm::Leases, Failure> {
+    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
+    super::microvm::answer(
+        services.store,
+        services.signal,
+        services.microvms,
+        services.ca.node,
+        node,
+        poll,
+    )
+    .await
+}
+
+/// Authenticate a node that runs microVMs against current trust.
+async fn microvm_node(
+    services: Services<'_>,
+    captured: &Cluster,
+    chain: &[CertificateDer<'_>],
+    budget: &std::sync::Mutex<MemberWindow>,
+) -> Result<NodeActor, Failure> {
+    let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+    let (accepted, _) = captured.authenticate(leaf)?;
+    Admission::node_request(budget, accepted.node_id)?;
+    let current = cluster_for(services.store, services.replicated).await?;
+    let (subject, _) = current.authenticate(leaf)?;
+    current
+        .client_verifier()?
+        .verify_client_cert(leaf, intermediates, UnixTime::now())
+        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
+    Ok(subject.actor())
+}
+
 async fn placement_reply(
     stream: &mut tokio_rustls::server::TlsStream<TcpStream>,
     services: Services<'_>,
@@ -1737,16 +1966,18 @@ async fn placement_reply(
     let store = services.store;
     let project_read = endpoints_control::is_project_read(&request);
     let (current, project_roster) = if project_read {
-        let unavailable = Failure::Api(ErrorCode::ServiceClockUnavailable);
+        // While the control nodes change or none leads, the host keeps the
+        // names of its own running containers.
+        let unavailable = Failure::Api(ErrorCode::Unavailable);
         services
             .renewal_lane
             .check_membership(store)
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?;
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
         let applied = store
             .applied_control_snapshot()
             .await
-            .map_err(|_| Failure::Api(ErrorCode::ServiceClockUnavailable))?
+            .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
             .ok_or(unavailable)?;
         let roster = applied.membership;
         (cluster_from_applied(store, applied).await?, Some(roster))
@@ -1763,10 +1994,7 @@ async fn placement_reply(
         &services.limits.placement
     };
     Admission::node_request(window, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if current.epoch != EPOCH || !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
@@ -2304,28 +2532,12 @@ async fn placement_reply(
             if !services.replicated || nonce.is_nil() || executions.len() > 1024 {
                 return Err(Failure::Api(ErrorCode::InvalidRequest));
             }
-            let barrier = store
-                .leader_barrier()
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
-            if barrier.leader.node_id != controller.node_id
-                || barrier.leader.incarnation != controller.incarnation
-            {
-                return Err(Failure::Api(ErrorCode::Unavailable));
-            }
-            let snapshot = store
-                .read(Query {
-                    actor: Actor::Internal,
-                    at: 0,
-                    kind: QueryKind::ContainerFenceFloor {
-                        node: subject.actor(),
-                        executions,
-                    },
-                })
-                .await
-                .map_err(|_| Failure::Api(ErrorCode::Unavailable))?
-                .map_err(Failure::Api)?;
-            let View::ContainerFenceFloor(fenced) = snapshot.value else {
+            let floor = QueryKind::ContainerFenceFloor {
+                node: subject.actor(),
+                executions,
+            };
+            let View::ContainerFenceFloor(fenced) = leader_view(store, controller, floor).await?
+            else {
                 return Err(crypto_error());
             };
             placement::Reply::FenceFloor {
@@ -2335,8 +2547,67 @@ async fn placement_reply(
                 fenced,
             }
         }
+        placement::Request::PinnedImages { nonce, images } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = subject.actor();
+            let query = QueryKind::PinnedImages { node, images };
+            let View::PinnedImages(pinned) = leader_view(store, controller, query).await? else {
+                return Err(crypto_error());
+            };
+            placement::Reply::PinnedImages {
+                nonce,
+                controller,
+                recipient: subject,
+                pinned,
+            }
+        }
+        placement::Request::SettledPermits { nonce } => {
+            if !services.replicated || nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let settled = QueryKind::SettledPermits {
+                node: subject.actor(),
+            };
+            let View::SettledPermits { through, open } =
+                leader_view(store, controller, settled).await?
+            else {
+                return Err(crypto_error());
+            };
+            placement::Reply::SettledPermits {
+                nonce,
+                controller,
+                recipient: subject,
+                through,
+                open,
+            }
+        }
     };
     Ok(result)
+}
+
+/// Reads one committed state this controller holds as the leader, after
+/// everything committed so far.
+async fn leader_view(
+    store: &SqliteStore,
+    controller: NodeActor,
+    kind: QueryKind,
+) -> Result<View, Failure> {
+    let unavailable = || Failure::Api(ErrorCode::Unavailable);
+    let barrier = store.leader_barrier().await.map_err(|_| unavailable())?;
+    if barrier.leader.node_id != controller.node_id
+        || barrier.leader.incarnation != controller.incarnation
+    {
+        return Err(unavailable());
+    }
+    let query = Query {
+        actor: Actor::Internal,
+        at: 0,
+        kind,
+    };
+    let snapshot = store.read(query).await.map_err(|_| unavailable())?;
+    Ok(snapshot.map_err(Failure::Api)?.value)
 }
 
 async fn mesh_reply(
@@ -2348,10 +2619,7 @@ async fn mesh_reply(
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, key) = current.authenticate(leaf)?;
     Admission::node_request(&services.limits.mesh, subject.node_id)?;
-    current
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    current.verify_host(leaf, intermediates)?;
     if !current.authorities().contains(&services.ca.certificate) {
         return Err(Failure::Api(ErrorCode::Unavailable));
     }
@@ -2783,12 +3051,28 @@ async fn renewal_reply(
     .await
 }
 
+/// The step after `anchor`, signed by this control when no quorum has archived
+/// signatures for it yet.
+///
+/// A committed step stays committed, so it needs no quorum read. A voter that
+/// a joint change removes cannot do one any more, while the change waits for
+/// the signatures of the voters it leaves. Only the answer that nothing
+/// follows `anchor` needs a quorum.
 async fn checkpoint_reply(
     services: Services<'_>,
     chain: &[CertificateDer<'_>],
     anchor: Position,
 ) -> Result<Option<Proof>, Failure> {
-    let current = cluster_for(services.store, true).await?;
+    let (current, fresh) = match cluster_for(services.store, true).await {
+        Ok(current) => (current, true),
+        Err(Failure::Api(ErrorCode::Unavailable)) => {
+            (applied_cluster(services.store).await?, false)
+        }
+        Err(error) => return Err(error),
+    };
+    if !current.authorities().contains(&services.ca.certificate) {
+        return Err(Failure::Api(ErrorCode::Unavailable));
+    }
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, _) = current.authenticate(leaf)?;
     services.limits.checkpoint(subject.node_id)?;
@@ -2796,11 +3080,18 @@ async fn checkpoint_reply(
         .client_verifier()?
         .verify_client_cert(leaf, intermediates, UnixTime::now())
         .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
-    let next = control_proof::successor(services.store, anchor)
-        .await
-        .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
+    let next = if fresh {
+        control_proof::successor(services.store, anchor).await
+    } else {
+        control_proof::applied_successor(services.store, anchor).await
+    }
+    .map_err(|_| Failure::Api(ErrorCode::Unavailable))?;
     let Some(mut proof) = next else {
-        return Ok(None);
+        return if fresh {
+            Ok(None)
+        } else {
+            Err(Failure::Api(ErrorCode::Unavailable))
+        };
     };
     if proof.signatures.is_empty() {
         let key = key_from_base64(&services.ca.private_key)?;
@@ -2899,17 +3190,17 @@ async fn enrol(
         endpoints: vec![],
     };
     let material = serde_json::to_vec(&mutation).map_err(|_| crypto_error())?;
-    let outcome = propose(
-        store,
-        signal,
-        Actor::Join(verifier),
-        mutation,
-        Some(Operation {
-            id: operation_id,
-            fingerprint: Fingerprint::of(&material),
-        }),
-    )
-    .await?;
+    let actor = Actor::Join(verifier);
+    let operation = Some(Operation {
+        id: operation_id,
+        fingerprint: Fingerprint::of(&material),
+    });
+    // A proposal is written to the log of each control node, also one that
+    // apply then refuses. Settle the token and a retry with a read first.
+    let outcome = match settled(store, actor, &mutation, operation.as_ref()).await? {
+        Some(outcome) => outcome,
+        None => propose(store, signal, actor, mutation, operation).await?,
+    };
     let Applied::Resource(Resource::Node(record)) = outcome else {
         return Err(crypto_error());
     };
@@ -3125,7 +3416,7 @@ pub(super) mod renewal_tests;
 mod renewal_replication_tests;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::node_enrolment::member::{connect, exchange};
     mod volume_fixture;
@@ -3814,6 +4105,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4046,22 +4338,55 @@ mod tests {
         Registry,
         LocalVolume,
         VolumeWriter,
+        /// The host takes no new volumes while it finishes these.
+        ClosedVolumeWriter,
+        ClosedVolumeRemoval,
+    }
+
+    /// The calls of a volume case nest deeper than the 2 MiB of a test thread.
+    fn volume_case(case: PlacementCase) {
+        let run = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(remote_placement_fixture(case));
+        };
+        std::thread::Builder::new()
+            .stack_size(4 << 20)
+            .spawn(run)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
+        volume_case(PlacementCase::LocalVolume);
+    }
+
+    #[test]
+    fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
+        volume_case(PlacementCase::VolumeWriter);
     }
 
     #[tokio::test]
-    async fn enrolled_host_provisions_its_pin_over_mtls_and_replays_a_lost_report() {
-        remote_placement_fixture(PlacementCase::LocalVolume).await;
+    async fn enrolled_host_without_a_budget_and_draining_still_detaches_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeWriter).await;
     }
 
     #[tokio::test]
-    async fn enrolled_writer_blocks_launch_until_attachment_and_release_until_stop() {
-        remote_placement_fixture(PlacementCase::VolumeWriter).await;
+    async fn enrolled_host_without_a_budget_and_draining_still_deletes_its_volume() {
+        remote_placement_fixture(PlacementCase::ClosedVolumeRemoval).await;
     }
 
     async fn remote_placement_fixture(case: PlacementCase) {
         let volume_test = matches!(
             case,
-            PlacementCase::LocalVolume | PlacementCase::VolumeWriter
+            PlacementCase::LocalVolume
+                | PlacementCase::VolumeWriter
+                | PlacementCase::ClosedVolumeWriter
+                | PlacementCase::ClosedVolumeRemoval
         );
         let registry_test = matches!(case, PlacementCase::Registry);
         use crate::node_enrolment::member::{contact_placement, MemberState};
@@ -4114,6 +4439,7 @@ mod tests {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -4129,6 +4455,7 @@ mod tests {
                     args: None,
                     environment: None,
                 }],
+                stopped: false,
             }),
         };
         for (command, label) in [
@@ -4365,7 +4692,7 @@ mod tests {
                 member::volume_exchange(state, key, tenant, action).await
             };
             // Pin to the second of two eligible hosts, regardless of ranking.
-            volume_fixture::run(
+            let (disks, pin) = volume_fixture::run(
                 &store,
                 operator,
                 controller,
@@ -4374,7 +4701,20 @@ mod tests {
                 &rpc,
             )
             .await;
-            if matches!(case, PlacementCase::VolumeWriter) {
+            if matches!(case, PlacementCase::ClosedVolumeRemoval) {
+                volume_fixture::removal(
+                    &store,
+                    operator,
+                    controller,
+                    second.subject.actor(),
+                    (object, pin),
+                    disks.path(),
+                    &rpc,
+                )
+                .await;
+            }
+            let closed = matches!(case, PlacementCase::ClosedVolumeWriter);
+            if closed || matches!(case, PlacementCase::VolumeWriter) {
                 let ready = async || {
                     let (key, state) = &peers[1];
                     let placement::Reply::Dispatch { dispatch, .. } =
@@ -4391,7 +4731,7 @@ mod tests {
                     operator,
                     controller,
                     second.subject.actor(),
-                    object,
+                    (object, closed),
                     rpc,
                     ready,
                 )
@@ -4818,6 +5158,7 @@ mod tests {
         spec: PermanentSpec,
         images: &ServiceImages,
     ) {
+        use crate::remote_placement::submit;
         let slow = Object {
             id: Uuid::from_u128(1),
             ..template
@@ -4956,11 +5297,61 @@ mod tests {
         let scaled = execution(other, 0).await.unwrap();
         assert!(scaled.retiring_replica.is_none());
         assert!(scaled.permit.is_some());
-        change(
-            Some(scaled.resource.version),
-            Mutation::DeletePermanent { object: other },
-        )
-        .await;
+        let hosts: std::collections::BTreeSet<_> = [&placed, &second]
+            .map(|slot| slot.permit.unwrap().node)
+            .into();
+        // Stopped, started and stopped again through the same loop. Only the
+        // edits change what it does, however often it runs in between.
+        let mut version = scaled.resource.version;
+        for stopped in [true, false, true] {
+            change(
+                Some(version),
+                Mutation::EditPermanent {
+                    object: other,
+                    patch: serde_json::json!({"workload": {"config": {"stopped": stopped}}}),
+                    manager: PermanentManager::Direct,
+                },
+            )
+            .await;
+            for _ in 0..16 {
+                planner
+                    .step_with_resolver(store, false, None, &mut resolve)
+                    .await
+                    .unwrap();
+            }
+            let view = execution(other, 0).await.unwrap();
+            assert_eq!(view.permit.is_some(), !stopped);
+            assert_eq!(view.reservation.is_some(), !stopped);
+            assert_eq!(
+                view.resource
+                    .conditions
+                    .iter()
+                    .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                stopped
+            );
+            version = view.resource.version;
+            // As its hosts do once the project's last replica there is gone.
+            for &host in &hosts {
+                let (networks, _) = store.host_project_networks(host, None).await.unwrap();
+                for network in networks.iter().filter(|network| network.slice.empty) {
+                    let released = submit(
+                        store,
+                        false,
+                        controller,
+                        RemotePlacement::ReleaseNetwork {
+                            project: network.project,
+                            node: host,
+                            generation: network.slice.generation,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(released, Applied::Empty);
+                }
+            }
+        }
+        change(Some(version), Mutation::DeletePermanent { object: other }).await;
         for _ in 0..16 {
             if matches!(execution(other, 0).await, Err(ErrorCode::NotFound)) {
                 break;
@@ -5425,7 +5816,10 @@ mod tests {
         (store, endpoint, stop, transport)
     }
 
-    pub(super) async fn fixture(directory: &Path, db: &Path) -> (Arc<SqliteStore>, Actor) {
+    pub(in crate::node_enrolment) async fn fixture(
+        directory: &Path,
+        db: &Path,
+    ) -> (Arc<SqliteStore>, Actor) {
         let store = Arc::new(
             SqliteStore::create(db, canaveral_store::OpenOptions::default())
                 .await
@@ -5857,6 +6251,7 @@ mod tests {
             code: ErrorCode::InvalidCredentials,
         })
         .unwrap();
+        let written = store.health().await.unwrap().last_applied;
         for credential in [&unknown, &expired, &revoked] {
             let mut connection = connect(&[endpoint], &trusted, None).await.unwrap();
             let invalid = request(connection.get_ref().1, &original_key, node_id, credential);
@@ -5877,6 +6272,11 @@ mod tests {
                 "bad credentials did not receive the common refusal"
             );
         }
+        assert_eq!(
+            store.health().await.unwrap().last_applied,
+            written,
+            "a refused join was written to the log"
+        );
         let mut incorrect = connect(&[endpoint], &trusted, None).await.unwrap();
         let wrong_id = request(incorrect.get_ref().1, &original_key, Uuid::new_v4(), &token);
         let err = exchange(&mut incorrect, &wrong_id).await.err();
@@ -6151,6 +6551,8 @@ mod tests {
         .await;
 
         let snapshot = Arc::new(cluster(&store).await.unwrap());
+        let host = leaf_der(&issued.certificate).unwrap();
+        snapshot.verify_host(&host, &[]).unwrap();
         let verifier = Verifier {
             webpki: snapshot.client_verifier().unwrap(),
             cluster: snapshot,
@@ -6201,6 +6603,12 @@ mod tests {
             .unwrap()
             .cluster
             .control_ca = Some(other_ca);
+        // The authority of the certificate left. The host is still known.
+        rotated_bundle.authenticate(&presented).unwrap();
+        assert!(matches!(
+            rotated_bundle.verify_host(&presented, &[]),
+            Err(Failure::Api(ErrorCode::Unavailable))
+        ));
         let rotated_bundle = Arc::new(rotated_bundle);
         let trust = Verifier {
             webpki: rotated_bundle.client_verifier().unwrap(),

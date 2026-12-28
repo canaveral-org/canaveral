@@ -6,6 +6,14 @@ use super::*;
 pub(super) const DEADLINE_RETRY_MARGIN_NS: u64 = 4_000_000_000;
 /// How long a `Started` receipt outlives the sample that wrote it.
 pub(super) const RECEIPT_NS: u64 = 3_000_000_000;
+/// How long a task that control ends on purpose may take to end by itself.
+pub(super) const CLEAN_END_NS: u64 = 10_000_000_000;
+
+/// Whether a task asked to end at `began` may still take its time. It never
+/// outlives its lease: from then on another host may run the replica.
+pub(super) fn may_end_cleanly(began: Instant, now: Instant, lease_due: Instant) -> bool {
+    now < lease_due && now.0.saturating_sub(began.0) < CLEAN_END_NS
+}
 
 /// What the loop does after the attachment deadline was not replaced.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -175,6 +183,20 @@ mod tests {
     }
 
     #[test]
+    fn a_clean_end_is_bounded_by_its_time_and_by_the_lease() {
+        let began = Instant(100 * SEC);
+        let long = Instant(190 * SEC);
+        assert!(may_end_cleanly(began, began, long));
+        assert!(may_end_cleanly(began, Instant(110 * SEC - 1), long));
+        assert!(!may_end_cleanly(began, Instant(110 * SEC), long));
+        // A lease that is nearly or already over cuts the wait short.
+        let short = Instant(103 * SEC);
+        assert!(may_end_cleanly(began, Instant(103 * SEC - 1), short));
+        assert!(!may_end_cleanly(began, short, short));
+        assert!(!may_end_cleanly(began, began, Instant(99 * SEC)));
+    }
+
+    #[test]
     fn only_a_running_task_under_an_armed_lease_continues() {
         let due = Instant(20 * SEC);
         for expired in [false, true] {
@@ -284,14 +306,19 @@ mod tests {
             "host_executor_dns_poll_gap",
             "host_executor_dns_thread_restarted",
             "host_executor_dns_unavailable",
+            "host_executor_ended_on_request",
             "host_executor_endpoint_reads_rate_limited",
             "host_executor_endpoint_reads_stopped",
             "host_executor_engine_unavailable",
             "host_executor_execution_capacity",
             "host_executor_exit_classified",
             "host_executor_image_process_unsupported",
+            "host_executor_image_room_made",
+            "host_executor_image_room_short",
+            "host_executor_image_sweep_failed",
             "host_executor_launch_phase",
             "host_executor_lease_expired",
+            "host_executor_local_image_unusable",
             "host_executor_local_name_restored",
             "host_executor_local_name_withdrawn",
             "host_executor_namespace_absent",
@@ -317,6 +344,7 @@ mod tests {
             "host_executor_shared_container_host",
             "host_executor_task_not_running",
             "host_executor_thread_panicked",
+            "host_executor_unused_images_removed",
             "placement_dispatch_received",
             "placement_poll_failed",
             "placement_poll_recovered",
@@ -333,6 +361,7 @@ mod tests {
             include_str!("worker.rs"),
             include_str!("liveness.rs"),
             include_str!("recovery.rs"),
+            include_str!("worker/images.rs"),
             include_str!("threads.rs"),
             include_str!("../host_executor_native.rs"),
             include_str!("../member.rs"),

@@ -275,6 +275,93 @@ pub(in crate::apply) fn choose(
     reader: &impl Reader,
     at: Timestamp,
 ) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, Offers(None))
+}
+
+/// Like [`choose`], but only among the nodes that offer to run the request.
+/// A request that no node offers to run does not hold up the ones behind it.
+pub(in crate::apply) fn choose_offered(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: &[EphemeralOffer],
+) -> Decision<Option<EphemeralAdmission>> {
+    plan(reader, at, Offers(Some(offers)))
+}
+
+/// Whether a plan from offers may still be committed: the request waits, its
+/// scopes have room, and the node and the holds on it are as planned.
+pub(super) fn still_admissible(
+    reader: &impl Reader,
+    at: Timestamp,
+    expected: &EphemeralAdmission,
+) -> Decision<bool> {
+    let project = expected.project;
+    let object = request_object(project, expected.request_id);
+    let Some(Resource::Ephemeral(value)) = object_resource(reader, object)? else {
+        return Ok(false);
+    };
+    if value.generation != expected.generation
+        || value.state != EphemeralState::Waiting
+        || at >= value.spec.queue_deadline
+        || !organisation(reader, project.organisation_id)?
+            .is_some_and(|org| org.state == OrganisationState::Active)
+        || !load_scopes(reader, project, queue(reader)?)?
+            .iter()
+            .all(|scope| admission_fits(scope, &value))
+    {
+        return Ok(false);
+    }
+    let nodes = nodes(reader)?;
+    let mut held = None;
+    for (node, _) in &nodes {
+        if let Some(hold) = active_hold(reader, node.id, at)? {
+            if triggered_by(&hold.trigger, &value) {
+                held = Some(node.id);
+            } else if node.id == expected.node.node_id {
+                return Ok(false);
+            }
+        }
+    }
+    if held.is_some_and(|id| id != expected.node.node_id) {
+        return Ok(false);
+    }
+    let node: Vec<_> = nodes
+        .iter()
+        .filter(|(node, _)| node.id == expected.node.node_id)
+        .map(|(node, ledger)| PlacementNode { node, ledger })
+        .collect();
+    Ok(matches!(
+        place(PlacementSnapshot {
+            request: &value.spec.placement(project),
+            nodes: &node,
+            assignment_reserved: false,
+        }),
+        PlacementDecision::Place { node, expected_revision, .. }
+            if node == expected.node && expected_revision == expected.expected_revision
+    ))
+}
+
+/// The nodes' offers, or `None` to plan from committed state alone.
+#[derive(Clone, Copy)]
+struct Offers<'a>(Option<&'a [EphemeralOffer]>);
+
+impl Offers<'_> {
+    fn include(self, node: &Node, value: &EphemeralRequest) -> bool {
+        self.0.is_none_or(|offers| {
+            offers.iter().any(|offer| {
+                offer.node.node_id == node.id
+                    && offer.node.incarnation == node.cluster.incarnation
+                    && offer.covers(value.project, &value.spec)
+            })
+        })
+    }
+}
+
+fn plan(
+    reader: &impl Reader,
+    at: Timestamp,
+    offers: Offers<'_>,
+) -> Decision<Option<EphemeralAdmission>> {
     let queue = queue(reader)?;
     if queue.waiting == 0 {
         return Ok(None);
@@ -316,7 +403,8 @@ pub(in crate::apply) fn choose(
                 return Ok(false);
             }
             if shape_count(reader, project)? == child.usage.waiting.count {
-                chosen = fit_indexed_project(reader, at, project, &org, &child, &nodes, &holds)?;
+                chosen =
+                    fit_indexed_project(reader, at, project, &org, &child, &nodes, &holds, offers)?;
                 return Ok(chosen.is_some());
             }
             let mut heads = (0..=7)
@@ -347,10 +435,11 @@ pub(in crate::apply) fn choose(
                     let placements = nodes
                         .iter()
                         .filter(|(node, _)| {
-                            reserved.map_or_else(
-                                || !holds.contains_key(&node.id),
-                                |held| node.id == held,
-                            )
+                            offers.include(node, value)
+                                && reserved.map_or_else(
+                                    || !holds.contains_key(&node.id),
+                                    |held| node.id == held,
+                                )
                         })
                         .map(|(node, ledger)| PlacementNode { node, ledger })
                         .collect::<Vec<_>>();
@@ -386,6 +475,7 @@ pub(in crate::apply) fn choose(
     Ok(chosen)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn fit_indexed_project(
     reader: &impl Reader,
     at: Timestamp,
@@ -394,6 +484,7 @@ fn fit_indexed_project(
     child: &ScopeState,
     nodes: &Nodes,
     holds: &BTreeMap<Uuid, EphemeralPreemption>,
+    offers: Offers<'_>,
 ) -> Decision<Option<EphemeralAdmission>> {
     let generic = nodes
         .iter()
@@ -451,7 +542,10 @@ fn fit_indexed_project(
             {
                 continue;
             }
-            if let Some((node, ledger)) = nodes.iter().find(|(node, _)| node.id == *node_id) {
+            if let Some((node, ledger)) = nodes
+                .iter()
+                .find(|(node, _)| node.id == *node_id && offers.include(node, &value))
+            {
                 if let Some(candidate) = placement(&value, &[PlacementNode { node, ledger }]) {
                     let rank = order(&value);
                     if best.as_ref().is_none_or(|(current, _)| rank < *current) {
@@ -471,9 +565,12 @@ fn fit_indexed_project(
             if !admission_fits(org, &value) || !admission_fits(child, &value) {
                 return Ok(false);
             }
-            let Some(mut candidate) = placement(&value, &generic) else {
+            let Some(anywhere) = placement(&value, &generic) else {
                 return Ok(false);
             };
+            // Requests of one shape can name different images, which not
+            // every node offers.
+            let mut by_image = BTreeMap::new();
             let group = Collection::EphemeralShapeQueue {
                 project,
                 shape: shape.id,
@@ -487,6 +584,25 @@ fn fit_indexed_project(
                     after = Some(head.id);
                     continue;
                 }
+                let placed = if offers.0.is_none() {
+                    Some(anywhere)
+                } else {
+                    *by_image.entry(value.spec.image.clone()).or_insert_with(|| {
+                        let hosts: Vec<_> = generic
+                            .iter()
+                            .filter(|host| offers.include(host.node, &value))
+                            .map(|host| PlacementNode {
+                                node: host.node,
+                                ledger: host.ledger,
+                            })
+                            .collect();
+                        placement(&value, &hosts)
+                    })
+                };
+                let Some(mut candidate) = placed else {
+                    after = Some(head.id);
+                    continue;
+                };
                 let rank = order(&value);
                 if best.as_ref().is_none_or(|(current, _)| rank < *current) {
                     candidate.request_id = value.id;
@@ -550,6 +666,13 @@ fn priority_head(
     }
 }
 
+/// Nodes of an older version do not report whether they have KVM.
+fn may_have_kvm(node: &Node) -> bool {
+    let reported = node.inventory.virtualisation.as_ref();
+    node.inventory.platform == HostPlatform::Linux
+        && reported.is_none_or(|found| found.kvm != Some(false))
+}
+
 pub(in crate::apply) fn explain(
     reader: &impl Reader,
     identity: Identity,
@@ -573,8 +696,19 @@ pub(in crate::apply) fn explain(
     {
         Some(ErrorCode::EphemeralQuota)
     } else {
+        let mut nodes = nodes(reader)?;
+        // A microVM needs KVM. Say so when every node reports that it has none.
+        if value.spec.kind == EphemeralKind::LinuxSandbox && !nodes.is_empty() {
+            nodes.retain(|(node, _)| may_have_kvm(node));
+            if nodes.is_empty() {
+                return Ok(View::EphemeralPlacement(EphemeralPlacement {
+                    fits: false,
+                    reason: Some(ErrorCode::PlatformMismatch),
+                }));
+            }
+        }
         let mut available = Vec::new();
-        for (node, ledger) in nodes(reader)? {
+        for (node, ledger) in nodes {
             let allowed = active_hold(reader, node.id, at)?
                 .is_none_or(|hold| triggered_by(&hold.trigger, &value));
             if allowed {
@@ -596,6 +730,159 @@ pub(in crate::apply) fn explain(
         fits: reason.is_none(),
         reason,
     }))
+}
+
+/// Whether a node's hold, if it has one, lets this request in.
+pub(in crate::apply) fn open_to(
+    reader: &impl Reader,
+    node: Uuid,
+    at: Timestamp,
+    value: &EphemeralRequest,
+) -> StorageResult<bool> {
+    Ok(active_hold(reader, node, at)?.is_none_or(|hold| triggered_by(&hold.trigger, value)))
+}
+
+/// One waiting request, at its place in line.
+pub(in crate::apply) struct InLine {
+    pub(in crate::apply) request: EphemeralRequest,
+    /// Its project or organisation already uses all it may.
+    pub(in crate::apply) limited: bool,
+}
+
+/// A project's waiting requests, taken in the order it is served in.
+struct Lane {
+    project: ProjectScope,
+    service: Service,
+    heads: Vec<Option<Box<EphemeralRequest>>>,
+}
+
+impl Lane {
+    fn open(reader: &impl Reader, project: ProjectScope) -> StorageResult<Self> {
+        Ok(Self {
+            project,
+            service: service(reader, EphemeralScope::Project { project })?.unwrap_or_default(),
+            heads: (0..=7)
+                .map(|priority| priority_head(reader, project, priority, None))
+                .collect::<StorageResult<_>>()?,
+        })
+    }
+
+    fn take(&mut self, reader: &impl Reader) -> StorageResult<Option<EphemeralRequest>> {
+        let turns = self.service.turns;
+        let Some((priority, value)) = self
+            .heads
+            .iter()
+            .enumerate()
+            .filter_map(|(priority, head)| Some((priority, head.as_ref()?)))
+            .min_by_key(|(_, value)| {
+                (
+                    Reverse(effective_priority(
+                        turns,
+                        value.submitted_turn,
+                        value.spec.priority,
+                    )),
+                    value.sequence,
+                )
+            })
+            .map(|(priority, value)| (priority, EphemeralRequest::clone(value)))
+        else {
+            return Ok(None);
+        };
+        self.heads[priority] = priority_head(
+            reader,
+            self.project,
+            priority as u8,
+            Some(Uuid::from_u128(value.sequence.into())),
+        )?;
+        Ok(Some(value))
+    }
+
+    fn waits(&self) -> bool {
+        self.heads.iter().any(Option::is_some)
+    }
+}
+
+impl Service {
+    /// The counters after one more admission, as [`remove_waiting`] writes
+    /// them.
+    fn served(&mut self, floor: u64, resources: Resources, rotation: u64) {
+        self.work = self.work.max(floor).saturating_add(charge(resources));
+        self.turns = self.turns.wrapping_add(1);
+        self.active = Some(rotation);
+    }
+}
+
+/// The first `limit` waiting requests in the order their turn comes, and
+/// whether more wait. This follows [`choose`] as if every request were
+/// admitted in turn: one that does not fit yet keeps its place.
+pub(in crate::apply) fn line(
+    reader: &impl Reader,
+    only: Option<ProjectScope>,
+    at: Timestamp,
+    limit: usize,
+) -> Decision<(Vec<InLine>, bool)> {
+    let queue = queue(reader)?;
+    let mut floor = queue.floor;
+    let mut rotation = queue.sequence;
+    let mut organisations: Vec<(Service, Vec<Lane>)> = Vec::new();
+    if let Some(project) = only {
+        organisations.push((Service::default(), vec![Lane::open(reader, project)?]));
+    } else {
+        rank_rows(reader, None, |scope| {
+            let EphemeralScope::Organisation { organisation_id } = scope else {
+                return Err(StoreError::Corrupt.into());
+            };
+            if !organisation(reader, organisation_id)?
+                .is_some_and(|org| org.state == OrganisationState::Active)
+            {
+                return Ok(false);
+            }
+            let mut lanes = Vec::new();
+            rank_rows(reader, Some(organisation_id), |scope| {
+                let EphemeralScope::Project { project } = scope else {
+                    return Err(StoreError::Corrupt.into());
+                };
+                lanes.push(Lane::open(reader, project)?);
+                Ok(false)
+            })?;
+            organisations.push((service(reader, scope)?.unwrap_or_default(), lanes));
+            Ok(false)
+        })?;
+    }
+    let mut line = Vec::new();
+    let turn = |service: &Service| (service.work, service.active);
+    while let Some((organisation, lanes)) = organisations
+        .iter_mut()
+        .filter(|(_, lanes)| lanes.iter().any(Lane::waits))
+        .min_by_key(|(service, _)| turn(service))
+    {
+        if line.len() == limit {
+            return Ok((line, true));
+        }
+        let lane = lanes
+            .iter_mut()
+            .filter(|lane| lane.waits())
+            .min_by_key(|lane| turn(&lane.service))
+            .ok_or(StoreError::Corrupt)?;
+        let request = lane.take(reader)?.ok_or(StoreError::Corrupt)?;
+        let resources = request.spec.resources;
+        let project_floor = organisation.floor;
+        organisation.floor = project_floor.max(lane.service.work.max(project_floor));
+        lane.service.served(project_floor, resources, rotation);
+        let organisation_floor = floor;
+        floor = floor.max(organisation.work);
+        organisation.served(organisation_floor, resources, rotation);
+        rotation = rotation.saturating_add(1);
+        if at < request.spec.queue_deadline {
+            line.push(InLine {
+                limited: load_scopes(reader, request.project, queue)?
+                    .iter()
+                    .any(|scope| !admission_fits(scope, &request)),
+                request,
+            });
+        }
+    }
+    Ok((line, false))
 }
 
 pub(super) fn remove_waiting(

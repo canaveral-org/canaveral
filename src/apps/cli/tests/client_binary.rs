@@ -99,6 +99,63 @@ async fn openapi_prints_the_served_contract() {
     assert_eq!(problem["code"], "unauthenticated");
 }
 
+/// A pipe gets the JSON that it always got, `--json` is short for
+/// `--output json`, and only a request puts a table in a pipe.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pipe_gets_json_unless_it_asks_for_a_table() {
+    let page = serde_json::json!({
+        "items": [{"id": "00000000-0000-0000-0000-000000000001", "name": "Shop", "state": "active",
+            "ownerSetup": "complete", "projectCount": 2, "memberCount": 3}],
+        "nextCursor": null, "watchCursor": "7",
+    });
+    let served = page.clone();
+    let routes = Router::new().route(
+        "/api/v1/organisations",
+        get(move || async move { axum::Json(served) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let signed_in = directory.path().join("session.json");
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(signed_in.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let run = |options: &'static [&'static str]| {
+        let (api, signed_in) = (api.clone(), signed_in.clone());
+        async move {
+            let output = tokio::task::spawn_blocking(move || {
+                Command::new(env!("CARGO_BIN_EXE_canaveral"))
+                    .args(["--api", &api, "org", "list"])
+                    .args(options)
+                    .env_clear()
+                    .env("CANAVERAL_CORE_SESSION_FILE", signed_in)
+                    .output()
+                    .unwrap()
+            })
+            .await
+            .unwrap();
+            let errors = String::from_utf8_lossy(&output.stderr).into_owned();
+            assert!(output.status.success(), "{errors}");
+            String::from_utf8(output.stdout).unwrap()
+        }
+    };
+    let pretty = serde_json::to_string_pretty(&page).unwrap() + "\n";
+    assert_eq!(run(&[]).await, pretty);
+    assert_eq!(run(&["--output", "text"]).await, pretty);
+    assert_eq!(run(&["--output", "json"]).await, format!("{page}\n"));
+    assert_eq!(run(&["--json"]).await, format!("{page}\n"));
+    assert_eq!(
+        run(&["--output", "table"]).await,
+        "NAME  STATE   PROJECTS  MEMBERS  ID\n\
+         Shop  active  2         3        00000000-0000-0000-0000-000000000001\n"
+    );
+}
+
 /// `node drain` and `node undrain` send the versioned placement PUT with
 /// the given Operation-Id, and print the current node the API returns.
 #[tokio::test(flavor = "multi_thread")]
@@ -278,4 +335,82 @@ fn recovery_key_approve_signs_offline() {
     let refused = run("61");
     assert!(!refused.status.success());
     assert!(!String::from_utf8_lossy(&refused.stdout).contains("\"signature\""));
+}
+
+/// A closed terminal ends the reader of the messages and then the run, often
+/// with two signals. The request must be withdrawn all the same.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_whose_terminal_closed_withdraws_its_request() {
+    use std::{
+        process::Stdio,
+        sync::{Arc, Mutex},
+        time::{Duration, Instant},
+    };
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let requests = Arc::clone(&seen);
+    let routes = Router::new().fallback(move |method: axum::http::Method, uri: axum::http::Uri| {
+        let requests = Arc::clone(&requests);
+        async move {
+            // Both signals come before the first answer.
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let mut requests = requests.lock().unwrap();
+            let name = uri.path().rsplit('/').next().unwrap().to_owned();
+            requests.push(format!("{method} {name}"));
+            let cancelled = requests.iter().any(|request| request == "PUT cancel");
+            let state = if cancelled { "cancelled" } else { "waiting" };
+            axum::Json(serde_json::json!({
+                "state": state, "generation": 1, "fits": false, "reason": "unavailable",
+            }))
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(session.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let id = "00000000-0000-0000-0000-000000000001";
+    let mut run = Command::new(env!("CARGO_BIN_EXE_canaveral"))
+        .args(["--api", &api, "environment"])
+        .args(["--organisation", id, "--project", id])
+        .args(["run", "--image", "small", "--", "true"])
+        .env_clear()
+        .env("CANAVERAL_CORE_SESSION_FILE", &session)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(run.stderr.take());
+    let limit = Instant::now() + Duration::from_secs(30);
+    // It waits for a node once it asked why it waits.
+    while !seen.lock().unwrap().contains(&"GET placement".to_owned()) {
+        assert!(Instant::now() < limit, "{:?}", seen.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    for _ in 0..2 {
+        let signalled = Command::new("/bin/kill")
+            .args(["-HUP", &run.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success());
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let ended = loop {
+        if let Some(ended) = run.try_wait().unwrap() {
+            break ended;
+        }
+        assert!(Instant::now() < limit, "{:?}", seen.lock().unwrap());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    let seen = seen.lock().unwrap();
+    assert!(seen.contains(&"PUT cancel".to_owned()), "{seen:?}");
+    assert_eq!(ended.code(), Some(129), "{seen:?}");
 }

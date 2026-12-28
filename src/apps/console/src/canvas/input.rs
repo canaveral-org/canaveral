@@ -5,10 +5,12 @@
 //! | Scroll, or drag an empty spot | Move around |
 //! | Pinch, or scroll with Command or Control | Zoom around the pointer |
 //! | Click, with Shift for more than one | Select |
+//! | Double click | Open the block, or show the blocks of a group |
 //! | Drag with Shift | Select an area |
 //! | Drag a block, with Command or Control to not snap | Move |
 //! | Drag from a port, or click it and then another | Draw a line |
 //! | Right click, or click with Control on a Mac | Open the menu |
+//! | Press or drag on the map | Show that part |
 //!
 //! | Key | |
 //! | -- | -- |
@@ -21,7 +23,9 @@
 //! | Enter | Connect, or open the block |
 //! | L | Select the next line of the block |
 //! | Delete | Take back a draft line, or propose to remove a line |
+//! | G | Collapse the group of the block, or show its blocks again |
 //! | M, or Shift with F10 | Open the menu of what is selected |
+//! | Command or Control with F, or / | Find a block |
 //! | Escape | Stop, or select nothing |
 //! | F, and Command or Control with 0, + and - | Show all, 100%, zoom |
 //! | Command or Control with A and Z | Select all, undo |
@@ -33,9 +37,9 @@ use gpui_kit::{
 
 use super::{
     geometry::{Place, Rect, GRID},
-    scene::Tip,
+    scene::{count, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    BlockId, ConnectionState, Refusal,
+    Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -71,6 +75,7 @@ impl CanvasView {
             return;
         }
         window.focus(&self.focus, cx);
+        self.search = None;
         self.notice = None;
         cx.notify();
         let at = self.local(event.position);
@@ -81,7 +86,21 @@ impl CanvasView {
             self.finish_line(cx);
             return;
         }
-        if let Some(tip) = self.port_at(at) {
+        if let Some(map) = self.map_at(at) {
+            // It takes hold of the part that shows, or brings that here.
+            let (place, shown) = (map.to_canvas(at), self.camera.shown(self.viewport()));
+            let middle = shown.center();
+            let grip = if shown.contains(place) {
+                point(middle.x - place.x, middle.y - place.y)
+            } else {
+                Place::default()
+            };
+            self.gesture = Gesture::Map { map, grip };
+            self.look_from_map(at, cx);
+            return;
+        }
+        let port = self.port_at(at);
+        if let Some(tip) = port.filter(|&tip| self.scene.dot(tip).starts) {
             self.connect(tip, Some(at), cx);
             return;
         }
@@ -139,10 +158,11 @@ impl CanvasView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(self.gesture, Gesture::Idle) {
+        let at = self.local(event.position);
+        if matches!(self.gesture, Gesture::Idle) && self.map_at(at).is_none() {
             // Never a click on an empty spot, so the selection stays.
             self.gesture = Gesture::Pan {
-                last: self.local(event.position),
+                last: at,
                 moved: true,
             };
             cx.notify();
@@ -159,8 +179,10 @@ impl CanvasView {
         window.focus(&self.focus, cx);
         // Otherwise GPUI does the same after the menu has taken the focus.
         window.prevent_default();
-        if self.may_open_menu() {
-            self.open_menu_at(self.local(event.position), window, cx);
+        self.search = None;
+        let at = self.local(event.position);
+        if self.may_open_menu() && self.map_at(at).is_none() {
+            self.open_menu_at(at, window, cx);
         }
         cx.notify();
     }
@@ -189,6 +211,7 @@ impl CanvasView {
                 (*last, *moved) = (at, true);
                 self.look(self.camera.panned(by), cx);
             }
+            Gesture::Map { .. } => return self.look_from_map(at, cx),
             Gesture::Press {
                 block, at: from, ..
             } => {
@@ -265,17 +288,25 @@ impl CanvasView {
                     cx.emit(CanvasEvent::Selected);
                 }
             }
-            Gesture::Drag(drag) => self.move_selection(drag.by, cx),
+            Gesture::Drag(drag) => {
+                self.move_selection(drag.by, cx);
+            }
             Gesture::Band { .. } => cx.emit(CanvasEvent::Selected),
-            Gesture::Pan { .. } | Gesture::Connect(_) | Gesture::Refused { .. } => {}
+            Gesture::Pan { .. }
+            | Gesture::Map { .. }
+            | Gesture::Connect(_)
+            | Gesture::Refused { .. } => {}
         }
         cx.notify();
     }
 
     fn hover(&mut self, at: Place, cx: &mut Context<Self>) {
-        let port = self.port_at(at);
+        // The map covers what is below it.
+        let open = self.map_at(at).is_none();
+        let port = self.port_at(at).filter(|_| open);
         let block = self
             .block_at(self.camera.to_canvas(at))
+            .filter(|_| open)
             .map(|index| self.scene.nodes[index].id);
         if port == self.hovered_port && block == self.hovered {
             return;
@@ -325,8 +356,8 @@ impl CanvasView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The menu has the keys.
-        if self.menu.is_some() {
+        // The menu or the field has the keys.
+        if self.menu.is_some() || self.search.is_some() {
             return;
         }
         let Modifiers { alt, shift, .. } = event.keystroke.modifiers;
@@ -339,6 +370,8 @@ impl CanvasView {
             "down" => Some(point(0., 1.)),
             _ => None,
         };
+        // Some keyboards have it on another key, with Shift.
+        let slash = key == "/" || event.keystroke.key_char.as_deref() == Some("/");
         let connecting = matches!(self.gesture, Gesture::Connect(_));
         if !matches!(self.gesture, Gesture::Idle) && !connecting && key != "escape" {
             return;
@@ -348,7 +381,9 @@ impl CanvasView {
             (_, Some(way)) if connecting => self.next_target(way.x + way.y > 0., shift, cx),
             (_, Some(way)) if alt => {
                 let far = if shift { GRID * 5. } else { GRID };
-                self.move_selection(point(way.x * far, way.y * far), cx);
+                if self.move_selection(point(way.x * far, way.y * far), cx) {
+                    self.say_where();
+                }
             }
             (_, Some(way)) if !command => self.walk(way, shift, cx),
             ("space", _) if !connecting && !command => {
@@ -357,7 +392,9 @@ impl CanvasView {
                 }
             }
             ("escape", _) => {
-                if matches!(self.gesture, Gesture::Idle) && notice.is_none() {
+                if connecting {
+                    self.say("No line is drawn.");
+                } else if matches!(self.gesture, Gesture::Idle) && notice.is_none() {
                     self.select(None, cx);
                 }
                 self.gesture = Gesture::Idle;
@@ -376,6 +413,7 @@ impl CanvasView {
                 }
             }
             ("a", _) if command => self.select_all(cx),
+            ("g", _) if !command && !connecting => self.fold_with_keys(cx),
             ("m", _) if !command && !connecting => self.open_menu_with_keys(window, cx),
             ("f10", _) if shift && !connecting => self.open_menu_with_keys(window, cx),
             ("menu", _) if !connecting => self.open_menu_with_keys(window, cx),
@@ -383,7 +421,9 @@ impl CanvasView {
             ("=" | "+", _) if command => self.zoom_to(self.camera.zoom * 1.25, cx),
             ("-", _) if command => self.zoom_to(self.camera.zoom / 1.25, cx),
             ("0", _) if command => self.zoom_to(1., cx),
+            ("f", _) if command && !connecting => self.find(window, cx),
             ("f", _) if !command => self.fit(cx),
+            _ if slash && !command && !connecting => self.find(window, cx),
             ("c", _) if !command => self.start_with_keys(cx),
             ("l", _) if !command => self.next_line(cx),
             ("backspace" | "delete", _) => self.remove_selected_line(cx),
@@ -399,11 +439,12 @@ impl CanvasView {
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
         self.selected_line = None;
-        self.say(format!("{} blocks selected.", self.selection.len()));
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{selected} selected."));
         cx.emit(CanvasEvent::Selected);
     }
 
-    pub(super) fn only_selected(&self) -> Option<BlockId> {
+    pub(super) fn only_selected(&self) -> Option<Item> {
         (self.selection.len() == 1).then(|| *self.selection.first().expect("one block"))
     }
 
@@ -443,7 +484,7 @@ impl CanvasView {
             .min_by(|a, b| a.1.total_cmp(&b.1));
         match next {
             Some((id, _)) if extend => self.choose(id, true, cx),
-            Some((id, _)) => self.select(Some(id), cx),
+            Some((id, _)) => self.select_item(Some(id), cx),
             None => {}
         }
     }
@@ -453,11 +494,14 @@ impl CanvasView {
     pub(super) fn start_with_keys(&mut self, cx: &mut Context<Self>) {
         let from = match &self.gesture {
             Gesture::Connect(connect) => {
-                let count = self.scene.nodes[connect.from.node].dots.len();
-                Tip {
-                    dot: (connect.from.dot + 1) % count,
-                    ..connect.from
-                }
+                let from = connect.from;
+                let count = self.scene.nodes[from.node].dots.len();
+                let others = (1..=count).map(|step| Tip {
+                    dot: (from.dot + step) % count,
+                    ..from
+                });
+                let mut others = others.filter(|&tip| self.scene.dot(tip).starts);
+                others.next().unwrap_or(from)
             }
             _ => {
                 let Some(id) = self.only_selected() else {
@@ -471,7 +515,12 @@ impl CanvasView {
                     self.refuse(Refusal::new("This block has no connection points."));
                     return;
                 }
-                Tip { node, dot: 0 }
+                let dots = &self.scene.nodes[node].dots;
+                let Some(dot) = dots.iter().position(|dot| dot.starts) else {
+                    self.refuse(Refusal::new("No line can start at this block."));
+                    return;
+                };
+                Tip { node, dot }
             }
         };
         self.gesture = Gesture::Idle;
@@ -519,7 +568,7 @@ impl CanvasView {
             (connect.pointer, connect.rest) = (None, None);
         }
         self.aim(Some(tip));
-        self.reveal(self.scene.nodes[tip.node].area, cx);
+        self.reveal_area(self.scene.nodes[tip.node].area, cx);
         let node = &self.scene.nodes[tip.node];
         let mut words = format!("{}, {}", node.visual.label, self.scene.dot(tip).port.name);
         if let Some(refusal) = self.refusal_of_target() {
@@ -550,30 +599,7 @@ impl CanvasView {
             .selected_line
             .and_then(|line| ids.iter().position(|&id| id == line));
         let id = ids[current.map_or(0, |index| (index + 1) % ids.len())];
-        self.selected_line = Some(id);
-        let line = self
-            .scene
-            .lines
-            .iter()
-            .find(|line| line.id == id)
-            .expect("chosen from the lines");
-        let name = |tip: Tip| self.scene.nodes[tip.node].visual.label.clone();
-        let state = match (&line.drawn, line.removal) {
-            (ConnectionState::Draft, None) => ", draft",
-            (ConnectionState::Draft, Some(_)) => ", to be removed",
-            (ConnectionState::Busy, None) => ", being changed",
-            (ConnectionState::Busy, Some(_)) => ", being removed",
-            _ => "",
-        };
-        let words = format!(
-            "Line from {} to {}{state}",
-            name(line.start),
-            name(line.end)
-        );
-        let area = Rect::between(self.scene.dot(line.start).at, self.scene.dot(line.end).at);
-        self.say(words);
-        self.reveal(area, cx);
-        cx.emit(CanvasEvent::Selected);
+        self.select_line(id, cx);
     }
 
     fn remove_selected_line(&mut self, cx: &mut Context<Self>) {

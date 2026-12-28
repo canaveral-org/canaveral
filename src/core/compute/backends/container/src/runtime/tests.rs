@@ -1,3 +1,5 @@
+mod settled;
+
 use super::*;
 use std::num::NonZeroU64;
 use std::os::unix::fs::PermissionsExt;
@@ -84,8 +86,14 @@ struct Fixture {
     require_registry: bool,
     preparer: bool,
     prepared: Vec<(Uuid, Execution, Execution, usize)>,
+    looked_up: Vec<(Uuid, Execution, RegistryProject)>,
     /// The journal root on the organisation namespace, as native labels it.
     namespace: Option<Uuid>,
+    /// Members that would not act on SIGTERM, and those that were asked.
+    deaf: BTreeSet<MemberName>,
+    asked: Vec<MemberName>,
+    /// How many images the namespace has.
+    images: usize,
 }
 
 #[derive(Clone, Default)]
@@ -104,6 +112,14 @@ impl Engine for Fake {
     }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(self.0.lock().unwrap().contained)
+    }
+    fn request_exit(&mut self, _: &Target<'_>, member: &MemberName) -> Result<bool, Error> {
+        let mut fixture = self.0.lock().unwrap();
+        if fixture.deaf.contains(member) {
+            return Ok(false);
+        }
+        fixture.asked.push(member.clone());
+        Ok(true)
     }
     fn probe(&mut self, target: &Target<'_>) -> Result<Probe, Error> {
         let fixture = self.0.lock().unwrap();
@@ -157,7 +173,7 @@ impl Engine for Fake {
         })
     }
 
-    fn namespace_claim(&mut self, root: Uuid, _: Execution) -> Result<NamespaceClaim, Error> {
+    fn namespace_claim(&mut self, root: Uuid, _: Id) -> Result<NamespaceClaim, Error> {
         Ok(match self.0.lock().unwrap().namespace {
             None => NamespaceClaim::Absent,
             Some(label) if label == root => NamespaceClaim::ThisJournal,
@@ -169,6 +185,7 @@ impl Engine for Fake {
         &mut self,
         root: Uuid,
         _: Id,
+        keep_images: bool,
     ) -> Result<Result<usize, ClearRefusal>, Error> {
         let mut fixture = self.0.lock().unwrap();
         if fixture.unavailable {
@@ -184,8 +201,11 @@ impl Engine for Fake {
                 fixture.objects.keys().cloned().collect(),
             )));
         }
+        if keep_images && fixture.images > 0 {
+            return Ok(Err(ClearRefusal::ImagesKept(fixture.images)));
+        }
         fixture.namespace = None;
-        Ok(Ok(0))
+        Ok(Ok(std::mem::take(&mut fixture.images)))
     }
 
     fn prune(
@@ -400,6 +420,7 @@ fn replica() -> ReplicaSpec {
         image: format!("registry.example/test/image@sha256:{}", "a".repeat(64))
             .try_into()
             .unwrap(),
+        working_directory: None,
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
         limits: Limits {
@@ -918,6 +939,76 @@ fn ownership_substitutions_and_foreign_objects_are_never_mutated() {
 }
 
 #[test]
+fn a_stop_refused_over_ownership_is_asked_again_and_foreign_objects_stay_refused() {
+    let refused = Outcome::Refused(Refusal::Ownership);
+    let id = req(1)
+        .execution
+        .object(ObjectPrefix::CURRENT, &replica().containers[0].name);
+    let own = |fake: &Fake, root| {
+        fake.0.lock().unwrap().objects.get_mut(&id).unwrap().root = root;
+    };
+    for (effect, before) in [(Effect::Stop, 2), (Effect::Destroy, 3)] {
+        let (dir, fake, mut driver) = fixture();
+        advance(&mut driver, before);
+        let root = driver.root;
+        own(&fake, Uuid::nil());
+        // What the version before this one left in the journal.
+        driver
+            .record(req(9), Operation::Mutate(effect), refused.clone())
+            .unwrap();
+        for _ in 0..2 {
+            drop(driver);
+            driver = reopen(&dir, &fake);
+            // Somebody else's object, however often the stop is asked for.
+            for operation in [9, 9, 10, 10] {
+                assert_eq!(run(&mut driver, effect, req(operation)).unwrap(), refused);
+            }
+        }
+        {
+            let fixture = fake.0.lock().unwrap();
+            assert_eq!(fixture.calls, EFFECTS[..before]);
+            assert!(fixture.objects.contains_key(&id));
+        }
+        // Another request under the same operation still conflicts.
+        let mut other = req(9);
+        other.execution.workload = other.execution.permit;
+        driver
+            .record(req(9), Operation::Mutate(effect), refused.clone())
+            .unwrap();
+        assert_eq!(
+            run(&mut driver, effect, other).unwrap(),
+            Outcome::Refused(Refusal::OperationConflict)
+        );
+
+        own(&fake, root);
+        assert_eq!(
+            run(&mut driver, effect, req(9)).unwrap(),
+            Outcome::Applied(effect)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..=before]);
+        // The answer that followed an effect is final again.
+        drop(driver);
+        assert_eq!(
+            run(&mut reopen(&dir, &fake), effect, req(9)).unwrap(),
+            Outcome::Applied(effect)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..=before]);
+    }
+
+    // A refused start stays refused: it would bring something up.
+    let (dir, fake, mut driver) = fixture();
+    advance(&mut driver, 1);
+    let root = driver.root;
+    own(&fake, Uuid::nil());
+    assert_eq!(run(&mut driver, Effect::Start, req(9)).unwrap(), refused);
+    drop(driver);
+    own(&fake, root);
+    let mut driver = reopen(&dir, &fake);
+    assert_eq!(run(&mut driver, Effect::Start, req(9)).unwrap(), refused);
+    assert_eq!(fake.0.lock().unwrap().calls, [Effect::Create]);
+}
+
+#[test]
 fn restart_evidence_is_monotonic_and_readiness_only_reports() {
     let (dir, fake, mut driver) = fixture();
     assert_eq!(
@@ -1099,6 +1190,7 @@ fn invalid_inputs_and_wrong_phase_have_no_effect() {
                     execution: req(1).execution,
                     operation: Operation::Mutate(Effect::Stop),
                     outcome: Outcome::Held,
+                    kind: None,
                 },
             )
         }));
@@ -1229,6 +1321,7 @@ fn reviewed_capacity_refusal_binds_operation() {
                     execution: req(1).execution,
                     operation: Operation::Mutate(Effect::Stop),
                     outcome: Outcome::Held,
+                    kind: None,
                 },
             )
         }));
@@ -1598,6 +1691,7 @@ fn refusal_reserve_exhaustion_is_transport_backpressure() {
                 execution: req(1).execution,
                 operation: Operation::Mutate(Effect::Stop),
                 outcome: Outcome::Held,
+                kind: None,
             },
         )
     }));
@@ -2107,6 +2201,35 @@ impl PrepareImages for Fake {
             .push((root, owner, execution, images.len()));
         Ok(())
     }
+
+    fn find(
+        &self,
+        root: Uuid,
+        owner: Execution,
+        project: RegistryProject,
+        _: &ResolvedImage,
+    ) -> Result<LocalImage, Error> {
+        let found = (root, owner, project);
+        self.0.lock().unwrap().looked_up.push(found);
+        Ok(LocalImage::Damaged)
+    }
+
+    fn unused(&self, _: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error> {
+        Ok(BTreeSet::new())
+    }
+
+    fn sweep(&self, _: &UnusedImages, _: Duration) -> Result<usize, Error> {
+        Ok(0)
+    }
+
+    fn make_room(
+        &self,
+        _: &UnusedImages,
+        _: u64,
+        _: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error> {
+        Ok(0)
+    }
 }
 
 /// Images unpack before create without the runtime, so another execution
@@ -2137,10 +2260,27 @@ fn images_unpack_outside_the_runtime_only_into_its_owned_namespace() {
     };
     let preparer = runtime.lock().unwrap().image_preparer(second).unwrap();
     let root = runtime.lock().unwrap().root;
+    let project = |organisation| RegistryProject {
+        organisation,
+        project: Id::try_from(Uuid::from_u128(8)).unwrap(),
+    };
+    let pin = crate::registry::fixture_pin();
     {
         // Another execution holds the runtime throughout.
         let _held = runtime.lock().unwrap();
         preparer.prepare(&[]).unwrap();
+        let own = project(second.organisation);
+        assert!(matches!(
+            preparer.find(own, &pin).unwrap(),
+            LocalImage::Damaged
+        ));
+        // Another organisation's images are never looked at.
+        let other = project(Id::try_from(Uuid::from_u128(9)).unwrap());
+        assert!(matches!(
+            preparer.find(other, &pin).unwrap(),
+            LocalImage::Absent
+        ));
+        assert_eq!(fake.0.lock().unwrap().looked_up, [(root, first, own)]);
     }
     assert_eq!(fake.0.lock().unwrap().prepared, [(root, first, second, 0)]);
     let foreign = Execution {
@@ -2151,15 +2291,30 @@ fn images_unpack_outside_the_runtime_only_into_its_owned_namespace() {
 }
 
 #[test]
+fn the_images_of_replicas_in_the_journal_are_not_unused() {
+    let (_dir, fake, mut driver) = fixture();
+    fake.0.lock().unwrap().preparer = true;
+    // Until this journal owns the namespace, none of its images are its own.
+    assert!(driver.unused_images().is_none());
+    advance(&mut driver, 1);
+    let images = driver.unused_images().unwrap();
+    assert_eq!((images.root, images.owner), (driver.root, req(1).execution));
+    let used = replica().containers.into_iter();
+    let used = used.map(|member| member.image.as_str().to_owned());
+    assert_eq!(images.reserved, used.collect());
+    for (index, effect) in EFFECTS.into_iter().enumerate().skip(1) {
+        run(&mut driver, effect, req(1 + index as u64)).unwrap();
+    }
+    assert!(driver.unused_images().unwrap().reserved.is_empty());
+}
+
+#[test]
 fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
     let (_dir, fake, mut previous) = fixture();
-    assert_eq!(
-        previous.namespace_claim(req(1).execution).unwrap(),
-        NamespaceClaim::Absent
-    );
+    assert_eq!(previous.namespace_claim().unwrap(), NamespaceClaim::Absent);
     advance(&mut previous, EFFECTS.len());
     assert_eq!(
-        previous.namespace_claim(req(1).execution).unwrap(),
+        previous.namespace_claim().unwrap(),
         NamespaceClaim::ThisJournal
     );
     // A re-joined host opens a fresh journal against the same engine.
@@ -2174,7 +2329,7 @@ fn a_namespace_left_by_another_journal_is_named_and_refuses_create() {
         Outcome::Refused(Refusal::Ownership)
     );
     assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
+        driver.namespace_claim().unwrap(),
         NamespaceClaim::OtherJournal(previous.root)
     );
     assert_eq!(fake.0.lock().unwrap().calls.len(), EFFECTS.len());
@@ -2211,14 +2366,13 @@ fn an_operator_clears_only_an_empty_namespace_another_journal_labelled() {
     );
     assert_eq!(fake.0.lock().unwrap().namespace, Some(previous.root));
     fake.0.lock().unwrap().objects.clear();
+    // The other journal's images go with it.
+    fake.0.lock().unwrap().images = 2;
     assert_eq!(
         driver.clear_foreign_namespace(previous.root).unwrap(),
-        Ok(0)
+        Ok(2)
     );
-    assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
-        NamespaceClaim::Absent
-    );
+    assert_eq!(driver.namespace_claim().unwrap(), NamespaceClaim::Absent);
     assert_eq!(
         driver.clear_foreign_namespace(previous.root).unwrap(),
         Err(ClearRefusal::Absent)
@@ -2229,7 +2383,7 @@ fn an_operator_clears_only_an_empty_namespace_another_journal_labelled() {
         Outcome::Applied(Effect::Create)
     );
     assert_eq!(
-        driver.namespace_claim(req(1).execution).unwrap(),
+        driver.namespace_claim().unwrap(),
         NamespaceClaim::ThisJournal
     );
 }
@@ -2267,6 +2421,13 @@ fn an_emptied_namespace_is_retired_only_after_the_last_destroy() {
     fake.0.lock().unwrap().unavailable = true;
     assert!(driver.retire_empty_namespace().is_err());
     fake.0.lock().unwrap().unavailable = false;
+    // So does an image that a stopped service may start from again.
+    fake.0.lock().unwrap().images = 2;
+    assert_eq!(
+        driver.retire_empty_namespace().unwrap(),
+        Some(Err(ClearRefusal::ImagesKept(2)))
+    );
+    fake.0.lock().unwrap().images = 0;
     assert_eq!(driver.state.namespace_owner, Some(req(1).execution));
     assert_eq!(driver.retire_empty_namespace().unwrap(), Some(Ok(0)));
     assert_eq!(fake.0.lock().unwrap().namespace, None);
@@ -2745,4 +2906,124 @@ fn rewrite_entry(
     } else {
         journal.store(&state).unwrap();
     }
+}
+
+#[test]
+fn a_full_journal_still_stops_and_destroys_what_it_holds() {
+    let full = Outcome::Refused(Refusal::Capacity);
+    let id = req(1)
+        .execution
+        .object(ObjectPrefix::CURRENT, &replica().containers[0].name);
+    for stored in [MAX_RECEIPTS, MAX_RECEIPTS + RESERVED_REFUSALS] {
+        let (dir, fake, mut driver) = fixture();
+        advance(&mut driver, 2);
+        // Steps of launches that finished long ago.
+        let mut finished = req(1);
+        finished.execution.permit = finished.execution.workload;
+        let old = (100..).map(|number| {
+            let receipt = Receipt {
+                execution: finished.execution,
+                operation: Operation::Mutate(Effect::Stop),
+                outcome: Outcome::Applied(Effect::Stop),
+                kind: None,
+            };
+            (req(number).operation, receipt)
+        });
+        let room = stored - driver.state.receipts.len() - 1;
+        driver.state.receipts.extend(old.take(room));
+        // What the version before this one answered, and kept.
+        let stop = Operation::Mutate(Effect::Stop);
+        driver.record(req(3), stop, full.clone()).unwrap();
+        drop(driver);
+        let mut driver = reopen(&dir, &fake);
+        assert_eq!(driver.state.receipts.len(), stored);
+
+        // Nothing new starts, and a stop that has nothing to stop adds nothing.
+        if stored == MAX_RECEIPTS {
+            assert_eq!(run(&mut driver, Effect::Start, req(20)).unwrap(), full);
+        } else {
+            assert!(matches!(
+                run(&mut driver, Effect::Start, req(20)),
+                Err(Error::ReceiptCapacity)
+            ));
+        }
+        let before = driver.state.receipts.len();
+        let mut unknown = req(21);
+        unknown.execution.permit = unknown.execution.organisation;
+        for effect in [Effect::Stop, Effect::Destroy] {
+            assert_eq!(
+                run(&mut driver, effect, unknown).unwrap(),
+                Outcome::Refused(Refusal::StaleExecution)
+            );
+        }
+        assert_eq!(
+            run(&mut driver, Effect::Destroy, req(4)).unwrap(),
+            Outcome::Refused(Refusal::WrongPhase)
+        );
+        assert_eq!(driver.state.receipts.len(), before);
+
+        // Room or not, somebody else's object is never touched.
+        let own = |root| fake.0.lock().unwrap().objects.get_mut(&id).unwrap().root = root;
+        own(Uuid::nil());
+        assert_eq!(
+            run(&mut driver, Effect::Stop, req(3)).unwrap(),
+            Outcome::Refused(Refusal::Ownership)
+        );
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS[..2]);
+        own(driver.root);
+
+        for (effect, number) in [(Effect::Stop, 3), (Effect::Destroy, 4)] {
+            assert_eq!(
+                run(&mut driver, effect, req(number)).unwrap(),
+                Outcome::Applied(effect)
+            );
+            drop(driver);
+            driver = reopen(&dir, &fake);
+            assert_eq!(
+                run(&mut driver, effect, req(number)).unwrap(),
+                Outcome::Applied(effect)
+            );
+        }
+        assert_eq!(fake.0.lock().unwrap().calls, EFFECTS);
+    }
+}
+
+#[test]
+fn an_exit_request_reaches_only_running_members_that_act_on_it() {
+    let (_dir, fake, mut driver) = fixture();
+    let execution = req(1).execution;
+    let names: Vec<_> = replica().containers.into_iter().map(|c| c.name).collect();
+    assert!(names.len() > 1);
+    let no_effect =
+        |driver: &mut Runtime| matches!(driver.request_exit(execution), Err(Error::NoEffect));
+    assert!(no_effect(&mut driver));
+    advance(&mut driver, 1);
+    assert!(no_effect(&mut driver));
+    run(&mut driver, Effect::Start, req(2)).unwrap();
+    let receipts = driver.state.receipts.len();
+
+    assert_eq!(driver.request_exit(execution).unwrap(), names);
+    fake.0.lock().unwrap().deaf.insert(names[0].clone());
+    assert_eq!(driver.request_exit(execution).unwrap(), names[1..]);
+
+    // One that has ended is not asked again, nor is someone else's.
+    let object = |name| execution.object(ObjectPrefix::CURRENT, name);
+    let set = |name, state| {
+        let mut fixture = fake.0.lock().unwrap();
+        fixture.asked.clear();
+        fixture.deaf.clear();
+        fixture.objects.get_mut(&object(name)).unwrap().state = state;
+    };
+    set(&names[1], EngineMember::Exited(0));
+    let running = driver.request_exit(execution).unwrap();
+    assert!(!running.contains(&names[1]) && running.contains(&names[0]));
+    set(&names[1], EngineMember::Foreign);
+    assert!(!driver.request_exit(execution).unwrap().contains(&names[1]));
+    assert!(!fake.0.lock().unwrap().asked.contains(&names[1]));
+
+    // It is no stop: nothing is recorded, and the stop still has to follow.
+    assert_eq!(driver.state.receipts.len(), receipts);
+    set(&names[1], EngineMember::Running);
+    advance(&mut driver, 3);
+    assert!(no_effect(&mut driver));
 }

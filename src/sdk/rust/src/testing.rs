@@ -7,7 +7,8 @@
 
 use crate::{
     transport::{Failure, Frame, Request, Response, Upgrade},
-    ApiOrigin, CanaveralClient, ClientOptions, Credentials, Error, TransportError,
+    ApiOrigin, CanaveralClient, CertificateProblem, ClientOptions, Credentials, Error,
+    TransportError,
 };
 use serde_json::Value;
 use std::{
@@ -38,6 +39,7 @@ enum Reply {
     Later(oneshot::Receiver<FakeResponse>),
     Stream(FakeSocket),
     Disconnect,
+    Certificate(CertificateProblem),
     Hang,
 }
 
@@ -135,6 +137,12 @@ impl FakeApi {
         FakeNetworkStream(self.accept("streamCapabilities"))
     }
 
+    /// Answer the next connection to a service port, over
+    /// `canaveral.connect.v1`.
+    pub fn accept_service_connection(&self) -> FakeNetworkStream {
+        FakeNetworkStream(self.accept("connectService"))
+    }
+
     /// Answer the next request of an operation when the test says so.
     pub fn reply_later(&self, operation: &str) -> FakeReply {
         let (sender, receiver) = oneshot::channel();
@@ -145,6 +153,11 @@ impl FakeApi {
     /// Take the next request of an operation and lose its answer.
     pub fn disconnect(&self, operation: &str) {
         self.queue(operation, Reply::Disconnect);
+    }
+
+    /// End the next request of an operation as a refused certificate does.
+    pub fn refuse_certificate(&self, operation: &str, problem: CertificateProblem) {
+        self.queue(operation, Reply::Certificate(problem));
     }
 
     /// Take the next request of an operation and never answer it.
@@ -188,6 +201,13 @@ impl FakeApi {
                 retry_after: None,
                 error: TransportError::ended().into(),
             }),
+            Some(Reply::Certificate(problem)) => Err(Failure {
+                status: None,
+                retry_after: None,
+                error: TransportError::ended()
+                    .with_certificate_problem(Some(problem))
+                    .into(),
+            }),
             Some(reply) => Ok(reply),
         }
     }
@@ -217,7 +237,9 @@ impl FakeApi {
                 Upgrade::Socket(crate::transport::Socket::Fake(socket))
             }
             Reply::Response(response) => Upgrade::Refused(limited(response.into(), max_bytes)?),
-            Reply::Disconnect | Reply::Hang | Reply::Later(_) => unreachable!("answered above"),
+            Reply::Disconnect | Reply::Certificate(_) | Reply::Hang | Reply::Later(_) => {
+                unreachable!("answered above")
+            }
         })
     }
 }

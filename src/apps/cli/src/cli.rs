@@ -2,22 +2,28 @@ use crate::local;
 use canaveral_sdk::{
     generate_credential, setup_account_id,
     stored::{
-        read_ca_certificate, read_credential, Profile, ProfileName, ProfileStore, SessionStore,
-        StoreError,
+        read_ca_certificate, read_credential, ProfileName, ProfileStore, SessionStore, StoreError,
     },
-    ApiOrigin, Body, Call, CanaveralClient, ClientOptions, ConfigError, CredentialKind,
-    Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
+    ApiOrigin, Body, Call, CanaveralClient, CertificateProblem, ClientOptions, ConfigError,
+    CredentialKind, Credentials, Error, ErrorCode, ListOptions, Secret, UncertainReason, Url,
 };
 use clap::{Parser, Subcommand, ValueEnum};
+use context::{ContextFile, Led, Place, Reference};
+use render::{Format, View};
 use serde_json::{json, Value};
 use std::{
     fmt,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 use uuid::Uuid;
 
+#[path = "networking/client_connect.rs"]
+mod client_connect;
 #[path = "cluster/cluster.rs"]
 mod cluster;
+#[path = "access/context.rs"]
+mod context;
 #[path = "storage/database.rs"]
 mod database;
 #[path = "compute/ephemeral.rs"]
@@ -26,27 +32,48 @@ mod ephemeral;
 mod ingress_client;
 #[path = "cluster/installation.rs"]
 mod installation;
+#[path = "access/link.rs"]
+mod link;
+#[path = "compute/logs.rs"]
+mod logs;
 #[path = "mcp/mod.rs"]
 mod mcp;
 #[path = "storage/model.rs"]
 mod model;
+#[path = "access/operators.rs"]
+mod operators;
 mod output;
 #[path = "compute/permanent.rs"]
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
 mod recovery_key;
+#[path = "compute/reference.rs"]
+mod reference;
+pub mod render;
 #[path = "access/resources.rs"]
 mod resources;
+#[path = "compute/run.rs"]
+mod run;
+#[path = "storage/secret.rs"]
+mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/stack.rs"]
+mod stack;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
+#[path = "cluster/usage.rs"]
+mod usage;
 #[path = "storage/volume.rs"]
 mod volume;
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Output {
+    /// Tables on a terminal, and indented JSON in a pipe or a file
     Text,
+    /// Tables, also in a pipe or a file
+    Table,
+    /// JSON on one line, for scripts
     Json,
 }
 
@@ -55,6 +82,13 @@ pub enum Output {
 pub struct Args {
     #[arg(long, global = true, value_enum, default_value = "text")]
     pub output: Output,
+    #[arg(
+        long,
+        global = true,
+        conflicts_with = "output",
+        help = "Short for --output json"
+    )]
+    pub json: bool,
     #[arg(
         long,
         global = true,
@@ -76,7 +110,7 @@ pub struct Args {
         long,
         global = true,
         env = "CANAVERAL_CORE_CA_CERT",
-        help = "Trust this PEM CA for HTTPS"
+        help = "Trust this PEM CA for HTTPS [default: the profile's CA, or public authorities]"
     )]
     ca_cert: Option<PathBuf>,
     #[arg(
@@ -146,6 +180,11 @@ enum Operation {
         #[command(subcommand)]
         command: installation::Account,
     },
+    /// Invite and remove the operators of the installation.
+    Operator {
+        #[command(subcommand)]
+        command: operators::Operator,
+    },
     /// Read or rename the installation.
     Installation {
         #[command(subcommand)]
@@ -155,14 +194,31 @@ enum Operation {
     Placement(installation::Placement),
     /// Count the waiting ephemeral requests of the installation.
     Queue,
+    /// Show what runs, what waits and why, and what would make room.
+    ///
+    /// Without a project this shows the whole cluster, for operators.
+    Work {
+        /// Organisation of the project, by name or ID [default: the one set with `use`]
+        #[arg(long, short, requires = "project")]
+        organisation: Option<Reference>,
+        /// Show only this project, by name or ID
+        #[arg(long, short)]
+        project: Option<Reference>,
+    },
     /// Request, follow and give back ephemeral environments in a project.
     Environment {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: ephemeral::Environment,
+    },
+    /// Choose the organisation and project that commands use when none is named.
+    #[command(after_help = "Example:\n  canaveral use acme shop")]
+    Use(context::Use),
+    /// Connect to a cluster with a link, or make a link for someone else.
+    Cluster {
+        #[command(subcommand)]
+        command: link::Cluster,
     },
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
@@ -180,40 +236,47 @@ enum Operation {
         command: resources::Org,
     },
     Member {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long, global = true)]
-        project: Option<Uuid>,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
+        /// Project, by name or ID, for its members instead of the organisation's
+        #[arg(long, short, global = true)]
+        project: Option<Reference>,
         #[command(subcommand)]
         command: resources::Member,
     },
     Project {
-        #[arg(long)]
-        organisation: Uuid,
+        /// Organisation, by name or ID [default: the one set with `use`]
+        #[arg(long, short)]
+        organisation: Option<Reference>,
         #[command(subcommand)]
         command: resources::Project,
     },
-    /// Look up AI models for this installation.
+    /// Manage the AI models of this installation.
     Model {
         #[command(subcommand)]
         command: model::Command,
     },
     /// Manage project databases and their service connections.
     Database {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: database::Command,
     },
     Volume {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: volume::Command,
+    },
+    /// Manage the passwords and keys a project keeps for its services.
+    /// Services cannot use them yet.
+    Secret {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: secret::Command,
     },
     Ingress {
         #[command(subcommand)]
@@ -221,28 +284,69 @@ enum Operation {
     },
     Service {
         #[command(flatten)]
-        scope: ingress_client::Scope,
+        scope: Place,
         #[command(subcommand)]
         command: ingress_client::Service,
     },
+    /// Reach one port of a private service from this computer.
+    ///
+    /// The port has to be open to clients: set "clients": true on it in the
+    /// service's spec. It stays reachable until you stop the command, and
+    /// only for programs on this computer.
+    Connect(client_connect::Connect),
+    #[command(
+        about = "Show what machines and services really use, now and in the last hour",
+        args_conflicts_with_subcommands = true
+    )]
+    Usage(usage::Usage),
     Permanent {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[arg(value_enum)]
         kind: permanent::Kind,
         #[command(subcommand)]
         command: permanent::Command,
     },
     Key {
-        #[arg(long)]
-        organisation: Uuid,
-        #[arg(long)]
-        project: Uuid,
+        #[command(flatten)]
+        place: Place,
         #[command(subcommand)]
         command: resources::Key,
     },
+    /// Deploy a whole app from one file.
+    Stack {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: stack::Command,
+    },
+}
+
+impl Args {
+    /// How a person sees the result of the command.
+    pub fn view(&self) -> View {
+        let listing = match &self.command {
+            Operation::Openapi => return View::Document,
+            Operation::Use(_) => return View::Sentence(context::sentence),
+            Operation::RecoveryKey { command } if command.prints_document() => {
+                return View::Document
+            }
+            Operation::Node { command } => command.listing(),
+            Operation::JoinToken { command } => command.listing(),
+            Operation::Environment { command, .. } => command.listing(),
+            Operation::Org { command } => command.listing(),
+            Operation::Member {
+                project, command, ..
+            } => command.listing(project.is_some()),
+            Operation::Project { command, .. } => command.listing(),
+            Operation::Database { command, .. } => command.listing(),
+            Operation::Volume { command, .. } => command.listing(),
+            Operation::Permanent { kind, command, .. } => command.listing(*kind),
+            Operation::Key { command, .. } => command.listing(),
+            _ => None,
+        };
+        listing.map_or(View::Fields, View::Listing)
+    }
 }
 
 /// A refusal as the API reported it, or as the CLI reports one that it found
@@ -256,6 +360,8 @@ pub struct Refusal {
     pub title: String,
     /// JSON Pointer to the invalid field.
     pub field: Option<String>,
+    /// What the API explained beside the code.
+    pub detail: Option<String>,
 }
 
 impl Refusal {
@@ -265,6 +371,7 @@ impl Refusal {
             status,
             title: title.to_owned(),
             field: None,
+            detail: None,
         }
     }
 
@@ -286,6 +393,9 @@ impl Refusal {
         });
         if let Some(field) = &self.field {
             problem["field"] = json!(field);
+        }
+        if let Some(detail) = &self.detail {
+            problem["detail"] = json!(detail);
         }
         problem
     }
@@ -323,7 +433,11 @@ fn decode_known<T: serde::de::DeserializeOwned + serde::Serialize>(value: &Value
 
 impl fmt::Display for Refusal {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(out, "{} ({})", self.title, self.code)
+        write!(out, "{} ({})", self.title, self.code)?;
+        match &self.detail {
+            Some(detail) => write!(out, ": {detail}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -340,24 +454,92 @@ pub enum Failure {
     },
     ControlLeader(std::net::SocketAddr),
     Local(&'static str),
+    /// A local refusal that names what the person gave.
+    Guide(String),
+    /// No resource of the project has the name that the command gave.
+    UnknownName {
+        kind: &'static str,
+        name: String,
+    },
+    /// Several have it, so the command must give one of their IDs.
+    SharedName {
+        kind: &'static str,
+        name: String,
+        ids: Vec<Uuid>,
+    },
     /// The image can't run as asked. Says what to do about it.
     Image(String),
+    /// The command in a microVM ended with this code. It said the rest itself.
+    Command(u8),
     Network,
+    /// The server's certificate was refused, so nothing was sent.
+    Certificate(CertificateProblem),
     /// The API answered a mutation with 408 or a 5xx, so the change may have
     /// been applied.
     Uncertain {
         operation_id: Option<Uuid>,
         status: Option<u16>,
-        refusal: Option<Refusal>,
+        refusal: Option<Box<Refusal>>,
+        /// What the change was for, when the command gave its name.
+        named: Option<Uuid>,
+        /// Where it was, when the command gave no ID for that.
+        led: Led,
+    },
+    /// Mistakes in a stack file: each line, and the message with its place.
+    StackFile {
+        problems: Vec<(usize, String)>,
+    },
+    /// The plan was printed and cannot be applied.
+    StackBlocked,
+    /// A plan removes or stops something, and nobody could be asked.
+    StackNeedsYes,
+    /// A resource to export that the project does not have.
+    StackMissing(String),
+    /// A stack was applied up to this resource.
+    StackStopped {
+        item: String,
+        reason: String,
+        /// What the next run needs to finish a removal that was begun.
+        remove: Option<String>,
+        /// The service may be stopped now.
+        down: bool,
+        cause: Option<Box<Failure>>,
     },
 }
 
 impl Failure {
+    /// The same failure of a change to the resource that a name led to.
+    fn of(mut self, resource: Option<Uuid>) -> Self {
+        if let Self::Uncertain { named, .. } = &mut self {
+            *named = resource;
+        }
+        self
+    }
+
+    /// The same failure of a change in the place that names led to.
+    fn within(mut self, place: Led) -> Self {
+        if let Self::Uncertain { led, .. } = &mut self {
+            *led = place;
+        }
+        self
+    }
+
     pub fn exit_code(&self) -> u8 {
         match self {
-            Self::Local(_) | Self::Image(_) => 2,
+            Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
-            Self::Network | Self::ControlLeader(_) => 7,
+            Self::UnknownName { .. } => 4,
+            Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
+            Self::Local(_)
+            | Self::Guide(_)
+            | Self::Image(_)
+            | Self::SharedName { .. }
+            | Self::StackFile { .. } => 2,
+            Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
+            Self::StackMissing(_) => 4,
+            Self::StackStopped {
+                cause: Some(cause), ..
+            } => cause.exit_code(),
             Self::Uncertain { .. } => 8,
             Self::Api(refusal)
             | Self::LastProjectAdmin(refusal)
@@ -387,14 +569,62 @@ impl Failure {
             Self::ControlLeader(address) => {
                 json!({"code": "control_leader_required", "leader": address})
             }
+            Self::UnknownName { .. } => json!({"code": "not_found", "title": self.to_string()}),
+            Self::SharedName { ids, .. } => {
+                json!({"code": "ambiguous_name", "title": self.to_string(), "ids": ids})
+            }
             Self::Network => json!({"code": "network_error", "title": self.to_string()}),
+            Self::Certificate(_) => {
+                json!({"code": "certificate_refused", "title": self.to_string()})
+            }
             Self::Uncertain {
                 operation_id,
                 status,
                 refusal,
+                named,
+                led,
+            } => {
+                let mut problem = json!({
+                    "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
+                    "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                });
+                if let Some(id) = named {
+                    problem["resourceId"] = json!(id);
+                }
+                if let Some(id) = led.organisation {
+                    problem["organisationId"] = json!(id);
+                }
+                if let Some(id) = led.project {
+                    problem["projectId"] = json!(id);
+                }
+                problem
+            }
+            Self::StackFile { problems } => json!({
+                "code": "invalid_stack_file",
+                "title": "The stack file has mistakes",
+                "problems": problems
+                    .iter()
+                    .map(|(line, message)| json!({"line": line, "message": message}))
+                    .collect::<Vec<_>>(),
+            }),
+            Self::StackBlocked => json!({"code": "stack_blocked", "title": self.to_string()}),
+            Self::StackMissing(_) => {
+                json!({"code": "stack_resource_missing", "title": self.to_string()})
+            }
+            Self::StackNeedsYes => json!({"code": "stack_needs_yes", "title": self.to_string()}),
+            Self::StackStopped {
+                item,
+                remove,
+                down,
+                cause,
+                ..
             } => json!({
-                "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
-                "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
+                "code": "stack_stopped",
+                "title": self.to_string(),
+                "resource": item,
+                "nextRunNeeds": remove,
+                "mayBeStopped": down,
+                "cause": cause.as_ref().map(|cause| cause.json()),
             }),
             _ => json!({"code": "local_error", "title": self.to_string()}),
         }
@@ -426,12 +656,75 @@ impl fmt::Display for Failure {
                 "Retry on control leader {address} (control_leader_required)"
             ),
             Self::Local(message) => out.write_str(message),
+            Self::Guide(message) => out.write_str(message),
+            Self::UnknownName { kind, name } => write!(
+                out,
+                "No {kind} in this project is named {name:?}. Check the name in the list, or give the ID."
+            ),
+            Self::SharedName { kind, name, ids } => {
+                write!(
+                    out,
+                    "{} {kind}s in this project are named {name:?}. Give the ID of the one you mean:",
+                    ids.len()
+                )?;
+                ids.iter().try_for_each(|id| write!(out, " {id}"))
+            }
             Self::Image(message) => out.write_str(message),
+            Self::Command(code) => write!(out, "the command ended with code {code}"),
+            Self::StackFile { problems } => {
+                for (index, (_, message)) in problems.iter().enumerate() {
+                    if index > 0 {
+                        out.write_str("\n")?;
+                    }
+                    out.write_str(message)?;
+                }
+                Ok(())
+            }
+            Self::StackBlocked => out.write_str("Nothing was changed."),
+            Self::StackMissing(item) => write!(out, "this project has no {item}"),
+            Self::StackNeedsYes => out.write_str(
+                "Nothing was changed. This removes something, or stops it for a while. Look at the \
+                 plan, and add --yes to do it.",
+            ),
+            Self::StackStopped {
+                item,
+                reason,
+                remove,
+                down,
+                ..
+            } => {
+                write!(out, "Stopped at {item}: {reason}. ")?;
+                if *down {
+                    write!(out, "The {item} may not be running now. ")?;
+                }
+                out.write_str("What was done before it stays. Run the same command again")?;
+                if let Some(flag) = remove {
+                    write!(out, " with {flag}")?;
+                }
+                out.write_str(" to continue.")
+            }
             Self::Network => out.write_str("could not complete request to Canaveral"),
+            Self::Certificate(problem) => out.write_str(match problem {
+                CertificateProblem::Untrusted => {
+                    "the server's certificate is not the one that this cluster should have, so \
+                     nothing was sent. If the cluster got a new certificate, ask its admin for a \
+                     new connection link"
+                }
+                CertificateProblem::OtherAddress => {
+                    "the server's certificate is for another address, so nothing was sent. Use an \
+                     address that the certificate names"
+                }
+                CertificateProblem::OutOfDate => {
+                    "the server's certificate has expired or is not valid yet, so nothing was sent. \
+                     Check this computer's clock, then ask the cluster's admin to renew it"
+                }
+            }),
             Self::Uncertain {
                 operation_id,
                 status,
                 refusal,
+                named,
+                led,
             } => {
                 match (refusal, status) {
                     (Some(refusal), _) => write!(out, "Canaveral answered {refusal}")?,
@@ -439,12 +732,25 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match operation_id {
-                    Some(id) => write!(
+                match (operation_id, named) {
+                    (Some(operation), Some(id)) => write!(
+                        out,
+                        "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
+                    ),
+                    (Some(id), None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    None => out.write_str("Read the current state before you repeat it."),
+                    (None, _) => return out.write_str("Read the current state before you repeat it."),
+                }?;
+                match (led.organisation, led.project) {
+                    (Some(organisation), Some(project)) => write!(
+                        out,
+                        " In that command, give the organisation as {organisation} and the project as {project}."
+                    ),
+                    (Some(id), None) => write!(out, " In that command, give the organisation as {id}."),
+                    (None, Some(id)) => write!(out, " In that command, give the project as {id}."),
+                    (None, None) => Ok(()),
                 }
             }
         }
@@ -457,7 +763,6 @@ impl From<ConfigError> for Failure {
             ConfigError::InvalidOrigin => {
                 "API address must be an HTTPS origin or a loopback HTTP origin"
             }
-            ConfigError::CaCertificateRequired => "HTTPS requires --ca-cert",
             ConfigError::InvalidCaCertificate => "invalid HTTPS CA certificate",
             ConfigError::Unavailable => return Self::Network,
         })
@@ -485,6 +790,16 @@ impl From<StoreError> for Failure {
             }
             StoreError::UnreadableProfile => "could not read user-only profile",
             StoreError::UnwritableProfile => "could not write user-only profile",
+            StoreError::InvalidClusterName => "a cluster's name is 1 to 64 visible characters",
+            StoreError::ClusterNameTaken => {
+                "another saved cluster has this name. Make sure that this one is not a copy, then \
+                 give it a name of your own with --name"
+            }
+            StoreError::ClusterChanged => {
+                "this cluster is already saved with another address or certificate. If you did not \
+                 expect that, ask its admin first. Then repeat the command with --replace and sign \
+                 in again"
+            }
         })
     }
 }
@@ -504,12 +819,16 @@ fn refusal(error: &Error) -> Option<Refusal> {
             .clone()
             .unwrap_or_else(|| code.to_string()),
         field: reply.problem.field.clone(),
+        detail: reply.problem.detail.clone(),
         code,
     })
 }
 
 impl From<Error> for Failure {
     fn from(error: Error) -> Self {
+        if let Some(problem) = error.certificate_problem() {
+            return Self::Certificate(problem);
+        }
         if let Error::UncertainMutation(uncertain) = &error {
             if matches!(
                 uncertain.reason,
@@ -519,7 +838,9 @@ impl From<Error> for Failure {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     status: uncertain.cause.status(),
-                    refusal: refusal(&error),
+                    refusal: refusal(&error).map(Box::new),
+                    named: None,
+                    led: Led::default(),
                 };
             }
         }
@@ -551,20 +872,28 @@ fn connect(
 ) -> Result<CanaveralClient, Failure> {
     let mut options = ClientOptions::new(ApiOrigin::new(url)?, Credentials::anonymous());
     if options.origin.is_https() {
-        options.ca_certificate = Some(match (ca_cert, saved) {
-            (Some(path), _) => read_ca_certificate(path)?,
-            (None, Some(pem)) => pem,
-            (None, None) => return Err(ConfigError::CaCertificateRequired.into()),
-        });
+        // Without either the cluster has a certificate of a public authority.
+        options.ca_certificate = match ca_cert {
+            Some(path) => Some(read_ca_certificate(path)?),
+            None => saved,
+        };
     }
     adjust(&mut options);
     Ok(CanaveralClient::new(options)?)
 }
 
+#[derive(Clone)]
 struct Api {
     client: CanaveralClient,
     store: SessionStore,
     operation_id: Option<Uuid>,
+    /// Where the profile keeps the chosen organisation and project. A single
+    /// session file has none.
+    context: Option<ContextFile>,
+    /// Where names and that choice led this command.
+    led: Arc<Mutex<Led>>,
+    /// Whether a person reads the result, for whom a list may read more.
+    person: bool,
 }
 
 /// The profile that a command signs in to.
@@ -572,6 +901,35 @@ struct Signing {
     profiles: ProfileStore,
     name: ProfileName,
     ca_certificate: Option<Vec<u8>>,
+}
+
+impl Signing {
+    /// Only a named profile supplies its address, so a person who names none
+    /// keeps the default of earlier versions. An address that the default
+    /// profile signed in to keeps the certificate that it trusted there: its
+    /// session must not go to whoever else has a certificate for that name.
+    fn open(
+        profiles: ProfileStore,
+        name: ProfileName,
+        named: bool,
+        api: Option<Url>,
+    ) -> Result<(Option<Url>, Self), Failure> {
+        let saved = match &api {
+            _ if named => profiles.get(&name)?,
+            Some(api) if api.scheme() == "https" => {
+                let origin = ApiOrigin::new(api.clone())?;
+                profiles.get(&name)?.filter(|saved| saved.origin == origin)
+            }
+            _ => None,
+        };
+        let url = api.or_else(|| saved.as_ref()?.origin.to_string().parse().ok());
+        let signing = Self {
+            ca_certificate: saved.and_then(|profile| profile.ca_certificate),
+            profiles,
+            name,
+        };
+        Ok((url, signing))
+    }
 }
 
 impl Api {
@@ -591,6 +949,9 @@ impl Api {
             client,
             store,
             operation_id,
+            context: None,
+            led: Arc::default(),
+            person: false,
         })
     }
 
@@ -611,7 +972,9 @@ impl Api {
             Some(id) => call.operation_id(id),
             None => call,
         };
-        let response = call.await?;
+        let response = call
+            .await
+            .map_err(|error| Failure::from(error).within(self.led()))?;
         let mut value = match response.data {
             Value::Null if response.status == 204 => return Ok(json!({})),
             Value::Null => return Err(Failure::Network),
@@ -651,6 +1014,12 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             return result.map(Some);
         }
     }
+    if let Operation::Cluster {
+        command: link::Cluster::Connect(connect),
+    } = args.command
+    {
+        return connect.run().await.map(Some);
+    }
     let (store, url, signing) = match (args.session_file, args.profile) {
         (Some(file), _) => (SessionStore::new(file), args.api, None),
         (None, named) => {
@@ -659,20 +1028,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 Some(name) => ProfileName::new(name)?,
                 None => ProfileName::default_profile(),
             };
-            // Only a named profile supplies its origin and certificate, so a
-            // person who names none keeps the defaults of earlier versions.
-            let saved = match named {
-                Some(_) => profiles.get(&name)?,
-                None => None,
-            };
-            let url = args
-                .api
-                .or_else(|| saved.as_ref()?.origin.to_string().parse().ok());
-            let signing = Signing {
-                ca_certificate: saved.and_then(|profile| profile.ca_certificate),
-                profiles,
-                name,
-            };
+            let (url, signing) = Signing::open(profiles, name, named.is_some(), args.api)?;
             (signing.profiles.session(&signing.name), url, Some(signing))
         }
     };
@@ -680,15 +1036,20 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         .as_ref()
         .and_then(|signing| signing.ca_certificate.clone());
     let url = url.unwrap_or_else(local_api);
-    let api = Api::open(
+    let mut api = Api::open(
         url,
         store,
         args.operation_id,
         args.ca_cert.as_deref(),
         saved,
     )?;
+    api.context = signing
+        .as_ref()
+        .map(|signing| ContextFile::new(&signing.profiles, &signing.name));
+    api.person = matches!(Format::detect(args.output), Format::Person(_));
     let client = &api.client;
     let result = match args.command {
+        Operation::Use(command) => command.run(&api).await?,
         Operation::Mcp(_) => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
@@ -771,14 +1132,16 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                     (None, true) => signing.ca_certificate.clone(),
                     (_, false) => None,
                 };
-                signing.profiles.save(&Profile {
-                    name: signing.name.clone(),
-                    origin: client.origin().clone(),
-                    account: Some(account_id),
+                signing.profiles.signed_in(
+                    &signing.name,
+                    client.origin(),
+                    account_id,
                     ca_certificate,
-                })?;
+                    token,
+                )?;
+            } else {
+                api.store.save(client.origin(), token)?;
             }
-            api.store.save(client.origin(), token)?;
             result.get("session").cloned().ok_or(Failure::Network)?
         }
         Operation::Logout => {
@@ -806,18 +1169,47 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         Operation::RecoveryKey { command } => command.run(&api).await?,
         Operation::Whoami => api.send(client.get_me()).await?,
         Operation::Account { command } => command.run(&api).await?,
+        Operation::Operator { command } => command.run(&api).await?,
         Operation::Installation { command } => command.run(&api).await?,
         Operation::Placement(placement) => placement.run(&api).await?,
         Operation::Queue => api.send(client.get_ephemeral_queue()).await?,
-        Operation::Environment {
+        Operation::Environment { place, command } => {
+            let scope = place.resolve(&api).await?;
+            match command.run(&api, scope.organisation, scope.project).await? {
+                Some(value) => value,
+                None => return Ok(None),
+            }
+        }
+        // Without a project this is the cluster, also when `use` chose one.
+        Operation::Work { project: None, .. } => api.send(client.get_work_queue()).await?,
+        Operation::Work {
             organisation,
             project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let place = Place {
+                organisation,
+                project,
+            };
+            let scope = place.resolve(&api).await?;
+            api.send(client.get_project_work_queue(scope.organisation, scope.project))
+                .await?
+        }
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
         Operation::Openapi => api.send(client.get_open_api()).await?,
+        Operation::Cluster {
+            command: link::Cluster::Link(link),
+        } => {
+            let trusted = match (&args.ca_cert, &signing) {
+                (Some(path), _) => Some(read_ca_certificate(path)?),
+                (None, Some(signing)) => signing.ca_certificate.clone(),
+                (None, None) => None,
+            };
+            link.run(&api, trusted, signing.as_ref(), CanaveralClient::new)
+                .await?
+        }
+        Operation::Cluster { .. } => unreachable!(),
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
             let nodes = api.send(client.list_nodes(ListOptions::default())).await?;
@@ -829,35 +1221,83 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             organisation,
             project,
             command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            let project = match &project {
+                Some(project) => Some(context::project_id(&api, organisation, project).await?),
+                None => None,
+            };
+            let explain =
+                project.is_some() && command.sets_role() && !matches!(args.output, Output::Json);
+            let member = command.run(&api, organisation, project).await?;
+            // On stderr, so the member stays the only thing on stdout.
+            if let Some(note) = explain.then(|| resources::role_note(&member)).flatten() {
+                eprintln!("{note}");
+            }
+            member
+        }
         Operation::Project {
             organisation,
             command,
-        } => command.run(&api, organisation).await?,
+        } => {
+            let organisation = context::organisation(&api, organisation.as_ref()).await?;
+            command.run(&api, organisation).await?
+        }
         Operation::Model { command } => command.run(&api).await?,
-        Operation::Database {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
-        Operation::Volume {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        Operation::Database { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Volume { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Secret { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::Ingress { command } => command.run(&api).await?,
-        Operation::Service { scope, command } => command.run(&api, scope).await?,
+        Operation::Service {
+            scope,
+            command: ingress_client::Service::Logs(options),
+        } => {
+            let scope = scope.resolve(&api).await?;
+            let mut out = std::io::stdout().lock();
+            let mut notices = std::io::stderr();
+            options
+                .run(&api, scope, args.output, &mut out, &mut notices)
+                .await?;
+            return Ok(None);
+        }
+        Operation::Service { scope, command } => {
+            command.run(&api, scope.resolve(&api).await?).await?
+        }
+        Operation::Connect(connect) => {
+            connect.run(&api, args.output).await?;
+            return Ok(None);
+        }
+        Operation::Usage(usage) => usage.run(&api).await?,
         Operation::Permanent {
-            organisation,
-            project,
+            place,
             kind,
             command,
-        } => command.run(&api, organisation, project, kind).await?,
-        Operation::Key {
-            organisation,
-            project,
-            command,
-        } => command.run(&api, organisation, project).await?,
+        } => {
+            let scope = place.resolve(&api).await?;
+            command
+                .run(&api, scope.organisation, scope.project, kind)
+                .await?
+        }
+        Operation::Key { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
+        Operation::Stack { place, command } => {
+            let scope = place.resolve(&api).await?;
+            let format = Format::detect(args.output);
+            return command
+                .run(&api, scope.organisation, scope.project, format)
+                .await;
+        }
     };
     Ok(Some(result))
 }
@@ -920,6 +1360,9 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
         client: fake.client_with(options),
         store: SessionStore::new(directory.join("session.json")),
         operation_id: None,
+        context: None,
+        led: Arc::default(),
+        person: false,
     };
     let token = generate_credential(CredentialKind::Session).unwrap();
     api.store.save(api.client.origin(), token.expose()).unwrap();
@@ -930,6 +1373,52 @@ fn fake_api(fake: &canaveral_sdk::testing::FakeApi, directory: &Path) -> Api {
 mod outcome_tests {
     use super::*;
     use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[test]
+    fn shared_options_never_replace_the_help_of_a_command() {
+        use clap::CommandFactory;
+        for command in Args::command().get_subcommands() {
+            let about = command.get_about().map(ToString::to_string);
+            let about = about.unwrap_or_default();
+            assert!(
+                !about.contains("fall back"),
+                "{}: {about}",
+                command.get_name()
+            );
+        }
+    }
+
+    #[test]
+    fn an_address_keeps_the_certificate_of_its_sign_in_without_the_option() {
+        let directory = tempfile::tempdir().unwrap();
+        let profiles = ProfileStore::new(directory.path().join("profiles"));
+        let ca = b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n".to_vec();
+        let home = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
+        for name in ["default", "lab"] {
+            let profile = canaveral_sdk::stored::Profile {
+                ca_certificate: Some(ca.clone()),
+                ..canaveral_sdk::stored::Profile::new(ProfileName::new(name).unwrap(), home.clone())
+            };
+            profiles.save(&profile).unwrap();
+        }
+        let open = |named: Option<&str>, api: Option<&str>| {
+            let name = ProfileName::new(named.unwrap_or("default")).unwrap();
+            let api = api.map(|api| api.parse().unwrap());
+            let (url, signing) =
+                Signing::open(profiles.clone(), name, named.is_some(), api).unwrap();
+            (url.map(|url| url.to_string()), signing.ca_certificate)
+        };
+        let address = Some("https://canaveral.example/".to_owned());
+        assert_eq!(
+            open(None, Some("https://canaveral.example")),
+            (address.clone(), Some(ca.clone()))
+        );
+        assert_eq!(open(Some("lab"), None), (address, Some(ca)));
+        // Another address is another cluster, and none is the local default.
+        let elsewhere = Some("https://other.example/".to_owned());
+        assert_eq!(open(None, elsewhere.as_deref()), (elsewhere.clone(), None));
+        assert_eq!(open(None, None), (None, None));
+    }
 
     #[tokio::test]
     async fn a_mutation_answered_with_a_server_error_has_an_unknown_outcome() {
@@ -1004,6 +1493,91 @@ mod outcome_tests {
 }
 
 #[cfg(test)]
+mod setup_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test]
+    async fn a_later_operator_gets_no_recovery_key_of_their_own() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let api = fake_api(&fake, directory.path());
+        let session = generate_credential(CredentialKind::Session).unwrap();
+        fake.reply(
+            "signIn",
+            FakeResponse::new(201, json!({"token": session.expose()})),
+        );
+        fake.reply(
+            "getRecoveryKey",
+            FakeResponse::new(200, json!({"fingerprint": "sha256:00"})),
+        );
+        fake.reply("signOut", FakeResponse::new(204, Value::Null));
+        let file = directory.path().join("recovery.txt");
+        let account = operator_recovery_key(
+            &api,
+            json!({"operator": true}),
+            Uuid::from_u128(1),
+            &Secret::new("a password for this test".into()),
+            recovery_key::NewKey::File(Some(file.clone())),
+        )
+        .await;
+        assert_eq!(account, json!({"operator": true}));
+        assert!(!file.exists());
+        let requests = fake.requests();
+        let sent: Vec<_> = requests.iter().map(|r| r.operation.as_str()).collect();
+        assert_eq!(sent, ["signIn", "getRecoveryKey", "signOut"]);
+    }
+}
+
+#[cfg(test)]
+mod run_tests {
+    use super::*;
+    use canaveral_sdk::testing::{FakeApi, FakeResponse};
+
+    #[tokio::test]
+    async fn a_run_that_cannot_start_fails_and_leaves_no_request_behind() {
+        let run = || {
+            let args = "canaveral environment --organisation 00000000-0000-0000-0000-000000000001 \
+                --project 00000000-0000-0000-0000-000000000002 run --image small -- true";
+            match Args::parse_from(args.split_whitespace()).command {
+                Operation::Environment { command, .. } => command,
+                _ => panic!("expected an environment command"),
+            }
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let state = |state: &str| FakeResponse::new(200, json!({"state": state, "generation": 4}));
+
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        fake.reply("getEphemeral", state("refused"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 2);
+
+        // The API fails while the request waits. The request is withdrawn.
+        let fake = FakeApi::new();
+        let api = fake_api(&fake, directory.path());
+        fake.reply("submitEphemeral", state("waiting"));
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply(
+            "explainEphemeral",
+            FakeResponse::problem(503, "unavailable"),
+        );
+        fake.reply("getEphemeral", state("waiting"));
+        fake.reply("cancelEphemeral", state("cancelled"));
+        fake.reply("getEphemeral", state("cancelled"));
+        let failure = run().run(&api, Uuid::nil(), Uuid::nil()).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        let requests = fake.requests();
+        let cancelled = requests
+            .iter()
+            .filter(|request| request.operation == "cancelEphemeral");
+        assert_eq!(cancelled.count(), 1);
+    }
+}
+
+#[cfg(test)]
 mod input_tests {
     use super::decode_known;
     use canaveral_sdk::types::{IngressLimits, VolumeSpec};
@@ -1060,8 +1634,22 @@ async fn operator_recovery_key(
                 .and_then(|token| Credentials::bearer(token.to_owned()).ok())
                 .ok_or(Failure::Network)
         });
+    // A later operator joins an installation that has its key. A new key file
+    // would look like one that recovers it.
+    let has_key = match &session {
+        Ok(credentials) => {
+            let status = api.client.get_recovery_key();
+            api.send_signed_out(status.credentials(credentials.clone()))
+                .await
+                .is_ok()
+        }
+        Err(_) => false,
+    };
     let registered = match &session {
-        Ok(credentials) => recovery_key::create(api, credentials, new_key).await,
+        Ok(_) if has_key => Ok(None),
+        Ok(credentials) => recovery_key::create(api, credentials, new_key)
+            .await
+            .map(Some),
         Err(_) => Err(Failure::Network),
     };
     if let Ok(credentials) = session {
@@ -1071,7 +1659,11 @@ async fn operator_recovery_key(
             .await;
     }
     match registered {
-        Ok(recovery) => account["recoveryKey"] = recovery,
+        Ok(Some(recovery)) => account["recoveryKey"] = recovery,
+        Ok(None) => eprintln!(
+            "This installation already has a recovery key, so setup made none. \
+             The operator who set it up keeps it."
+        ),
         Err(failure) => eprintln!(
             "{}",
             recovery_key::setup_unregistered_notice(&failure, given.as_ref())

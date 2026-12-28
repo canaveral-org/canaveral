@@ -15,11 +15,17 @@ use std::{
 };
 use std::{net::IpAddr, path::PathBuf};
 mod address;
+#[cfg(any(test, target_os = "linux"))]
+mod guard;
 mod link;
 #[cfg(test)]
 pub(super) mod tests;
 mod worker;
 pub(crate) use address::Advertise;
+#[cfg(target_os = "linux")]
+pub(super) use guard::ProjectGuard;
+#[cfg(target_os = "linux")]
+pub(crate) use link::link_owner;
 pub(crate) use link::Link;
 pub(crate) use worker::Worker;
 
@@ -267,15 +273,6 @@ impl Default for ProjectNetworkProjection {
             routes: Vec::new(),
         }
     }
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct ProjectGuard {
-    pub(super) boot: Uuid,
-    pub(super) device: u64,
-    pub(super) inode: u64,
 }
 
 fn unavailable() -> Failure {
@@ -820,6 +817,11 @@ pub(super) struct Status {
     /// A condition only an operator can clear, by its log name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     needs_operator: Option<String>,
+    /// Whether the worker's gate admits the node's internet link. A worker
+    /// that does not know the link closes the mesh when it finds one. Absent
+    /// while no worker answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    internet_link: Option<bool>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -848,6 +850,7 @@ impl Status {
             grant_revision: None,
             grant_replicated: false,
             needs_operator: None,
+            internet_link: None,
         }
     }
 }
@@ -883,6 +886,7 @@ pub(crate) fn status(runtime: &Path, state: &Path, live: bool) -> serde_json::Va
     let deadline = status.kernel_deadline.take();
     status.grant_revision = None;
     status.grant_replicated = false;
+    status.internet_link = None;
     #[cfg(target_os = "linux")]
     if matches!(status.gate, GateState::Open) {
         let clock = canaveral_mesh::linux::LinuxClock::open().ok();
@@ -902,10 +906,12 @@ pub(crate) fn status(runtime: &Path, state: &Path, live: bool) -> serde_json::Va
 pub(super) fn installed_project_prefixes(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     installed_project_prefixes_at(
         runtime,
         state,
+        daemon,
         canaveral_mesh::linux::LinuxClock::open().ok(),
     )
 }
@@ -918,12 +924,13 @@ pub(super) fn installed_project_prefixes(
 fn installed_project_prefixes_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: Option<impl ContinuousClock>,
 ) -> BTreeSet<(NodeActor, canaveral_mesh::ProjectPrefix)> {
     let Some(clock) = clock else {
         return BTreeSet::new();
     };
-    let Some(report) = fresh_report(runtime, state, &clock) else {
+    let Some(report) = fresh_report(runtime, state, daemon, &clock) else {
         return BTreeSet::new();
     };
     if !(ahead(&clock, report.status.kernel_deadline)
@@ -948,22 +955,76 @@ fn installed_project_prefixes_at(
         .collect()
 }
 
+/// What the mesh reports about the node's internet link.
+#[cfg(any(test, target_os = "linux"))]
+#[derive(Debug, Eq, PartialEq)]
+pub(super) enum InternetLink {
+    /// No fresh report from a worker: leave the link as it is.
+    Unknown,
+    /// This worker closes the mesh when it finds the link.
+    Refused,
+    /// The link may exist. The addresses of the other nodes are absent until
+    /// a plan is enforced.
+    Admitted(Option<BTreeSet<std::net::Ipv4Addr>>),
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn internet_link(runtime: &Path, state: &Path, daemon: u32) -> InternetLink {
+    canaveral_mesh::linux::LinuxClock::open().map_or(InternetLink::Unknown, |clock| {
+        internet_link_at(runtime, state, daemon, &clock)
+    })
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn internet_link_at(
+    runtime: &Path,
+    state: &Path,
+    daemon: u32,
+    clock: &impl ContinuousClock,
+) -> InternetLink {
+    let Some(status) = fresh_report(runtime, state, daemon, clock).map(|report| report.status)
+    else {
+        return InternetLink::Unknown;
+    };
+    match status.internet_link {
+        None => InternetLink::Unknown,
+        Some(false) => InternetLink::Refused,
+        Some(true) => {
+            InternetLink::Admitted((status.condition == Condition::MeshEnforced).then(|| {
+                status
+                    .peers
+                    .iter()
+                    .filter_map(|peer| match peer.endpoint?.ip() {
+                        IpAddr::V4(address) => Some(address),
+                        IpAddr::V6(_) => None,
+                    })
+                    .collect()
+            }))
+        }
+    }
+}
+
 pub(crate) fn clear_status(runtime: &Path) -> Result<(), Failure> {
     private_file::remove(&runtime.join(STATUS_FILE))
         .map_err(|_| local("could not clear the previous mesh status report"))
 }
 
-/// The report the daemon wrote for this state directory, while its
+/// The report the account `daemon` wrote for this state directory, while its
 /// freshness bound is still ahead on `clock`. A report without one, from
 /// another boot, or from a daemon that stopped refreshing it yields none.
 #[cfg(any(test, target_os = "linux"))]
 fn fresh_report(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     clock: &impl ContinuousClock,
 ) -> Option<StatusReport> {
-    let report = load::<StatusReport>(&runtime.join(STATUS_FILE)).ok()??;
+    let report = load_from::<StatusReport>(&runtime.join(STATUS_FILE), daemon).ok()??;
+    // The daemon may be hostile. No report outlives its refresh, whatever
+    // bound it names.
+    let (_, until) = report.fresh_until?;
     (ahead(clock, report.fresh_until)
+        && until <= clock.now().checked_add(REPORT_FRESHNESS)?
         && state
             .canonicalize()
             .is_ok_and(|state| report.state_directory == state))
@@ -979,12 +1040,14 @@ fn ahead(clock: &impl ContinuousClock, bound: Option<(Uuid, Duration)>) -> bool 
 pub(super) fn runtime_grant(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
 ) -> Option<Grant> {
     runtime_grant_at(
         runtime,
         state,
+        daemon,
         subject,
         controller,
         &canaveral_mesh::linux::LinuxClock::open().ok()?,
@@ -993,21 +1056,23 @@ pub(super) fn runtime_grant(
 
 /// The grant to `controller` in a fresh report. Ingress stops trusting the
 /// report on the same freshness bound as project discovery, so a daemon
-/// that stops refreshing it closes both within `REPORT_FRESHNESS`.
+/// that stops refreshing it closes both within `REPORT_FRESHNESS`. The daemon
+/// can run under an account the executor does not trust, so a report also
+/// cannot name a longer grant than control ever gives.
 #[cfg(any(test, target_os = "linux"))]
 fn runtime_grant_at(
     runtime: &Path,
     state: &Path,
+    daemon: u32,
     subject: SubjectId,
     controller: Uuid,
     clock: &impl ContinuousClock,
 ) -> Option<Grant> {
-    fresh_report(runtime, state, clock)?.status.grant_at(
-        subject,
-        controller,
-        clock.boot_id(),
-        clock.now(),
-    )
+    let now = clock.now();
+    fresh_report(runtime, state, daemon, clock)?
+        .status
+        .grant_at(subject, controller, clock.boot_id(), now)
+        .filter(|grant| grant.deadline - now <= GRANT_DURATION)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -4,9 +4,12 @@ use std::collections::BTreeMap;
 
 use super::{
     super::{
+        fills::Takes,
         format,
-        map::{ClusterMap, Condition, Kind, Machine, Reason, Share, Tile, Waiting},
-        tone::Tone,
+        look::Tone,
+        map::{
+            ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
+        },
     },
     permanent,
 };
@@ -18,8 +21,8 @@ pub const ADD: &str = "Add a machine";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
 pub const DISK: &str = "Disk";
-/// What the rings count.
-pub const RESERVED: &str = "Rings show what is reserved";
+/// What the rings and the marks on them count.
+pub const RINGS: &str = "Ring: in use · Mark: reserved";
 /// A machine that only runs the cluster, where the others have their rings.
 pub const NO_APPS: &str = "Takes no apps";
 pub const REMOVING: &str = "Being removed";
@@ -27,12 +30,30 @@ pub const REMOVING: &str = "Being removed";
 pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
+pub const HEALTHY: &str = "Healthy";
+/// In the panel of a machine that is away.
+pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
+/// At Remove, for a machine that is away with work on it.
+pub const REMOVE_AWAY: &str =
+    "Nobody can see whether its apps still run there. If it may come back, wait for it.";
+/// Beside a ring without a number.
+pub const USE_UNKNOWN: &str = "Use not known";
+pub const RUNS_HERE: &str = "Runs here";
+/// In the panel of a machine that the map does not have, or not yet.
+pub const STATE_UNKNOWN: &str = "The state of this machine is not known right now.";
+/// Without tiles, where that does not say that nothing runs.
+pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
 pub const WAITING: &str = "Waiting for a machine";
 pub const ELSEWHERE: &str = "Machine not known";
 pub const ELSEWHERE_WHY: &str = "The cluster does not say yet on which machine these are.";
 pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
+pub const METRICS_FAILED: &str = "What the machines use could not be read.";
+pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
+pub const USES_FAILED: &str = "What each app uses could not be read.";
 pub const APPS: &str = "Apps";
+/// What fills a machine besides the apps that are listed.
+pub const REST: &str = "Everything else";
 
 fn count(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
@@ -47,6 +68,88 @@ pub fn memory(bytes: u64) -> String {
         format::bytes(bytes)
     } else {
         format!("{whole} GB")
+    }
+}
+
+/// The same words, with each amount and its unit on one line.
+pub fn unbroken(text: &str) -> String {
+    let text = text.replace(" GB", "\u{a0}GB");
+    text.replace(" CPU", "\u{a0}CPU")
+}
+
+/// One digit after the point below ten, where it matters beside a ring.
+fn amount(value: f64) -> String {
+    let tenths = (value * 10.).round() / 10.;
+    if tenths >= 10. {
+        format!("{value:.0}")
+    } else if value > 0. && tenths == 0. {
+        "0.1".into()
+    } else {
+        format!("{tenths}")
+    }
+}
+
+/// What the panel says beside a ring.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Amounts {
+    /// Short lines, because there is little room: "1.5 of 8 CPUs" and
+    /// "2 reserved".
+    pub drawn: Vec<String>,
+    /// The same in full: "1.5 of 8 CPUs in use, 2 reserved".
+    pub spoken: String,
+}
+
+fn amounts(gauge: Gauge, amount: fn(u64) -> String, unit: &str, whole: String) -> Amounts {
+    let part = |share: Option<Share>| share.map(|share| amount(share.part));
+    let used = part(gauge.used).map(|part| format!("{part} of {whole}"));
+    let reserved = part(gauge.reserved);
+    let short = reserved.as_ref();
+    let short = short.map(|part| format!("{part}{unit} reserved"));
+    let spoken = match (&used, &reserved, &short) {
+        (Some(used), _, Some(short)) => format!("{used} in use, {short}"),
+        (Some(used), ..) => format!("{used} in use"),
+        // How much there is stays known.
+        (None, Some(part), _) => format!("{USE_UNKNOWN}, {part} of {whole} reserved"),
+        (None, None, _) => USE_UNKNOWN.into(),
+    };
+    // Below an amount with its unit there is no room to say it again.
+    let below = match (&used, &reserved) {
+        (Some(_), Some(part)) => Some(format!("{part} reserved")),
+        _ => short,
+    };
+    let first = used.unwrap_or_else(|| USE_UNKNOWN.into());
+    Amounts {
+        drawn: std::iter::once(first).chain(below).collect(),
+        spoken,
+    }
+}
+
+fn whole(gauge: Gauge) -> u64 {
+    let known = gauge.used.or(gauge.reserved);
+    known.map_or(0, |share| share.whole)
+}
+
+pub fn processor(gauge: Gauge) -> Amounts {
+    let cpus = |cpu| amount(cpu as f64 / 1000.);
+    amounts(gauge, cpus, "", format::cpu(whole(gauge)))
+}
+
+pub fn memory_part(gauge: Gauge) -> Amounts {
+    let gigabytes = |bytes| amount(bytes as f64 / GIB);
+    amounts(gauge, gigabytes, " GB", memory(whole(gauge)))
+}
+
+/// Why a card has no numbers, in a few words. The panel has the whole
+/// sentence of the installation.
+pub fn unmeasured(why: &Unmeasured) -> &'static str {
+    use canaveral_sdk::types::MetricsReason::*;
+    match why.reason {
+        Some(Starting) => "First numbers are on their way",
+        Some(UnsupportedPlatform) => "Use is not measured on a Mac yet",
+        Some(NotMeasured) => "Needs an update to show its use",
+        Some(WrongClock) => "Its clock is wrong, so its use is not known",
+        Some(NotReceived) => "Has stopped sending its use",
+        _ => USE_UNKNOWN,
     }
 }
 
@@ -83,6 +186,7 @@ pub fn condition(condition: Condition) -> Option<String> {
         Condition::Fenced => "Kept out of the cluster",
         Condition::Draining => "Takes no new work",
         Condition::Unheard => "State not known",
+        Condition::Unreported => "Health not reported",
         Condition::Overcommitted => "More reserved than it may hold",
     };
     Some(text.into())
@@ -124,7 +228,7 @@ pub fn tile(tile: &Tile) -> String {
 
 fn tone(tone: Tone) -> &'static str {
     match tone {
-        Tone::Good => "healthy",
+        Tone::Active => "healthy",
         Tone::Idle => "state not known",
         Tone::Busy => "changing",
         Tone::Warning => "needs attention",
@@ -153,18 +257,73 @@ pub fn tile_name(item: &Tile) -> String {
     parts.join(", ")
 }
 
+/// Where the app that is lit up runs, such as "web is on 3 machines".
+pub fn spread(item: &Tile, machines: usize) -> String {
+    let name = tile(item);
+    match machines {
+        0 => format!("{name} is on no known machine"),
+        1 => format!("{name} is on 1 machine"),
+        machines => format!("{name} is on {machines} machines"),
+    }
+}
+
+/// The button that lights up an app wherever it is, or stops that.
+pub fn light(item: &Tile, lit: bool) -> String {
+    let name = tile(item);
+    if lit {
+        format!("Stop lighting up {name}")
+    } else {
+        format!("Light up {name}")
+    }
+}
+
+/// The button that opens what a tile stands for.
+pub fn open_tile(item: &Tile) -> String {
+    match &item.project {
+        Some(project) => format!("Open {} of {project}", tile(item)),
+        None => format!("Open {}", tile(item)),
+    }
+}
+
+/// Such as "Memory 40% in use, 25% reserved", or nothing if neither is known.
+fn percents(name: &str, gauge: Gauge) -> Option<String> {
+    let used = gauge
+        .used
+        .map(|share| format!("{}% in use", share.percent()));
+    let reserved = gauge.reserved;
+    let reserved = reserved.map(|share| format!("{}% reserved", share.percent()));
+    let said: Vec<_> = used.into_iter().chain(reserved).collect();
+    (!said.is_empty()).then(|| format!("{name} {}", said.join(", ")))
+}
+
+/// What `name` takes of its machine, for a screen reader.
+pub fn takes(name: String, takes: &Takes) -> String {
+    let parts = [
+        Some(name),
+        percents(PROCESSOR, takes.processor),
+        percents(MEMORY, takes.memory),
+    ];
+    let parts: Vec<_> = parts.into_iter().flatten().collect();
+    parts.join(". ")
+}
+
 /// All that a card shows, for a screen reader.
 pub fn machine_name(machine: &Machine) -> String {
     let mut parts = vec![machine.name.clone(), about(machine)];
-    parts.push(condition(machine.condition).unwrap_or_else(|| "Healthy".into()));
+    parts.push(condition(machine.condition).unwrap_or_else(|| HEALTHY.into()));
     if machine.only_control {
         parts.push(NO_APPS.into());
-    } else {
-        for (name, share) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
-            if let Some(share) = share {
-                parts.push(format!("{name} {}% reserved", share.percent()));
-            }
-        }
+    }
+    for (name, gauge) in [(PROCESSOR, machine.processor), (MEMORY, machine.memory)] {
+        let reserved = gauge.reserved.filter(|_| !machine.only_control);
+        parts.extend(percents(name, Gauge { reserved, ..gauge }));
+    }
+    if let Some(why) = &machine.unmeasured {
+        let message = why.message.as_deref();
+        let message = message.map(|message| message.trim_end_matches('.'));
+        parts.push(message.unwrap_or(unmeasured(why)).into());
+    }
+    if !machine.only_control {
         if let Some(share) = machine.disk {
             parts.push(format!("{DISK} {} used", disk(share)));
         }
@@ -183,20 +342,13 @@ pub fn machine_name(machine: &Machine) -> String {
 
 /// Why something waits, in a sentence.
 pub fn reason(reason: &Reason) -> String {
-    use canaveral_sdk::types::PlacementBlockReason::*;
-    match reason {
-        Reason::Choosing => "A machine is being chosen.".into(),
-        Reason::Blocked(NoEligibleHost) => "No machine can take it.".into(),
-        Reason::Blocked(InsufficientBudget) => "No machine has enough room left.".into(),
-        Reason::Blocked(ArchitectureMismatch) => "No machine has the processor it needs.".into(),
-        Reason::Blocked(reason) => {
-            // The rest of the Console says node.
-            let text = permanent::block_reason(reason).replace("node", "machine");
-            let mut letters = text.chars();
-            let first = letters.next().map(|first| first.to_uppercase().to_string());
-            format!("{}{}.", first.unwrap_or_default(), letters.as_str())
-        }
-    }
+    let Reason::Blocked(reason) = reason else {
+        return "A machine is being chosen.".into();
+    };
+    let text = permanent::block_reason(reason);
+    let mut letters = text.chars();
+    let first = letters.next().map(|first| first.to_uppercase().to_string());
+    format!("{}{}.", first.unwrap_or_default(), letters.as_str())
 }
 
 pub fn waiting_name(waiting: &Waiting) -> String {
@@ -255,7 +407,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     waiting.sort_unstable();
     waiting.dedup();
     let mut parts = Vec::new();
-    let mut worst = Tone::Good;
+    let mut worst = Tone::Active;
     for (number, one, many, tone) in [
         (away, "machine is away", "machines are away", Tone::Danger),
         (
@@ -307,7 +459,7 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
             Tone::Busy,
         ),
         (
-            machines(|condition| condition == Condition::Unheard),
+            machines(|condition| matches!(condition, Condition::Unheard | Condition::Unreported)),
             "machine does not say how it is",
             "machines do not say how they are",
             Tone::Idle,
@@ -338,21 +490,54 @@ pub fn summary(map: &ClusterMap, work_known: bool) -> (Tone, String) {
     } else {
         "Every machine is healthy"
     };
-    (Tone::Good, text.into())
+    (Tone::Active, text.into())
 }
 
 /// Said when the account cannot see inside some projects.
 pub fn hidden(projects: u64) -> Option<String> {
     match projects {
         0 => None,
-        1 => Some("What runs in 1 project is not drawn, because you have no access to it.".into()),
-        projects => Some(format!(
-            "What runs in {projects} projects is not drawn, because you have no access to them."
-        )),
+        1 => Some("1 project is hidden from you".into()),
+        projects => Some(format!("{projects} projects are hidden from you")),
     }
 }
 
 /// How many more tiles a card has than it shows.
 pub fn more(tiles: usize) -> String {
     format!("+{tiles}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_agrees_with_its_ring() {
+        let share = |part, whole| Some(Share { part, whole });
+        let used = |used| Gauge {
+            used,
+            reserved: None,
+        };
+        let cpus = |part, whole| processor(used(share(part, whole))).spoken;
+        assert_eq!(cpus(1_680, 8_000), "1.7 of 8 CPUs in use");
+        assert_eq!(cpus(20, 1_000), "0.1 of 1 CPU in use");
+        assert_eq!(cpus(0, 4_000), "0 of 4 CPUs in use");
+        assert_eq!(cpus(9_970, 64_000), "10 of 64 CPUs in use");
+        let gib = |tenths: u64| tenths * (1 << 30) / 10;
+        let both = memory_part(Gauge {
+            used: share(gib(64), gib(80)),
+            reserved: share(gib(20), gib(80)),
+        });
+        assert_eq!(both.spoken, "6.4 of 8 GB in use, 2 GB reserved");
+        assert_eq!(both.drawn, ["6.4 of 8 GB", "2 reserved"]);
+        let reserved = memory_part(Gauge {
+            used: None,
+            reserved: share(gib(1_056), gib(2_560)),
+        });
+        let spoken = "Use not known, 106 of 256 GB reserved";
+        assert_eq!(reserved.spoken, spoken);
+        assert_eq!(reserved.drawn, [USE_UNKNOWN, "106 GB reserved"]);
+        let none = processor(Gauge::default());
+        assert_eq!((none.spoken.as_str(), none.drawn.len()), (USE_UNKNOWN, 1));
+    }
 }

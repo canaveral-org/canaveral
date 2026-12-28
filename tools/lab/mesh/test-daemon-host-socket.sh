@@ -2,7 +2,8 @@
 # Two enrolled daemons whose WireGuard sockets stay on their hosts. Neither
 # host forwards, translates or has a route for the mesh, and each mesh
 # namespace holds only its tunnel. The member and its worker run under an
-# account without root, and both nodes find their own address.
+# account without root, and both nodes find their own address. The member's
+# host sets its network up with one command, and removes it with another.
 set -Eeuo pipefail
 
 [[ $# == 1 && -x $1 ]]
@@ -16,7 +17,8 @@ umask 077
 scratch=$(mktemp -d)
 host_a="cvl-hs-host-a-$$" host_b="cvl-hs-host-b-$$"
 mesh_a="cvl-hs-mesh-a-$$" mesh_b="cvl-hs-mesh-b-$$"
-account=64123
+# The setup command takes an account's name, and every distribution has this one.
+account_name=nobody account=$(id -u nobody)
 pids=()
 cleanup() {
   local result=$?
@@ -30,7 +32,7 @@ cleanup() {
     done
   fi
   for ns in "$host_a" "$host_b" "$mesh_a" "$mesh_b"; do ip netns del "$ns" 2>/dev/null || true; done
-  for pins in "$scratch"/pins-*; do umount "$pins" 2>/dev/null || true; done
+  for pins in "$scratch"/pins-* "$scratch"/network-b/bpf; do umount "$pins" 2>/dev/null || true; done
   rm -rf "$scratch"
   exit "$result"
 }
@@ -51,13 +53,11 @@ wait_for() {
 
 chmod 0755 "$scratch"
 control_dir="$scratch/a" member_dir="$scratch/b"
-mkdir -p "$control_dir/runtime" "$control_dir/adapter" "$member_dir/runtime" "$member_dir/adapter"
-for node in a b; do
-  mkdir "$scratch/pins-$node"
-  mount -t bpf -o mode=0700 bpf "$scratch/pins-$node"
-done
+mkdir -p "$control_dir/runtime" "$control_dir/adapter" "$member_dir/runtime"
+mkdir "$scratch/pins-a"
+mount -t bpf -o mode=0700 bpf "$scratch/pins-a"
 printf 'Daemon mesh fixture operator password\n' >"$scratch/password"
-for ns in "$host_a" "$host_b" "$mesh_a" "$mesh_b"; do
+for ns in "$host_a" "$host_b" "$mesh_a"; do
   ip netns add "$ns"
   ip -n "$ns" link set lo up
   ip netns exec "$ns" sysctl -qw net.ipv4.ip_forward=0 net.ipv6.conf.all.forwarding=0
@@ -102,7 +102,7 @@ cli login "$(jq -er .id "$scratch/account")" --password-file "$scratch/password"
 control_node=$(cli node list | jq -er '.items[0].id')
 printf '{"control":false,"host":["vm"]}\n' >"$scratch/roles"
 cli join-token create --endpoint "$enrolment" --roles-file "$scratch/roles" | jq -er .joinString >"$member_dir/offer"
-chown -R "$account:$account" "$member_dir" "$scratch/pins-b"
+chown -R "$account:$account" "$member_dir"
 ip netns exec "$host_b" "$BASH" -c "$(declare -f as_member); account=$account; as_member '' \"\$@\"" _ \
   "$daemon" --output json join --state-dir "$member_dir" --offer-file "$member_dir/offer" >"$scratch/member"
 installation=$(jq -er .installationId "$scratch/member")
@@ -113,8 +113,46 @@ prepare_link() {
     --installation "$installation" --node "$3"
 }
 [[ $(prepare_link "$host_a" "$mesh_a" "$control_node" | jq .created) == true ]]
-[[ $(prepare_link "$host_b" "$mesh_b" "$member_node" | jq .created) == true ]]
-[[ $(prepare_link "$host_b" "$mesh_b" "$member_node" | jq .created) == false ]]
+[[ $(prepare_link "$host_a" "$mesh_a" "$control_node" | jq .created) == false ]]
+
+# Enters only the host's network, so that what it mounts stays after it ends.
+member_network() {
+  nsenter --net="/run/netns/${from:-$host_b}" -- "$daemon" --output json host-network "$1" --namespace "/run/netns/$mesh_b" \
+    --runtime-dir "$scratch/network-b" --state-dir "$member_dir" --daemon-account "$account_name"
+}
+no_member_network() {
+  [[ ! -e /run/netns/$mesh_b && ! -e $scratch/network-b/bpf ]] && (($(sockets "$host_b") == 0))
+}
+sockets() {
+  ip netns exec "$1" ss -H -uln 'sport = :51820' | wc -l
+}
+[[ $(member_network check | jq .ready) == true ]]
+ip -n "$host_b" addr add 10.130.4.1/24 dev lan0
+if member_network prepare >"$scratch/refusal" 2>&1; then
+  echo 'A machine inside the project range was accepted' >&2
+  exit 1
+fi
+grep -q '10.130.4.0/24 on lan0 overlaps 10.128.0.0/12' "$scratch/refusal"
+no_member_network
+ip -n "$host_b" addr del 10.130.4.1/24 dev lan0
+: >"/run/netns/$mesh_b" # as an interrupted setup or removal leaves it
+[[ $(member_network close | jq .closed) == false ]]
+[[ $(member_network remove | jq .removed) == false ]]
+no_member_network
+: >"/run/netns/$mesh_b"
+# Of two setups at once, one creates the namespace and both succeed.
+member_network prepare >"$scratch/first" & first=$!
+member_network prepare >"$scratch/second"
+wait "$first"
+[[ $(jq -s 'map(.created) | sort' -c "$scratch/first" "$scratch/second") == '[false,true]' ]]
+# `ip netns` made the other one, which can show up in more than one place.
+[[ $(grep -c " /run/netns/$mesh_b " /proc/self/mounts) == $(grep -c " /run/netns/$mesh_a " /proc/self/mounts) ]]
+[[ $(member_network prepare | jq .created) == false ]]
+[[ $(member_network check | jq .ready) == true ]]
+[[ $(ip netns exec "$mesh_b" cat /proc/sys/net/ipv4/ip_forward /proc/sys/net/ipv4/conf/all/rp_filter | paste -sd' ') == '1 0' ]]
+[[ $(ip netns exec "$host_b" cat /proc/sys/net/ipv4/ip_forward) == 0 ]]
+[[ $(stat -c '%u %a' "$scratch/network-b/bpf") == "$account 1700" ]] # sticky by kernel
+echo 'ASSERT DAEMON_MESH_HOST_NETWORK_PREPARED'
 
 ip netns exec "$mesh_a" "$daemon" --output json mesh-worker --host-socket --socket "$control_dir/runtime/mesh.sock" \
   --bpffs "$scratch/pins-a" --adapter-runtime "$control_dir/adapter" >"$scratch/control-worker.log" 2>&1 &
@@ -122,7 +160,7 @@ pids+=("$!")
 start_member_worker() {
   ip netns exec "$mesh_b" "$BASH" -c "$(declare -f as_member); account=$account; as_member +net_admin,+bpf \"\$@\"" _ \
     "$daemon" --output json mesh-worker --host-socket --socket "$member_dir/runtime/mesh.sock" \
-    --bpffs "$scratch/pins-b" --adapter-runtime "$member_dir/adapter" >>"$scratch/member-worker.log" 2>&1 &
+    --bpffs "$scratch/network-b/bpf" --adapter-runtime "$member_dir/adapter" >>"$scratch/member-worker.log" 2>&1 &
   worker_pid=$!
   pids+=("$worker_pid")
 }
@@ -130,7 +168,8 @@ start_member_worker
 ip netns exec "$host_b" "$BASH" -c "$(declare -f as_member); account=$account; as_member '' \"\$@\"" _ \
   "$daemon" --output json serve --control false --state-dir "$member_dir" --runtime-dir "$member_dir/runtime" \
   --mesh-advertise auto >"$scratch/member.log" 2>&1 &
-pids+=("$!")
+member_pid=$!
+pids+=("$member_pid")
 
 status() {
   "$daemon" --output json status --local --state-dir "$1" --runtime-dir "$1/runtime"
@@ -150,9 +189,6 @@ ping_peer() {
 }
 traffic() {
   both_paths && ping_peer "$mesh_a" "$b_overlay" && ping_peer "$mesh_b" "$a_overlay"
-}
-sockets() {
-  ip netns exec "$1" ss -H -uln 'sport = :51820' | wc -l
 }
 wait_for 60 traffic
 for host in "$host_a" "$host_b"; do
@@ -190,19 +226,87 @@ kill -CONT "$control_pid"
 wait_for 60 traffic
 echo 'ASSERT DAEMON_MESH_HOST_SOCKET_EXPIRY'
 
-# A reboot leaves neither the link nor its worker. Root makes the link again.
+# Removal leaves nothing on the host, like a reboot. Setup starts over.
 kill -KILL "$worker_pid"
 wait "$worker_pid" 2>/dev/null || true
-ip -n "$mesh_b" link del cnvwg0
-[[ $(prepare_link "$host_b" "$mesh_b" "$member_node" | jq .created) == true ]]
+# Without the node's identity it changes nothing, rather than leave the link.
+mv "$member_dir/node-enrolment.json" "$scratch/identity"
+if member_network remove >"$scratch/refusal" 2>&1; then
+  echo 'Removal left the link behind and reported success' >&2
+  exit 1
+fi
+[[ $(stat -f -c %T "$scratch/network-b/bpf") == bpf_fs ]] && (($(sockets "$host_b") > 0))
+mv "$scratch/identity" "$member_dir/node-enrolment.json"
+[[ $(member_network remove | jq .removed) == true ]]
+no_member_network
+[[ $(member_network remove | jq .removed) == false ]]
+[[ $(member_network prepare | jq .created) == true ]]
 start_member_worker
 wait_for 60 traffic
 echo 'ASSERT DAEMON_MESH_HOST_SOCKET_RESTART'
 
 # Root replaces the link while the worker keeps running.
 ip -n "$mesh_b" link del cnvwg0
-[[ $(prepare_link "$host_b" "$mesh_b" "$member_node" | jq .created) == true ]]
+[[ $(member_network prepare | jq .created) == false ]]
 wait_for 60 traffic
 kill -0 "$worker_pid"
 grep -q mesh_link_replaced "$scratch/member-worker.log"
 echo 'ASSERT DAEMON_MESH_HOST_SOCKET_REPLACED_LINK'
+
+# A killed worker cannot drop a packet that waits for a handshake, and the
+# packet would leave after the grant has ended. What systemd runs after the
+# worker takes the link down. Count data packets where they arrive.
+ip netns exec "$host_a" nft -f - <<'EOF'
+table inet late {
+  counter data { }
+  chain input {
+    type filter hook input priority 0
+    udp dport 51820 @th,64,8 4 udp length > 40 counter name data
+  }
+}
+EOF
+data_packets() {
+  ip netns exec "$host_a" nft -j list counter inet late data | jq '.nftables[] | .counter? // empty | .packets'
+}
+replaced_links() {
+  grep -c mesh_link_replaced "$scratch/member-worker.log"
+}
+opened_anew() {
+  (($(replaced_links) > replaced)) && member_status | jq -e '.mesh.gate == "open"' >/dev/null
+}
+late_packets() {
+  wait_for 60 traffic
+  replaced=$(replaced_links)
+  ip netns exec "$host_b" nft 'table inet cable { chain output { type filter hook output priority 0; udp dport 51820 drop; }; }'
+  # A new link has no session, so WireGuard holds the packet.
+  ip -n "$mesh_b" link del cnvwg0
+  member_network prepare >/dev/null
+  wait_for 30 opened_anew
+  if ping_peer "$mesh_b" "$a_overlay"; then
+    return 1
+  fi
+  kill -KILL "$worker_pid"
+  wait "$worker_pid" 2>/dev/null || true
+  "$@"
+  # Only this node loses its grant. The other one stays up and can answer.
+  kill -STOP "$member_pid"
+  sleep 25 # longer than any grant
+  before=$(data_packets)
+  ip netns exec "$host_b" nft delete table inet cable
+  sleep 12 # WireGuard tries a handshake every five seconds.
+  late=$(($(data_packets) - before))
+  kill -CONT "$member_pid"
+  start_member_worker
+}
+after_worker() {
+  (($(sockets "$host_b") > 0))
+  # systemd runs this inside the mesh namespace.
+  [[ $(from=$mesh_b member_network close | jq .closed) == true ]]
+  (($(sockets "$host_b") == 0))
+}
+late_packets true
+((late > 0))
+late_packets after_worker
+((late == 0))
+wait_for 60 traffic
+echo 'ASSERT DAEMON_MESH_HOST_NETWORK_CLOSED'

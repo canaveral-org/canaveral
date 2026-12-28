@@ -1,5 +1,6 @@
 use crate::{NodeActor, PermanentKind};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use uuid::Uuid;
 
 pub type Timestamp = u64;
@@ -14,6 +15,14 @@ pub const fn issuer_deadline(at: Timestamp, duration: u64) -> Option<Timestamp> 
         Some(nominal) => nominal.checked_add(2 * CLOCK_TICK_CAP as u64),
         None => None,
     }
+}
+
+/// The shortest that `seconds` of the committed clock last on the clock of
+/// another machine. The control leader counts them on its own clock, and
+/// either clock may be off by 0.1%. A machine that holds something until a
+/// moment on the committed clock waits this long, so it never outlasts it.
+pub const fn committed_seconds(seconds: u64) -> Duration {
+    Duration::from_millis(seconds.saturating_mul(998))
 }
 pub type Version = u64;
 
@@ -33,6 +42,8 @@ pub struct ProjectScope {
 pub enum Collection {
     Nodes,
     JoinTokens,
+    /// The AI models an operator added to the installation.
+    Models,
     Permanent {
         project: ProjectScope,
         resource_kind: PermanentKind,
@@ -41,6 +52,9 @@ pub enum Collection {
         project: ProjectScope,
     },
     Databases {
+        project: ProjectScope,
+    },
+    Secrets {
         project: ProjectScope,
     },
     LiveVolumes {
@@ -82,6 +96,8 @@ pub enum Collection {
         project: ProjectScope,
         priority: u8,
     },
+    /// The accounts that run the installation, one row per invitation.
+    Operators,
     Organisations,
     OrganisationMembers {
         organisation_id: Uuid,
@@ -119,7 +135,9 @@ impl Collection {
             | Self::HostnameReconcile
             | Self::PermanentRuns { .. }
             | Self::Organisations
+            | Self::Operators
             | Self::JoinTokens
+            | Self::Models
             | Self::EphemeralWaiting
             | Self::EphemeralHoldDeadline
             | Self::EphemeralTerminal
@@ -137,6 +155,7 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project.organisation_id),
@@ -152,6 +171,7 @@ impl Collection {
             | Self::PermanentLive { project, .. }
             | Self::Volumes { project }
             | Self::Databases { project }
+            | Self::Secrets { project }
             | Self::LiveVolumes { project }
             | Self::VolumeReferences { project, .. }
             | Self::Ephemeral { project } => Some(project),
@@ -185,6 +205,11 @@ errors! {
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
     VolumeReportStale => ("volume_report_stale", 409, "Stale volume report"),
     VolumeReportAuthority => ("volume_report_authority", 403, "Volume report authority refused"),
+    SecretQuota => ("secret_quota", 409, "Project secret limit reached"),
+    SecretInUse => ("secret_in_use", 409, "A service still names this secret"),
+    SecretUnresolved => ("secret_unresolved", 409, "The project has no secret with an ID the service names"),
+    SecretsSingleControl => ("secrets_single_control", 409, "Secrets need a cluster with one control node for now"),
+    SecretsKeyUnavailable => ("secrets_key_unavailable", 409, "This control node cannot use the secrets key"),
     InvalidRequest => ("invalid_request", 400, "Invalid request"),
     Unauthenticated => ("unauthenticated", 401, "Authentication required"),
     InvalidCredentials => ("invalid_credentials", 401, "Invalid credentials"),
@@ -202,6 +227,7 @@ errors! {
     ParentNotEmpty => ("parent_not_empty", 409, "Parent has remaining children"),
     MembershipFanoutExceeded => ("membership_fanout_exceeded", 409, "Too many member rows to rename in one operation"),
     LastAdmin => ("last_admin", 409, "At least one project admin is required"),
+    LastOperator => ("last_operator", 409, "At least one operator is required"),
     LastOwner => ("last_owner", 409, "At least one owner is required"),
     CursorExpired => ("cursor_expired", 410, "Cursor expired"),
     VersionConflict => ("version_conflict", 412, "Resource version changed"),
@@ -259,6 +285,12 @@ errors! {
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
+    ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
+    ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),
+    ClientHostUnreachable => ("client_host_unreachable", 503, "The machine running the service did not answer"),
+    ClientCopyLost => ("client_copy_lost", 503, "The connection to the service was lost"),
+    ClientConnectionRefused => ("client_connection_refused", 502, "The service did not accept the connection"),
+    ClientConnectionLimit => ("client_connection_limit", 429, "Too many open client connections"),
     EphemeralIntentConflict => ("ephemeral_intent_conflict", 409, "Request ID already has a different intent"),
     EphemeralTransition => ("ephemeral_transition", 409, "Request or lease transition is invalid"),
     EphemeralQuota => ("ephemeral_quota", 409, "Ephemeral quota exceeded"),
@@ -324,6 +356,8 @@ errors! {
     SharedWebListenerRequired => ("shared_web_listener_required", 409, "The node needs a shared HTTPS listener reservation"),
     SharedWebListenerInUse => ("shared_web_listener_in_use", 409, "The shared web listener reservation is in use"),
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
+    ModelInUse => ("model_in_use", 409, "A node still uses this model"),
+    ModelRemoving => ("model_removing", 409, "This model is being removed"),
     ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
     ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),

@@ -7,9 +7,12 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 
-/// The only hosts a model may come from. This is not a setting: a longer list
-/// is a decision for the owner of the project.
-pub const ALLOWED_HOSTS: &[&str] = &["huggingface.co"];
+/// Where models are looked up and downloaded.
+pub const PUBLISHER: &str = "huggingface.co";
+/// The hosts that model files come from unless the settings of a node say
+/// otherwise. The publisher keeps large files on hosts under `hf.co` and
+/// redirects to them. A longer list is a decision for the owner of the project.
+pub const DOWNLOAD_HOSTS: &[&str] = &[PUBLISHER, ".hf.co"];
 pub const MAX_LISTED_FILES: usize = 512;
 
 /// The largest size that every client of the API reads exactly.
@@ -83,13 +86,18 @@ pub struct ListedFile {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Listing {
     pub name: ModelName,
-    /// As published. `None` when the publisher states no licence.
+    /// As published. `None` when the publisher states no licence. A licence
+    /// of the publisher's own always starts with `other`, so its name cannot
+    /// pass for a standard licence.
     pub license: Option<String>,
     /// Downloading needs an account that has accepted the publisher's terms.
     pub needs_account: bool,
     /// GGUF files with a published checksum, in path order. GGUF holds
     /// weights and metadata, never code. Other files are left out.
     pub files: Vec<ListedFile>,
+    /// GGUF files with a checksum that `files` leaves out, because the name
+    /// is not supported or there are more than `MAX_LISTED_FILES`.
+    pub omitted_files: usize,
 }
 
 /// Reads listings from the allowed publisher. It follows no redirect.
@@ -104,7 +112,7 @@ impl Hub {
         let client = client().https_only(true).build();
         Ok(Self {
             client: client.map_err(|_| LookupError::Unavailable)?,
-            origin: format!("https://{}", ALLOWED_HOSTS[0]),
+            origin: format!("https://{PUBLISHER}"),
         })
     }
 
@@ -135,6 +143,9 @@ impl Hub {
             StatusCode::NOT_FOUND | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
                 return Err(LookupError::NotFound)
             }
+            // The publisher redirects a name that moved or that it spells
+            // with other capitals. Asking again would not help.
+            status if status.is_redirection() => return Err(LookupError::NotFound),
             _ => return Err(LookupError::Unavailable),
         }
         if response
@@ -210,14 +221,16 @@ fn read_listing(name: ModelName, body: &[u8]) -> Result<Listing, LookupError> {
         return Err(LookupError::Unavailable);
     }
     let mut files = Vec::new();
+    let mut omitted_files = 0;
     for file in published.siblings {
         let Some(stored) = file.lfs.filter(|_| file.rfilename.ends_with(".gguf")) else {
             continue;
         };
-        if !safe_path(&file.rfilename)
-            || !(1..=MAX_FILE_BYTES).contains(&stored.size)
-            || files.len() == MAX_LISTED_FILES
-        {
+        if !safe_path(&file.rfilename) {
+            omitted_files += 1;
+            continue;
+        }
+        if !(1..=MAX_FILE_BYTES).contains(&stored.size) {
             return Err(LookupError::Unavailable);
         }
         let mut digest = [0; 32];
@@ -232,28 +245,37 @@ fn read_listing(name: ModelName, body: &[u8]) -> Result<Listing, LookupError> {
     if files.windows(2).any(|pair| pair[0].path == pair[1].path) {
         return Err(LookupError::Unavailable);
     }
+    omitted_files += files.len().saturating_sub(MAX_LISTED_FILES);
+    files.truncate(MAX_LISTED_FILES);
     Ok(Listing {
         name,
         license: published.card.and_then(license),
         needs_account: !matches!(published.gated, Value::Null | Value::Bool(false)),
         files,
+        omitted_files,
     })
 }
 
 /// A publisher's own licence is published as `other` with its name beside it.
+/// A licence that is stated but cannot be shown safely is `other` too: saying
+/// that there is none would be wrong.
 fn license(card: Card) -> Option<String> {
+    const CUSTOM: &str = "other";
     let text = |value: &Value| {
-        value
-            .as_str()
-            .map(str::trim)
-            .filter(|text| !text.is_empty() && text.len() <= MAX_TEXT)
-            .filter(|text| !text.chars().any(char::is_control))
-            .map(str::to_owned)
+        let text = value.as_str()?.trim();
+        let shown = (1..=MAX_TEXT).contains(&text.len())
+            && text.bytes().all(|byte| (b' '..=b'~').contains(&byte));
+        shown.then(|| text.to_owned())
     };
-    match text(&card.license) {
-        Some(license) if license == "other" => text(&card.license_name).or(Some(license)),
-        license => license,
+    if card.license.is_null() || card.license.as_str().is_some_and(|it| it.trim().is_empty()) {
+        return None;
     }
+    let license = text(&card.license).unwrap_or_else(|| CUSTOM.into());
+    if license != CUSTOM {
+        return Some(license);
+    }
+    let named = text(&card.license_name).map(|name| format!("{CUSTOM}: {name}"));
+    Some(named.filter(|it| it.len() <= MAX_TEXT).unwrap_or(license))
 }
 
 fn safe_path(path: &str) -> bool {

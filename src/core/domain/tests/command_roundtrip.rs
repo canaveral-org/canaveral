@@ -226,6 +226,10 @@ fn samples() -> Golden {
         ),
         (
             Actor::Internal,
+            Mutation::SetCertificateClock { time_of_day: 12 },
+        ),
+        (
+            Actor::Internal,
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },
@@ -315,6 +319,20 @@ fn samples() -> Golden {
                 node: remote_node,
                 identity_revision: 3,
                 challenge_ack: Some(1),
+                serves_https: false,
+                observations: IngressObservations(BTreeMap::from([(
+                    IngressRuntimeState::ProjectConnectionShareExhausted,
+                    vec![1],
+                )])),
+            },
+        ),
+        (
+            Actor::Node(remote_node),
+            Mutation::IssueIngressProjection {
+                node: remote_node,
+                identity_revision: 3,
+                challenge_ack: Some(1),
+                serves_https: true,
                 observations: IngressObservations(BTreeMap::from([(
                     IngressRuntimeState::ProjectConnectionShareExhausted,
                     vec![1],
@@ -656,8 +674,27 @@ fn samples() -> Golden {
             Actor::Session(verifier),
             Mutation::IssueFirstOwnerSetup {
                 organisation_id: id,
-                setup,
+                setup: setup.clone(),
                 note: None,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::InviteOperator {
+                operator_id: id,
+                setup,
+                note: Some("For a new operator".into()),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::RemoveOperator { operator_id: id },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ChangePassword {
+                checked_version: 1,
+                password: password.clone(),
             },
         ),
         (
@@ -986,6 +1023,18 @@ fn samples() -> Golden {
             },
         ),
         (
+            Actor::Session(verifier),
+            Mutation::PlaceCanvasBlocks {
+                project,
+                places: vec![CanvasPlace {
+                    kind: CanvasKind::Service,
+                    id,
+                    x: -40,
+                    y: 340,
+                }],
+            },
+        ),
+        (
             Actor::ProjectKey(verifier),
             Mutation::SubmitEphemeral {
                 project,
@@ -1004,6 +1053,19 @@ fn samples() -> Golden {
         (
             Actor::Node(node),
             Mutation::AdmitEphemeral {
+                expected: EphemeralAdmission {
+                    project,
+                    request_id: id,
+                    generation: 7,
+                    node,
+                    expected_revision: 3,
+                },
+                lease_id: id,
+            },
+        ),
+        (
+            Actor::Node(node),
+            Mutation::AdmitOfferedEphemeral {
                 expected: EphemeralAdmission {
                     project,
                     request_id: id,
@@ -1124,6 +1186,7 @@ fn samples() -> Golden {
                     ports: vec![ServicePort {
                         name: "http".into(),
                         port: 8080,
+                        clients: None,
                     }],
                     health_check: Some(HealthCheck {
                         port: "http".into(),
@@ -1160,6 +1223,7 @@ fn samples() -> Golden {
                     environment: None,
                 },
             ],
+            stopped: false,
         }),
     };
     let route_spec = PermanentSpec {
@@ -1168,6 +1232,7 @@ fn samples() -> Golden {
         workload: PermanentConfig::Route(RouteSpec {
             listener: RouteListener::Https {
                 hostname: "fixture.example".into(),
+                redirect_http: None,
             },
             backend: RouteBackend::Service {
                 service_id: id,
@@ -1415,7 +1480,92 @@ fn samples() -> Golden {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
     };
+    let model_spec = ModelSpec {
+        repository: "example/tiny".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: Some("apache-2.0".into()),
+        files: vec![ModelFile {
+            path: "tiny.gguf".into(),
+            size_bytes: 40,
+            sha256: "ab".repeat(32),
+        }],
+    };
+    let reporter = NodeActor {
+        node_id: id,
+        incarnation: 1,
+    };
+    let secret = secret_object(project, id);
+    let sealed = SealedSecret::new({
+        let padded = SECRET_PADDING_BYTES;
+        let mut bytes = vec![7; SealedSecret::HEADER_BYTES + padded + SealedSecret::TAG_BYTES];
+        bytes[0] = SealedSecret::FORMAT;
+        bytes
+    })
+    .unwrap();
     let storage_mutations = [
+        (
+            Actor::Internal,
+            Mutation::RegisterSecretsKey {
+                key_id: SecretsKeyId([7; 32]),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::CreateSecret {
+                object: secret,
+                name: "fixture-secret".into(),
+                sealed: sealed.clone(),
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::ReplaceSecret {
+                object: secret,
+                revision: 2,
+                sealed,
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::DeleteSecret { object: secret },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::AddModel {
+                id,
+                spec: Box::new(model_spec.clone()),
+                nodes: vec![id],
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetModelNodes {
+                id,
+                nodes: vec![id],
+            },
+        ),
+        (Actor::Session(verifier), Mutation::RemoveModel { id }),
+        (
+            Actor::Node(reporter),
+            Mutation::ReportModel {
+                node: reporter,
+                id,
+                report: ModelReport::Held {
+                    progress: ModelProgress::Refused {
+                        reason: ModelRefusal::NotEnoughSpace,
+                    },
+                    in_use: false,
+                },
+            },
+        ),
+        (
+            Actor::Node(reporter),
+            Mutation::ReportModel {
+                node: reporter,
+                id,
+                report: ModelReport::Gone,
+            },
+        ),
         (
             Actor::Session(verifier),
             Mutation::CreateDatabase {
@@ -1603,6 +1753,22 @@ fn samples() -> Golden {
         }))
     });
     let resources = [
+        Resource::Model(Box::new(Model {
+            id,
+            version,
+            spec: model_spec,
+            removing: false,
+            copies: vec![ModelCopy {
+                progress: ModelProgress::Downloading { received_bytes: 7 },
+                ..ModelCopy::waiting(id)
+            }],
+        })),
+        Resource::Secret(Box::new(Secret {
+            id,
+            project,
+            name: "fixture-secret".into(),
+            version,
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,
@@ -1716,6 +1882,20 @@ fn samples() -> Golden {
             note: None,
             version,
         }),
+        Resource::Operator(Operator {
+            id,
+            state: OperatorState::Removed,
+            account_id: Some(id),
+            display_name: None,
+            created_by: id,
+            created_at: at,
+            expires_at: Some(expires_at),
+            joined_at: Some(at + 1),
+            removed_by: Some(id),
+            removed_at: Some(at + 2),
+            note: Some("For a new operator".into()),
+            version,
+        }),
         Resource::Account(Account {
             id,
             display_name: name,
@@ -1753,10 +1933,11 @@ fn samples() -> Golden {
             Applied::PermanentPermit(ReportPermit { id: 1, reservation_revision: Some(2), node, generation: 1, protection: PermanentProtection::Local }),
             Applied::PermanentReceipt { version: 1 },
             Applied::IngressProjection(Box::new(IngressProjection {
-                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, grant_deadline: at + 35,
+                version: INGRESS_PROJECTION_VERSION, node: remote_node, revision: 1, clock: at, certificate_clock: None, grant_deadline: at + 35,
                 hostname_challenges: Vec::new(),
                 hostname_http: Vec::new(),
                 hostname_https: Vec::new(),
+                hostname_upstreams: Vec::new(),
                 limits: IngressLimits::default(), publications: Vec::new(), preparations: vec![IngressPreparation { listener: IngressRetirement { route, generation: 1 }, assignment_id: id, source: "10.128.0.2".parse().unwrap(), source_slice_generation: 1 }], withdrawals: vec![IngressRetirement { route, generation: 1 }],
             })),
             Applied::IngressStatus(IngressStatus {

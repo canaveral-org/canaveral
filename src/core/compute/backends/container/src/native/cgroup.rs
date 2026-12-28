@@ -1,7 +1,6 @@
 use crate::{Error, Execution, Limits};
 use rustix::fs::{self, AtFlags, Mode, OFlags};
 use rustix::io::Errno;
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -116,7 +115,7 @@ pub(super) fn frozen_and_empty(group: &File) -> Result<bool, Error> {
         && events.lines().any(|line| line == "populated 0"))
 }
 
-fn request_containment(group: &File) -> Result<(), Error> {
+pub(super) fn request_containment(group: &File) -> Result<(), Error> {
     let frozen = write(group, "cgroup.freeze", "1");
     let killed = write(group, "cgroup.kill", "1");
     frozen.and(killed)
@@ -165,36 +164,48 @@ pub(super) struct Cgroups {
     budget: Limits,
 }
 
+/// The hierarchy, and the group in it that holds every replica of a host.
+pub(super) fn open_parent(path: &Path) -> Result<(File, File, &str), Error> {
+    let hierarchy = File::from(fs::open(UNIFIED, DIRECTORY, Mode::empty())?);
+    if fs::fstatfs(&hierarchy)?.f_type as u32 != CGROUP2
+        || path.parent() != Some(Path::new(UNIFIED))
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(Error::PrivateDirectory)?;
+    if !name.starts_with("canaveral-")
+        || name.len() > 63
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    let parent = File::from(fs::openat(&hierarchy, name, DIRECTORY, Mode::empty())?);
+    if fs::fstatfs(&parent)?.f_type as u32 != CGROUP2
+        || parent.metadata()?.uid() != 0
+        || parent.metadata()?.mode() & 0o022 != 0
+        || !read(&parent, "cgroup.procs")?.trim().is_empty()
+    {
+        return Err(Error::PrivateDirectory);
+    }
+    Ok((hierarchy, parent, name))
+}
+
+/// Whether `name` is the group of one replica.
+pub(super) fn names_replica(name: &str) -> bool {
+    name.strip_prefix("r-").is_some_and(crate::spec::valid_hash)
+}
+
 impl Cgroups {
     pub(super) fn open(config: &CgroupBudget) -> Result<Self, Error> {
-        let hierarchy = File::from(fs::open(UNIFIED, DIRECTORY, Mode::empty())?);
-        if fs::fstatfs(&hierarchy)?.f_type as u32 != CGROUP2
-            || config.parent.parent() != Some(Path::new(UNIFIED))
-            || !config.limits.valid()
-        {
+        if !config.limits.valid() {
             return Err(Error::PrivateDirectory);
         }
-        let name = config
-            .parent
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or(Error::PrivateDirectory)?;
-        if !name.starts_with("canaveral-")
-            || name.len() > 63
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        {
-            return Err(Error::PrivateDirectory);
-        }
-        let parent = File::from(fs::openat(&hierarchy, name, DIRECTORY, Mode::empty())?);
-        if fs::fstatfs(&parent)?.f_type as u32 != CGROUP2
-            || parent.metadata()?.uid() != 0
-            || parent.metadata()?.mode() & 0o022 != 0
-            || !read(&parent, "cgroup.procs")?.trim().is_empty()
-        {
-            return Err(Error::PrivateDirectory);
-        }
+        let (hierarchy, parent, name) = open_parent(&config.parent)?;
         let groups = Self {
             hierarchy,
             parent,
@@ -256,10 +267,7 @@ impl Cgroups {
     }
 
     pub(super) fn replica(root: Uuid, execution: Execution) -> String {
-        let mut hash = Sha256::new();
-        hash.update(root.as_bytes());
-        hash.update(execution.owner());
-        format!("r-{:x}", hash.finalize())
+        execution.group(root)
     }
 
     pub(super) fn prepare(&self, root: Uuid, execution: Execution) -> Result<File, Error> {
@@ -502,7 +510,7 @@ fn containment_requests_kill_even_when_freeze_fails() {
     assert!(live.is_none());
 }
 
-fn open(parent: &File, name: &str) -> Result<Option<File>, Error> {
+pub(super) fn open(parent: &File, name: &str) -> Result<Option<File>, Error> {
     match fs::openat(parent, name, DIRECTORY, Mode::empty()) {
         Ok(file) => Ok(Some(File::from(file))),
         Err(Errno::NOENT) => Ok(None),

@@ -4,13 +4,25 @@
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
 use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
-use crate::model::{format, ingress::Open, services::CopyState, text::services as words};
+use crate::model::{
+    format,
+    ingress::Open,
+    service_create::typed,
+    services::{CopyState, Rest},
+    text::{new_service as form, services as words},
+    usage::Measure,
+};
 
 pub const CLOSE: &str = "Close";
 pub const OWN_SCREEN: &str = "Open on its own screen";
 pub const LIMITS: &str = "Each copy may use";
 pub const PROCESSOR: &str = "Processor";
 pub const MEMORY: &str = "Memory";
+pub const USE: &str = "What it uses";
+pub const HOUR_AGO: &str = "An hour ago";
+pub const LIMIT: &str = "Limit";
+pub const NOW: &str = "Now";
+pub const CLOSE_TO_LIMIT: &str = "Close to its limit";
 pub const COPIES: &str = "Copies";
 pub const ADDRESSES: &str = "Addresses";
 pub const VOLUMES: &str = "Volumes";
@@ -18,29 +30,101 @@ pub const TECHNICAL: &str = "Technical details";
 pub const ACTIONS: &str = "What you can do";
 pub const CHANGE: &str = "Change";
 pub const CHANGES: &str = "What do you want to change?";
-pub const COPIES_CHANGE: &str = "Number of copies";
 pub const COPY: &str = "Copy";
 pub const COPIED: &str = "Copied";
 pub const NO_ADDRESS: &str = "Nothing can reach it: it has no port.";
 pub const ADDRESSES_LOADING: &str = "Reading where it is reached…";
 pub const ROUTES_UNREAD: &str = "Its addresses from outside the project could not be read.";
 pub const NAME_UNREAD: &str = "Whether other services can use its name could not be read.";
+pub const USE_UNREAD: &str = "What it uses could not be read.";
 pub const VOLUMES_UNREAD: &str = "Their size and state could not be read.";
 pub const LAST_WORDS: &str = "It wrote last:";
 
-pub fn copies_now(count: u64) -> String {
-    match count {
-        1 => "Now 1".into(),
-        count => format!("Now {count}"),
+/// How large the service is now, such as "3 copies, 0.5 CPU, 512 MB each".
+pub fn size_now(copies: u64, each: (u64, u64)) -> String {
+    let [cpu, memory] = typed(each);
+    form::size(copies, &cpu, &memory)
+}
+
+/// What a chart is of. With several copies its number is of the busiest.
+pub fn measure(measure: Measure, several: bool) -> String {
+    let name = match measure {
+        Measure::Processor => PROCESSOR,
+        Measure::Memory => MEMORY,
+    };
+    if several {
+        format!("{name}, busiest copy")
+    } else {
+        name.into()
     }
+}
+
+fn amount(measure: Measure, amount: u64) -> String {
+    match measure {
+        Measure::Processor => format::cpu(amount),
+        Measure::Memory => format::bytes(amount),
+    }
+}
+
+/// How much is used, and of how much when there is a limit. A part of a
+/// processor says little by itself, so that is a share.
+pub fn used(measure: Measure, used: u64, limit: u64) -> String {
+    match (measure, limit) {
+        (_, 0) => amount(measure, used),
+        (Measure::Processor, limit) => {
+            let share = match (used as f64 / limit as f64 * 100.).round() as u64 {
+                0 if used > 0 => "Under 1%".into(),
+                share => format!("{share}%"),
+            };
+            format!("{share} of {}", amount(measure, limit))
+        }
+        (Measure::Memory, limit) => {
+            format!("{} of {}", amount(measure, used), amount(measure, limit))
+        }
+    }
+}
+
+/// The limit alone, while nothing is known of the use.
+pub fn limit(measure: Measure, limit: u64) -> String {
+    match limit {
+        0 => "No limit".into(),
+        limit => format!("{LIMIT} {}", amount(measure, limit)),
+    }
+}
+
+/// What a chart shows, for who does not see it: how much now, the most and
+/// over what time. `now` says whether the value is of now, when it is one.
+pub fn chart(title: &str, value: &str, most: Option<String>, now: Option<bool>) -> String {
+    let value = match now {
+        Some(true) => format!("{value} now"),
+        Some(false) => format!("{value} when it was last measured"),
+        None => value.into(),
+    };
+    match most {
+        Some(most) => format!("{title}: {value}. The most in the last hour was {most}."),
+        None => format!("{title}: {value}. Nothing was measured in the last hour."),
+    }
+}
+
+/// Why there are no numbers of now, with the copies when there are others.
+pub fn no_numbers(message: &str, copies: &[u64], of: usize) -> String {
+    if copies.len() == of {
+        message.into()
+    } else {
+        format!("{}: {message}", words::error_of(copies))
+    }
+}
+
+pub fn no_newer(what: &str) -> String {
+    format!("These numbers are not of now. {what}")
 }
 
 /// The change of a container, by its name when there are several.
 pub fn container_change(name: &str, several: bool) -> String {
     if several {
-        format!("{name}: limits, ports and health check")
+        format!("{name}: ports and health check")
     } else {
-        "Limits, ports and health check".into()
+        "Ports and health check".into()
     }
 }
 
@@ -56,6 +140,8 @@ pub fn restarts(count: u64) -> Option<String> {
 pub fn glance(glance: &Glance) -> String {
     match glance {
         Glance::Removing => "Being removed".into(),
+        Glance::Rest(Rest::Stopping) => words::STOPPING.into(),
+        Glance::Rest(Rest::Stopped(_)) => words::STOPPED.into(),
         Glance::Partly(state) => match state {
             CopyState::Starting | CopyState::Waiting | CopyState::Replacing => {
                 "Working, more copies on the way".into()
@@ -64,10 +150,18 @@ pub fn glance(glance: &Glance) -> String {
             _ => "Working, but not all copies".into(),
         },
         Glance::All(state) => match state {
-            CopyState::Blocked(_) => "Waiting for a node".into(),
+            CopyState::Blocked(_) => "Waiting for a machine".into(),
             CopyState::Broken => "Broken".into(),
             state => words::copy_state(state),
         },
+    }
+}
+
+/// Since when the service is stopped, where the API says so.
+pub fn since(rest: Rest) -> Option<String> {
+    match rest {
+        Rest::Stopping => None,
+        Rest::Stopped(since) => since.map(|since| format!("Since {}", format::moment(since))),
     }
 }
 
@@ -78,12 +172,12 @@ fn short(id: Id) -> String {
 
 pub fn place(place: Where, nodes: &[Node]) -> String {
     match place {
-        Where::Node(id) => nodes
-            .iter()
-            .find(|node| node.id == id)
-            .map_or_else(|| format!("Node {}", short(id)), |node| node.name.clone()),
-        Where::Nowhere => "Without a node".into(),
-        Where::Unsaid => "Node not known".into(),
+        Where::Node(id) => nodes.iter().find(|node| node.id == id).map_or_else(
+            || format!("Machine {}", short(id)),
+            |node| node.name.clone(),
+        ),
+        Where::Nowhere => "Without a machine".into(),
+        Where::Unsaid => "Machine not known".into(),
     }
 }
 
@@ -156,12 +250,8 @@ pub fn volume_health(health: VolumeHealth) -> &'static str {
         VolumeHealth::Preparing => "Being prepared",
         VolumeHealth::Growing => "Growing",
         VolumeHealth::Removing => "Being removed",
-        VolumeHealth::Held => "Its old node still holds it",
+        VolumeHealth::Held => "Its old machine still holds it",
         VolumeHealth::Unavailable => "Not available",
         VolumeHealth::Gone => "No longer exists",
     }
-}
-
-pub fn volume_size(bytes: u64) -> String {
-    format::exact_bytes(bytes)
 }

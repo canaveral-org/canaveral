@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "endpoint_readiness/hostnames.rs"]
+mod hostnames;
+
 const ROUTE_PORT: u16 = 9000;
 const SERVICE_PORT: u16 = 8080;
 
@@ -37,11 +40,6 @@ struct Seen {
     withdrawn: bool,
     /// The route status its owner reads.
     status: (IngressState, IngressReason),
-}
-
-fn at_committed_clock(tx: &mut MemoryTransaction, mut command: CommandV2) -> Applied {
-    command.at = maintenance::clock(tx).unwrap().at;
-    run(tx, command)
 }
 
 fn report(
@@ -99,6 +97,7 @@ fn published() -> Published {
     spec.containers[0].ports = vec![ServicePort {
         name: "http".into(),
         port: SERVICE_PORT,
+        clients: None,
     }];
     spec.containers[0].health_check = Some(HealthCheck {
         port: "http".into(),
@@ -330,7 +329,16 @@ impl Published {
         }
     }
 
+    /// A refresh of an ingress node from before HTTPS.
     fn projection(&mut self) -> IngressProjection {
+        self.projection_of(false, IngressObservations::default())
+    }
+
+    fn projection_of(
+        &mut self,
+        serves_https: bool,
+        observations: IngressObservations,
+    ) -> IngressProjection {
         let identity_revision = fixture_node(&self.tx, HOST).cluster.identity.revision;
         let seq = self.next();
         let applied = at_committed_clock(
@@ -342,8 +350,9 @@ impl Published {
                 Mutation::IssueIngressProjection {
                     node: HOST,
                     identity_revision,
-                    observations: IngressObservations::default(),
+                    observations,
                     challenge_ack: None,
+                    serves_https,
                 },
             ),
         );
@@ -511,6 +520,59 @@ fn an_unready_replica_leaves_dns_and_ingress_together() {
         back.status,
         (IngressState::Pending, IngressReason::ListenerPending)
     );
+}
+
+#[test]
+fn stopping_a_service_withdraws_its_names_and_route_backends_at_once() {
+    let mut published = published();
+    let [_, work] = published.works;
+    let version = permanent::row(&published.tx, published.service)
+        .ok()
+        .unwrap()
+        .version;
+    let seq = published.next();
+    let applied = at_committed_clock(
+        &mut published.tx,
+        command(
+            published.owner,
+            seq,
+            Some(version),
+            patch_spec(
+                published.service,
+                serde_json::json!({"workload":{"config":{"stopped":true}}}),
+            ),
+        ),
+    );
+    resource_reply(applied);
+    // Both copies still run, and a report from one of them changes nothing.
+    for replayed in [false, true] {
+        if replayed {
+            published.tick(1);
+            report(&mut published.tx, work, 4, probe(true, 2));
+        }
+        let stopped = published.seen();
+        // No other service finds it, and its own copies are on their way out.
+        let rows = published
+            .works
+            .map(|work| (work.node(), permanent_assignment(work.object, work.replica)));
+        assert_eq!(
+            endpoint_projection::project_candidates(
+                &published.tx,
+                published.service.collection,
+                &rows,
+                published.now(),
+            )
+            .ok()
+            .unwrap(),
+            []
+        );
+        assert_eq!(stopped.dns, Err(ErrorCode::NotFound));
+        assert!(stopped.backends.is_empty());
+        assert_eq!(
+            stopped.status,
+            (IngressState::Pending, IngressReason::NoReadyReplica)
+        );
+    }
 }
 
 #[test]
@@ -761,3 +823,6 @@ fn the_ready_set_is_bounded_by_the_service_replica_limit() {
         works
     );
 }
+
+#[path = "endpoint_readiness/client_targets.rs"]
+mod client_targets;

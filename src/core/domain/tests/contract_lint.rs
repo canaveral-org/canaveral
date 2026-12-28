@@ -56,6 +56,9 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -65,6 +68,9 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: true,
             },
         ),
         (
@@ -74,6 +80,9 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -83,6 +92,33 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: true,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
+            },
+        ),
+        (
+            "secret_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: true,
+                client_connect: false,
+            },
+        ),
+        (
+            "client_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),
@@ -559,11 +595,25 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                 format => panic!("unsupported format {format}"),
             },
             "pattern" => match constraint.as_str().unwrap() {
-                "^[a-f0-9]{64}$" => value.as_str().is_some_and(|s| {
-                    s.len() == 64
-                        && s.bytes()
-                            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
-                }),
+                pattern @ ("^[a-f0-9]{64}$" | "^[0-9a-f]{64}$" | "^[0-9a-f]{40}$") => {
+                    let length = if pattern.contains("{40}") { 40 } else { 64 };
+                    value.as_str().is_some_and(|s| {
+                        s.len() == length
+                            && s.bytes()
+                                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+                    })
+                }
+                "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" => value
+                    .as_str()
+                    .and_then(|s| s.split_once('/'))
+                    .is_some_and(|(owner, name)| {
+                        [owner, name].into_iter().all(|part| {
+                            part.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+                                && part
+                                    .bytes()
+                                    .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+                        })
+                    }),
                 r"[^\s]" => value
                     .as_str()
                     .is_some_and(|s| s.chars().any(|ch| !ch.is_whitespace())),
@@ -713,9 +763,15 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::Model(value) => ("ModelResource", object(Collection::Models, value.id)),
+            Resource::Operator(value) => ("Operator", object(Collection::Operators, value.id)),
             Resource::Database(value) => (
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
+            ),
+            Resource::Secret(value) => (
+                "SecretResource",
+                Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
             ),
             Resource::Volume(value) => (
                 "VolumeResource",
@@ -725,6 +781,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 let me = Me {
                     account: value.clone(),
                     memberships: vec![],
+                    password_change: Some(canaveral_domain::PasswordChange {
+                        changed_at: 1,
+                        session_id: value.id,
+                    }),
                 };
                 assert!(conforms(
                     &root,
@@ -776,7 +836,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "{schema}: {frame}"
             );
         } else {
-            assert_eq!(schema, "Account");
+            assert!(
+                matches!(schema, "Account" | "ModelResource" | "Operator"),
+                "{schema}"
+            );
         }
     }
     assert_eq!(
@@ -785,6 +848,8 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "EphemeralRequest",
             "VmResource",
             "DatabaseResource",
+            "ModelResource",
+            "SecretResource",
             "VolumeResource",
             "ServiceResource",
             "RouteResource",
@@ -798,6 +863,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ProjectMember",
             "ProjectKey",
             "SetupAudit",
+            "Operator",
             "Account"
         ])
     );
@@ -946,6 +1012,20 @@ fn placement_block_reasons_and_steps_match_contract() {
     }
 }
 
+/// A new action must also raise the number of actions that a key may have.
+#[test]
+fn a_key_may_have_every_action_of_the_contract() {
+    let root: Value = serde_yaml_ng::from_str(CONTRACT).unwrap();
+    let schemas = &root["components"]["schemas"];
+    let every = &schemas["KeyAction"]["enum"];
+    let one_too_many = [every.as_array().unwrap().clone(), vec![every[0].clone()]].concat();
+    for owner in ["ProjectKey", "ProjectKeyPut"] {
+        let actions = &schemas[owner]["properties"]["actions"];
+        assert!(conforms(&root, actions, every), "{owner}: {every}");
+        assert!(!conforms(&root, actions, &one_too_many.clone().into()));
+    }
+}
+
 #[test]
 fn permanent_condition_types_match_contract() {
     use canaveral_domain::PermanentConditionType::*;
@@ -964,6 +1044,8 @@ fn permanent_condition_types_match_contract() {
         ManagementDrift,
         DeletionPending,
         ScalingDown,
+        Stopping,
+        Stopped,
         PlacementBlocked,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();

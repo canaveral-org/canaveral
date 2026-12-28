@@ -11,6 +11,7 @@ use canaveral_domain_cluster::{
     PlacementDecision, ReportPermit,
 };
 use canaveral_domain_foundation::{PermanentState, Version};
+use uuid::Uuid;
 
 /// Facts of one service slot at a committed revision.
 pub struct ServiceSlot<R> {
@@ -18,6 +19,9 @@ pub struct ServiceSlot<R> {
     pub generation: Version,
     pub replicas: u16,
     pub retiring_replica: Option<u16>,
+    /// The service is stopped: every replica retires at once, not only the
+    /// highest one.
+    pub stopped: bool,
     pub permit: Option<ReportPermit>,
     pub reservation: Option<PermanentReservation>,
     pub runs: R,
@@ -46,6 +50,10 @@ pub enum VisitAction {
     Release {
         withdrawing: bool,
     },
+    /// The slot is being withdrawn, but its permit may still run. Its host
+    /// says when it no longer does. A node that was removed for good never
+    /// will; [`plan_lost`] is for that one.
+    AwaitReport,
     /// The next decision needs the slot's placement facts.
     ReadPlacement,
     /// Resolve and pin the service's images; replica 0 does this for all.
@@ -64,6 +72,13 @@ pub enum VisitAction {
     Done,
 }
 
+impl<R> ServiceSlot<R> {
+    fn retiring(&self, replica: u16) -> bool {
+        self.retiring_replica
+            .is_some_and(|last| replica == last || (self.stopped && replica < last))
+    }
+}
+
 /// Whether a visit to this slot can act, and if so whether the slot is
 /// being withdrawn (its service deleted or this replica scaled down).
 pub fn slot_withdrawing(
@@ -71,7 +86,7 @@ pub fn slot_withdrawing(
     replica: u16,
 ) -> Option<bool> {
     let deleting = view.state == PermanentState::Deleting;
-    let scaling_down = view.retiring_replica == Some(replica);
+    let scaling_down = view.retiring(replica);
     if !scaling_down && replica >= view.replicas {
         return None;
     }
@@ -94,7 +109,7 @@ fn cleanup_ready(view: &ServiceSlot<impl AsRef<[PermanentRun]>>, permit: ReportP
     let deleting = view.state == PermanentState::Deleting;
     view.runs.as_ref().iter().any(|run| {
         // The view is one slot's, so a run's replica is the visited one.
-        let scaling_down = view.retiring_replica == Some(run.work.replica);
+        let scaling_down = view.retiring(run.work.replica);
         run.work.permit == permit
             && ((run.retiring
                 && run.hold.is_none()
@@ -124,7 +139,6 @@ pub fn plan_visit(
     let Some(withdrawing) = slot_withdrawing(view, replica) else {
         return VisitAction::Done;
     };
-    let scaling_down = view.retiring_replica == Some(replica);
     if withdrawing {
         // Renewal is withdrawn. A possibly running permit waits for
         // the host's ordered report before reconciliation can release it.
@@ -133,8 +147,12 @@ pub fn plan_visit(
                 permit,
                 withdrawing,
             },
-            Some(_) => VisitAction::Done,
-            None if scaling_down || view.reservation.is_some() || replica + 1 == view.replicas => {
+            Some(_) => VisitAction::AwaitReport,
+            // The span contracts from the highest replica down.
+            None if view.retiring_replica == Some(replica)
+                || view.reservation.is_some()
+                || replica + 1 == view.replicas =>
+            {
                 VisitAction::Release { withdrawing }
             }
             None => VisitAction::Done,
@@ -195,6 +213,61 @@ pub fn plan_visit(
         }
     } else {
         VisitAction::Done
+    }
+}
+
+/// What the permit of a slot left on a node that can never report it again,
+/// because the node was removed or has enrolled anew since. A node that is
+/// only silent leaves none.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LostPermit {
+    pub permit: ReportPermit,
+    /// The execution whose lease is still on record.
+    pub execution: Option<Uuid>,
+    /// The copy of a volume on that node is still attached to the permit. Only
+    /// an operator gives up a copy.
+    pub attached: bool,
+}
+
+/// The one step that settles a slot whose permit was lost with its node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LostAction {
+    /// Commit that the permit can run nothing any more, then give the slot's
+    /// room on `node` back.
+    Release { node: NodeActor },
+    /// End the highest slot of a service that was scaled down or stopped.
+    FinishScaleDown,
+    /// Remove the deleted service.
+    ConfirmRemoval,
+    /// Another slot or an operator goes first.
+    Wait,
+}
+
+/// What to do with a withdrawn slot that lost its permit with its node. Only
+/// for a caller that has waited until every lease the node could still hold
+/// has ended: losing the node does not stop its containers.
+pub fn plan_lost(
+    view: &ServiceSlot<impl AsRef<[PermanentRun]>>,
+    lost: &LostPermit,
+    replica: u16,
+) -> LostAction {
+    if slot_withdrawing(view, replica) != Some(true)
+        || view.permit != Some(lost.permit)
+        || lost.attached
+    {
+        return LostAction::Wait;
+    }
+    if let Some(reservation) = view.reservation {
+        return LostAction::Release {
+            node: reservation.node,
+        };
+    }
+    if view.retiring_replica == Some(replica) {
+        LostAction::FinishScaleDown
+    } else if view.state == PermanentState::Deleting && replica + 1 == view.replicas {
+        LostAction::ConfirmRemoval
+    } else {
+        LostAction::Wait
     }
 }
 

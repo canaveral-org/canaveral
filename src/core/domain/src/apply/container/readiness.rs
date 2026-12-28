@@ -1,6 +1,7 @@
+use crate::apply::network::Gate;
 use crate::apply::permanent::*;
 use crate::apply::*;
-use canaveral_domain_container::{healthy, probe_check, valid_until};
+use canaveral_domain_container::{healthy, last_seen, observed, probe_check, valid_until};
 pub use canaveral_domain_container::{running, Health};
 
 fn health(reader: &impl Reader, permit: ReportPermit) -> StorageResult<Health> {
@@ -14,10 +15,12 @@ fn save(plan: &mut Plan, permit: ReportPermit, health: Health) {
 pub(in crate::apply) fn require_ready(
     reader: &impl Reader,
     object: Object,
+    replica: u16,
     value: &PermanentResource,
     permit: ReportPermit,
 ) -> Decision<()> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    let slot = slot_resource(reader, object, value, replica)?;
+    let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Ok(());
     };
     if !runs(reader, object)?.get(&permit.id).is_some_and(running)
@@ -30,6 +33,82 @@ pub(in crate::apply) fn require_ready(
         return Err(ErrorCode::PermanentReportStale.into());
     }
     Ok(())
+}
+
+/// Call no copy ready on the word of a host that went silent: routes and
+/// names have stopped using it by then. The stored state stays, because only
+/// its host may change it. The checks of a copy of an earlier generation are
+/// no longer known, so only the age of its last report counts. A condition
+/// that already says why its host is unsure of the copy says enough, and so
+/// does the one of a stop, which names the hosts that are away. This therefore
+/// comes before `project_expected_holds`, which leaves such conditions out.
+pub(in crate::apply) fn project_silence(
+    reader: &impl Reader,
+    object: Object,
+    value: &mut PermanentResource,
+) -> Decision<()> {
+    let now = maintenance::clock(reader)?.at;
+    for index in 0..value.observed.len() {
+        let report = &value.observed[index];
+        let (replica, permit) = (report.replica, report.permit_id);
+        let slot = slot_resource(reader, object, value, replica)?;
+        let PermanentConfig::Service(service) = &slot.spec.workload else {
+            return Ok(());
+        };
+        if report.state != ReplicaState::Ready {
+            continue;
+        }
+        let service = (report.generation == slot.generation).then_some(service);
+        let health = super::health(&OwnerView::reader(reader), permit)?.unwrap_or_default();
+        if service.map_or_else(
+            || observed(&health, now),
+            |service| healthy(service, &health, now),
+        ) {
+            continue;
+        }
+        let leaving = service.is_none()
+            || value.state == PermanentState::Deleting
+            || replica >= value.spec.replica_count();
+        let seen = last_seen(service, &health);
+        value.observed[index].state = ReplicaState::Uncertain;
+        let message = Some(refusal_message(replica, permit));
+        let explained = value.conditions.iter().any(|condition| {
+            (condition.kind == PermanentConditionType::HostUncertain
+                && condition.message == message)
+                || (leaving && condition.kind == PermanentConditionType::Stopping)
+        });
+        if !explained && !(leaving && in_contact(reader, object, replica, permit, now)?) {
+            value.conditions.push(PermanentCondition {
+                reason: "execution_unreported".into(),
+                message,
+                since: (seen > 0).then_some(seen),
+                ..PermanentConditionType::HostUncertain.condition()
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Whether control hears from the host of an execution. While such a host
+/// ends one that has to go, it sends nothing that keeps it ready.
+fn in_contact(
+    reader: &impl Reader,
+    object: Object,
+    replica: u16,
+    permit: Version,
+    now: Timestamp,
+) -> Decision<bool> {
+    let Some(permit) = report_permit(reader, object, replica)?.filter(|held| held.id == permit)
+    else {
+        return Ok(false);
+    };
+    match mutation::cluster_view::node_at(reader, permit.node) {
+        Ok(host) if host.cluster.state != NodeState::Removed => {
+            Ok(network::mesh_admitted(reader, &host, now, Gate::Committed)?)
+        }
+        Ok(_) | Err(Failure::Rejected(_)) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 pub(in crate::apply) fn observe(
@@ -87,7 +166,8 @@ pub(in crate::apply) fn report(
     work: PermanentWork,
     report: ServiceProbeReport,
 ) -> Decision<()> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    let slot = slot_resource(reader, work.object, value, work.replica)?.into_owned();
+    let PermanentConfig::Service(service) = &slot.spec.workload else {
         return Err(ErrorCode::InvalidRequest.into());
     };
     let check = probe_check(service, report)?;
@@ -214,7 +294,8 @@ pub(in crate::apply) fn endpoints(
     let mut more = false;
     // Lazy, so the page stops reading replicas once it is full and never
     // pays for host eligibility, which endpoints do not carry.
-    'replicas: for ready in ready_replicas(reader, object, &value, service, now) {
+    'replicas: for ready in ready_replicas(reader, object, &value, service.desired_replicas(), now)
+    {
         let (replica, work, valid_until) = ready?;
         for port in &ports {
             let cursor = ServiceEndpointCursor {
@@ -254,10 +335,13 @@ fn ready_replica(
     object: Object,
     replica: u16,
     value: &PermanentResource,
-    service: &ServiceSpec,
     now: Timestamp,
 ) -> Decision<Option<(PermanentWork, Timestamp)>> {
-    if replica >= service.replicas {
+    if replica
+        >= slot_resource(reader, object, value, replica)?
+            .spec
+            .replica_count()
+    {
         return Ok(None);
     }
     let Some(permit) = report_permit(reader, object, replica)? else {
@@ -269,6 +353,9 @@ fn ready_replica(
         Err(error) => return Err(error),
     }
     let view = execution(reader, Identity::Node(permit.node), object, replica)?;
+    let PermanentConfig::Service(service) = &view.resource.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
     let work = PermanentWork {
         object,
         replica,
@@ -322,7 +409,7 @@ pub(in crate::apply) fn ready_set(
     let PermanentConfig::Service(service) = &value.spec.workload else {
         return Err(StoreError::Corrupt.into());
     };
-    ready_replicas(reader, object, value, service, now)
+    ready_replicas(reader, object, value, service.desired_replicas(), now)
         .map(|ready| {
             let (replica, work, valid_until) = ready?;
             with_host(reader, object, replica, work, valid_until)
@@ -336,11 +423,11 @@ fn ready_replicas<'a, R: Reader>(
     reader: &'a R,
     object: Object,
     value: &'a PermanentResource,
-    service: &'a ServiceSpec,
+    slots: u16,
     now: Timestamp,
 ) -> impl Iterator<Item = Decision<(u16, PermanentWork, Timestamp)>> + 'a {
-    (0..service.replicas).filter_map(move |replica| {
-        ready_replica(reader, object, replica, value, service, now)
+    (0..slots).filter_map(move |replica| {
+        ready_replica(reader, object, replica, value, now)
             .map(|ready| ready.map(|(work, valid_until)| (replica, work, valid_until)))
             .transpose()
     })
@@ -353,11 +440,10 @@ fn ready_in(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<Option<ReadyReplica>> {
-    let PermanentConfig::Service(service) = &value.spec.workload else {
+    if value.spec.kind() != PermanentKind::Service {
         return Err(StoreError::Corrupt.into());
-    };
-    let Some((work, valid_until)) = ready_replica(reader, object, replica, value, service, now)?
-    else {
+    }
+    let Some((work, valid_until)) = ready_replica(reader, object, replica, value, now)? else {
         return Ok(None);
     };
     with_host(reader, object, replica, work, valid_until).map(Some)

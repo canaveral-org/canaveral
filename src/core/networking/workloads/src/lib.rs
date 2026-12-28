@@ -1,5 +1,6 @@
 //! Single-node project network authority and platform interfaces.
 
+mod address;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/dns_tcp.rs"]
 mod dns_tcp;
@@ -22,8 +23,11 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use internet_rules::InternetBlock;
 #[cfg(target_os = "linux")]
+pub use internet_rules::LINK as INTERNET_LINK;
+#[cfg(target_os = "linux")]
 pub use linux::{
-    DnsServer, Internet, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace, Tool,
+    DnsServer, GuestLink, Internet, InternetChanges, InternetPath, InternetTools, Linux,
+    LinuxConfig, NetNamespace, Tool,
 };
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/policy.rs"]
@@ -339,6 +343,21 @@ pub enum Error {
     Engine,
     /// Routed workloads have no dedicated egress path compatible with the mesh gate.
     RoutedEgressUnavailable,
+    /// The internet link could not be opened, and closing it failed as well.
+    /// It may still carry traffic under the rules it had.
+    InternetNotClosed,
+    /// An address no workload may reach was not refused on the internet
+    /// link. The link is closed.
+    InternetNotIsolated {
+        /// Probes sent, seen by the machine's rules, and refused by none.
+        sent: u64,
+        arrived: u64,
+        passed: u64,
+        /// Whether a probe reached the machine itself.
+        heard: bool,
+    },
+    /// The check needs UDP port 266 of the machine.
+    InternetProbePort(std::io::Error),
     /// The journal holds networks of the other mode, local bridges for a
     /// routed engine or routed slices for a local one. Their kernel state
     /// lives where this engine does not look, so the host must be drained
@@ -361,6 +380,10 @@ impl std::fmt::Display for Error {
         match self {
             Self::RoutedEgressUnavailable => out.write_str(
                 "routed workload egress is unavailable until an isolated uplink and DNS path are supported",
+            ),
+            Self::InternetProbePort(error) => write!(
+                out,
+                "UDP port 266, which the isolation check of the internet link needs, is not available: {error}"
             ),
             _ => write!(out, "{self:?}"),
         }
@@ -579,6 +602,10 @@ struct State {
     fences: BTreeMap<OperationId, (Network, AssignmentId)>,
 }
 
+/// The resolvers that answer public names for workloads with internet
+/// access. The machine's own resolver is never asked instead.
+pub const PUBLIC_RESOLVERS: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)];
+
 const MAX_PROJECTS: usize = 64;
 const MAX_ENDPOINTS: usize = 64;
 const MAX_RECEIPTS: usize = 256;
@@ -603,6 +630,19 @@ impl<E: Engine> ProjectNetworks<E> {
         floors: &AuthorityFloors,
         engine: E,
     ) -> Result<Self, Error> {
+        Self::open_with_live(path, None, range, floors, engine)
+    }
+
+    /// Like [`Self::open`], with a file for lease renewals. Each attachment
+    /// renews its deadline every few seconds, so `live` must be in a private
+    /// directory in memory. Every other change stays in the durable journal.
+    pub fn open_with_live(
+        path: &Path,
+        live: Option<&Path>,
+        range: Range,
+        floors: &AuthorityFloors,
+        engine: E,
+    ) -> Result<Self, Error> {
         if !range.valid() || PROJECT_ROUTING_POOL.contains(range.base) {
             return Err(Error::InvalidRange);
         }
@@ -612,6 +652,7 @@ impl<E: Engine> ProjectNetworks<E> {
         }
         let (journal, state) = journal::Journal::open(
             path,
+            live,
             State {
                 root: Uuid::new_v4(),
                 range,
@@ -1118,7 +1159,7 @@ impl<E: Engine> ProjectNetworks<E> {
                 success: Outcome::Updated,
             },
         );
-        self.save()?;
+        self.save_renewal()?;
         self.dispatch()?;
         if !matches!(
             self.engine
@@ -1258,6 +1299,12 @@ impl<E: Engine> ProjectNetworks<E> {
 
     fn save(&mut self) -> Result<(), Error> {
         let result = self.journal.save(&self.state);
+        self.publish();
+        result
+    }
+
+    fn save_renewal(&mut self) -> Result<(), Error> {
+        let result = self.journal.save_renewal(&self.state);
         self.publish();
         result
     }
@@ -1966,7 +2013,11 @@ impl<E: Engine> ProjectNetworks<E> {
                 .ok_or(Error::Journal)?
                 .outcome = pending.success.clone();
         }
-        self.save()?;
+        if matches!(pending.effect, Effect::RenewDeadline(..)) {
+            self.save_renewal()?;
+        } else {
+            self.save()?;
+        }
         Ok(pending.success)
     }
 

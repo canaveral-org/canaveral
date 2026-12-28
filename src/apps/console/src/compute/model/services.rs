@@ -34,6 +34,8 @@ pub enum CopyState {
     Blocked(PlacementBlockReason),
     /// It is no longer wanted, and is being removed.
     Removing,
+    /// The service was stopped, and this copy still runs.
+    Stopping,
     /// Nothing is reported of it.
     Unreported,
     /// A state this version does not know.
@@ -56,6 +58,8 @@ pub struct Copy {
     pub exits: u64,
     /// How often its node started it again.
     pub restarts: u64,
+    /// When its node last reported it healthy, for one that went silent.
+    pub silent_since: Option<u64>,
 }
 
 fn reported(report: &PermanentReplicaReport) -> CopyState {
@@ -91,6 +95,16 @@ fn lost(service: &ServiceResource, replica: u64, newest: Option<&PermanentReplic
             && subject(condition).is_some_and(|(of, permit)| {
                 of == replica && newest.is_none_or(|report| report.permit_id <= permit)
             })
+    })
+}
+
+/// Since when the node of a copy says nothing about it any more.
+fn silent_since(service: &ServiceResource, report: &PermanentReplicaReport) -> Option<u64> {
+    service.conditions.iter().find_map(|condition| {
+        let about = subject(condition) == Some((report.replica, report.permit_id));
+        (condition.reason == "execution_unreported" && about)
+            .then_some(condition.since)
+            .flatten()
     })
 }
 
@@ -146,14 +160,40 @@ fn desired(service: &ServiceResource, replica: u64) -> Copy {
         stopped: exits > 0,
         exits,
         restarts: current.map_or(0, |report| report.restarts),
+        silent_since: report.and_then(|report| silent_since(service, report)),
     }
+}
+
+/// How far a service is that someone stopped, and since when, in Unix
+/// seconds, where the API says so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rest {
+    /// Copies still have to stop.
+    Stopping,
+    /// No copy runs.
+    Stopped(Option<u64>),
+}
+
+/// Whether someone stopped the service.
+pub fn rest(service: &ServiceResource) -> Option<Rest> {
+    if service.spec.workload.config.stopped != Some(true) {
+        return None;
+    }
+    let mut conditions = service.conditions.iter();
+    let stopped = conditions.find(|one| one.r#type == PermanentConditionType::Stopped);
+    Some(stopped.map_or(Rest::Stopping, |one| Rest::Stopped(one.since)))
 }
 
 /// The copies of a service: the ones it should have, in order, then the ones
 /// that a node still reports and that are being removed.
 pub fn copies(service: &ServiceResource) -> Vec<Copy> {
+    let rest = rest(service);
+    if let Some(Rest::Stopped(_)) = rest {
+        return Vec::new();
+    }
     let wanted = match service.state {
         PermanentState::Deleting => 0,
+        _ if rest.is_some() => 0,
         _ => service.spec.workload.config.replicas,
     };
     let mut leaving: Vec<_> = service
@@ -168,11 +208,16 @@ pub fn copies(service: &ServiceResource) -> Vec<Copy> {
         let report = newest(service, replica)?;
         (report.state != PermanentReplicaState::Stopped).then_some(Copy {
             replica,
-            state: CopyState::Removing,
+            state: match service.state {
+                PermanentState::Deleting => CopyState::Removing,
+                _ if rest.is_some() => CopyState::Stopping,
+                _ => CopyState::Removing,
+            },
             node: None,
             stopped: report.exits > 0,
             exits: report.exits,
             restarts: report.restarts,
+            silent_since: None,
         })
     });
     (0..wanted)
@@ -514,6 +559,7 @@ mod tests {
             stopped: exits > 0,
             exits,
             restarts: exits,
+            silent_since: None,
         };
         let exited = |replica: u64, stdout: &str, stderr: &str| {
             let tail = |text: &str| json!({ "text": text, "truncated": false });

@@ -2,8 +2,7 @@ use crate::{Deadline, Egress, Endpoint, EndpointState, Error, Subnet};
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, SocketAddrV4};
 
-/// Ranges no workload reaches through an uplink.
-pub(crate) const INTERNAL: &str = "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24, 192.168.0.0/16, 198.18.0.0/15, 224.0.0.0/3";
+pub(crate) use crate::address::{public, INTERNAL};
 
 /// DNS queries one source may send each second, with the same burst. The
 /// resolver applies the same budget per attachment.
@@ -51,12 +50,13 @@ pub(crate) fn uplink_placeholder_taken<'a>(links: impl IntoIterator<Item = &'a s
 
 pub(crate) fn check_routed_egress(
     uplink: Option<&str>,
-    upstream: Option<SocketAddrV4>,
+    upstream: &[SocketAddrV4],
 ) -> Result<(), Error> {
-    // The mesh gate refuses routes through any other link. The forwarder
-    // opens upstream sockets in the polling thread's namespace, so upstream
-    // DNS stays closed until it can use the same isolated path.
-    if uplink.is_some_and(|uplink| uplink != crate::internet_rules::LINK) || upstream.is_some() {
+    // The mesh gate refuses routes through any other link, and queries to a
+    // public resolver leave through that link as well.
+    if uplink.map_or(!upstream.is_empty(), |uplink| {
+        uplink != crate::internet_rules::LINK
+    }) {
         return Err(Error::RoutedEgressUnavailable);
     }
     Ok(())
@@ -254,6 +254,9 @@ impl Filter<'_> {
         // rule after each one rather than reaching accept.
         writeln!(rules, " set dns_queries {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connects {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic,timeout; timeout 10s; }}\n set dns_connections {{ type ipv4_addr; size {DNS_SOURCES}; flags dynamic; }}").expect("String writes");
         writeln!(rules, " chain input_guard {{ type filter hook input priority -100; policy accept;\n  iifname != \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} update @dns_queries {{ ip saddr limit rate over {DNS_QUERY_RATE}/second burst {DNS_QUERY_RATE} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} udp dport {dns} ip saddr != @dns_queries counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new update @dns_connects {{ ip saddr limit rate over {DNS_CONNECT_RATE}/second burst {DNS_CONNECT_BURST} packets }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connects counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new add @dns_connections {{ ip saddr ct count over {DNS_CONNECTIONS} }} counter drop\n  iifname \"{b}\" ip daddr {gateway} tcp dport {dns} ct state new ip saddr != @dns_connections counter drop\n  iifname \"{b}\" ip daddr {gateway} meta l4proto {{ udp, tcp }} th dport {dns} accept\n  iifname \"{b}\" drop\n }}").expect("String writes");
+        // The host's own processes reach a project only as root: that is the
+        // executor and its resolver. Kernel packets without a socket pass.
+        writeln!(rules, " chain output_guard {{ type filter hook output priority -100; policy accept;\n  oifname \"{b}\" meta skuid != 0 drop\n }}").expect("String writes");
         // A router on the way, often with a private address, reports a
         // smaller path MTU or a dead route. Connection tracking ties that
         // report to a flow the workload opened itself.
@@ -290,15 +293,6 @@ pub(crate) fn boundary_table(table: &str, owner: &str, mesh: &str) -> String {
     )
 }
 
-pub(crate) fn public(address: Ipv4Addr) -> bool {
-    !INTERNAL.split(", ").any(|entry| {
-        let (network, prefix) = entry.split_once('/').expect("CIDR");
-        let network = u32::from(network.parse::<Ipv4Addr>().expect("IPv4"));
-        let prefix: u32 = prefix.parse().expect("prefix length");
-        (u32::from(address) ^ network) >> (32 - prefix) == 0
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,13 +302,14 @@ mod tests {
 
     #[test]
     fn routed_egress_configuration_requires_an_isolated_uplink_and_dns_path() {
-        let dns = Some(SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53));
-        assert!(check_routed_egress(None, None).is_ok());
-        assert!(check_routed_egress(Some("cvl-wan"), None).is_ok());
+        let dns = &[SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 53), 53)][..];
+        let none = &[][..];
+        assert!(check_routed_egress(None, none).is_ok());
+        assert!(check_routed_egress(Some("cvl-wan"), none).is_ok());
+        assert!(check_routed_egress(Some("cvl-wan"), dns).is_ok());
         for (uplink, upstream) in [
             (None, dns),
-            (Some("cvl-wan"), dns),
-            (Some("wan0"), None),
+            (Some("wan0"), none),
             (Some("wan0"), dns),
             (Some("mesh0"), dns),
             (Some("fixturewan"), dns),
@@ -529,6 +524,13 @@ mod tests {
     }
 
     #[test]
+    fn only_root_on_the_host_can_send_into_a_project() {
+        assert!(render(&[port(2, Egress::None, None)]).contains(
+            " chain output_guard { type filter hook output priority -100; policy accept;\n  oifname \"cbtest\" meta skuid != 0 drop\n }\n"
+        ));
+    }
+
+    #[test]
     fn dns_limits_meter_each_source_before_the_resolver_accepts() {
         let text = render(&[port(2, Egress::None, None)]);
         assert!(text.contains(" set dns_queries { type ipv4_addr; size 256; flags dynamic,timeout; timeout 10s; }\n set dns_connects { type ipv4_addr; size 256; flags dynamic,timeout; timeout 10s; }\n set dns_connections { type ipv4_addr; size 256; flags dynamic; }\n"));
@@ -559,6 +561,7 @@ mod tests {
         for address in [
             "10.1.1.1",
             "127.0.1.1",
+            "168.63.129.16",
             "169.254.1.1",
             "100.72.1.1",
             "172.20.1.1",

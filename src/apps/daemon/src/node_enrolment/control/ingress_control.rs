@@ -42,10 +42,7 @@ pub(super) async fn reply(
     }
     let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
     let (subject, _) = captured.authenticate(leaf)?;
-    captured
-        .client_verifier()?
-        .verify_client_cert(leaf, intermediates, UnixTime::now())
-        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    captured.verify_host(leaf, intermediates)?;
     let node = subject.actor();
     if matches!(request, ingress::Request::Snapshot { .. }) {
         let limits = store
@@ -83,6 +80,7 @@ pub(super) async fn reply(
         ingress::Request::Snapshot {
             observations,
             challenge_ack,
+            serves_https,
             ..
         } => {
             if !store.ephemeral_clock_available().await.unwrap_or(false) {
@@ -99,6 +97,7 @@ pub(super) async fn reply(
                         identity_revision: host.cluster.identity.revision,
                         observations,
                         challenge_ack,
+                        serves_https,
                     },
                 }))
                 .await

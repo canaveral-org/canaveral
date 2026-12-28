@@ -1,10 +1,14 @@
 use crate::journal::{Boundary, Journal};
-use crate::registry::{PulledImage, RegistryProject};
+use crate::registry::{LocalImage, PulledImage, RegistryProject, ResolvedImage};
 use crate::*;
+use canaveral_domain::ProjectImage;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::Duration;
 use uuid::Uuid;
+
+mod settled;
 
 const MAX_SPEC_BYTES: usize = 16 * 1024;
 const MAX_INVENTORY_NAMES: usize = 32;
@@ -12,6 +16,12 @@ const MAX_OBJECT_NAME: usize = 128;
 const MAX_REPLICAS: usize = 1024;
 const MAX_RECEIPTS: usize = 4096;
 const RESERVED_REFUSALS: usize = 64;
+
+/// How much this journal may hold. Only tests lower it.
+struct Capacity {
+    replicas: usize,
+    receipts: usize,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum EngineMember {
@@ -159,6 +169,22 @@ pub(crate) trait PrepareImages: Send + Sync {
         execution: Execution,
         images: &[PulledImage],
     ) -> Result<(), Error>;
+    /// Looks for a pinned image this machine has, with no effect on it.
+    fn find(
+        &self,
+        root: Uuid,
+        owner: Execution,
+        project: RegistryProject,
+        pin: &ResolvedImage,
+    ) -> Result<LocalImage, Error>;
+    fn unused(&self, images: &UnusedImages) -> Result<BTreeSet<ProjectImage>, Error>;
+    fn sweep(&self, images: &UnusedImages, passed: Duration) -> Result<usize, Error>;
+    fn make_room(
+        &self,
+        images: &UnusedImages,
+        bytes: u64,
+        needed: &BTreeSet<ProjectImage>,
+    ) -> Result<usize, Error>;
 }
 
 /// Unpacks a replica's verified images into the engine before create,
@@ -166,6 +192,7 @@ pub(crate) trait PrepareImages: Send + Sync {
 /// here and unpacked does not import it again, so the runtime is never
 /// held across an unpack that a preparer already did. Best effort: when
 /// preparing fails, create imports as before.
+#[derive(Clone)]
 pub struct ImagePreparer {
     engine: std::sync::Arc<dyn PrepareImages>,
     root: Uuid,
@@ -177,6 +204,49 @@ impl ImagePreparer {
     pub fn prepare(&self, images: &[PulledImage]) -> Result<(), Error> {
         self.engine
             .prepare(self.root, self.owner, self.execution, images)
+    }
+
+    /// The image `project` pinned, if this machine still has it as it was
+    /// fetched for that project. Needs no registry. The first call after the
+    /// runtime opened reads every file of the image, so call it without the
+    /// runtime.
+    pub fn find(&self, project: RegistryProject, pin: &ResolvedImage) -> Result<LocalImage, Error> {
+        if project.organisation != self.execution.organisation {
+            return Ok(LocalImage::Absent);
+        }
+        self.engine.find(self.root, self.owner, project, pin)
+    }
+}
+
+/// The organisation's images that nothing on this machine uses: no container,
+/// no replica in the journal and no copy that is being started. Works on the
+/// engine without holding the runtime.
+#[derive(Clone)]
+pub struct UnusedImages {
+    engine: std::sync::Arc<dyn PrepareImages>,
+    pub(crate) root: Uuid,
+    pub(crate) owner: Execution,
+    /// The images of the replicas in the journal.
+    pub(crate) reserved: BTreeSet<String>,
+}
+
+impl UnusedImages {
+    /// What the projects that fetched them call these images.
+    pub fn fetched(&self) -> Result<BTreeSet<ProjectImage>, Error> {
+        self.engine.unused(self)
+    }
+
+    /// Removes each image that nothing used for a week. `passed` is the time
+    /// since the last call. Returns how many images it removed.
+    pub fn sweep(&self, passed: Duration) -> Result<usize, Error> {
+        self.engine.sweep(self, passed)
+    }
+
+    /// Removes images until `bytes` are free, those that `needed` names only
+    /// after all the others. Returns how many images it removed, which may
+    /// not have been enough.
+    pub fn make_room(&self, bytes: u64, needed: &BTreeSet<ProjectImage>) -> Result<usize, Error> {
+        self.engine.make_room(self, bytes, needed)
     }
 }
 
@@ -202,6 +272,11 @@ pub(crate) trait Engine: Send {
     fn fence_execution(&mut self, _: &Target<'_>) -> Result<(), Error> {
         Err(Error::EngineUnavailable)
     }
+    /// Sends SIGTERM to one running member, or returns false for one that
+    /// would not act on it.
+    fn request_exit(&mut self, _: &Target<'_>, _: &MemberName) -> Result<bool, Error> {
+        Ok(false)
+    }
     fn containment_confirmed(&self, _: &Target<'_>) -> Result<bool, Error> {
         Ok(false)
     }
@@ -213,17 +288,15 @@ pub(crate) trait Engine: Send {
         Ok(BTreeMap::new())
     }
     /// Reads the journal label on the organisation's namespace, with no effect.
-    fn namespace_claim(
-        &mut self,
-        root: Uuid,
-        execution: Execution,
-    ) -> Result<NamespaceClaim, Error>;
+    fn namespace_claim(&mut self, root: Uuid, organisation: Id) -> Result<NamespaceClaim, Error>;
     /// Removes the organisation namespace labelled by `root` and the images
-    /// that root labelled, only when nothing else remains in it.
+    /// that root labelled, only when nothing else remains in it. With
+    /// `keep_images` an image keeps the namespace too.
     fn remove_namespace(
         &mut self,
         root: Uuid,
         organisation: Id,
+        keep_images: bool,
     ) -> Result<Result<usize, ClearRefusal>, Error>;
     fn exclusion_inventory(&mut self, target: &Target<'_>) -> Result<ExclusionInventory, Error>;
     fn prune(
@@ -279,6 +352,9 @@ struct Entry {
     evidence: Vec<Lifecycle>,
     replica_evidence: Lifecycle,
     exclusion: Option<ExclusionProof>,
+    /// See [`Receipt::kind`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
     /// Recorded by every `CNVREPL5` entry. [`upgrade_previous`] records
     /// `cnv` for the `CNVREPL4` entries 0.10.0-rc.1 journaled, which keep the
     /// objects they already issued.
@@ -355,6 +431,33 @@ struct Receipt {
     execution: Execution,
     operation: Operation,
     outcome: Outcome,
+    /// What the execution runs, when that is not a service. No release has
+    /// written one: every host so far refuses other work before a create. One
+    /// that runs another kind must name it here and in its [`Entry`], because
+    /// control settles service permits only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+}
+
+impl Operation {
+    /// Only these take a replica away, so nothing may keep them from it.
+    fn contains(&self) -> bool {
+        matches!(self, Self::Mutate(Effect::Stop | Effect::Destroy))
+    }
+}
+
+impl Receipt {
+    /// An earlier version stored these refusals of a stop or destroy, although
+    /// it had sent nothing. The same request may ask again.
+    fn may_ask_again(&self, request: Request, operation: &Operation) -> bool {
+        self.execution == request.execution
+            && &self.operation == operation
+            && operation.contains()
+            && matches!(
+                self.outcome,
+                Outcome::Refused(Refusal::Ownership | Refusal::Capacity)
+            )
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -366,6 +469,9 @@ struct State {
     floor: Option<OperationId>,
     cache_prunes: BTreeMap<OperationId, ImageDigest>,
     sequence: u64,
+    /// Absent until the first removal. An older host ignores and drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settled: Option<settled::Settled>,
 }
 
 /// A single owner of a private runtime journal and its engine namespace set.
@@ -376,6 +482,8 @@ pub struct Runtime {
     root: Uuid,
     committed_prefix: Option<OperationId>,
     execution_floors: BTreeMap<Execution, OperationId>,
+    host: Option<HostIdentity>,
+    capacity: Capacity,
     supervisor_key: Option<[u8; 32]>,
     prepared_images: Option<Vec<PulledImage>>,
     #[cfg(target_os = "linux")]
@@ -383,6 +491,11 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    #[cfg(target_os = "linux")]
+    pub(crate) fn root(&self) -> Uuid {
+        self.root
+    }
+
     pub(crate) fn build(
         path: &Path,
         organisation: Id,
@@ -400,6 +513,7 @@ impl Runtime {
                 floor: None,
                 cache_prunes: BTreeMap::new(),
                 sequence: 0,
+                settled: None,
             },
             upgrade_previous,
         )?;
@@ -414,6 +528,11 @@ impl Runtime {
             root,
             committed_prefix: None,
             execution_floors: BTreeMap::new(),
+            host: None,
+            capacity: Capacity {
+                replicas: MAX_REPLICAS,
+                receipts: MAX_RECEIPTS,
+            },
             supervisor_key,
             prepared_images: None,
             #[cfg(target_os = "linux")]
@@ -479,6 +598,7 @@ impl Runtime {
     ) -> Result<VolumeMount, Error> {
         if project.organisation != self.state.organisation
             || execution.organisation != project.organisation
+            || self.settled(execution)
         {
             return Err(Error::PrivateDirectory);
         }
@@ -570,8 +690,9 @@ impl Runtime {
     /// Reads which journal the organisation's engine namespace names, with
     /// no effect. It names an `Ownership` refusal on create: a namespace that
     /// another journal left behind refuses every create from this one.
-    pub fn namespace_claim(&mut self, execution: Execution) -> Result<NamespaceClaim, Error> {
-        self.engine.namespace_claim(self.root, execution)
+    pub fn namespace_claim(&mut self) -> Result<NamespaceClaim, Error> {
+        self.engine
+            .namespace_claim(self.root, self.state.organisation)
     }
 
     /// Removes, at an operator's request, the organisation namespace that
@@ -588,13 +709,12 @@ impl Runtime {
             return Ok(Err(ClearRefusal::LiveJournal));
         }
         self.engine
-            .remove_namespace(previous, self.state.organisation)
+            .remove_namespace(previous, self.state.organisation, false)
     }
 
-    /// Removes this journal's own organisation namespace, with its images,
-    /// once the journal accounts for no replica that is not destroyed and no
-    /// operation is pending, so a host removed after a clean drain leaves
-    /// nothing a later journal would refuse. The caller must also hold off
+    /// Removes this journal's own organisation namespace once the last image
+    /// is gone from it, the journal accounts for no replica that is not
+    /// destroyed and no operation is pending. The caller must also hold off
     /// image preparers. `None` means the journal owns no namespace. A refusal
     /// or engine error leaves the namespace and its ownership in place for a
     /// later retry; only a confirmed removal forgets the founding execution.
@@ -614,14 +734,15 @@ impl Runtime {
         }
         // Remove first: a namespace left with a forgotten owner label would
         // refuse this journal's next create.
-        let removed = match self
-            .engine
-            .remove_namespace(self.root, self.state.organisation)?
-        {
-            Ok(images) => images,
-            Err(ClearRefusal::Absent) => 0,
-            Err(refusal) => return Ok(Some(Err(refusal))),
-        };
+        let removed =
+            match self
+                .engine
+                .remove_namespace(self.root, self.state.organisation, true)?
+            {
+                Ok(images) => images,
+                Err(ClearRefusal::Absent) => 0,
+                Err(refusal) => return Ok(Some(Err(refusal))),
+            };
         self.state.namespace_owner = None;
         self.journal.store(&self.state)?;
         Ok(Some(Ok(removed)))
@@ -715,6 +836,33 @@ impl Runtime {
         self.engine.fence_execution(&target)
     }
 
+    /// Asks the running members of an execution to end by themselves, and
+    /// names the ones to wait for. It records nothing and proves nothing: the
+    /// caller still has to stop the execution, whatever they do.
+    pub fn request_exit(&mut self, execution: Execution) -> Result<Vec<MemberName>, Error> {
+        self.journal.healthy()?;
+        let index = self.find(execution).ok_or(Error::NoEffect)?;
+        let entry = &self.state.replicas[index];
+        if entry.phase != Phase::Started || entry.pending.is_some() {
+            return Err(Error::NoEffect);
+        }
+        let target = entry.target(self.root, self.namespace_owner(execution));
+        let probe = self.engine.probe(&target)?;
+        let mut asked = Vec::new();
+        for (member, state) in entry.spec.containers.iter().zip(probe.states) {
+            // One member that cannot be asked must not keep the others from it.
+            if state == EngineMember::Running
+                && self
+                    .engine
+                    .request_exit(&target, &member.name)
+                    .unwrap_or(false)
+            {
+                asked.push(member.name.clone());
+            }
+        }
+        Ok(asked)
+    }
+
     /// After fencing, prove this exact replica never passed a start effect.
     /// A stopped inventory alone cannot distinguish an interrupted launch
     /// from a task that was previously released.
@@ -801,6 +949,20 @@ impl Runtime {
         })
     }
 
+    /// The images to keep for a while or to remove, once this runtime owns
+    /// the engine namespace of its organisation.
+    pub fn unused_images(&self) -> Option<UnusedImages> {
+        let replicas = self.state.replicas.iter();
+        let live = replicas.filter(|entry| entry.phase != Phase::Destroyed);
+        let members = live.flat_map(|entry| &entry.spec.containers);
+        Some(UnusedImages {
+            engine: self.engine.image_preparer()?,
+            root: self.root,
+            owner: self.state.namespace_owner?,
+            reserved: members.map(|member| member.image.as_str().into()).collect(),
+        })
+    }
+
     fn namespace_owner(&self, execution: Execution) -> Option<Execution> {
         self.state
             .namespace_owner
@@ -876,6 +1038,7 @@ impl Runtime {
                 .execution_floors
                 .get(&execution)
                 .is_some_and(|floor| operation <= *floor)
+            || self.settled(execution)
     }
 
     fn reply(
@@ -897,6 +1060,14 @@ impl Runtime {
         {
             return Ok(Some(Outcome::Refused(Refusal::OperationSealed)));
         }
+        if self
+            .state
+            .receipts
+            .get(&request.operation)
+            .is_some_and(|receipt| receipt.may_ask_again(request, operation))
+        {
+            self.state.receipts.remove(&request.operation);
+        }
         if let Some(receipt) = self.state.receipts.get(&request.operation) {
             return Ok(Some(
                 if receipt.execution == request.execution && &receipt.operation == operation {
@@ -906,19 +1077,42 @@ impl Runtime {
                 },
             ));
         }
-        if self.state.receipts.len() >= MAX_RECEIPTS + RESERVED_REFUSALS {
+        // A full journal still takes a stop and a destroy of each replica it
+        // holds. Otherwise a full host could never be emptied.
+        let full = self.full() && !operation.contains();
+        if full && self.state.receipts.len() >= self.capacity.receipts + RESERVED_REFUSALS {
             return Err(Error::ReceiptCapacity);
         }
         let refusal = if request.execution.organisation != self.state.organisation {
             Some(Refusal::Ownership)
-        } else if self.state.receipts.len() >= MAX_RECEIPTS {
+        } else if full {
             Some(Refusal::Capacity)
         } else {
             None
         };
         refusal
-            .map(|refusal| self.record(request, operation.clone(), Outcome::Refused(refusal)))
+            .map(|refusal| self.refuse(request, operation.clone(), refusal))
             .transpose()
+    }
+
+    fn full(&self) -> bool {
+        self.state.receipts.len() >= self.capacity.receipts
+    }
+
+    /// Stores the refusal, so that a repeated request gets the same answer.
+    /// A stop or destroy looks again when ownership was in doubt, and adds
+    /// nothing to a full journal unless it reaches the engine.
+    fn refuse(
+        &mut self,
+        request: Request,
+        operation: Operation,
+        refusal: Refusal,
+    ) -> Result<Outcome, Error> {
+        let outcome = Outcome::Refused(refusal);
+        if operation.contains() && (refusal == Refusal::Ownership || self.full()) {
+            return Ok(outcome);
+        }
+        self.record(request, operation, outcome)
     }
 
     fn record(
@@ -933,6 +1127,7 @@ impl Runtime {
                 execution: request.execution,
                 operation,
                 outcome: outcome.clone(),
+                kind: None,
             },
         );
         self.journal.store(&self.state)?;
@@ -1050,11 +1245,7 @@ impl Runtime {
             return Ok(outcome);
         }
         let Some(index) = self.find(request.execution) else {
-            return self.record(
-                request,
-                operation,
-                Outcome::Refused(Refusal::StaleExecution),
-            );
+            return self.refuse(request, operation, Refusal::StaleExecution);
         };
         let entry = &self.state.replicas[index];
         if let Some(mut pending) = entry.pending {
@@ -1080,7 +1271,7 @@ impl Runtime {
                 | (Phase::Stopped, Effect::Destroy)
         );
         if !allowed {
-            return self.record(request, operation, Outcome::Refused(Refusal::WrongPhase));
+            return self.refuse(request, operation, Refusal::WrongPhase);
         }
         let target = entry.target(self.root, self.namespace_owner(entry.execution));
         let probe = self.engine.probe(&target);
@@ -1088,7 +1279,7 @@ impl Runtime {
             return Ok(Outcome::Held);
         };
         if probe.states.contains(&EngineMember::Foreign) {
-            return self.record(request, operation, Outcome::Refused(Refusal::Ownership));
+            return self.refuse(request, operation, Refusal::Ownership);
         }
         if effect == Effect::Start && probe.directory_authority_lost {
             return Ok(Outcome::Held);
@@ -1446,7 +1637,7 @@ impl Runtime {
                     || entry.execution.node_incarnation > request.execution.node_incarnation)
         }) {
             Some(Refusal::StaleExecution)
-        } else if self.state.replicas.len() == MAX_REPLICAS {
+        } else if self.state.replicas.len() >= self.capacity.replicas {
             Some(Refusal::Capacity)
         } else {
             None
@@ -1482,6 +1673,7 @@ impl Runtime {
             evidence: vec![Lifecycle::Unknown; spec.containers.len()],
             replica_evidence: Lifecycle::Unknown,
             exclusion: None,
+            kind: None,
             spec,
             directory_spec_digests: BTreeMap::new(),
             network,

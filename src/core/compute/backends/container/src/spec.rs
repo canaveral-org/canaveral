@@ -39,6 +39,15 @@ pub struct Execution {
     pub permit: Id,
 }
 
+/// The host a runtime answers for. Control numbers permits per installation,
+/// and a host that joins again gets a new identity.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct HostIdentity {
+    pub installation: Uuid,
+    pub node: Uuid,
+    pub incarnation: u64,
+}
+
 #[cfg(any(target_os = "linux", test))]
 impl Execution {
     #[cfg(target_os = "linux")]
@@ -55,6 +64,14 @@ impl Execution {
             self.node_incarnation,
             self.permit.0
         )
+    }
+    /// The name of the replica's cgroup under the delegated parent.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn group(self, root: uuid::Uuid) -> String {
+        let mut hash = Sha256::new();
+        hash.update(root.as_bytes());
+        hash.update(self.owner());
+        format!("r-{:x}", hash.finalize())
     }
     /// The engine object name of `member`: its container ID, snapshot key,
     /// task ID and member cgroup.
@@ -203,7 +220,7 @@ impl ImageDigest {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn digest(&self) -> &str {
         self.0.split_once('@').expect("validated digest").1
     }
@@ -265,6 +282,9 @@ pub struct ContainerSpec {
     pub name: MemberName,
     pub image: ImageDigest,
     pub command: Vec<String>,
+    /// Where the process starts. Absent is the image's root directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_directory: Option<String>,
     /// Nonsecret literals. Secrets appear only as references.
     pub environment: BTreeMap<String, String>,
     pub limits: Limits,
@@ -278,12 +298,25 @@ pub struct ReplicaSpec {
     pub containers: Vec<ContainerSpec>,
 }
 
-#[cfg(any(target_os = "linux", test))]
 use canaveral_domain::absolute_guest_path;
 
-/// The control API checks declared commands with this same rule.
 pub(crate) fn command_valid(command: &[String]) -> bool {
-    canaveral_domain::process_arguments_valid(command)
+    canaveral_domain::start_arguments_valid(command)
+}
+
+/// Where a program without a path is looked for when the image does not say.
+pub(crate) const DEFAULT_PATH: &str =
+    "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
+/// A directory of the image to start in. The kernel's own directories hold
+/// links that lead elsewhere.
+pub(crate) fn working_directory_valid(directory: &str) -> bool {
+    absolute_guest_path(directory)
+        && !["/proc", "/sys", "/dev"].iter().any(|system| {
+            directory
+                .strip_prefix(system)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
 }
 
 /// An image's variables and a service's own, each within the service bound.
@@ -304,6 +337,10 @@ impl ReplicaSpec {
                 let limits = spec.limits;
                 names.insert(&spec.name)
                     && command_valid(&spec.command)
+                    && spec
+                        .working_directory
+                        .as_deref()
+                        .is_none_or(working_directory_valid)
                     && environment_valid(&spec.environment)
                     && limits.valid()
                     && spec.ports.len() <= 64

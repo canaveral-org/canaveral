@@ -54,15 +54,17 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralKind, EphemeralLease,
-    EphemeralNotice, EphemeralPolicy, EphemeralPreemption, EphemeralRequest, EphemeralScope,
-    EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralImage, EphemeralKind,
+    EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy, EphemeralPreemption,
+    EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState, ImageSource, LeaseScope,
+    LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
-    authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Organisation, OrganisationMember, OrganisationProjection, OrganisationRole,
-    OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey, ProjectMember,
-    ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier, Visibility,
+    authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
+    CredentialKind, KeyAction, Operator, OperatorState, Organisation, OrganisationMember,
+    OrganisationProjection, OrganisationRole, OrganisationState, OwnerSetup, PasswordHash,
+    Principal, Project, ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules,
+    Session, SetupAudit, SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES,
     MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
@@ -76,19 +78,22 @@ pub use canaveral_domain_network::{
     HostnameWrappingKeyStatus, IngressBackend, IngressBind, IngressLimits, IngressObservations,
     IngressPortRange, IngressPreparation, IngressProjection, IngressPublication, IngressQuery,
     IngressReason, IngressRetirement, IngressRuntimeState, IngressState, IngressStatus,
-    SharedWebListeners, WrappedHostnameKey, HOSTNAME_CHALLENGE_FRESH_SECONDS,
-    HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS, HOSTNAME_PROOF_MAX_AGE,
-    INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS, INGRESS_FASTEST_REFRESH_MILLIS,
-    INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION, INGRESS_REFRESH_WINDOW_MILLIS,
-    MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY, MAX_HOSTNAME_PRIVATE_KEY_BYTES,
-    MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
+    SharedWebListeners, WrappedHostnameKey, EARLIEST_CERTIFICATE_DATE,
+    HOSTNAME_CHALLENGE_FRESH_SECONDS, HOSTNAME_FAILED_PROOF_INTERVAL, HOSTNAME_ORDER_RETRY_SECONDS,
+    HOSTNAME_PROOF_MAX_AGE, INGRESS_ACK_BUDGET_MILLIS, INGRESS_ACTIVATION_MARGIN_SECONDS,
+    INGRESS_FASTEST_REFRESH_MILLIS, INGRESS_GRANT_SECONDS, INGRESS_PROJECTION_VERSION,
+    INGRESS_REFRESH_WINDOW_MILLIS, MAX_HOSTNAME_CHAIN_BYTES, MAX_HOSTNAME_ORDERS_PER_DAY,
+    MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
-    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
-    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    database_object, secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id,
+    volume_object, Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy, ModelFile,
+    ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret, Secret, SecretsKeyId,
+    Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
+    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation, VolumeOperation,
+    VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport, VolumeRequirements,
+    VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS,
+    MAX_SECRET_VALUE_BYTES, SECRET_PADDING_BYTES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -98,20 +103,22 @@ pub use cluster_records::{
 };
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
-    plan_visit, process_arguments_valid, process_items_valid, service_volume_destination_valid,
-    slot_withdrawing, EnvironmentVariable, HealthCheck, ImageName, RegistryBlob,
-    RegistryImageDescriptor, RegistryImageRef, RegistryPlatform, RegistryRepository, RestartPolicy,
-    ServiceContainer, ServiceEndpoint, ServiceEndpointCursor, ServiceEndpointPage, ServiceImage,
-    ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec, ServiceVolumeRef, VisitAction,
-    VisitPlacement, MAX_ENVIRONMENT_BYTES, MAX_ENVIRONMENT_VARIABLES, MAX_SERVICE_CONTAINERS,
-    MAX_SERVICE_REPLICAS, SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE,
-    SERVICE_FEATURES, SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
+    plan_lost, plan_visit, process_arguments_valid, process_items_valid,
+    service_volume_destination_valid, slot_withdrawing, start_arguments_valid, ClientPrincipal,
+    ClientTarget, EnvironmentVariable, HealthCheck, ImageName, LostAction, LostPermit,
+    ProjectImage, RegistryBlob, RegistryImageDescriptor, RegistryImageRef, RegistryPlatform,
+    RegistryRepository, RestartPolicy, ServiceContainer, ServiceEndpoint, ServiceEndpointCursor,
+    ServiceEndpointPage, ServiceImage, ServiceImages, ServicePort, ServiceProbeReport, ServiceSpec,
+    ServiceVolumeRef, VisitAction, VisitPlacement, MAX_ENVIRONMENT_BYTES,
+    MAX_ENVIRONMENT_VARIABLES, MAX_PROJECT_IMAGES, MAX_SERVICE_CONTAINERS, MAX_SERVICE_REPLICAS,
+    SERVICE_ENDPOINT_CONSUMER_MARGIN_SECONDS, SERVICE_ENVIRONMENT_FEATURE, SERVICE_FEATURES,
+    SERVICE_IMAGE_FEATURE, SERVICE_OBSERVATION_STALE_SECONDS,
 };
 pub use mesh_authority::{MeshFences, MeshReadBack, MeshRevision, MeshRevocation};
 pub use model::{
-    issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode, Fingerprint, Mutation,
-    Object, Operation, Outcome, Problem, ProjectRoleChange, ProjectRoleChangeActor, ProjectScope,
-    Resource, Timestamp, Version, CLOCK_TICK_CAP,
+    committed_seconds, issuer_deadline, Applied, Collection, Command, CommandV2, ErrorCode,
+    Fingerprint, Mutation, Object, Operation, Outcome, Problem, ProjectRoleChange,
+    ProjectRoleChangeActor, ProjectScope, Resource, Timestamp, Version, CLOCK_TICK_CAP,
 };
 pub use permanent::{
     ClusterVmOffer, ImageRef, PermanentCondition, PermanentConditionType, PermanentConfig,
@@ -137,11 +144,12 @@ pub use remote_service::{
     RemoteVolumeWork, ServiceVolumeCopy,
 };
 pub use store::LocalVolumeCursor;
+pub use store::MAX_OPEN_PERMITS;
 pub use store::{
     Batch, Change, ChangeRecord, Cursor, EphemeralExpiryCursor, EphemeralExpiryPage,
-    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, Query, QueryKind, ReadResult, Scope,
-    StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant, WatchScope,
-    DEFAULT_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
+    EphemeralExpiryTarget, GrantCandidate, Me, MemoryStore, PasswordChange, Query, QueryKind,
+    ReadResult, Scope, StorageResult, Store, StoreError, Subject, Versioned, View, WatchGrant,
+    WatchScope, DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, PHASE_ZERO_CHANGE_RETENTION,
 };
 
 #[cfg(any(test, feature = "testing"))]

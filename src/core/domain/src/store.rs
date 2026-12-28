@@ -185,6 +185,9 @@ pub enum QueryKind {
         after: Option<Uuid>,
         limit: u16,
     },
+    /// The key every secret of this installation is sealed with, if one was
+    /// ever used. Internal callers only.
+    SecretsKey,
     Get(Subject),
     /// The architectures of the hosts that take this project's services, for
     /// a caller who may create one.
@@ -228,6 +231,12 @@ pub enum QueryKind {
     ProjectEndpoints {
         consumer: crate::PermanentWork,
     },
+    /// What the caller may reach on one named port of a service from outside
+    /// the cluster.
+    ClientTarget {
+        object: Object,
+        port: String,
+    },
     PermanentRunScan {
         after: Option<Uuid>,
     },
@@ -261,6 +270,7 @@ pub enum QueryKind {
         scope: crate::LeaseScope,
         verifier: crate::Verifier,
     },
+    ProjectCanvas(crate::ProjectScope),
     EphemeralPolicy(crate::EphemeralScope),
     EphemeralCeiling {
         organisation_id: Uuid,
@@ -271,11 +281,19 @@ pub enum QueryKind {
         request_id: Uuid,
     },
     PlanEphemeralAdmission,
+    /// The next request to admit among the nodes that made these offers.
+    PlanOfferedEphemeral(Vec<crate::EphemeralOffer>),
+    /// Every request that still holds capacity on this node.
+    NodeEphemerals {
+        node: crate::NodeActor,
+    },
     ScanEphemeralExpiry(EphemeralExpiryCursor),
     NodeDefaults,
     /// The registered installation recovery key's fingerprint.
     RecoveryKey,
     ExplainPlacement(crate::PlacementRequest),
+    WorkQueue,
+    ProjectWorkQueue(crate::ProjectScope),
     ClusterVmWithdrawal {
         work: crate::PermanentWork,
     },
@@ -313,6 +331,13 @@ pub enum QueryKind {
     HostContact {
         node: crate::NodeActor,
     },
+    /// The AI models with a copy on this node, for the node itself. Only
+    /// internal actors may ask.
+    NodeModels {
+        node: Uuid,
+        after: Option<Uuid>,
+        limit: u16,
+    },
     LeaseAdmission {
         execution_generation: Uuid,
     },
@@ -320,7 +345,27 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// Which of these images a service may still start from, for a host that
+    /// has to remove some. See [`View::PinnedImages`].
+    PinnedImages {
+        node: crate::NodeActor,
+        images: std::collections::BTreeSet<crate::ProjectImage>,
+    },
+    /// The permits an executor may be asked about again, so it can forget the
+    /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
+    /// everything and asks again later.
+    SettledPermits {
+        node: crate::NodeActor,
+    },
+    /// The permit of a service replica whose node can never report it again.
+    LostPermit {
+        object: Object,
+        replica: u16,
+    },
 }
+
+/// How many permits one [`View::SettledPermits`] may leave open.
+pub const MAX_OPEN_PERMITS: usize = 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Page {
@@ -363,6 +408,12 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    CertificateClock {
+        clock: Timestamp,
+        /// Seconds from the service clock to the time of day, once known.
+        ahead: Option<i64>,
+    },
+    SecretsKey(Option<crate::SecretsKeyId>),
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -426,6 +477,7 @@ pub enum View {
     PermanentScanAfter(Option<Uuid>),
     ServiceEndpoints(crate::ServiceEndpointPage),
     ProjectEndpoints(crate::network::ProjectEndpointSnapshot),
+    ClientTarget(crate::ClientTarget),
     PermanentRunScan {
         work: Option<crate::PermanentWork>,
         next_after: Option<Uuid>,
@@ -441,12 +493,15 @@ pub enum View {
     NodeUsage(crate::NodeUsage),
     JoinMaterial(crate::JoinMaterial),
     CapacityLedger(crate::CapacityLedger),
+    ProjectCanvas(crate::ProjectCanvas),
     EphemeralPolicy(crate::EphemeralPolicy),
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
     EphemeralAdmission(Option<crate::EphemeralAdmission>),
     EphemeralExpiry(EphemeralExpiryPage),
+    NodeEphemerals(Vec<crate::EphemeralRequest>),
     Placement(crate::PlacementExplanation),
+    WorkQueue(Box<canaveral_domain_cluster::WorkQueue>),
     PlacementDecision(crate::PlacementDecision),
     AssignmentNode(Option<crate::NodeActor>),
     LocalInstallationStatus {
@@ -466,6 +521,17 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Those of the asked images that a service is pinned to, whether it runs
+    /// or is stopped.
+    PinnedImages(std::collections::BTreeSet<crate::ProjectImage>),
+    /// Control never asks the node again about a service permit up to `through`
+    /// that is not in `open`. Both come from one committed state, so `through`
+    /// is below every permit committed after it.
+    SettledPermits {
+        through: Version,
+        open: Vec<crate::PermanentWork>,
+    },
+    LostPermit(Option<crate::LostPermit>),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -473,6 +539,17 @@ pub enum View {
 pub struct Me {
     pub account: crate::Account,
     pub memberships: Vec<crate::OrganisationMember>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password_change: Option<PasswordChange>,
+}
+
+/// The last change of an account's password. Only its own person can make one,
+/// so the session names the device it came from.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasswordChange {
+    pub changed_at: Timestamp,
+    pub session_id: Uuid,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

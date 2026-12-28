@@ -10,16 +10,8 @@ const RESOURCES: Resources = Resources {
     gpu_memory_bytes: 0,
 };
 
-async fn offer_service(
-    store: &SqliteStore,
-    operator: Actor,
-    controller: NodeActor,
-    host: &Issued,
-    time: PlacementTime,
-    object: Object,
-    name: &str,
-) -> PermanentWork {
-    let node = host.subject.actor();
+/// The service that [`offer_service`] creates and the image it resolves.
+pub(in crate::node_enrolment) fn fixture_service(name: &str) -> (PermanentSpec, ServiceImages) {
     let image = ImageRef {
         id: Uuid::from_u128(95),
     };
@@ -42,8 +34,41 @@ async fn offer_service(
                 args: None,
                 environment: None,
             }],
+            stopped: false,
         }),
     };
+    let blob = RegistryBlob {
+        digest: format!("sha256:{}", "bc".repeat(32)),
+        size: 900,
+        media_type: "application/vnd.oci.image.manifest.v1+json".into(),
+    };
+    let images = [(
+        image.id,
+        RegistryImageDescriptor {
+            name: RegistryRepository {
+                registry: "registry.example".into(),
+                repository: "fixture/hello".into(),
+            },
+            root: blob.clone(),
+            manifest: blob,
+            platform: RegistryPlatform::Arm64,
+        },
+    )]
+    .into();
+    (spec, images)
+}
+
+pub(in crate::node_enrolment) async fn offer_service(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    host: &Issued,
+    time: PlacementTime,
+    object: Object,
+    name: &str,
+) -> PermanentWork {
+    let node = host.subject.actor();
+    let (spec, images) = fixture_service(name);
     propose(
         store,
         None,
@@ -60,24 +85,6 @@ async fn offer_service(
     )
     .await
     .unwrap();
-    let blob = RegistryBlob {
-        digest: format!("sha256:{}", "bc".repeat(32)),
-        size: 900,
-        media_type: "application/vnd.oci.image.manifest.v1+json".into(),
-    };
-    let images = [(
-        Uuid::from_u128(95),
-        RegistryImageDescriptor {
-            name: RegistryRepository {
-                registry: "registry.example".into(),
-                repository: "fixture/hello".into(),
-            },
-            root: blob.clone(),
-            manifest: blob,
-            platform: RegistryPlatform::Arm64,
-        },
-    )]
-    .into();
     let submit = async |action| {
         submit_at(store, true, controller, action, None, time)
             .await
@@ -123,6 +130,151 @@ async fn offer_service(
         replica: 0,
         permit,
     }
+}
+
+/// What the host of [`container_host`] reports about itself.
+pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
+    NodeInventory {
+        features: Default::default(),
+        platform: HostPlatform::Linux,
+        architecture: "aarch64".into(),
+        logical_cpus: 2,
+        memory_bytes: 1 << 30,
+        gpu_memory_bytes: None,
+        reported_at: 1,
+        disk: None,
+        os_name: None,
+        os_version: None,
+        virtualisation: None,
+        health: None,
+    }
+}
+
+/// The network key of the host that [`container_host`] enrols.
+pub(in crate::node_enrolment) const MESH_KEY: [u8; 32] = [21; 32];
+
+/// Enrols a container host that can take services of `projects`, all in one
+/// organisation: with a budget, dedicated tenancy, and a published and
+/// attested mesh key.
+pub(in crate::node_enrolment) async fn container_host(
+    store: &SqliteStore,
+    operator: Actor,
+    controller: NodeActor,
+    (endpoint, ca): (SocketAddr, &PublicControlCa),
+    projects: &[(ProjectScope, &str)],
+    time: PlacementTime,
+) -> (KeyPair, Issued) {
+    let inventory = container_inventory();
+    let (key, host) = tests::enrol_host(
+        store,
+        operator,
+        &inventory,
+        endpoint,
+        std::slice::from_ref(ca),
+        MESH_KEY,
+        (HostRole::Container, None),
+    )
+    .await;
+    let node = host.subject.actor();
+    let organisation_id = projects[0].0.organisation_id;
+    let version = fixture_node(store, node.node_id).await.version;
+    let mut mutations = vec![
+        (
+            Mutation::CreateOrganisation {
+                organisation_id,
+                name: "Alias fixture".into(),
+                first_owner_id: Uuid::new_v4(),
+                setup: None,
+            },
+            None,
+        ),
+        (
+            Mutation::ConfigureNode {
+                node,
+                name: None,
+                roles: None,
+                budgets: Some(NodeBudgets {
+                    permanent: Resources {
+                        cpu_millicores: 1000,
+                        memory_bytes: 1 << 20,
+                        ..RESOURCES
+                    },
+                    ..NodeBudgets::default()
+                }),
+                tenancy: Some(NodeTenancy::Dedicated { organisation_id }),
+            },
+            Some(version),
+        ),
+    ];
+    mutations.extend(projects.iter().map(|&(project, name)| {
+        (
+            Mutation::CreateProject {
+                project,
+                name: name.into(),
+                first_owner_id: Uuid::new_v4(),
+            },
+            None,
+        )
+    }));
+    for (mutation, if_match) in mutations {
+        let applied = settle(
+            store,
+            Command::V2(CommandV2 {
+                actor: operator,
+                at: now(),
+                if_match,
+                operation: Some(Operation {
+                    id: Uuid::new_v4(),
+                    fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+                }),
+                mutation,
+            }),
+        )
+        .await;
+        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+    }
+
+    // Commit synthetic placement evidence without starting a mesh or a container.
+    publish_mesh(
+        store,
+        true,
+        None,
+        cluster_for(store, true).await.unwrap(),
+        host.subject,
+        &mesh::Request {
+            nonce: Uuid::new_v4(),
+            public_key: MESH_KEY,
+            endpoint: "192.0.2.21:51820".parse().unwrap(),
+            publish_new_key: true,
+            previous_public: None,
+            floor: None,
+            applied: None,
+        },
+    )
+    .await
+    .unwrap();
+    let submit = async |action| {
+        submit_at(store, true, controller, action, None, time)
+            .await
+            .unwrap()
+    };
+    let identity_revision = fixture_node(store, node.node_id)
+        .await
+        .cluster
+        .identity
+        .revision;
+    let expires_at = placement::committed_clock(store).await.unwrap() + 5;
+    assert!(matches!(
+        submit(RemotePlacement::AttestMesh {
+            node,
+            identity_revision,
+            expires_at,
+            observed: time,
+        })
+        .await,
+        Applied::Empty
+    ));
+    (key, host)
 }
 
 /// Control as it was before readable names: it decodes only the version 1
@@ -201,32 +353,6 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
     );
     let trusted = [authority.certificate.clone()];
-    let inventory = NodeInventory {
-        features: Default::default(),
-        platform: HostPlatform::Linux,
-        architecture: "aarch64".into(),
-        logical_cpus: 2,
-        memory_bytes: 1 << 30,
-        gpu_memory_bytes: None,
-        reported_at: 1,
-        disk: None,
-        os_name: None,
-        os_version: None,
-        virtualisation: None,
-        health: None,
-    };
-    let mesh_key = [21; 32];
-    let (key, host) = tests::enrol_host(
-        &store,
-        operator,
-        &inventory,
-        endpoint,
-        &trusted,
-        mesh_key,
-        (HostRole::Container, None),
-    )
-    .await;
-    let node = host.subject.actor();
     let project = ProjectScope {
         organisation_id: Uuid::from_u128(91),
         project_id: Uuid::from_u128(92),
@@ -235,115 +361,26 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         project_id: Uuid::from_u128(93),
         ..project
     };
-    let version = fixture_node(&store, node.node_id).await.version;
-    for (mutation, if_match) in [
-        (
-            Mutation::CreateOrganisation {
-                organisation_id: project.organisation_id,
-                name: "Alias fixture".into(),
-                first_owner_id: Uuid::new_v4(),
-                setup: None,
-            },
-            None,
-        ),
-        (
-            Mutation::ConfigureNode {
-                node,
-                name: None,
-                roles: None,
-                budgets: Some(NodeBudgets {
-                    permanent: Resources {
-                        cpu_millicores: 1000,
-                        memory_bytes: 1 << 20,
-                        ..RESOURCES
-                    },
-                    ..NodeBudgets::default()
-                }),
-                tenancy: Some(NodeTenancy::Dedicated {
-                    organisation_id: project.organisation_id,
-                }),
-            },
-            Some(version),
-        ),
-        (
-            Mutation::CreateProject {
-                project,
-                name: "Shop".into(),
-                first_owner_id: Uuid::new_v4(),
-            },
-            None,
-        ),
-        (
-            Mutation::CreateProject {
-                project: other,
-                name: "Other project".into(),
-                first_owner_id: Uuid::new_v4(),
-            },
-            None,
-        ),
-    ] {
-        let applied = settle(
-            &store,
-            Command::V2(CommandV2 {
-                actor: operator,
-                at: now(),
-                if_match,
-                operation: Some(Operation {
-                    id: Uuid::new_v4(),
-                    fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
-                }),
-                mutation,
-            }),
-        )
-        .await;
-        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
-    }
-
-    // Commit synthetic placement evidence without starting a mesh or a container.
-    publish_mesh(
-        &store,
-        true,
-        None,
-        cluster_for(&store, true).await.unwrap(),
-        host.subject,
-        &mesh::Request {
-            nonce: Uuid::new_v4(),
-            public_key: mesh_key,
-            endpoint: "192.0.2.21:51820".parse().unwrap(),
-            publish_new_key: true,
-            previous_public: None,
-            floor: None,
-            applied: None,
-        },
-    )
-    .await
-    .unwrap();
     let controller = authority.node;
     let time = PlacementTime {
         boot: Uuid::from_u128(94),
         elapsed_nanos: 1,
     };
+    let (key, host) = container_host(
+        &store,
+        operator,
+        controller,
+        (endpoint, &authority.certificate),
+        &[(project, "Shop"), (other, "Other project")],
+        time,
+    )
+    .await;
+    let node = host.subject.actor();
     let submit = async |action| {
         submit_at(&store, true, controller, action, None, time)
             .await
             .unwrap()
     };
-    let identity_revision = fixture_node(&store, node.node_id)
-        .await
-        .cluster
-        .identity
-        .revision;
-    let expires_at = placement::committed_clock(&store).await.unwrap() + 5;
-    assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
-        Applied::Empty
-    ));
     let object = |project, id| Object {
         collection: Collection::Permanent {
             project,
@@ -547,6 +584,21 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     // The offered service is not ready, so its name is withheld.
     assert_eq!(shop.answer("waiting"), ProjectAnswer::Unavailable);
 
+    // What the host may forget: control names the permits it still works on
+    // and the last one it issued.
+    let settled = async |state: &member::MemberState| {
+        let request = placement::Request::SettledPermits {
+            nonce: Uuid::new_v4(),
+        };
+        let (probe, _unused) = mesh::probe_channel();
+        member::contact_placement(state, &key, request, probe).await
+    };
+    let Ok(placement::Reply::SettledPermits { through, open, .. }) = settled(&current).await else {
+        panic!("expected the settled permits");
+    };
+    assert_eq!(through, foreign.permit.id);
+    assert_eq!(open, [web, waiting, foreign]);
+
     // The label moves to the other project. While both have it neither
     // answers to it, and at no step does it lead from one to the other.
     let rename = async |project, name: &str| {
@@ -606,10 +658,28 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     assert_eq!(shop.answer("web"), ProjectAnswer::Unavailable);
     // It was asked for names once, not on every read.
     assert_eq!(undecodable.load(Ordering::Acquire), 1);
+    // It cannot say what the host may forget either, so the host keeps it all.
+    assert!(settled(&previous).await.is_err());
+    assert_eq!(undecodable.load(Ordering::Acquire), 2);
     // The upgraded control is noticed at the next retry.
     shop.retry_names();
     shop.read(&current, subject, waiting).await.unwrap();
     assert_eq!(shop.answer("web"), alias(web).await);
+    // A control that published names and now closes one read may just have
+    // stopped: the name keeps answering. The second one in a row settles it.
+    let mut settled = executor::ReadingHost::default();
+    for _ in 0..2 {
+        settled.read(&current, subject, waiting).await.unwrap();
+        advance().await;
+    }
+    assert!(matches!(
+        settled.read(&previous, subject, waiting).await,
+        Err(Failure::Network)
+    ));
+    assert_eq!(settled.answer("web"), alias(web).await);
+    settled.read(&previous, subject, waiting).await.unwrap();
+    assert_eq!(settled.answer("web"), ProjectAnswer::Unavailable);
+    assert_eq!(settled.answer(&technical(web)), records);
     // A control that cannot be reached says nothing about its version.
     legacy.abort();
     let _ = legacy.await;

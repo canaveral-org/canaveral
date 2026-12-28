@@ -368,6 +368,16 @@ pub fn retired_container_execution(
         .map(|ledger| ledger.admission().execution.execution_generation))
 }
 
+/// The execution of this exact container work whose lease is still on record.
+pub(crate) fn live_container_execution(
+    view: &OwnerView<'_>,
+    work: PermanentWork,
+) -> StorageResult<Option<Uuid>> {
+    Ok(container_admission(view, work)?
+        .filter(|ledger| !ledger.retired())
+        .map(|ledger| ledger.admission().execution.execution_generation))
+}
+
 pub(crate) fn container_fence_floor(
     reader: &dyn Reader,
     node: NodeActor,
@@ -397,9 +407,10 @@ pub(crate) fn container_fence_floor(
         }
         let replaced = match reader.get(&RecordKey::Subject(Subject::Object(work.object)))? {
             Some(Record::Resource(Resource::Permanent(value))) => {
-                value.state == PermanentState::Deleting
-                    || value.generation != work.generation()
-                    || work.replica >= value.spec.replica_count()
+                let slot = crate::apply::slot_resource(reader, work.object, &value, work.replica)?;
+                slot.state == PermanentState::Deleting
+                    || slot.generation != work.generation()
+                    || work.replica >= slot.spec.replica_count()
             }
             Some(Record::Pruned) | None => true,
             _ => return Err(StoreError::Corrupt),

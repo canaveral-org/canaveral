@@ -27,7 +27,7 @@ use gpui_kit::{
 
 use crate::{
     api::{live, Live, Place},
-    model::route::Route,
+    model::{live::LiveState, route::Route, usage::Usage},
     screens::{service::ServiceScreen, Navigate},
 };
 
@@ -61,11 +61,20 @@ pub struct ServicePanel {
     services: Entity<Live<Vec<ServiceResource>>>,
     /// The volumes of its project, once the service turns out to use one.
     volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// What its copies use, for the settings they have. Other settings start
+    /// other copies, which use something else.
+    usage: Option<(u64, Entity<Live<Usage>>, Subscription)>,
+    /// The use as it was read last, also when a later read failed.
+    used: Option<Usage>,
+    /// That the cluster answered once, so a 404 means that the service is gone.
+    measures: bool,
     /// How it closes, when it is beside a canvas.
     beside: Option<Close>,
     navigate: Navigate,
     /// What can be changed is shown.
     changing: bool,
+    /// The button that showed it. The focus returns there after a change.
+    change_button: Option<FocusHandle>,
     /// The technical details are shown.
     technical: bool,
     focus: FocusHandle,
@@ -102,9 +111,13 @@ impl ServicePanel {
             routes,
             services,
             volumes: None,
+            usage: None,
+            used: None,
+            measures: false,
             beside,
             navigate,
             changing: false,
+            change_button: None,
             technical: false,
             focus: cx.focus_handle(),
             buttons: [cx.focus_handle(), cx.focus_handle()],
@@ -115,14 +128,39 @@ impl ServicePanel {
         &self.service
     }
 
-    /// Reads the volumes once the service names one.
+    /// Reads what the copies use, and the volumes once the service names one.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let uses_volumes = || {
-            let read = self.service.read(cx).service().read(cx).state().loaded()?;
+        let service = self.service.read(cx);
+        let read = service.service().read(cx).state().loaded();
+        let generation = read.map(|read| read.resource.generation);
+        let uses_volumes = read.is_some_and(|read| {
             let containers = &read.resource.spec.workload.config.containers;
-            Some(containers.iter().any(|one| !one.volumes.is_empty()))
-        };
-        if self.volumes.is_none() && uses_volumes() == Some(true) {
+            containers.iter().any(|one| !one.volumes.is_empty())
+        });
+        if !service.signed_in(cx) {
+            // Someone else may sign in, who may not read this.
+            (self.usage, self.used) = (None, None);
+        } else if let Some(generation) =
+            generation.filter(|new| self.usage.as_ref().is_none_or(|(of, ..)| of != new))
+        {
+            let (organisation, project, id) = self.place;
+            let usage = live::service_usage(organisation, project, id, cx);
+            let observing = cx.observe(&usage, |this, usage, cx| {
+                let usage = usage.read(cx);
+                if let LiveState::Loaded(used) = usage.state() {
+                    this.used = Some(used.clone());
+                    this.measures = true;
+                } else if usage.refused() || matches!(usage.state(), LiveState::Loading) {
+                    // What was read before is no longer theirs to see, or from
+                    // before the panel was off screen, which may be hours ago.
+                    this.used = None;
+                }
+                cx.notify();
+            });
+            self.usage = Some((generation, usage, observing));
+            self.used = None;
+        }
+        if self.volumes.is_none() && uses_volumes {
             let (organisation, project, _) = self.place;
             let volumes = live::volumes(organisation, project, cx);
             self._observing

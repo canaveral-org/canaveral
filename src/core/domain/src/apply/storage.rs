@@ -6,7 +6,9 @@ use std::collections::BTreeSet;
 pub(super) mod database;
 mod images;
 pub(in crate::apply) mod keys;
-pub(super) use images::{forget_images, pin_images, pinned_images};
+pub(super) mod models;
+pub(super) mod secrets;
+pub(super) use images::{forget_images, latest_images, pin_images, pinned_images};
 use keys::{
     ConsumerStoppedKey, CopyIdentityKey, CopyOwner, ExecutionVolumesKey, FloorKey,
     FloorRevisionKey, LiveKey, OperationSequenceKey, RecoveryAuditKey, ReferenceKey, VolumeCopyKey,

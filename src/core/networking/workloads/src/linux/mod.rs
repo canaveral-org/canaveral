@@ -1,9 +1,17 @@
+mod guest;
 mod ingress;
 mod internet;
+mod internet_changes;
+mod internet_probe;
 mod routed;
+mod upstream;
 
+pub use guest::GuestLink;
 pub use internet::{Internet, InternetPath, InternetTools};
+pub use internet_changes::InternetChanges;
 
+use crate::dns_tcp::Answer;
+use crate::forwarder::Pending;
 use crate::link::Link;
 use crate::policy::{self, Filter, Port};
 use crate::resolver::{Lookup, Rotation};
@@ -39,6 +47,15 @@ extern "C" {
     fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
 }
 
+/// An unnamed file in memory for what a tool reads or prints. The executor
+/// lists what is installed many times a minute, and even an unnamed file in
+/// `/tmp` costs an SD card a file system transaction.
+fn scratch() -> Result<File, Error> {
+    let file = rustix::fs::memfd_create("network-tool", rustix::fs::MemfdFlags::CLOEXEC)
+        .map_err(std::io::Error::from)?;
+    Ok(file.into())
+}
+
 /// Trusted root-owned executable verified against the installation receipt.
 pub struct Tool {
     path: PathBuf,
@@ -50,6 +67,19 @@ impl Tool {
         let tool = Self { path, sha256 };
         tool.verify()?;
         Ok(tool)
+    }
+
+    /// A tool that belongs to the distribution and changes with its updates,
+    /// so no receipt names it. `None` when the machine does not have it.
+    pub fn installed(name: &str) -> Result<Option<Self>, Error> {
+        let path = match Path::new("/usr/sbin").join(name).canonicalize() {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let mut hash = Sha256::new();
+        std::io::copy(&mut File::open(&path)?, &mut hash)?;
+        Self::new(path, hash.finalize().into()).map(Some)
     }
 
     fn verify(&self) -> Result<(), Error> {
@@ -77,10 +107,10 @@ impl Tool {
     }
 
     fn run(&self, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-        let mut output = tempfile::tempfile()?;
+        let mut output = scratch()?;
         let stdin = match input {
             Some(bytes) => {
-                let mut file = tempfile::tempfile()?;
+                let mut file = scratch()?;
                 file.write_all(bytes)?;
                 file.rewind()?;
                 Stdio::from(file)
@@ -173,8 +203,8 @@ impl NetNamespace {
 /// In local mode the uplink is an operator-prepared WAN interface. Supply
 /// all additional host, mesh and control IPv4 addresses that must be excluded
 /// from that link. In routed mode the only uplink is the link of an
-/// [`InternetPath`], which denies those addresses itself, and `upstream` must
-/// be absent.
+/// [`InternetPath`], which denies those addresses itself, and queries for
+/// public names leave through that link as well.
 pub struct LinuxConfig {
     pub ip: Tool,
     pub nft: Tool,
@@ -182,7 +212,9 @@ pub struct LinuxConfig {
     pub conntrack: Tool,
     pub uplink: Option<String>,
     pub denied: Vec<Ipv4Addr>,
-    pub upstream: Option<SocketAddrV4>,
+    /// Public resolvers, asked in this order for workloads with
+    /// [`Egress::Outbound`]. Without one, public names are refused.
+    pub upstream: Vec<SocketAddrV4>,
     pub dns_port: u16,
 }
 
@@ -190,6 +222,7 @@ pub struct Linux {
     config: LinuxConfig,
     boot: Uuid,
     sockets: Arc<Mutex<Sockets>>,
+    upstream: upstream::Upstream,
     routed: Option<routed::RoutedNamespace>,
 }
 
@@ -198,7 +231,7 @@ pub struct Linux {
 #[derive(Default)]
 struct Sockets {
     resolvers: BTreeMap<Network, Listener>,
-    forwarder: crate::forwarder::Forwarder<DnsClient, UdpSocket>,
+    forwarder: crate::forwarder::Forwarder<DnsClient>,
 }
 
 struct DnsClient {
@@ -238,18 +271,10 @@ impl Names {
 
     fn port(&self, endpoint: &Endpoint) -> Port {
         let hash = format!("{:x}", Sha256::digest(endpoint.handle.token.as_bytes()));
-        let mac = format!(
-            "02:{}:{}:{}:{}:{}",
-            &hash[..2],
-            &hash[2..4],
-            &hash[4..6],
-            &hash[6..8],
-            &hash[8..10]
-        );
         Port {
             endpoint: endpoint.clone(),
             name: format!("cv{}", &hash[..12]),
-            mac,
+            mac: port_mac(endpoint.address),
         }
     }
 
@@ -267,6 +292,15 @@ fn creation_mac(hash: &str) -> String {
         &hash[18..20],
         &hash[20..22]
     )
+}
+
+/// The address of a container's own interface. It follows the IP address, so
+/// a container that takes over an address is reachable at once: its callers
+/// keep an ARP entry, and one for a different interface costs them about
+/// eight seconds of dropped packets.
+fn port_mac(address: Ipv4Addr) -> String {
+    let [a, b, c, d] = address.octets();
+    format!("02:63:{a:02x}:{b:02x}:{c:02x}:{d:02x}")
 }
 
 fn peer_name(port: &Port) -> String {
@@ -295,8 +329,23 @@ enum PortReadBack {
     Require(AttachmentHandle),
 }
 
+/// Refuse a network namespace that sends bridged packets through its IP
+/// filters, where they would meet rules meant for routed ones.
+fn bridges_unfiltered() -> Result<(), Error> {
+    let setting = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
+    if setting.exists() && std::fs::read_to_string(setting)?.trim() != "0" {
+        return Err(Error::Engine);
+    }
+    Ok(())
+}
+
 impl Linux {
     pub fn new(config: LinuxConfig) -> Result<Self, Error> {
+        bridges_unfiltered()?;
+        Self::open(config)
+    }
+
+    fn open(config: LinuxConfig) -> Result<Self, Error> {
         if config.dns_port == 0
             || config.denied.len() > 256
             || config.uplink.as_ref().is_some_and(|name| {
@@ -305,7 +354,8 @@ impl Linux {
                     || name == "lo"
                     || policy::reserved_uplink(name)
             })
-            || config.upstream.is_some_and(|address| {
+            || config.upstream.len() > upstream::MAX_RESOLVERS
+            || config.upstream.iter().any(|address| {
                 address.port() == 0
                     || !policy::public(*address.ip())
                     || config.denied.contains(address.ip())
@@ -318,19 +368,20 @@ impl Linux {
         {
             return Err(Error::Engine);
         }
-        let bridge_nf = Path::new("/proc/sys/net/bridge/bridge-nf-call-iptables");
-        if bridge_nf.exists() && std::fs::read_to_string(bridge_nf)?.trim() != "0" {
-            return Err(Error::Engine);
-        }
         config.ip.verify()?;
         config.nft.verify()?;
         config.nsenter.verify()?;
         config.conntrack.verify()?;
         let boot = boot_id()?;
+        let upstream = upstream::Upstream {
+            resolvers: config.upstream.clone(),
+            link: None,
+        };
         Ok(Self {
             config,
             boot,
             sockets: Arc::default(),
+            upstream,
             routed: None,
         })
     }
@@ -362,17 +413,22 @@ impl Linux {
         interface: String,
         fixture: bool,
     ) -> Result<Self, Error> {
-        policy::check_routed_egress(config.uplink.as_deref(), config.upstream)?;
-        // The checks in `new` are about an uplink in the host's namespace.
+        policy::check_routed_egress(config.uplink.as_deref(), &config.upstream)?;
+        // The uplink and bridge checks for the host's namespace say nothing
+        // about this one. Docker turns bridge filtering on for the host.
         let uplink = config.uplink.take();
-        let mut engine = Self::new(config)?;
+        let mut engine = Self::open(config)?;
         engine.config.uplink = uplink;
+        engine.upstream.link = Some((
+            Arc::new(NetNamespace(namespace.0.try_clone()?)),
+            internet_rules::LINK,
+        ));
         let routed = routed::RoutedNamespace::new(namespace, interface, fixture)?;
         routed.enter(|| {
             if std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1" {
                 return Err(Error::Engine);
             }
-            Ok(())
+            bridges_unfiltered()
         })?;
         engine.routed = Some(routed);
         Ok(engine)
@@ -556,8 +612,8 @@ impl Linux {
     }
 
     /// Whether a workload that asked for the internet can be attached: the
-    /// uplink exists and, on a routed host, both the link and the rules
-    /// beside it are in place.
+    /// uplink exists and, on a routed host, both the link and the rules of an
+    /// open one are in place. A closed link has no set of workloads.
     fn uplink_ready(&self) -> Result<bool, Error> {
         let Some(uplink) = &self.config.uplink else {
             return Ok(false);
@@ -574,7 +630,10 @@ impl Linux {
                     .as_ref()
                     .is_some_and(|alias| alias.starts_with("canaveral-internet:"))
         }) && self
-            .nft(&["list", "table", "inet", internet_rules::TABLE], None)
+            .nft(
+                &["list", "set", "inet", internet_rules::TABLE, "workloads"],
+                None,
+            )
             .is_ok())
     }
 
@@ -1441,7 +1500,7 @@ impl ProjectNetworks<Linux> {
     pub fn dns_server(&self) -> DnsServer {
         DnsServer {
             boot: self.engine.boot,
-            upstream: self.engine.config.upstream,
+            upstream: self.engine.upstream.clone(),
             sockets: self.engine.sockets.clone(),
             snapshot: self.dns(),
         }
@@ -1461,7 +1520,7 @@ impl ProjectNetworks<Linux> {
 #[derive(Clone)]
 pub struct DnsServer {
     boot: Uuid,
-    upstream: Option<SocketAddrV4>,
+    upstream: upstream::Upstream,
     sockets: Arc<Mutex<Sockets>>,
     snapshot: DnsSnapshot,
 }
@@ -1516,6 +1575,15 @@ impl DnsServer {
         })
     }
 
+    fn exchange(
+        &self,
+        query: &[u8],
+        tcp: bool,
+    ) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
+        let (upstream, query) = (self.upstream.clone(), query.to_vec());
+        move || upstream.exchange(&query, tcp)
+    }
+
     fn poll_using(
         &self,
         mut lookup: impl FnMut(&DnsView, Network, &ProjectName, Deadline) -> Lookup,
@@ -1557,15 +1625,23 @@ impl DnsServer {
                     if endpoint.handle != handle {
                         return None;
                     }
-                    match crate::resolver::resolve_tcp(query, |name| {
+                    let outbound = endpoint.spec.egress == Egress::Outbound
+                        && !self.upstream.resolvers.is_empty();
+                    match crate::resolver::resolve_tcp(query, outbound, |name| {
                         rotation.answer(
                             handle.attachment(),
                             &name.label,
                             lookup(&view, *network, name, clock),
                         )
                     }) {
-                        DnsAction::Reply(reply) => Some(reply),
-                        _ => None,
+                        DnsAction::Reply(reply) => Some(Answer::Reply(reply)),
+                        DnsAction::Forward => Some(
+                            match Pending::start(network.project, self.exchange(query, true)) {
+                                Ok(pending) => Answer::Later(pending),
+                                Err(_) => Answer::Reply(crate::resolver::failure(query)),
+                            },
+                        ),
+                        DnsAction::Drop => None,
                     }
                 },
             );
@@ -1603,7 +1679,7 @@ impl DnsServer {
                     *source.ip(),
                     query,
                     now,
-                    self.upstream.is_some(),
+                    !self.upstream.resolvers.is_empty(),
                     |view, network, name, clock| {
                         rotation.answer(client, &name.label, lookup(view, network, name, clock))
                     },
@@ -1620,12 +1696,21 @@ impl DnsServer {
                         }
                     }
                     DnsServe::Forward(handle) => {
-                        if let Some(upstream) = self.upstream {
-                            let client = DnsClient {
-                                handle,
-                                address: source,
-                            };
-                            let _ = forwarder.start(upstream, query, client, Instant::now());
+                        let client = DnsClient {
+                            handle,
+                            address: source,
+                        };
+                        let accepted = forwarder.enqueue(
+                            query,
+                            client,
+                            |other| other.handle == handle,
+                            Instant::now(),
+                            || Pending::start(network.project, self.exchange(query, false)),
+                        );
+                        if !accepted {
+                            let _ = listener
+                                .socket
+                                .send_to(&crate::resolver::failure(query), source);
                         }
                     }
                     DnsServe::Drop => {}
@@ -1634,4 +1719,20 @@ impl DnsServer {
         }
         Ok(served)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn tool_output_stays_in_memory() {
+    const TMPFS_MAGIC: u32 = 0x0102_1994;
+    let mut file = scratch().unwrap();
+    assert_eq!(
+        rustix::fs::fstatfs(&file).unwrap().f_type as u32,
+        TMPFS_MAGIC
+    );
+    file.write_all(b"table").unwrap();
+    file.rewind().unwrap();
+    let mut read = String::new();
+    file.read_to_string(&mut read).unwrap();
+    assert_eq!(read, "table");
 }

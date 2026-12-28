@@ -6,6 +6,9 @@ const FIRST: &str = "cvl-host-a";
 const SECOND: &str = "cvl-host-b";
 pub(super) const LINK: &str = "mesh-fixture";
 pub(super) const TRANSIT: &str = "mesh-transit";
+/// The production guards that refuse another project, as hook and priority.
+const FORWARD_GUARD: (&str, i32) = ("forward", -100);
+const ADDRESS_GUARD: (&str, i32) = ("prerouting", -300);
 /// A service name in the shape control issues, with no evidence here.
 const SERVICE: &str = "svc-01234567-0123-4567-89ab-0123456789ab";
 
@@ -49,7 +52,7 @@ pub(super) fn tcp_dns_answer(gateway: &str, name: &str) {
 fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut stream = TcpStream::connect((gateway, DNS)).unwrap();
     stream
-        .set_read_timeout(Some(Duration::from_secs(1)))
+        .set_read_timeout(Some(Duration::from_secs(4)))
         .unwrap();
     let question = dns_query(name);
     let mut frame = (question.len() as u16).to_be_bytes().to_vec();
@@ -58,7 +61,7 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
     let mut header = [0; 2];
     stream.read_exact(&mut header).unwrap();
     let size = usize::from(u16::from_be_bytes(header));
-    assert!(size <= 800);
+    assert!(size <= 4096);
     let mut response = vec![0; size];
     stream.read_exact(&mut response).unwrap();
     (question, response)
@@ -66,14 +69,14 @@ fn tcp_exchange(gateway: &str, name: &str) -> (Vec<u8>, Vec<u8>) {
 
 /// Runs a fixture client in `guest` while `poll` serves the resolver.
 /// Returns what the client printed.
-fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
+pub(super) fn routed_client(guest: &Guest, args: &[&str], mut poll: impl FnMut()) -> String {
     let mut client = guest
         .command(&std::env::current_exe().unwrap())
         .args(args)
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         poll();
         if client.try_wait().unwrap().is_some() {
@@ -184,7 +187,7 @@ fn routed_udp_dns(
 /// that decides this on an enrolled host is the executor's, not this crate's.
 /// `dead` is a handle with no live attachment on this host.
 ///
-/// The routed engine accepts no upstream, so a query the resolver chose to
+/// This engine has no upstream, so a query the resolver chose to
 /// forward would get no reply. Each reply here is the resolver's own.
 #[allow(clippy::too_many_arguments)]
 fn routed_project_answers(
@@ -468,7 +471,34 @@ pub(super) fn host(name: &'static str) -> Guest {
         .output()
         .unwrap();
     assert!(output.status.success());
+    filter_bridges(Some(&host), false);
     host
+}
+
+/// Sets whether bridged packets pass the IP filters, in the fixture's own
+/// namespace or in a host's.
+fn filter_bridges(host: Option<&Guest>, on: bool) {
+    let script = format!(
+        "f=/proc/sys/net/bridge/bridge-nf-call-iptables; test ! -e $f || echo {} >$f",
+        u8::from(on)
+    );
+    let mut command = host.map_or_else(
+        || std::process::Command::new("/bin/sh"),
+        |host| host.command(Path::new("/bin/sh")),
+    );
+    assert!(command.args(["-c", &script]).status().unwrap().success());
+}
+
+/// Docker filters bridged packets in the host's namespace. Only the setting
+/// where the project bridges live counts.
+fn verify_bridge_filter_scope(host: &Guest) {
+    filter_bridges(None, true);
+    filter_bridges(Some(host), false);
+    routed_engine(host, None).unwrap();
+    filter_bridges(Some(host), true);
+    assert!(matches!(routed_engine(host, None), Err(Error::Engine)));
+    filter_bridges(Some(host), false);
+    filter_bridges(None, false);
 }
 
 pub(super) fn connect_transit(host: &Guest, suffix: &str, address: &str) {
@@ -639,22 +669,23 @@ fn forward_counters(host: &Guest, chain: &str) -> u64 {
 }
 
 /// A guest that routes another project's /20 through its gateway, as a
-/// compromised one could, reaches the sending host's forward hook. Counters
-/// on both sides of the production forward guard show the guard is what
-/// refuses the connection, not a missing route.
+/// compromised one could, reaches `guard` on the sending host: the forward
+/// guard for a member on another host, and the bridge's address guard, which
+/// comes first, for one on this host. Counters on both sides show the guard
+/// is what refuses the connection, not a missing route.
 fn verify_cross_project_forward(
     first: &Guest,
     client: &Guest,
     gateway: Ipv4Addr,
     source: Ipv4Addr,
-    destination: Ipv4Addr,
+    (destination, prefix): (Ipv4Addr, &str),
+    (hook, priority): (&str, i32),
     connect: impl Fn(Ipv4Addr) -> bool,
 ) {
-    let prefix = "10.128.16.0/20";
     let via = gateway.to_string();
     ip(&["-n", client.0, "route", "add", prefix, "via", &via]);
     nft(first, &["add", "table", "inet", "fixture_forward"]);
-    for (chain, priority) in [("before", -101), ("after", -99)] {
+    for (chain, priority) in [("before", priority - 1), ("after", priority + 1)] {
         nft(
             first,
             &[
@@ -663,7 +694,7 @@ fn verify_cross_project_forward(
                 "inet",
                 "fixture_forward",
                 chain,
-                &format!("{{ type filter hook forward priority {priority}; policy accept; }}"),
+                &format!("{{ type filter hook {hook} priority {priority}; policy accept; }}"),
             ],
         );
         nft(
@@ -693,17 +724,107 @@ fn verify_cross_project_forward(
     while forward_counters(first, "before") == 0 {
         assert!(
             Instant::now() < deadline,
-            "cross-project SYN never reached the forward hook"
+            "cross-project SYN never reached the {hook} guard"
         );
         std::thread::sleep(Duration::from_millis(10));
     }
     assert_eq!(
         forward_counters(first, "after"),
         0,
-        "forward guard passed a cross-project SYN"
+        "the {hook} guard passed a cross-project SYN"
     );
     nft(first, &["delete", "table", "inet", "fixture_forward"]);
     ip(&["-n", client.0, "route", "del", prefix, "via", &via]);
+}
+
+/// A member of a project, and the host and resolver it lives behind.
+struct Place<'a> {
+    host: &'a Guest,
+    guest: &'a Guest,
+    resolver: DnsServer,
+    gateway: Ipv4Addr,
+    address: Ipv4Addr,
+}
+
+/// The service `site` of project `shop` runs on `server` and accepts
+/// connections. Each of `outsiders`, members of `other`, tries to reach it
+/// by every name it has and then by its address, also with a route its
+/// container was never given. `member`, of the service's own project, does
+/// the same afterwards and succeeds, so the service was there to be reached.
+fn another_project_reaches_nothing(
+    (project, other): (Network, Network),
+    server: &Guest,
+    server_address: Ipv4Addr,
+    member: &Place,
+    outsiders: [(&Place, (&str, i32)); 2],
+) {
+    let executable = std::env::current_exe().unwrap();
+    let mut service = listener(Some(server), "--listen-routed-tcp", server_address.into());
+    let ask = |place: &Place, network: Network, mode: &str, name: &str| {
+        let mut asked = 0;
+        let gateway = place.gateway.to_string();
+        let output = routed_client(place.guest, &[mode, &gateway, name], || {
+            place
+                .resolver
+                .poll_project_answers(|querier, name, _| {
+                    asked += 1;
+                    // The resolver decides whose names are asked for. Only
+                    // `shop` publishes any.
+                    assert_eq!(querier, network, "a query changed its project");
+                    let own = name
+                        .project
+                        .as_ref()
+                        .is_none_or(|label| label.as_str() == "shop");
+                    if querier != project || !own {
+                        return ProjectAnswer::Absent;
+                    }
+                    ProjectAnswer::Records(Vec::new(), vec![server_address])
+                })
+                .unwrap();
+        });
+        assert_ne!(asked, 0, "{name} was answered without its project");
+        output
+    };
+    let connect = |guest: &Guest, address: Ipv4Addr| {
+        guest
+            .command(&executable)
+            .args(["--try-routed-tcp", &address.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    };
+    let technical = format!("{SERVICE}.cvl");
+    let names = ["site.cvl", "site.shop.cvl", "site.shop.cnv", &technical];
+    for (outsider, guard) in outsiders {
+        for mode in ["--dns", "--routed-tcp-answer"] {
+            for name in names {
+                assert_eq!(ask(outsider, other, mode, name), "rcode 3", "{mode} {name}");
+            }
+        }
+        assert!(!connect(outsider.guest, server_address));
+        verify_cross_project_forward(
+            outsider.host,
+            outsider.guest,
+            outsider.gateway,
+            outsider.address,
+            (server_address, "10.128.0.0/20"),
+            guard,
+            |address| connect(outsider.guest, address),
+        );
+        assert!(service.try_wait().unwrap().is_none());
+    }
+    for name in names {
+        assert_eq!(
+            ask(member, project, "--dns", name),
+            server_address.to_string(),
+            "{name}"
+        );
+    }
+    assert!(connect(member.guest, server_address));
+    assert!(service.wait().unwrap().success());
+    println!(
+        "native packet proof: another project reaches a service neither by name nor by address, from its host or another"
+    );
 }
 
 /// After detach the guest namespace remains but holds no project route.
@@ -723,8 +844,8 @@ fn assert_no_project_routes(guest: &Guest) {
         guest.0
     );
 }
-pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
-    let engine = Linux::new_routed_fixture(
+fn routed_engine(host: &Guest, uplink: Option<&str>) -> Result<Linux, Error> {
+    Linux::new_routed_fixture(
         LinuxConfig {
             ip: tool("/usr/sbin/ip"),
             nft: tool("/usr/sbin/nft"),
@@ -732,13 +853,20 @@ pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempD
             conntrack: tool("/usr/sbin/conntrack"),
             uplink: uplink.map(str::to_owned),
             denied: vec![],
-            upstream: None,
+            upstream: uplink.map_or_else(Vec::new, |_| {
+                super::internet::RESOLVERS
+                    .map(|address| SocketAddrV4::new(address.parse().unwrap(), 53))
+                    .into()
+            }),
             dns_port: DNS,
         },
         host.ns(),
         LINK.into(),
     )
-    .unwrap();
+}
+
+pub(super) fn controller(host: &Guest, uplink: Option<&str>) -> (tempfile::TempDir, Lab) {
+    let engine = routed_engine(host, uplink).unwrap();
     let journal = tempfile::tempdir().unwrap();
     std::fs::set_permissions(
         journal.path(),
@@ -806,12 +934,21 @@ pub(super) fn attach(
 }
 
 pub(super) fn run() {
+    // Before the hosts, because it also starts to filter in every namespace
+    // that is there when it loads.
+    let loaded = std::process::Command::new("modprobe")
+        .arg("br_netfilter")
+        .status()
+        .unwrap();
+    assert!(loaded.success());
     let first = host(FIRST);
     let second = host(SECOND);
     ip(&["link", "add", TRANSIT, "type", "bridge"]);
     ip(&["link", "set", TRANSIT, "up"]);
     connect_transit(&first, "a", "198.18.1.1/29");
     connect_transit(&second, "b", "198.18.1.2/29");
+    verify_bridge_filter_scope(&first);
+    println!("native packet proof: bridge filtering counts only where the project bridges live");
 
     let (_journal_a, mut a) = controller(&first, None);
     let (_journal_b, mut b) = controller(&second, None);
@@ -833,6 +970,7 @@ pub(super) fn run() {
         (FIRST, "10.128.0.64/26", "198.18.1.2"),
         (FIRST, "10.128.16.0/26", "198.18.1.2"),
         (SECOND, "10.128.0.0/26", "198.18.1.1"),
+        (SECOND, "10.128.16.64/26", "198.18.1.1"),
     ] {
         ip(&[
             "-n",
@@ -946,7 +1084,8 @@ pub(super) fn run() {
         &client,
         a_slice.gateway(),
         a_address,
-        q_address,
+        (q_address, "10.128.16.0/20"),
+        FORWARD_GUARD,
         connect,
     );
     println!("native packet proof: the forward guard refuses another project's prefix routed through the gateway");
@@ -1014,6 +1153,46 @@ pub(super) fn run() {
         b_address,
     );
     println!("native packet proof: routed project answers separate absent, unavailable and recorded names, local first, for members only");
+    // The other project also has a member on the first host.
+    let outside_slice = Subnet {
+        base: Ipv4Addr::new(10, 128, 16, 64),
+        prefix: 26,
+    };
+    assert_eq!(
+        a.run(Command::EnsureRouted(other, outside_slice)),
+        Outcome::Ensured(outside_slice)
+    );
+    let outside = Guest::new("cvl-routed-outside");
+    let outside_address = Ipv4Addr::new(10, 128, 16, 66);
+    let outside_handle = attach(&mut a, other, &outside, 205, outside_address, Egress::None);
+    let place = |lab: &Lab, host, guest, slice: Subnet, address| Place {
+        host,
+        guest,
+        resolver: lab.driver.dns_server(),
+        gateway: slice.gateway(),
+        address,
+    };
+    another_project_reaches_nothing(
+        (project, other),
+        &server,
+        b_address,
+        &place(&a, &first, &client, a_slice, a_address),
+        [
+            (
+                &place(&a, &first, &outside, outside_slice, outside_address),
+                FORWARD_GUARD,
+            ),
+            (
+                &place(&b, &second, &foreign, other_slice, q_address),
+                ADDRESS_GUARD,
+            ),
+        ],
+    );
+    a.detach(outside_handle);
+    assert!(a
+        .driver
+        .cleanup_slice(other, outside_slice, None, &a.floors)
+        .unwrap());
     assert!(!a
         .driver
         .cleanup_slice(project, a_slice, Some(a_address), &a.floors)

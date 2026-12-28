@@ -15,6 +15,11 @@ mod generated;
 mod generated_support;
 #[path = "cluster/join.rs"]
 mod join;
+#[path = "access/link.rs"]
+mod link;
+#[cfg(feature = "local-port")]
+#[path = "networking/local_port.rs"]
+mod local_port;
 mod mutation;
 #[path = "networking/network.rs"]
 mod network;
@@ -22,6 +27,9 @@ mod operations;
 mod pages;
 #[path = "access/secret.rs"]
 mod secret;
+#[cfg(feature = "stack")]
+#[path = "compute/stack.rs"]
+pub mod stack;
 #[cfg(all(unix, feature = "stored-credentials"))]
 #[path = "access/stored/mod.rs"]
 pub mod stored;
@@ -40,12 +48,17 @@ pub use credentials::{
     generate_credential, setup_account_id, CredentialError, CredentialKind, Credentials,
 };
 pub use decode::Decoded;
-pub use error::{ApiError, Error, InvalidResponseError, Problem, TransportError};
+pub use error::{
+    ApiError, CertificateProblem, Error, InvalidResponseError, Problem, TransportError,
+};
 pub use error_code::ErrorCode;
 pub use generated::options::*;
 /// The wire types of the API, generated from its contract.
 pub use generated::types;
 pub use join::{compose_join_string, ControlAuthority, JoinMaterial, JoinStringError};
+pub use link::{ConnectionLink, LinkError};
+#[cfg(feature = "local-port")]
+pub use local_port::{LocalPort, LocalPortError, LocalPortEvent, ServicePortAddress};
 pub use mutation::{
     establishes_outcome, refused_before_change, UncertainMutationError, UncertainReason,
 };
