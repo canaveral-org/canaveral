@@ -3,6 +3,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const HOSTNAME_ORDER_RETRY_SECONDS: u64 = 300;
+/// 1 December 2026. This version did not exist before, so a machine with an
+/// earlier date has not found the time yet. A build has no date of its own.
+pub const EARLIEST_CERTIFICATE_DATE: Timestamp = 1_796_083_200;
 pub const HOSTNAME_CHALLENGE_WAIT_SECONDS: u64 = 60;
 pub const HOSTNAME_CHALLENGE_FRESH_SECONDS: u64 = 3;
 
@@ -31,6 +34,18 @@ pub enum HostnameOrderFailure {
     FinalisationRejected,
     CertificateRejected,
     HostnameWrappingKeyUnavailable,
+    /// The authority found no usable address record for the name.
+    AddressNotFound,
+    /// The authority could not connect to port 80 at the name's address.
+    PortUnreachable,
+    /// Something else answered the authority's request on port 80.
+    WrongAnswer,
+    /// The authority refused the order because of its own limits.
+    AuthorityLimited,
+    /// This installation's daily order limit is used up. Only reported.
+    OrderLimitReached,
+    /// The control leader's date does not fit a new certificate.
+    ControlClockWrong,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -98,6 +113,8 @@ pub enum HostnameOrderUpdate {
         lifetime: HostnameCertificateLifetime,
         chain_pem: String,
     },
+    /// Keep the finished order and say that the leader's date is wrong.
+    WaitForClock,
     Fail {
         reason: HostnameOrderFailure,
     },
@@ -130,6 +147,9 @@ pub struct HostnameCertificateStatus {
     pub expires_at: Option<Timestamp>,
     pub last_attempt_at: Option<Timestamp>,
     pub failure_reason: Option<HostnameOrderFailure>,
+    /// The earliest next attempt, while an order waits for a fixed time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attempt_at: Option<Timestamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wrapping_key_issue: Option<crate::HostnameWrappingKeyIssue>,
 }

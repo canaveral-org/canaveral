@@ -107,8 +107,8 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     for expected in [
         // How full it is, a few facts and what one can do.
         "Healthy. Runs the cluster · 8 CPUs · 16 GB",
-        "Processor: 1.5 of 8 CPUs reserved",
-        "Memory: 2 of 16 GB reserved",
+        "Processor: Use not known, 1.5 of 8 CPUs reserved",
+        "Memory: Use not known, 2 of 16 GB reserved",
         "ARM, 64-bit",
         "Disk: 100 of 200 GB",
         "Debian 12",
@@ -336,6 +336,8 @@ async fn a_removal_says_why_it_was_refused(cx: &mut TestAppContext) {
     click(cx, window, "force-remove");
     let tree = spoken(cx, window);
     assert!(tree.contains(words::FORCE_REMOVE_INTRO), "{tree}");
+    // The panel may be scrolled past its name by then.
+    assert!(tree.contains("Machine: Node One"), "{tree}");
     fixture
         .api
         .reply("removeNode", FakeResponse::new(204, json!(null)));
