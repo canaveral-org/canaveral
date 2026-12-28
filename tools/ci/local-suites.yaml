@@ -312,3 +312,8 @@ core/console:
       working-directory: src/apps/console
       run: cargo test --locked --features daemon-integration
     - run: node tools/ci/check-coverage.mjs --job core/console
+
+core/console-app:
+  platforms: [macos-26]
+  steps:
+    - run: node tools/ci/check-coverage.mjs --job core/console-app
