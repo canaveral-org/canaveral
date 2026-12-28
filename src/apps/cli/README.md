@@ -60,6 +60,18 @@ and shared with the [Console](../console/README.md). A session works only with
 the origin that issued it. To reach a loopback daemon on another machine, use
 an SSH port forward.
 
+## Organisation and project
+
+```sh
+canaveral use acme shop
+canaveral permanent service list
+```
+
+`use` remembers an organisation and a project for your profile, so later
+commands can leave out `--organisation` and `--project`. Both take a name or an
+ID, and always win over what is remembered. `use` alone prints the choice and
+`use --clear` forgets it. With `--session-file` nothing is remembered.
+
 ## Commands
 
 | Command | For |
@@ -70,24 +82,42 @@ an SSH port forward.
 | `recovery-key` | Offline recovery key |
 | `upgrade-preview` | Preview project role changes before an upgrade |
 | `org`, `member`, `project`, `key` | Organisations, projects and keys |
+| `use` | The organisation and project of later commands |
 | `node`, `node-defaults`, `join-token` | Nodes (preview) |
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
+| `connect` | Reach a private service from this computer (preview) |
+| `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
+| `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
 Run `canaveral <command> --help` for arguments. A terminal shows tables. In a
 pipe or a file the same command writes JSON, and `--json` writes it on one line
-everywhere. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
+everywhere. Only `connect` writes sentences in a pipe too, until it gets
+`--json`. `--output table` keeps the tables in a pipe. Set `NO_COLOR` to turn
 colors off. Changes to an existing resource take its `--version` or
 `--generation` from the latest `show`. Page lists with `--limit` and
-`--cursor`.
+`--cursor`. `permanent` and `service` take the name of an existing VM, service
+or route in place of its ID.
+
+Run one command in a microVM of its own on a worker that
+[runs microVMs](../daemon/README.md#microvms):
+
+```sh
+canaveral environment --organisation ID --project ID run --image small -- uname -a
+```
+
+The output and the exit code are those of the command. The microVM has no
+network and gets no input. It is removed when the command ends, on Ctrl-C and
+when `--seconds` are over.
 
 Some things are previews. Installed hosts do not provision database engines
 yet, so a database is saved intent only. Virtual machines run only on hosts
 configured for them. A project cannot be deleted
-while it holds a database, and databases cannot be deleted yet.
+while it holds a database, and databases cannot be deleted yet. Services cannot use secrets yet, so a
+secret is only stored.
 
 ## Preview an upgrade
 
@@ -120,6 +150,17 @@ viewers may already have lost the rights it lists.
 | 8 | Outcome unknown: the change may have been applied |
 | 9 | Upgrade preview incomplete |
 
+`environment run` exits with the code of its command, or 124 when the command
+ran out of time. A signal such as Ctrl-C ends it with 128 plus the number of the
+signal, after it removed the microVM. Once the request has ended, another signal
+ends the wait for the removal.
+
 On exit 8, repeat the same command with `--operation-id <id>` from the message
-within 24 hours. It is applied at most once. Setup, login and logout cannot be
-repeated this way. Read the current state instead, for example with `whoami`.
+within 24 hours. It is applied at most once. If you gave a name, or left the
+organisation or project to `canaveral use`, give the ID from the message: a
+repeat without IDs is refused, because it can lead elsewhere by then. Setup,
+login and logout cannot be repeated this way. Read the current state instead,
+for example with `whoami`.
+`stack apply` takes no operation ID. Run the same command again to continue.
+It asks before it removes or stops something. Without a terminal, look at
+`stack plan` first and add `--yes`.

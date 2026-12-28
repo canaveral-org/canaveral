@@ -2,6 +2,9 @@ use super::*;
 use canaveral_domain::network::{
     HostProjectNetwork, ProjectEndpointAliases, ProjectEndpointSnapshot,
 };
+use canaveral_domain::ProjectImage;
+#[cfg(any(target_os = "linux", test))]
+use canaveral_domain::MAX_PROJECT_IMAGES;
 use canaverald::control_renewal::AuthorityEpoch;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::future::Future;
@@ -112,6 +115,12 @@ pub(super) enum Request {
     FenceFloor {
         nonce: Uuid,
         executions: Vec<Uuid>,
+    },
+    /// Which of these images a service still has. A control node that does not
+    /// know the request closes the connection, and the host keeps them all.
+    PinnedImages {
+        nonce: Uuid,
+        images: BTreeSet<ProjectImage>,
     },
     /// Which permits this host may still be asked about. A control node that
     /// does not know the request closes the connection, and the host keeps its
@@ -243,6 +252,13 @@ pub(super) enum Reply {
         controller: NodeActor,
         recipient: SubjectId,
         fenced: Vec<Uuid>,
+    },
+    /// See [`canaveral_domain::View::PinnedImages`].
+    PinnedImages {
+        nonce: Uuid,
+        controller: NodeActor,
+        recipient: SubjectId,
+        pinned: BTreeSet<ProjectImage>,
     },
     /// See [`canaveral_domain::View::SettledPermits`].
     SettledPermits {
@@ -1199,6 +1215,22 @@ pub(super) async fn committed_clock(store: &canaveral_store::SqliteStore) -> Res
     }
 }
 
+/// Those of `images` that a service has, by asking control with as many
+/// questions as it takes.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn pinned_of_all(
+    images: BTreeSet<ProjectImage>,
+    mut ask: impl FnMut(BTreeSet<ProjectImage>) -> Result<BTreeSet<ProjectImage>, Failure>,
+) -> Result<BTreeSet<ProjectImage>, Failure> {
+    let mut images = images.into_iter().peekable();
+    let mut pinned = BTreeSet::new();
+    while images.peek().is_some() {
+        let group = images.by_ref().take(MAX_PROJECT_IMAGES).collect();
+        pinned.append(&mut ask(group)?);
+    }
+    Ok(pinned)
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_os = "linux")]
@@ -1209,6 +1241,42 @@ mod tests {
         future::ready,
         sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     };
+
+    fn unused_images(count: usize) -> BTreeSet<ProjectImage> {
+        let image = |project| ProjectImage {
+            project_id: Uuid::from_u128(u128::MAX - project),
+            digest: format!("sha256:{}", "f".repeat(64)),
+        };
+        (0..count as u128).map(image).collect()
+    }
+
+    #[test]
+    fn a_question_about_images_fits_one_request() {
+        let request = super::super::Request::PlacementV1 {
+            request: Request::PinnedImages {
+                nonce: Uuid::max(),
+                images: unused_images(MAX_PROJECT_IMAGES),
+            },
+        };
+        assert!(serde_json::to_vec(&request).unwrap().len() < REQUEST_LIMIT);
+    }
+
+    #[test]
+    fn control_is_asked_about_every_image() {
+        let images = unused_images(2 * MAX_PROJECT_IMAGES + 1);
+        // The last ones in order, so a question about the first alone misses them.
+        let pinned: BTreeSet<_> = images.iter().rev().take(2).cloned().collect();
+        let mut asked = Vec::new();
+        let answer = pinned_of_all(images.clone(), |group| {
+            asked.push(group.len());
+            Ok(group.intersection(&pinned).cloned().collect())
+        });
+        assert_eq!(answer.ok(), Some(pinned));
+        assert_eq!(asked, [MAX_PROJECT_IMAGES, MAX_PROJECT_IMAGES, 1]);
+        // Without every answer nothing is known to be free.
+        let mut answers = [Ok(BTreeSet::new()), Err(crypto_error())].into_iter();
+        assert!(pinned_of_all(images, |_| answers.next().unwrap()).is_err());
+    }
 
     #[test]
     fn an_answer_on_settled_permits_is_about_this_host_and_fits_a_frame() {
@@ -1509,6 +1577,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
@@ -1711,6 +1780,7 @@ mod tests {
                     | Request::AbandonVmStart { .. }
                     | Request::Authorize { .. }
                     | Request::FenceFloor { .. }
+                    | Request::PinnedImages { .. }
                     | Request::SettledPermits { .. }
                     | Request::ServiceEndpoints { .. }
                     | Request::ProjectEndpoints { .. }
@@ -1961,6 +2031,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }
@@ -2233,6 +2304,7 @@ mod tests {
                 | Request::AbandonVmStart { .. }
                 | Request::Authorize { .. }
                 | Request::FenceFloor { .. }
+                | Request::PinnedImages { .. }
                 | Request::SettledPermits { .. }
                 | Request::ServiceEndpoints { .. }
                 | Request::ProjectEndpoints { .. }

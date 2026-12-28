@@ -44,24 +44,24 @@ impl Kind {
     }
 }
 
-/// How something is doing. The names are those of the canvas.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// How something is doing, from the best to the worst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tone {
+    /// It does what it should.
+    Active,
     /// At rest, or not known.
     Idle,
     /// On its way to another state.
     Busy,
-    /// It does what it should.
-    Active,
     Warning,
     Danger,
 }
 
 impl Tone {
     pub const ALL: [Tone; 5] = [
+        Tone::Active,
         Tone::Idle,
         Tone::Busy,
-        Tone::Active,
         Tone::Warning,
         Tone::Danger,
     ];
@@ -84,6 +84,27 @@ impl Tone {
             Tone::Danger => palette.danger,
         }
     }
+}
+
+/// A block of a [`Miniature`], on the grid of the canvas it is a drawing of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MiniatureBlock {
+    pub name: String,
+    pub kind: Kind,
+    pub tone: Tone,
+    pub x: f32,
+    pub y: f32,
+    /// To the left edge of a block right beside it.
+    pub width: f32,
+    pub height: f32,
+}
+
+/// A project in small: where its blocks stand and what joins them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Miniature {
+    pub blocks: Vec<MiniatureBlock>,
+    /// The start and the end of each line, by their place in `blocks`.
+    pub lines: Vec<(usize, usize)>,
 }
 
 /// From this share of what there is, a meter or ring asks for attention.

@@ -150,6 +150,9 @@ pub(in crate::node_enrolment) fn container_inventory() -> NodeInventory {
     }
 }
 
+/// The network key of the host that [`container_host`] enrols.
+pub(in crate::node_enrolment) const MESH_KEY: [u8; 32] = [21; 32];
+
 /// Enrols a container host that can take services of `projects`, all in one
 /// organisation: with a budget, dedicated tenancy, and a published and
 /// attested mesh key.
@@ -162,14 +165,13 @@ pub(in crate::node_enrolment) async fn container_host(
     time: PlacementTime,
 ) -> (KeyPair, Issued) {
     let inventory = container_inventory();
-    let mesh_key = [21; 32];
     let (key, host) = tests::enrol_host(
         store,
         operator,
         &inventory,
         endpoint,
         std::slice::from_ref(ca),
-        mesh_key,
+        MESH_KEY,
         (HostRole::Container, None),
     )
     .await;
@@ -241,7 +243,7 @@ pub(in crate::node_enrolment) async fn container_host(
         host.subject,
         &mesh::Request {
             nonce: Uuid::new_v4(),
-            public_key: mesh_key,
+            public_key: MESH_KEY,
             endpoint: "192.0.2.21:51820".parse().unwrap(),
             publish_new_key: true,
             previous_public: None,
@@ -663,6 +665,21 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     shop.retry_names();
     shop.read(&current, subject, waiting).await.unwrap();
     assert_eq!(shop.answer("web"), alias(web).await);
+    // A control that published names and now closes one read may just have
+    // stopped: the name keeps answering. The second one in a row settles it.
+    let mut settled = executor::ReadingHost::default();
+    for _ in 0..2 {
+        settled.read(&current, subject, waiting).await.unwrap();
+        advance().await;
+    }
+    assert!(matches!(
+        settled.read(&previous, subject, waiting).await,
+        Err(Failure::Network)
+    ));
+    assert_eq!(settled.answer("web"), alias(web).await);
+    settled.read(&previous, subject, waiting).await.unwrap();
+    assert_eq!(settled.answer("web"), ProjectAnswer::Unavailable);
+    assert_eq!(settled.answer(&technical(web)), records);
     // A control that cannot be reached says nothing about its version.
     legacy.abort();
     let _ = legacy.await;
