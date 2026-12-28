@@ -8236,6 +8236,21 @@ coverage:
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
           - canaveral_console::model::services::tests::copies_that_stop_with_the_same_words_share_one_error
+          - new_service::a_service_is_created_from_an_image_and_watched
+          - new_service::an_image_that_is_not_found_is_named_again
+          - new_service::another_version_fills_in_what_the_person_left
+          - new_service::an_image_that_cannot_start_is_not_created
+          - new_service::a_lost_answer_does_not_make_the_service_twice
+          - new_service::what_someone_typed_is_gone_after_they_sign_out
+          - new_service::what_someone_typed_is_gone_when_another_person_takes_over
+          - new_service::a_form_that_waits_to_retry_is_free_again_after_the_session_ended
+          - services::a_service_shows_its_image_by_name_and_its_variables
+          - services::an_image_that_cannot_be_fetched_says_why
+          - canaveral_console::model::service_create::tests::a_found_image_fills_in_the_form
+          - canaveral_console::model::service_create::tests::only_versions_that_a_machine_can_run_are_offered
+          - canaveral_console::model::service_create::tests::a_new_service_is_checked_before_it_is_sent
+          - canaveral_console::model::service_create::tests::a_command_is_split_as_it_was_typed
+          - canaveral_console::model::service_create::tests::variables_are_checked_by_the_rules_of_the_contract
           - canaveral_console::model::service_forms::tests::a_number_of_copies_is_checked_before_it_is_sent
           - canaveral_console::model::service_forms::tests::a_container_form_is_checked_before_it_is_sent
           - canaveral_console::api::permanent::tests::a_change_of_a_container_keeps_what_the_form_does_not_cover
@@ -14259,7 +14274,11 @@ coverage:
           - canaverald::control_proof::tests::sole_pin_authorizes_expansion_and_a_fork_preserves_the_anchor
           - canaverald::control_proof::tests::signer_requires_matching_evidence_at_the_requested_position
           - canaverald-bin::node_enrolment::control::tests::checkpoint_budget_leaves_room_for_reports
+          # A departing voter signs without a quorum read, and only steps
+          # that it applied.
+          - canaverald-bin::node_enrolment::control::renewal_replication_tests::departing_signers::departing_voter_signs_the_step_it_cannot_read_from_a_quorum
           - durable::joined_daemon_reports_over_mtls_and_survives_restart
+          - durable::three_daemons_grow_and_fence_lost_quorum
   - capabilities:
       - membership-op:applied_control_snapshot
       - membership-op:read_control_snapshot
