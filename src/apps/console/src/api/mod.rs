@@ -470,6 +470,15 @@ impl Session {
         }
     }
 
+    /// The saved cluster that a sign-in would replace: a setting gives its
+    /// profile another address.
+    pub fn replaced(&self) -> Option<&ProfileRow> {
+        let name = self.profile()?;
+        self.rows
+            .iter()
+            .find(|row| row.name == name && !row.current)
+    }
+
     fn is_this_computer(&self) -> bool {
         let address = self.address.parse().ok().map(ApiOrigin::new);
         matches!(address, Some(Ok(address)) if address.is_this_computer())

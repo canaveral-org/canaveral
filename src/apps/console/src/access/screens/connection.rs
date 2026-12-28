@@ -41,6 +41,9 @@ pub struct ConnectionScreen {
     adding: bool,
     /// Whether the form for a new account is open.
     setting_up: bool,
+    /// The person agreed that signing in replaces the saved cluster whose
+    /// profile a setting points elsewhere.
+    replacing: bool,
     /// The profile whose removal waits for the person to confirm it.
     removing: Option<String>,
     /// The profile and the address that the forms were filled in for.
@@ -98,8 +101,12 @@ impl ConnectionScreen {
         subscriptions.push(
             cx.observe_in(&start, window, move |this, start, window, cx| {
                 let now = start.read(cx).page();
-                this.to_sign_in |= now == Page::ThisComputer && page != now;
-                page = now;
+                if page != now {
+                    // What a form refused says nothing about the next page.
+                    this.refused = None;
+                    this.to_sign_in |= now == Page::ThisComputer;
+                    page = now;
+                }
                 this.focus_sign_in(window, cx);
                 cx.notify();
             }),
@@ -121,6 +128,7 @@ impl ConnectionScreen {
             refused: None,
             adding: false,
             setting_up: false,
+            replacing: false,
             removing: None,
             used,
             to_sign_in: false,
@@ -173,7 +181,9 @@ impl ConnectionScreen {
             for field in self.sign_in_fields().iter().chain(&self.setup_fields()) {
                 field.clear(window, cx);
             }
+            self.refused = None;
             self.setting_up = false;
+            self.replacing = false;
             self.removing = None;
             self.to_sign_in = self.used.is_some();
             self.used = used;
@@ -382,7 +392,27 @@ impl ConnectionScreen {
             kit::paragraphs("connection", said, cx).into_any_element()
         };
         let mut content = vec![said];
-        if can_sign_in && self.setting_up {
+        let replaced = session
+            .replaced()
+            .filter(|_| can_sign_in && !self.replacing);
+        if let Some(replaced) = replaced {
+            let said = text::replaced(replaced);
+            content.push(kit::paragraphs("replaced", said, cx).into_any_element());
+            content.push(
+                kit::action(
+                    "replace-saved",
+                    text::REPLACE_SAVED,
+                    None,
+                    !sending,
+                    cx.listener(|this, _, window, cx| {
+                        this.replacing = true;
+                        this.account_id.focus(window, cx);
+                        cx.notify();
+                    }),
+                )
+                .into_any_element(),
+            );
+        } else if can_sign_in && self.setting_up {
             content.push(self.setup_form(sending, cx));
         } else if can_sign_in {
             content.push(self.sign_in_form(sending, cx));

@@ -175,6 +175,21 @@ pub fn connection(session: &Session, title: &str, profile: Option<&str>) -> Vec<
     }
 }
 
+pub const REPLACE_SAVED: &str = "Replace it and sign in here";
+
+/// What signing in does to the saved cluster whose profile a setting points at
+/// another address, one paragraph each.
+pub fn replaced(row: &ProfileRow) -> Vec<String> {
+    vec![
+        format!(
+            "Signing in here replaces {} on this computer, which is at {}.",
+            in_sentence(row.title()),
+            row.address
+        ),
+        "Its address, certificate and sign-in are forgotten here. The cluster itself keeps running. To keep both, set CANAVERAL_CORE_PROFILE to a new name.".into(),
+    ]
+}
+
 /// The title of the sign-in form.
 pub fn sign_in_to(title: &str) -> String {
     format!("Sign in to {}", in_sentence(title))

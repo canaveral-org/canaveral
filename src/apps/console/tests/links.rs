@@ -126,6 +126,55 @@ async fn a_false_cluster_is_noticed_before_the_sign_in(cx: &mut TestAppContext) 
     assert!(!spoken(cx, window).contains(text::PASSWORD));
 }
 
+/// What a form refused before does not hide what is wrong with the link.
+#[gpui_kit::test]
+async fn an_earlier_refusal_does_not_hide_a_false_cluster(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = first_start(cx, &fixture).await;
+    click(cx, window, "this-computer");
+    click(cx, window, "sign-in");
+    let refused = errors::ACCOUNT_ID_INVALID.what;
+    assert!(spoken(cx, window).contains(refused.as_ref()));
+
+    click(cx, window, "connect-cluster");
+    assert!(!spoken(cx, window).contains(refused.as_ref()));
+    fixture
+        .api
+        .refuse_certificate("getMe", CertificateProblem::Untrusted);
+    paste(cx, window, &shell, &link(HOME));
+    let tree = spoken(cx, window);
+    let wording = errors::certificate(CertificateProblem::Untrusted);
+    assert!(tree.contains(wording.what.as_ref()), "{tree}");
+    assert!(!tree.contains(refused.as_ref()), "{tree}");
+}
+
+/// Every profile that the link changes is named before the person agrees.
+#[gpui_kit::test]
+async fn a_link_names_every_saved_cluster_that_it_moves(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let first = ConnectionLink::parse(&link(HOME), SystemTime::now()).unwrap();
+    let origin = first.addresses()[0].clone();
+    let connected = fixture.profiles.connect(&first, &origin, None, false);
+    let mut second = fixture
+        .profiles
+        .get(connected.unwrap().name())
+        .unwrap()
+        .unwrap();
+    second.name = ProfileName::new("second").unwrap();
+    second.cluster_name = Some("As operator".into());
+    fixture.profiles.save(&second).unwrap();
+    let (window, shell) = first_start(cx, &fixture).await;
+    click(cx, window, "connect-cluster");
+    answer(&fixture);
+    paste(cx, window, &shell, &link("https://192.0.2.9:8443"));
+    let review = cx.update(|cx| Session::global(cx).read(cx).link_review().cloned());
+    let model::LinkKind::Moved { title, from } = review.unwrap().kind else {
+        panic!("the link moves both");
+    };
+    assert!(title.contains("Home lab") && title.contains("As operator"));
+    assert_eq!(from, HOME);
+}
+
 #[gpui_kit::test]
 async fn a_link_that_moves_a_cluster_asks_first_and_signs_out(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_out();
@@ -282,10 +331,19 @@ async fn a_set_address_does_not_get_the_name_of_a_saved_cluster(cx: &mut TestApp
     let (window, _) = open(cx, connection).await;
     settle(cx);
     let tree = spoken(cx, window);
-    let title = text::sign_in_to("https://192.0.2.7:8443");
-    assert!(tree.contains(&title), "{tree}");
     assert!(!tree.contains(&text::sign_in_to("lab")), "{tree}");
     assert!(tree.contains(&text::use_profile("lab")), "{tree}");
+    // Signing in would replace the saved cluster, so the person agrees first.
+    let row = profiles(cx).remove(0);
+    assert!(tree.contains(&text::replaced(&row)[0]), "{tree}");
+    assert!(!tree.contains(text::PASSWORD), "{tree}");
+    assert!(!tree.contains(text::SETUP_SECTION), "{tree}");
+    click(cx, window, "replace-saved");
+    let tree = spoken(cx, window);
+    let title = text::sign_in_to("https://192.0.2.7:8443");
+    assert!(tree.contains(&title), "{tree}");
+    let saved = fixture.profiles.list().unwrap();
+    assert_eq!(saved[0].origin.to_string(), "https://canaveral.example");
 }
 
 #[gpui_kit::test]

@@ -536,17 +536,18 @@ impl ProfileStore {
     }
 }
 
-/// The first of the link's [`ProfileStore::known`] profiles that gets another
+/// Those of the link's [`ProfileStore::known`] profiles that get another
 /// address or certificate when the link is used at `origin`. The person must
-/// agree to that before [`ProfileStore::connect`] replaces it.
+/// agree to that before [`ProfileStore::connect`] replaces them.
 pub fn moved_by<'a>(
     known: &'a [Profile],
     link: &ConnectionLink,
     origin: &ApiOrigin,
-) -> Option<&'a Profile> {
+) -> Vec<&'a Profile> {
     known
         .iter()
-        .find(|profile| is_moved(known, profile, link, origin))
+        .filter(|profile| is_moved(known, profile, link, origin))
+        .collect()
 }
 
 /// The first one is the one to use from here, and its address was asked first.

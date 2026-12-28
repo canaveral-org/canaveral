@@ -247,15 +247,23 @@ async fn read(text: &str, profiles: ProfileStore, clients: &Clients) -> Result<R
         })
         .await
         .map_err(errors::link)?;
-    let kind = match (moved_by(&known, &link, &origin), known.first()) {
-        (Some(profile), _) => LinkKind::Moved {
+    let moved = moved_by(&known, &link, &origin);
+    let kind = match (moved.is_empty(), known.first()) {
+        // A cluster can be saved under several profiles: all of them change.
+        (false, _) => {
+            let mut from: Vec<_> = moved.iter().map(|it| it.origin.to_string()).collect();
+            from.sort();
+            from.dedup();
+            let titles: Vec<_> = moved.iter().map(|it| it.title()).collect();
+            LinkKind::Moved {
+                title: titles.join(" and "),
+                from: from.join(" and "),
+            }
+        }
+        (true, Some(profile)) => LinkKind::Saved {
             title: profile.title().to_owned(),
-            from: profile.origin.to_string(),
         },
-        (None, Some(profile)) => LinkKind::Saved {
-            title: profile.title().to_owned(),
-        },
-        (None, None) => LinkKind::New,
+        (true, None) => LinkKind::New,
     };
     let review = LinkReview {
         name: link.name().to_owned(),
