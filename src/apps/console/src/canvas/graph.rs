@@ -30,11 +30,15 @@ pub struct BlockPosition {
 }
 
 impl BlockPosition {
+    /// Further out, places would no longer be exact enough to draw.
+    const FURTHEST: f32 = 1_000_000.;
+
     fn validate(self) -> Result<(), Refusal> {
-        if self.x.is_finite() && self.y.is_finite() {
+        // A number that is not finite is not within it either.
+        if [self.x, self.y].iter().all(|at| at.abs() <= Self::FURTHEST) {
             Ok(())
         } else {
-            Err(Refusal::new("This block position is not finite."))
+            Err(Refusal::new("This place is too far away for a block."))
         }
     }
 }
@@ -121,6 +125,13 @@ pub struct Connection {
     pub start: Endpoint,
     pub end: Endpoint,
     pub state: ConnectionState,
+}
+
+impl Connection {
+    /// Whether it is between these ports, in either direction.
+    fn joins(&self, one: &Endpoint, other: &Endpoint) -> bool {
+        (&self.start == one && &self.end == other) || (&self.start == other && &self.end == one)
+    }
 }
 
 struct ResolvedPort<'a> {
@@ -374,13 +385,17 @@ impl Canvas {
     }
 
     /// Record a connection that already exists in the app. No provider is
-    /// asked and no port is too full, but the ports must exist and match.
+    /// asked and no port is too full, but the ports must exist and match. It
+    /// takes the place of a draft between the same ports.
     pub fn observe_connection(
         &mut self,
         start: Endpoint,
         end: Endpoint,
     ) -> Result<ConnectionId, Refusal> {
         matching(self.port(&start)?.port, self.port(&end)?.port)?;
+        self.connections.retain(|_, connection| {
+            connection.state != ConnectionState::Draft || !connection.joins(&start, &end)
+        });
         self.vacant(&start, &end, None)?;
         self.connect(start, end, ConnectionState::Real)
     }
@@ -738,8 +753,7 @@ impl Canvas {
         if self.connections.iter().any(|(id, connection)| {
             Some(*id) != except
                 && !matches!(connection.state, ConnectionState::Failed(_))
-                && ((&connection.start == start && &connection.end == end)
-                    || (&connection.start == end && &connection.end == start))
+                && connection.joins(start, end)
         }) {
             return Err(Refusal::new("These ports are already connected."));
         }

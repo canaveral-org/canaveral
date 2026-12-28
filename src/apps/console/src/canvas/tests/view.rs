@@ -420,7 +420,7 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
         // Without a target there is nothing to connect.
         keys(&["c", "enter"], window, cx);
         assert!(stage.drafts(cx).is_empty());
-        keys(&["c", "down", "enter"], window, cx);
+        keys(&["c", "down", "down", "enter"], window, cx);
         assert_eq!(stage.drafts(cx).len(), 1);
         // Shift also passes the ports that do not fit, and says why not.
         keys(&["c", "shift-up"], window, cx);
@@ -450,6 +450,157 @@ fn everything_works_with_only_the_keyboard(cx: &mut TestAppContext) {
     let opened = |event: &&CanvasEvent| matches!(event, CanvasEvent::Open(_));
     let opened: Vec<_> = events.iter().filter(opened).collect();
     assert_eq!(opened, [&CanvasEvent::Open(OTHER_COUNTER)]);
+}
+
+#[gpui_kit::test]
+fn from_far_away_a_press_beside_a_port_is_for_the_block(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        for zoom in [0.1, 0.22, 0.4] {
+            stage.view.update(cx, |view, cx| {
+                view.select(None, cx);
+                view.zoom_to(zoom, cx);
+            });
+            window.render_frame(cx);
+            // The port is at the edge, 28 below the top.
+            let from = stage.on(COUNTER, 225. * zoom, 28. * zoom, cx);
+            let to = stage.on(READOUT, 60. * zoom, 28. * zoom, cx);
+            click(from, Modifiers::none(), window, cx);
+            assert_eq!(stage.selection(cx), [COUNTER]);
+            click(to, Modifiers::none(), window, cx);
+            assert_eq!(stage.selection(cx), [READOUT]);
+
+            press(from, Modifiers::none(), window, cx);
+            glide(from, to, window, cx);
+            release(to, window, cx);
+            assert!(stage.position(COUNTER, cx).0 > 100.);
+            keys(&["secondary-z"], window, cx);
+            assert_eq!(stage.position(COUNTER, cx), (0., 0.));
+        }
+    });
+    let drafted = |event: &CanvasEvent| matches!(event, CanvasEvent::Drafted(_));
+    assert!(!events.iter().any(drafted));
+}
+
+#[gpui_kit::test]
+fn a_block_that_is_hidden_while_selecting_stays_out_of_it(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        let hide = |answer: Option<(Action, Option<Result<(), Refusal>>)>, cx: &mut App| {
+            stage.readout.action_override.replace(answer);
+            stage.refresh(cx);
+        };
+        let look = Some((Action::Look, Some(Err(Refusal::new("Not for you.")))));
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        assert!(stage.view.read(cx).spoken.contains("Readout"));
+        let from = stage.on(COUNTER, 300., 150., cx);
+        let to = from + point(px(20.), px(10.));
+        press(from, Modifiers::shift(), window, cx);
+        hide(look.clone(), cx);
+        assert!(stage.view.read(cx).spoken.is_empty());
+        glide(from, to, window, cx);
+        release(to, window, cx);
+        assert!(stage.selection(cx).is_empty());
+        keys(&["enter"], window, cx);
+
+        // The same for a press on one of several.
+        hide(None, cx);
+        keys(&["secondary-a"], window, cx);
+        let at = stage.on(READOUT, 60., 30., cx);
+        press(at, Modifiers::none(), window, cx);
+        hide(look.clone(), cx);
+        release(at, window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER, OTHER_COUNTER]);
+
+        // The host has not refreshed yet.
+        hide(None, cx);
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        stage.readout.action_override.replace(look);
+        keys(&["enter"], window, cx);
+        assert_eq!(stage.notice(cx).as_deref(), Some("Not for you."));
+    });
+    let opened = |event: &CanvasEvent| matches!(event, CanvasEvent::Open(_));
+    assert!(!events.iter().any(opened));
+}
+
+#[gpui_kit::test]
+fn keys_select_any_of_the_blocks_and_move_them_together(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.view.update(cx, |view, cx| {
+            let place = BlockPosition { x: 800., y: 0. };
+            view.update(cx, |canvas| {
+                canvas.observe_block_at(FAR, counter::KIND, place)
+            })
+            .unwrap();
+            view.select(Some(COUNTER), cx);
+        });
+        window.render_frame(cx);
+        keys(&["shift-right"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER, READOUT]);
+        let spoken = stage.view.read(cx).spoken.clone();
+        assert_eq!(spoken.as_ref(), "Readout, not connected, 2 blocks selected");
+        // The keys go on from the one that was taken out.
+        keys(&["space"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+        keys(&["shift-right"], window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER, FAR]);
+
+        keys(&["alt-down"], window, cx);
+        assert_eq!(stage.position(COUNTER, cx), (0., 10.));
+        assert_eq!(stage.position(READOUT, cx), (400., 0.));
+        assert_eq!(stage.position(FAR, cx), (800., 10.));
+
+        keys(&["left"], window, cx);
+        assert_eq!(stage.selection(cx), [READOUT]);
+    });
+}
+
+#[gpui_kit::test]
+fn keys_reach_ports_out_of_view_and_a_nudge_keeps_the_choice(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        stage.view.update(cx, |view, cx| {
+            let place = BlockPosition { x: 90_000., y: 0. };
+            view.update(cx, |canvas| {
+                canvas.observe_block_at(FAR, readout::KIND, place)
+            })
+            .unwrap();
+            view.select(Some(COUNTER), cx);
+        });
+        window.render_frame(cx);
+        let target = |cx: &App| {
+            let view = stage.view.read(cx);
+            let Gesture::Connect(connect) = &view.gesture else {
+                return None;
+            };
+            connect.target.map(|tip| view.scene.endpoint(tip).block)
+        };
+        // The readout beside it has two ports that fit, and comes first.
+        keys(&["c", "right", "right"], window, cx);
+        assert_eq!(target(cx), Some(READOUT));
+        keys(&["right"], window, cx);
+        assert_eq!(target(cx), Some(FAR));
+        let shown = stage.view.read(cx).block_bounds(FAR).unwrap();
+        assert!(stage.view.read(cx).bounds.intersects(&shown));
+
+        let nudge = |by: f32, window: &mut Window, cx: &mut App| {
+            let event = MouseMoveEvent {
+                position: point(px(20. + by), px(20.)),
+                pressed_button: None,
+                modifiers: Modifiers::none(),
+            };
+            window.dispatch_event(PlatformInput::MouseMove(event), cx);
+            window.render_frame(cx);
+        };
+        nudge(0., window, cx);
+        nudge(2., window, cx);
+        assert_eq!(target(cx), Some(FAR));
+        nudge(9., window, cx);
+        assert_eq!(target(cx), None);
+        keys(&["right", "enter"], window, cx);
+        assert_eq!(stage.drafts(cx).len(), 1);
+    });
 }
 
 #[gpui_kit::test]

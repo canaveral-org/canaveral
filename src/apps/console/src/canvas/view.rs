@@ -27,6 +27,7 @@ use crate::{
 
 /// How close on screen counts as being in line with another block.
 const SNAP_REACH: f32 = 6.;
+const PORT_REACH: f32 = 11.;
 const GLIDE: Duration = Duration::from_millis(180);
 const PULSE: Duration = Duration::from_millis(1600);
 
@@ -51,6 +52,8 @@ pub struct CanvasView {
     /// None follows the window.
     appearance: Option<Appearance>,
     pub(super) selection: BTreeSet<BlockId>,
+    /// The block the arrow keys go on from. It may be out of the selection.
+    pub(super) current: Option<BlockId>,
     pub(super) selected_line: Option<ConnectionId>,
     pub(super) hovered: Option<BlockId>,
     pub(super) hovered_port: Option<Tip>,
@@ -116,6 +119,9 @@ pub(super) struct Connect {
     pub target: Option<Tip>,
     /// Where the button went down in the viewport, while it is down.
     pub pressed: Option<Place>,
+    /// Where the pointer rests in the viewport while keys choose. It takes
+    /// over again once it really moves.
+    pub rest: Option<Place>,
     start: Endpoint,
     /// Asked once for each port that shows, until an answer may have changed.
     answers: HashMap<Tip, Result<(), Refusal>>,
@@ -172,6 +178,7 @@ impl CanvasView {
             camera: Camera::default(),
             appearance: None,
             selection: BTreeSet::new(),
+            current: None,
             selected_line: None,
             hovered: None,
             hovered_port: None,
@@ -216,17 +223,29 @@ impl CanvasView {
                     Some(ConnectionState::Failed(refusal)) => Some(refusal.clone()),
                     _ => None,
                 });
-        if let Some(refusal) = failed {
-            self.refuse(refusal);
-        }
         let chosen = match &self.gesture {
             Gesture::Connect(connect) if connect.pointer.is_none() => {
                 connect.target.map(|tip| self.scene.endpoint(tip))
             }
             _ => None,
         };
+        let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
-        self.selection.retain(|&id| self.scene.node(id).is_some());
+        let shown = |id: BlockId| self.scene.node(id).is_some();
+        if !before.into_iter().all(shown) {
+            // The last words may be about a block that is hidden now.
+            self.spoken = SharedString::default();
+        }
+        self.selection.retain(|&id| shown(id));
+        self.current = self.current.filter(|&id| shown(id));
+        match &mut self.gesture {
+            Gesture::Band { kept, .. } => kept.retain(|&id| shown(id)),
+            Gesture::Press { block, .. } if !shown(*block) => self.gesture = Gesture::Idle,
+            _ => {}
+        }
+        if let Some(refusal) = failed {
+            self.refuse(refusal);
+        }
         self.selected_line = self
             .selected_line
             .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
@@ -279,17 +298,38 @@ impl CanvasView {
 
     /// Selects one block and shows it, or selects none.
     pub fn select(&mut self, block: Option<BlockId>, cx: &mut Context<Self>) {
-        self.selection = block
-            .into_iter()
-            .filter(|&id| self.scene.node(id).is_some())
-            .collect();
+        self.current = block.filter(|&id| self.scene.node(id).is_some());
+        self.selection = self.current.into_iter().collect();
         self.selected_line = None;
-        let shown = block.and_then(|id| self.scene.node(id));
-        if let Some(node) = shown {
+        if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
             let area = node.area;
             self.spoken = self.describe(node).into();
             self.reveal(area, cx);
         }
+        cx.emit(CanvasEvent::Selected);
+        cx.notify();
+    }
+
+    /// Adds a block to the selection or takes it out, and shows it.
+    pub(super) fn choose(&mut self, block: BlockId, chosen: bool, cx: &mut Context<Self>) {
+        let Some(node) = self.scene.node(block) else {
+            return;
+        };
+        let (area, words) = (node.area, self.describe(node));
+        if chosen {
+            self.selection.insert(block);
+        } else {
+            self.selection.remove(&block);
+        }
+        self.current = Some(block);
+        self.selected_line = None;
+        let state = if chosen { "" } else { "not selected, " };
+        let count = match self.selection.len() {
+            1 => "1 block selected".into(),
+            count => format!("{count} blocks selected"),
+        };
+        self.say(format!("{words}, {state}{count}"));
+        self.reveal(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
     }
@@ -457,6 +497,7 @@ impl CanvasView {
             pointer: pointer.map(|at| self.camera.to_canvas(at)),
             target: None,
             pressed: pointer,
+            rest: None,
             start,
             answers: HashMap::new(),
         });
@@ -466,11 +507,15 @@ impl CanvasView {
     /// Asks each port that shows whether the line may end there.
     pub(super) fn ask(&mut self) {
         let shown = self.camera.shown(self.viewport()).grown(16.);
+        self.ask_where(|node| node.area.meets(&shown));
+    }
+
+    pub(super) fn ask_where(&mut self, wanted: impl Fn(&Node) -> bool) {
         let Gesture::Connect(connect) = &mut self.gesture else {
             return;
         };
         for (index, node) in self.scene.nodes.iter().enumerate() {
-            if !node.area.meets(&shown) {
+            if !wanted(node) {
                 continue;
             }
             for dot in 0..node.dots.len() {
@@ -495,7 +540,7 @@ impl CanvasView {
         let target = chosen.or_else(|| {
             let at = connect.pointer?;
             let from = connect.from;
-            let near = |reach, wanted: &dyn Fn(Tip) -> bool| {
+            let near = |reach: f32, wanted: &dyn Fn(Tip) -> bool| {
                 self.port_near(self.camera.to_view(at), reach, |tip| {
                     tip != from && wanted(tip)
                 })
@@ -548,19 +593,28 @@ impl CanvasView {
     }
 
     pub(super) fn open(&mut self, id: BlockId, cx: &mut Context<Self>) {
-        match self.canvas.action(id, Action::Open) {
+        let asked = [Action::Look, Action::Open]
+            .into_iter()
+            .try_for_each(|action| self.canvas.action(id, action));
+        match asked {
             Ok(()) => cx.emit(CanvasEvent::Open(id)),
             Err(refusal) => self.refuse(refusal),
         }
         cx.notify();
     }
 
-    /// The nearest port within `reach` of a place in the viewport.
-    pub(super) fn port_at(&self, at: Place, reach: f32) -> Option<Tip> {
-        self.port_near(at, reach, |_| true)
+    /// The port to start a line from at a place in the viewport. From far
+    /// away there is none, because a block is too small to be pressed beside it.
+    pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
+        (self.camera.zoom >= paint::NAMELESS)
+            .then(|| self.port_near(at, PORT_REACH, |_| true))
+            .flatten()
     }
 
+    /// The nearest port to a place in the viewport. The reach is for 100%, and
+    /// smaller when the blocks are.
     fn port_near(&self, at: Place, reach: f32, wanted: impl Fn(Tip) -> bool) -> Option<Tip> {
+        let reach = reach * self.camera.zoom.min(1.);
         let mut best = None;
         for (node, content) in self.scene.nodes.iter().enumerate() {
             for (dot, content) in content.dots.iter().enumerate() {

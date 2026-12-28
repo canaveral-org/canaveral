@@ -355,12 +355,25 @@ fn a_connection_from_the_app_is_real_without_asking_and_can_go_again() {
     // A reply for a line that is gone changes nothing.
     counter.rule_override.replace(None);
     let spare = endpoint(READOUT, readout::MULTIPLE_INPUT);
-    let busy = canvas.draft_connection(start, spare).unwrap();
+    let busy = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
     canvas.submit_connection(busy).unwrap();
+    assert!(canvas
+        .observe_connection(start.clone(), spare.clone())
+        .is_err());
     canvas.forget_connection(busy).unwrap();
     let submission = counter.submissions.borrow()[0].0;
     assert!(canvas.finish_connection(submission, Ok(())).is_err());
     assert_eq!(canvas.visible_connections().count(), 1);
+
+    // Someone else made the line that is still a draft here.
+    let draft = canvas
+        .draft_connection(start.clone(), spare.clone())
+        .unwrap();
+    let real = canvas.observe_connection(spare, start).unwrap();
+    assert_eq!(canvas.connection_state(draft), None);
+    assert_eq!(canvas.connection_state(real), Some(&ConnectionState::Real));
 }
 
 #[test]
@@ -432,9 +445,11 @@ fn denied_or_invalid_moves_preserve_position_and_undo_history() {
     };
     let unknown = BlockId(9);
     assert!(canvas.move_block(unknown, destination).is_err());
-    assert!(canvas
-        .observe_block_at(unknown, "unknown", invalid)
-        .is_err());
+    let far = BlockPosition { x: 0.0, y: -1e12 };
+    for place in [invalid, far] {
+        assert!(canvas.observe_block_at(unknown, "unknown", place).is_err());
+        assert!(canvas.move_block(COUNTER, place).is_err());
+    }
     assert_eq!(canvas.block_position(unknown), None);
     canvas.observe_block(unknown, "unknown").unwrap();
     assert!(canvas.move_block(unknown, destination).is_err());
