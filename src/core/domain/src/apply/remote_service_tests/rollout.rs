@@ -63,6 +63,11 @@ fn a_change_replaces_every_copy_while_as_many_keep_serving() {
         assert_eq!(generations(&cluster, replicas), vec![new; replicas.into()]);
         assert_eq!(cluster.serving(service).len(), usize::from(replicas));
         assert_eq!(cluster.moves(), ServiceMoves::default(), "no extra copy");
+        assert_eq!(
+            container::rollout::rollout(&cluster.tx, service).unwrap(),
+            ServiceRollout::default(),
+            "the earlier settings are gone"
+        );
     }
 }
 
@@ -173,14 +178,6 @@ fn kept(cluster: &Cluster) -> usize {
         .len()
 }
 
-fn versions(cluster: &Cluster) -> Vec<Version> {
-    container::rollout::history(&cluster.tx, cluster.service())
-        .unwrap()
-        .versions
-        .into_keys()
-        .collect()
-}
-
 /// Edits the only container of the service.
 fn edit_container(cluster: &mut Cluster, field: &str, value: serde_json::Value) {
     let object = cluster.service();
@@ -221,38 +218,6 @@ fn other_ports_stop_every_copy_first() {
     assert_eq!(kept(&cluster), 0, "no copy stays on the old port");
     cluster.settle(0);
     assert_eq!(cluster.serving(object).len(), 3);
-}
-
-#[test]
-fn only_a_change_of_settings_makes_a_version() {
-    let mut cluster = Cluster::new(&HOSTS, 3);
-    let first = copies(&cluster, 3)[0].0;
-    let stopped = |value: bool| json!({"workload": {"config": {"stopped": value}}});
-    scale(&mut cluster, 2);
-    cluster.settle(2);
-    edit(&mut cluster, stopped(true));
-    cluster.control();
-    edit(&mut cluster, stopped(false));
-    cluster.settle(0);
-    assert!(versions(&cluster).is_empty(), "the settings are the same");
-    edit(&mut cluster, stopped(true));
-    cluster.settle(0);
-    rename(&mut cluster, "renamed");
-    let kept = versions(&cluster);
-    assert_eq!(kept.len(), 1, "an edit of a stopped service counts");
-    assert!(kept[0] >= first);
-}
-
-#[test]
-fn only_the_latest_versions_are_kept() {
-    let mut cluster = Cluster::new(&HOSTS, 1);
-    let mut made = Vec::new();
-    for number in 0..14 {
-        made.push(rename(&mut cluster, &format!("name-{number}")));
-    }
-    // The last one is current, not an earlier version.
-    made.pop();
-    assert_eq!(versions(&cluster), made[made.len() - 10..]);
 }
 
 /// The hosts are full, so the new copies take the places of the old ones.

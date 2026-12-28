@@ -194,10 +194,10 @@ pub(crate) fn slot_resource<'a>(
     replica: u16,
 ) -> StorageResult<Cow<'a, PermanentResource>> {
     Ok(
-        match container::rollout::kept_version(reader, object, value, replica)? {
-            Some(version) => {
+        match container::rollout::earlier(reader, object, value, replica)? {
+            Some((generation, earlier)) => {
                 let mut slot = value.clone();
-                slot.generation = version.generation;
+                slot.generation = generation;
                 // How many copies there are is never part of a version.
                 slot.spec = version.spec.with_replica_count(value.spec.replica_count());
                 Cow::Owned(slot)

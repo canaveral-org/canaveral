@@ -1,15 +1,14 @@
 //! The earlier settings of a service, and the copies that still run them.
 //!
 //! A change replaces copies one by one, so for a while a service has copies
-//! of two generations. [`kept_version`] names the settings a slot stays on.
+//! of two generations. [`earlier`] names the settings a slot stays on.
 //! Every check of one slot reads them through `permanent::slot_resource`.
 //! Which copy goes next is decided in [`super::change`].
 
 use super::{moves, ServiceView};
 use crate::apply::*;
-use crate::{MAX_SERVICE_VERSIONS, SETTLE_SECONDS};
+use crate::SETTLE_SECONDS;
 use canaveral_domain_container::IMAGE_LOOKUP_SLOT;
-use std::collections::BTreeSet;
 
 pub(in crate::apply) fn rollout(
     reader: &dyn Reader,
@@ -21,59 +20,44 @@ pub(in crate::apply) fn rollout(
     }
 }
 
-pub(in crate::apply) fn history(
-    reader: &dyn Reader,
-    object: Object,
-) -> StorageResult<ServiceHistory> {
-    match ServiceView::of(object) {
-        Some(service) => service.history(&OwnerView::reader(reader)),
-        None => Ok(ServiceHistory::default()),
-    }
-}
-
-/// The generation the slot `replica` runs, when it is not the current one.
-fn earlier_generation(
-    reader: &dyn Reader,
-    object: Object,
-    replica: u16,
-) -> StorageResult<Option<Version>> {
-    if let Some(standin) = moves::moves(reader, object)?.standins.get(&replica) {
-        return Ok(Some(standin.generation));
-    }
-    Ok(rollout(reader, object)?.kept.get(&replica).copied())
-}
-
-/// The earlier settings the slot `replica` still runs, or `None` when it runs
-/// the current ones.
-pub(in crate::apply) fn kept_version(
+/// The earlier settings the slot `replica` still runs with their generation, or
+/// `None` when it runs the current ones.
+pub(in crate::apply) fn earlier(
     reader: &dyn Reader,
     object: Object,
     value: &PermanentResource,
     replica: u16,
-) -> StorageResult<Option<ServiceVersion>> {
-    let Some(generation) = earlier_generation(reader, object, replica)?
+) -> StorageResult<Option<(Version, EarlierSettings)>> {
+    let mut rollout = rollout(reader, object)?;
+    let kept = rollout.kept.get(&replica).copied();
+    let standin = moves::moves(reader, object)?
+        .standins
+        .get(&replica)
+        .map(|copy| copy.generation);
+    let Some(generation) = standin
+        .or(kept)
         .filter(|generation| *generation != value.generation)
     else {
         return Ok(None);
     };
-    match history(reader, object)?.versions.remove(&generation) {
-        Some(version) => Ok(Some(version)),
-        // An extra copy that has to go does not hold on to its version.
-        None if rollout(reader, object)?.kept.contains_key(&replica) => Err(StoreError::Corrupt),
-        None => Ok(None),
+    match rollout.settings.remove(&generation) {
+        Some(settings) => Ok(Some((generation, settings))),
+        // An extra copy that has to go does not hold on to its settings.
+        None if kept.is_none() => Ok(None),
+        None => Err(StoreError::Corrupt),
     }
 }
 
-/// The images an earlier generation of the service ran.
+/// The images an earlier generation of the service runs.
 pub(in crate::apply) fn images(
     reader: &dyn Reader,
     object: Object,
     generation: Version,
 ) -> StorageResult<Option<ServiceImages>> {
-    Ok(history(reader, object)?
-        .versions
+    Ok(rollout(reader, object)?
+        .settings
         .remove(&generation)
-        .and_then(|version| version.images))
+        .and_then(|settings| settings.images))
 }
 
 /// Whether the slot looks up images for the others. Slot 0 does, but not while
@@ -117,15 +101,15 @@ pub(in crate::apply) fn outdated(
     if rollout.restart_from.is_some_and(|from| generation < from) {
         return Ok(true);
     }
-    let version = history(reader, object)?
-        .versions
-        .remove(&generation)
+    let earlier = rollout
+        .settings
+        .get(&generation)
         .ok_or(StoreError::Corrupt)?;
     let images = storage::pinned_images(reader, object, value.generation)?;
     Ok(
-        version.spec.with_replica_count(1) != value.spec.with_replica_count(1)
+        earlier.spec.with_replica_count(1) != value.spec.with_replica_count(1)
             || images.is_none()
-            || images != version.images,
+            || images != earlier.images,
     )
 }
 
@@ -153,8 +137,8 @@ fn one_by_one(
         && permanent::protection(reader, object)? == PermanentProtection::Local)
 }
 
-/// Records what an edit from `earlier` to `value` leaves running, and the
-/// settings it replaces. Returns the slots that stay on earlier settings.
+/// Records what an edit from `earlier` to `value` leaves running. Returns the
+/// slots that stay on earlier settings.
 pub(in crate::apply) fn begin(
     plan: &mut Plan,
     reader: &impl Reader,
@@ -187,24 +171,23 @@ pub(in crate::apply) fn begin(
                 next.kept.insert(slot, generation);
             }
         }
+        for &generation in next.kept.values() {
+            let settings = if generation == earlier.generation {
+                EarlierSettings {
+                    spec: earlier.spec.clone(),
+                    images: storage::pinned_images(reader, object, generation)?,
+                }
+            } else {
+                before
+                    .settings
+                    .get(&generation)
+                    .ok_or(StoreError::Corrupt)?
+                    .clone()
+            };
+            next.settings.insert(generation, settings);
+        }
     }
     plan.stage(service.stage_rollout(next.clone()));
-    // Starting, stopping and scaling keep the settings.
-    if next.kept.is_empty()
-        && earlier.spec.with_replica_count(1) == value.spec.with_replica_count(1)
-    {
-        return Ok(next);
-    }
-    let mut history = history(reader, object)?;
-    let version = ServiceVersion {
-        generation: earlier.generation,
-        spec: earlier.spec.clone(),
-        images: storage::pinned_images(reader, object, earlier.generation)?,
-        made_at: None,
-    };
-    let in_use = next.kept.values().copied().collect();
-    remember(&mut history, version, &in_use);
-    plan.stage(service.stage_history(history));
     Ok(next)
 }
 
@@ -322,6 +305,10 @@ pub(in crate::apply) fn release(
     if rollout.kept.remove(&replica).is_none() {
         return Ok(());
     }
+    let kept: std::collections::BTreeSet<_> = rollout.kept.values().copied().collect();
+    rollout
+        .settings
+        .retain(|generation, _| kept.contains(generation));
     // What stood in this slot before says nothing about the next copy.
     rollout.settling.remove(&replica);
     if rollout.kept.is_empty() {
@@ -335,26 +322,9 @@ pub(in crate::apply) fn release(
     Ok(())
 }
 
-/// Forgets the versions of a deleted service.
+/// Forgets the change of a deleted service.
 pub(in crate::apply) fn forget(plan: &mut Plan, object: Object) {
     if let Some(service) = ServiceView::of(object) {
         plan.stage(service.stage_rollout(ServiceRollout::default()));
-        plan.stage(service.stage_history(ServiceHistory::default()));
-    }
-}
-
-/// Adds `version` and forgets the oldest versions above the limit, except
-/// those that a slot is still on.
-fn remember(history: &mut ServiceHistory, version: ServiceVersion, in_use: &BTreeSet<Version>) {
-    history.versions.insert(version.generation, version);
-    let spare: Vec<_> = history
-        .versions
-        .keys()
-        .copied()
-        .filter(|generation| !in_use.contains(generation))
-        .collect();
-    let surplus = spare.len().saturating_sub(MAX_SERVICE_VERSIONS);
-    for generation in &spare[..surplus] {
-        history.versions.remove(generation);
     }
 }

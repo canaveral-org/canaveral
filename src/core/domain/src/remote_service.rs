@@ -86,10 +86,6 @@ pub struct WithdrawnSlot {
     pub revision: Version,
 }
 
-/// How many earlier versions of a service's settings are kept, besides those
-/// that a copy still runs.
-pub const MAX_SERVICE_VERSIONS: usize = 10;
-
 /// Which copies of a service still run earlier settings, while a change
 /// replaces them one by one.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -98,6 +94,9 @@ pub struct ServiceRollout {
     /// Desired slots that stay on an earlier generation, with that
     /// generation. A slot that is not named runs the current settings.
     pub kept: BTreeMap<u16, Version>,
+    /// The settings of those generations. They go when no slot needs them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<Version, EarlierSettings>,
     /// A restart asked for new copies from this generation on. An earlier
     /// copy has to go even when its settings are the same.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,26 +121,14 @@ pub struct SettlingCopy {
 /// How long a new copy without a health check has to keep running.
 pub const SETTLE_SECONDS: Timestamp = 10;
 
-/// Settings a service had before the current ones.
+/// Settings that a copy of a service still runs after a change.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ServiceVersion {
-    pub generation: Version,
+#[serde(deny_unknown_fields)]
+pub struct EarlierSettings {
     pub spec: PermanentSpec,
-    /// The images this version ran, when they had been resolved.
+    /// The images they were resolved to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub images: Option<ServiceImages>,
-    /// When these settings were made. Unknown for a service from before
-    /// versions were kept.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub made_at: Option<Timestamp>,
-}
-
-/// The earlier settings of a service, by generation.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ServiceHistory {
-    pub versions: BTreeMap<Version, ServiceVersion>,
 }
 
 /// The next step that moves a service off a draining host.

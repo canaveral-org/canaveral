@@ -60,7 +60,6 @@ container_value!(u16 => ServiceReplicaSpan);
 container_value!(RemoteProgress => RemoteProgress);
 container_value!(ServiceMoves => ServiceMoves);
 container_value!(ServiceRollout => ServiceRollout);
-container_value!(ServiceHistory => ServiceHistory);
 
 impl ContainerValue for Health {
     fn decode(record: Record) -> StorageResult<Self> {
@@ -155,10 +154,6 @@ container_key!(
 container_key!(
     /// The slots of a service that still run earlier settings.
     RolloutKey(object: Object) => ServiceRollout, ServiceRollout
-);
-container_key!(
-    /// The earlier settings of a service.
-    HistoryKey(object: Object) => ServiceHistory, ServiceHistory
 );
 
 /// Container's typed read and staging port for one service's by-kind
@@ -268,20 +263,6 @@ impl ServiceView {
     pub(in crate::apply) fn stage_rollout(self, rollout: ServiceRollout) -> Staged {
         let value = (rollout != ServiceRollout::default()).then_some(rollout);
         Staged::new(RolloutKey(self.object), value)
-    }
-
-    /// The service's earlier settings.
-    pub(in crate::apply) fn history(self, view: &OwnerView<'_>) -> StorageResult<ServiceHistory> {
-        Ok(view
-            .get(&HistoryKey(self.object))?
-            .flatten()
-            .unwrap_or_default())
-    }
-
-    /// Stages the service's earlier settings; an empty value prunes the row.
-    pub(in crate::apply) fn stage_history(self, history: ServiceHistory) -> Staged {
-        let value = (history != ServiceHistory::default()).then_some(history);
-        Staged::new(HistoryKey(self.object), value)
     }
 }
 
