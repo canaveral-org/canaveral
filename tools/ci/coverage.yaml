@@ -12537,6 +12537,7 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_report_holds_what_could_be_read_and_replaces_no_file
           - canaveral-bin::cli::direct::tests::keys_are_for_one_machine_and_an_unknown_one_lists_the_others
           - canaveral-bin::cli::direct::tests::an_address_gets_the_port_of_the_machine
+          - canaveral-bin::cli::cluster::tests::a_machine_that_is_off_was_asked_nothing
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage

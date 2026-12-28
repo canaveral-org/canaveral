@@ -235,19 +235,8 @@ async fn once<T: 'static>(
 ) -> Result<Value, Failure> {
     // Chosen here, because a repeat needs it also when the machine is silent.
     let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
-    let unsure = |start| Failure::Uncertain {
-        operation_id: Some(id),
-        start: Some(start),
-        status: None,
-        refusal: None,
-        named: None,
-        version: None,
-        led: Default::default(),
-    };
     let receipt = match api.send(call.operation_id(id)).await {
         Ok(receipt) => receipt,
-        // The connection can end after the machine took the request.
-        Err(Failure::Network) => return Err(unsure(start)),
         Err(Failure::Uncertain {
             operation_id,
             status,
@@ -275,7 +264,15 @@ async fn once<T: 'static>(
             Err(Failure::Machine(receipt))
         }
         // The machine may do it, or may have done it.
-        _ => Err(unsure(start)),
+        _ => Err(Failure::Uncertain {
+            operation_id: Some(id),
+            start: Some(start),
+            status: None,
+            refusal: None,
+            named: None,
+            version: None,
+            led: Default::default(),
+        }),
     }
 }
 
@@ -1025,6 +1022,25 @@ mod tests {
                 assert_eq!((last.body, last.operation_id), (sent.body, Some(id)));
             }
         }
+    }
+
+    #[tokio::test]
+    async fn a_machine_that_is_off_was_asked_nothing() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = port.local_addr().unwrap();
+        drop(port);
+        let keys = canaveral_sdk::MachineKeys {
+            machine: [1; 32],
+            operator: [2; 32].into(),
+        };
+        let api = super::super::direct::open_with(keys, address, None).unwrap();
+        let restart = Node::Restart(Machine {
+            node_id: NODE,
+            boot_id: Some(BOOT),
+        });
+        let failure = restart.run(&api).await.unwrap_err();
+        assert_eq!(failure.exit_code(), 7);
+        assert_eq!(failure.json()["code"], "network_error");
     }
 
     #[tokio::test]

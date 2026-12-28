@@ -107,7 +107,7 @@ pub(super) fn open(
     open_with(keys(&folder()?, machine)?, address, operation_id)
 }
 
-fn open_with(
+pub(super) fn open_with(
     keys: MachineKeys,
     address: SocketAddr,
     operation_id: Option<Uuid>,
