@@ -232,11 +232,11 @@ mod tests {
             json!({
                 "id": "00000000-0000-0000-0000-000000000001",
                 "state": "desired", "usage": usage, "conditions": conditions,
-                "spec": {"name": name, "sizeBytes": 2 << 30, "placement": {"kind": "scheduled"}},
+                "spec": {"name": name, "sizeBytes": 2_u64 << 30, "placement": {"kind": "scheduled"}},
             })
         };
         let list = json!({"items": [
-            volume("orders", json!({"usedBytes": 1 << 30}), json!([])),
+            volume("orders", json!({"usedBytes": 1_u64 << 30}), json!([])),
             volume("logs", Value::Null, json!(["node_full"])),
         ]});
         let text = View::Listing(&VOLUMES).render(&list, Format::Person(Style::default()));

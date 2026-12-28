@@ -12706,6 +12706,7 @@ coverage:
           - command_roundtrip::command_roundtrip
   - capabilities:
       - state:VolumeCondition.NodeFull
+      - state:VolumeEvent.NoRoom
       - feature:volume-waits-for-room
     checks:
       - job: core/foundation-store
