@@ -35,7 +35,7 @@ pub const READER_CHOICE: &str = "Container";
 pub const REPLACE: &str = "New value";
 pub const REPLACE_TITLE: &str = "Give a secret a new value";
 pub const REPLACE_INTRO: &str =
-    "Copies that run now keep the old value until they start again. Restart the service, or stop and start it, to give them the new one.";
+    "Copies that run now keep the old value until they start again. Stop the service and start it again to give them the new one.";
 
 pub const TAKE: &str = "Take away";
 pub const TAKE_TITLE: &str = "Take a secret from the service";

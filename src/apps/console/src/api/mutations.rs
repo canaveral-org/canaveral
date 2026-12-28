@@ -41,6 +41,8 @@ struct Entry {
     /// The `Canaveral-Expires-At` header of the answer: when a credential
     /// that the change issued expires.
     expires_at: Option<u64>,
+    /// Nobody waits for it any more, so it goes once it settles.
+    left: bool,
     /// Owned here, so closing a view does not abort the request.
     _sending: Option<Task<()>>,
 }
@@ -99,6 +101,7 @@ impl Mutations {
                 state: MutationState::Sending,
                 then,
                 expires_at: None,
+                left: false,
                 _sending: None,
             },
         );
@@ -134,6 +137,16 @@ impl Mutations {
         self.entries.remove(&id);
     }
 
+    /// Forgets a change once it settles, after what the application does then,
+    /// or now if it has settled. For one that holds a secret, whose body must
+    /// not stay in memory when nobody can try it again.
+    pub fn leave(&mut self, id: MutationId) {
+        match self.entries.get_mut(&id) {
+            Some(entry) if matches!(entry.state, MutationState::Sending) => entry.left = true,
+            _ => self.forget(id),
+        }
+    }
+
     fn dispatch(&mut self, id: MutationId, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get_mut(&id) else {
             return;
@@ -157,6 +170,11 @@ impl Mutations {
             if let Ok(Some(then)) = then {
                 cx.update(|cx| then(&state, cx));
             }
+            let _ = this.update(cx, |this, _| {
+                if this.entries.get(&id).is_some_and(|entry| entry.left) {
+                    this.forget(id);
+                }
+            });
         }));
         cx.notify();
     }
