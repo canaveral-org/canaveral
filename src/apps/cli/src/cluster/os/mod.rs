@@ -5,6 +5,7 @@ mod disks;
 mod link;
 mod machine;
 mod medium;
+mod reach;
 mod recovery;
 
 use super::{Failure, ProfileStore};
@@ -49,7 +50,8 @@ pub(super) enum Os {
     },
     /// Install Canaveral OS on one disk of one machine, and restart it. The
     /// data of a machine with a security chip (TPM 2.0) is encrypted, and its
-    /// recovery key is saved on this computer.
+    /// recovery key is saved on this computer. So is a key that reaches the
+    /// machine directly when its cluster is down.
     Install {
         /// The approval of the disk, from `canaveral os machines`. It is valid
         /// until the machine starts again or the disk changes.
@@ -140,6 +142,7 @@ impl Os {
                     data,
                     address,
                     recovery_keys: kept("recovery-keys")?,
+                    machines: kept("machines")?,
                 };
                 machine::install(&kept("install-media")?, &order)
             }

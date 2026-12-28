@@ -4,7 +4,9 @@
 use super::{
     link::{find, networks, Link, PORT},
     medium::Record,
-    problem, recovery, Failure, Track,
+    problem,
+    reach::Reach,
+    recovery, Failure, Track,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -43,9 +45,13 @@ enum PlanData<'a> {
         track: Track,
         #[serde(skip_serializing_if = "Option::is_none")]
         recovery_key: Option<String>,
+        operator_keys: [String; 1],
     },
     #[serde(rename_all = "camelCase")]
-    Keep { recovery_keys: Vec<String> },
+    Keep {
+        recovery_keys: Vec<String>,
+        operator_keys: [String; 1],
+    },
 }
 
 #[derive(Serialize)]
@@ -113,6 +119,11 @@ struct Progress {
     problem: Option<Problem>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     warning: Option<String>,
+    /// From the first write on, what to recognise the machine by later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    machine_key: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -259,6 +270,8 @@ pub(super) struct Order {
     pub address: Option<IpAddr>,
     /// The folder with the recovery keys that were made on this computer.
     pub recovery_keys: PathBuf,
+    /// The folder with the keys that reach each machine directly.
+    pub machines: PathBuf,
 }
 
 pub(super) enum Data {
@@ -315,7 +328,8 @@ fn install_at(
         disk.bytes / 1_000_000_000
     );
     let mut key_file = None;
-    let (label, encrypted, data) = match &order.data {
+    let reach;
+    let (name, encrypted, data) = match &order.data {
         Data::New { name, join, track } => {
             if !disk.contents.blank && !order.erase {
                 return Err(problem(format!(
@@ -331,13 +345,15 @@ fn install_at(
             } else {
                 None
             };
+            reach = Reach::create(&order.machines, &order.approval)?;
             let data = PlanData::New {
                 name,
                 join: join.as_deref(),
                 track: *track,
                 recovery_key,
+                operator_keys: [reach.line()],
             };
-            (name.as_str(), encrypted, data)
+            (Some(name.as_str()), encrypted, data)
         }
         Data::Keep { recovery_key } => {
             let Some(state) = &disk.state else {
@@ -356,11 +372,12 @@ fn install_at(
                      it. Give the key with --recovery-key-file"
                 )));
             }
-            (
-                "the machine",
-                state.encrypted,
-                PlanData::Keep { recovery_keys },
-            )
+            reach = Reach::create(&order.machines, &order.approval)?;
+            let data = PlanData::Keep {
+                recovery_keys,
+                operator_keys: [reach.line()],
+            };
+            (None, state.encrypted, data)
         }
     };
     let plan = Plan {
@@ -383,14 +400,25 @@ fn install_at(
     };
     seen.link.send(&Request::Install { plan }).map_err(away)?;
     let mut said = String::new();
+    let mut known: Option<(String, String)> = None;
     loop {
-        let progress = match seen.link.receive().map_err(away)? {
-            Reply::Progress(progress) => progress,
-            Reply::Problem(refusal) => return Err(problem(refusal.message)),
-            Reply::Description(_) => continue,
+        let progress = match seen.link.receive() {
+            Ok(Reply::Progress(progress)) => progress,
+            Ok(Reply::Problem(refusal)) => return Err(problem(refusal.message)),
+            Ok(Reply::Description(_)) => continue,
+            Err(error) => {
+                // It gets the key also when nobody watches.
+                if let Some((id, key)) = &known {
+                    reach.save(id, key, name)?;
+                }
+                return Err(away(error));
+            }
         };
+        if let (Some(id), Some(key)) = (progress.machine_id, progress.machine_key) {
+            known = Some((id, key));
+        }
         if progress.stage != said {
-            eprintln!("{label}: {}", progress.stage);
+            eprintln!("{}: {}", name.unwrap_or("the machine"), progress.stage);
             said.clone_from(&progress.stage);
         }
         match (progress.stage.as_str(), progress.problem) {
@@ -414,8 +442,17 @@ fn install_at(
                 if let Some(path) = key_file {
                     result["recoveryKeyFile"] = json!(path);
                 }
-                if let Some(warning) = progress.warning {
-                    result["warning"] = json!(warning);
+                let mut warnings: Vec<_> = progress.warning.into_iter().collect();
+                if let Some((id, key)) = &known {
+                    result["id"] = json!(id);
+                    // The machine is installed, whatever happens here.
+                    match reach.save(id, key, name) {
+                        Ok(path) => result["directAccessFile"] = json!(path),
+                        Err(error) => warnings.push(error.to_string()),
+                    }
+                }
+                if !warnings.is_empty() {
+                    result["warning"] = json!(warnings.join(". "));
                 }
                 return Ok(result);
             }
@@ -445,7 +482,7 @@ mod tests {
         }})
     }
 
-    fn order(approval: &str, erase: bool) -> Order {
+    fn order(folder: &Path, approval: &str, erase: bool) -> Order {
         Order {
             approval: approval.to_owned(),
             erase,
@@ -456,11 +493,18 @@ mod tests {
             },
             address: None,
             recovery_keys: PathBuf::from("/nowhere"),
+            machines: folder.join("machines"),
         }
     }
 
     fn progress(stage: &str) -> Value {
         json!({ "progress": { "stage": stage, "disk": "SN1" } })
+    }
+
+    /// The same from a machine that chose its name and key.
+    fn named(stage: &str) -> Value {
+        json!({ "progress": { "stage": stage, "disk": "SN1",
+            "machineId": "ab".repeat(16), "machineKey": "cd".repeat(32) } })
     }
 
     fn approval_of(about: &Value) -> String {
@@ -484,24 +528,38 @@ mod tests {
 
     #[test]
     fn the_machine_gets_exactly_what_was_approved() {
+        let folder = tempfile::tempdir().unwrap();
         let seen = about("start-1", false);
         let answers = vec![
             seen.clone(),
-            progress("writing"),
-            progress("writing"),
-            progress("restarting"),
+            progress("checking"),
+            named("writing"),
+            named("writing"),
+            named("restarting"),
         ];
-        let (said, told) = run(answers, &order(&approval_of(&seen), true));
+        let order = order(folder.path(), &approval_of(&seen), true);
+        let (said, told) = run(answers, &order);
         let said = said.unwrap();
         assert_eq!(said["stage"], "restarting");
         assert_eq!(said["encrypted"], false);
+        assert_eq!(said["warning"], json!(null));
+        let access: Value =
+            serde_json::from_slice(&fs::read(said["directAccessFile"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(access["name"], "node-1");
+        assert_eq!(access["machine"], "cd".repeat(32));
+        let line = &told[1]["plan"]["data"]["new"]["operatorKeys"][0];
+        assert!(!told[1]
+            .to_string()
+            .contains(access["operator"].as_str().unwrap()));
         assert_eq!(
             told,
             [
                 json!({ "do": "describe" }),
                 json!({ "do": "install", "plan": {
                     "start": "start-1", "machine": "machine-1", "release": "7",
-                    "data": { "new": { "name": "node-1", "join": "cnv1.abc", "track": "stable" } },
+                    "data": { "new": { "name": "node-1", "join": "cnv1.abc", "track": "stable",
+                        "operatorKeys": [line] } },
                     "disk": { "id": "SN1", "bytes": 64_000_000_000u64, "contents": "d1", "erase": true },
                 }}),
             ]
@@ -513,7 +571,7 @@ mod tests {
         let keys = tempfile::tempdir().unwrap();
         let mut seen = about("start-1", true);
         seen["description"]["machine"]["tpm"] = json!(true);
-        let mut order = order(&approval_of(&seen), false);
+        let mut order = order(keys.path(), &approval_of(&seen), false);
         order.recovery_keys = keys.path().to_owned();
         let answers = vec![seen.clone(), progress("restarting")];
         let (said, told) = run(answers, &order);
@@ -541,7 +599,7 @@ mod tests {
         let keep = |recovery_key| Order {
             data: Data::Keep { recovery_key },
             recovery_keys: keys.path().to_owned(),
-            ..order(&approval, false)
+            ..order(keys.path(), &approval, false)
         };
         let (from_here, given) = (keep(None), keep(Some("given".to_owned())));
 
@@ -562,10 +620,9 @@ mod tests {
                 (&said["dataKept"], &said["encrypted"]),
                 (&json!(true), &json!(encrypted))
             );
-            assert_eq!(
-                told[1]["plan"]["data"],
-                json!({ "keep": { "recoveryKeys": sent } })
-            );
+            let keep = &told[1]["plan"]["data"]["keep"];
+            assert_eq!(keep["recoveryKeys"], sent);
+            assert_eq!(keep["operatorKeys"].as_array().unwrap().len(), 1);
             assert_eq!(told[1]["plan"]["disk"]["erase"], false);
         }
 
@@ -579,20 +636,59 @@ mod tests {
 
     #[test]
     fn nothing_is_asked_of_a_machine_that_changed_or_whose_disk_is_not_empty() {
+        let folder = tempfile::tempdir().unwrap();
         let seen = approval_of(&about("start-1", false));
-        let (said, told) = run(vec![about("start-2", false)], &order(&seen, true));
+        let order = |erase| order(folder.path(), &seen, erase);
+        let (said, told) = run(vec![about("start-2", false)], &order(true));
         assert!(said
             .unwrap_err()
             .contains("no machine has a disk with the approval"));
         assert_eq!(told, [json!({ "do": "describe" })]);
 
-        let (said, told) = run(vec![about("start-1", false)], &order(&seen, false));
+        let (said, told) = run(vec![about("start-1", false)], &order(false));
         assert!(said.unwrap_err().contains("--erase"));
         assert_eq!(told, [json!({ "do": "describe" })]);
     }
 
     #[test]
+    fn the_key_of_a_machine_is_kept_also_when_nobody_sees_the_end() {
+        let folder = tempfile::tempdir().unwrap();
+        let seen = about("start-1", true);
+        let order = order(folder.path(), &approval_of(&seen), false);
+        let path = order.machines.join(format!("{}.json", "ab".repeat(16)));
+
+        // Before the first write there is no machine that knows the key.
+        let (said, _) = run(vec![seen.clone(), progress("checking")], &order);
+        assert!(said.unwrap_err().contains("lost the machine"));
+        assert!(!path.exists());
+        let (said, _) = run(vec![seen.clone(), named("failed")], &order);
+        assert!(said.is_err() && !path.exists());
+
+        let (said, told) = run(vec![seen.clone(), named("writing")], &order);
+        assert!(said.unwrap_err().contains("lost the machine"));
+        assert!(path.exists());
+        let line = told[1]["plan"]["data"]["new"]["operatorKeys"][0].clone();
+        assert!(line.as_str().unwrap().starts_with("ed25519 "));
+
+        // The machine is installed, even if this computer cannot keep the key.
+        let blocked = folder.path().join("blocked");
+        fs::create_dir_all(blocked.join(format!("{}.new", "ab".repeat(16)))).unwrap();
+        let order = Order {
+            machines: blocked,
+            ..order
+        };
+        let (said, _) = run(vec![seen, named("restarting")], &order);
+        let said = said.unwrap();
+        assert!(said["warning"]
+            .as_str()
+            .unwrap()
+            .contains("cannot save the key"));
+        assert_eq!(said["directAccessFile"], json!(null));
+    }
+
+    #[test]
     fn a_refusal_of_the_machine_is_shown() {
+        let folder = tempfile::tempdir().unwrap();
         let seen = about("start-1", true);
         for (answer, words) in [
             (
@@ -607,7 +703,7 @@ mod tests {
         ] {
             let (said, _) = run(
                 vec![seen.clone(), answer],
-                &order(&approval_of(&seen), false),
+                &order(folder.path(), &approval_of(&seen), false),
             );
             assert_eq!(said.unwrap_err(), words);
         }

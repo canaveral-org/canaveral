@@ -118,7 +118,7 @@ fn config(record: &Record) -> Option<Arc<ClientConfig>> {
     Some(Arc::new(config))
 }
 
-fn from_hex(text: &str) -> Option<[u8; 32]> {
+pub(super) fn from_hex(text: &str) -> Option<[u8; 32]> {
     if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
@@ -371,6 +371,10 @@ pub(super) mod tests {
                     if writeln!(link.get_mut(), "{answer}").is_err() {
                         break;
                     }
+                }
+                // Like a machine that goes away, so that nobody waits for more.
+                if many > 1 {
+                    break;
                 }
             }
             asked
