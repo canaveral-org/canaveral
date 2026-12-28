@@ -669,6 +669,7 @@ fn a_card_says_how_a_project_does() {
     // The lists do not say whether an address takes traffic, so that is not
     // left to be guessed from healthy services.
     let mut published = Project::default();
+    published.volume(json!([]));
     published.service("web", &[1]);
     published.route("shop.example", 1, "http");
     assert_eq!(
