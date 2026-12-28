@@ -15630,6 +15630,14 @@ coverage:
         tests:
           - canaverald-bin::tests::raft_logs_from_warn_and_the_daemon_from_info
   - capabilities:
+      - feature:daemon-outlives-its-closed-log
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::tests::no_logger_ends_a_process_whose_log_pipe_is_closed
+          - durable::a_daemon_outlives_the_readers_of_its_output
+          - durable::joined_daemon_reports_over_mtls_and_survives_restart
+  - capabilities:
       - feature:daemon-service-names-diagnostic-log
     checks:
       - job: core/foundation
