@@ -7527,6 +7527,10 @@ coverage:
           - links::the_cluster_on_this_computer_stays_one_step_away
           - links::an_address_with_a_public_certificate_needs_no_file
           - links::a_saved_cluster_comes_before_the_ways_to_another
+          - links::the_last_used_cluster_opens_at_the_next_start
+          - links::a_damaged_last_used_cluster_does_not_open_another
+          - links::a_set_profile_is_not_remembered
+          - links::an_open_console_stays_with_its_cluster
           - links::an_earlier_refusal_does_not_hide_a_false_cluster
           - links::a_link_names_every_saved_cluster_that_it_moves
           - links::a_set_address_does_not_get_the_name_of_a_saved_cluster
@@ -7547,10 +7551,12 @@ coverage:
       - job: core/sdk
         tests:
           - canaveral_sdk::stored::tests::signing_out_keeps_a_newer_session
+          - canaveral_sdk::stored::profiles::tests::a_damaged_profile_does_not_hide_the_others
           - canaveral_sdk::stored::profiles::tests::a_sign_out_in_one_program_keeps_the_newer_session_of_another
           - canaveral_sdk::stored::profiles::tests::changes_wait_for_each_other
           - canaveral_sdk::stored::profiles::tests::profile_names_are_safe_file_names
           - canaveral_sdk::stored::profiles::tests::profiles_keep_their_origin_account_certificate_and_session
+          - canaveral_sdk::stored::profiles::tests::the_last_used_profile_is_one_that_is_still_saved
           - canaveral_sdk::stored::profiles::tests::the_single_session_file_moves_into_the_default_profile_once
   - capabilities:
       - feature:sdk-api-contract
@@ -13897,6 +13903,22 @@ coverage:
           - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
 
   - capabilities:
+      - feature:download-hosts
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_redirect_to_an_unlisted_host_is_refused_and_named
+          - canaveral_image_cache::download::tests::local_addresses_are_refused_before_any_connection
+          - canaveral_image_cache::download::policy::tests::only_public_addresses_count_as_public
+          - canaveral_image_cache::download::policy::tests::a_listed_name_does_not_allow_names_that_look_like_it
+  - capabilities:
+      - feature:download-rate
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::download::tests::a_download_keeps_to_the_rate
+          - canaveral_image_cache::download::policy::tests::downloads_share_one_rate
+  - capabilities:
       - feature:image-qcow2-reader
     checks:
       - job: core/storage-image
@@ -16587,6 +16609,12 @@ coverage:
       - job: core/foundation
         tests:
           - canaverald-bin::tests::raft_logs_from_warn_and_the_daemon_from_info
+  - capabilities:
+      - feature:control-ends-after-a-failed-store-write
+    checks:
+      - job: core/foundation
+        tests:
+          - durable::control_ends_after_a_failed_write_and_starts_again
   - capabilities:
       - feature:daemon-outlives-its-closed-log
     checks:
