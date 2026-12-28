@@ -84,8 +84,6 @@ impl Node {
 pub struct Tree {
     pub nodes: Vec<Node>,
     pub focus: Option<String>,
-    /// The row that a group with the focus marks.
-    marked: Option<String>,
     tab_stops: usize,
 }
 
@@ -106,7 +104,6 @@ impl Tree {
         Self {
             nodes,
             focus: id("gpui_focus"),
-            marked: id("active_descendant_focus"),
             tab_stops: json["frame"]["tab_stop_count"].as_u64().unwrap_or(0) as usize,
         }
     }
@@ -220,8 +217,8 @@ fn hidden_focus(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<Stri
 }
 
 /// Presses `key` until the focus is back where the walk began. Returns the
-/// stops in order, the rows that the arrow keys mark in a tree on the way, and
-/// what is wrong with them.
+/// stops in order, the places that the arrow keys lead to in a bar on the way,
+/// and what is wrong with them.
 fn round(
     cx: &mut TestAppContext,
     window: AnyWindowHandle,
@@ -251,8 +248,8 @@ fn round(
         if let Some(hidden) = hidden_focus(cx, window) {
             problems.push(format!("{key} to {}: {hidden}", focused.describe()));
         }
-        if key == "tab" && focused.role == "Tree" {
-            rows.extend(arrow_through(cx, window));
+        if key == "tab" && focused.role == "Tab" {
+            rows.extend(arrow_through(cx, window, &focused, &mut problems));
         }
         stops.push(focused.id);
     }
@@ -260,20 +257,43 @@ fn round(
     (stops, rows, problems)
 }
 
-/// The rows that Down marks, from the first of a tree to its last. In a tree
-/// the arrow keys only move.
-fn arrow_through(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
-    let mut rows = Vec::new();
+/// The places of a bar, from its first to its last. In a bar the arrow keys
+/// only move, along it. The focus ends where it was, at `start`.
+fn arrow_through(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    start: &Node,
+    problems: &mut Vec<String>,
+) -> Vec<String> {
+    let mut places: Vec<String> = Vec::new();
     press(cx, window, "home");
-    while let Some(row) = Tree::read(cx, window).marked {
-        if rows.contains(&row) {
+    while let Some(place) = Tree::read(cx, window).focused().cloned() {
+        if places.contains(&place.id) {
             break;
         }
-        rows.push(row);
+        if let Some(hidden) = hidden_focus(cx, window) {
+            problems.push(format!("an arrow key to {}: {hidden}", place.describe()));
+        }
+        places.push(place.id);
         press(cx, window, "down");
+        if Tree::read(cx, window).focus.as_ref() == places.last() {
+            press(cx, window, "right");
+        }
     }
-    press(cx, window, "home");
-    rows
+    for _ in &places {
+        if Tree::read(cx, window).focus.as_ref() == Some(&start.id) {
+            return places;
+        }
+        press(cx, window, "up");
+        press(cx, window, "left");
+    }
+    if Tree::read(cx, window).focus.as_ref() != Some(&start.id) {
+        problems.push(format!(
+            "the arrow keys do not lead back to {}",
+            start.describe()
+        ));
+    }
+    places
 }
 
 /// Everything wrong with what is on the screen now, or in the dialog on top.
@@ -405,6 +425,10 @@ pub fn menu_problems(
 fn reachable(tree: &Tree, node: &Node, stops: &[String]) -> bool {
     if stops.contains(&node.id) {
         return true;
+    }
+    // The walk has gone through the places of a bar.
+    if node.role == "Tab" {
+        return false;
     }
     GROUPED.contains(&node.role.as_str())
         && stops.iter().filter_map(|stop| tree.node(stop)).any(|stop| {

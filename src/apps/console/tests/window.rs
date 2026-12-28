@@ -6,7 +6,11 @@ mod common;
 use canaveral_console::{
     api::Session,
     kit,
-    model::{palette::Appearance, route::Route, text},
+    model::{
+        palette::Appearance,
+        route::{Area, Route, AREAS},
+        text,
+    },
     shell::Shell,
     window_options,
 };
@@ -38,11 +42,21 @@ async fn in_shell(
     .unwrap();
 }
 
-fn row(window: &Window, route: Route) -> ElementSnapshot {
+/// A place in the side bar.
+fn place(window: &Window, area: &Area) -> ElementSnapshot {
+    named_tab(window, area.title)
+}
+
+/// A tab above a screen.
+fn tab(window: &Window, route: Route) -> ElementSnapshot {
+    named_tab(window, route.tab())
+}
+
+fn named_tab(window: &Window, name: &str) -> ElementSnapshot {
     window
-        .find_all_by_role(Role::TreeItem)
+        .find_all_by_role(Role::Tab)
         .into_iter()
-        .find(|row| row.label() == Some(route.title()))
+        .find(|tab| tab.label() == Some(name))
         .unwrap()
 }
 
@@ -56,8 +70,7 @@ fn focus(window: &Window) -> String {
         .max_by_key(|element| element.path().len())
         .expect("something always has the focus");
     match element.role().unwrap() {
-        Role::Tree => "navigation".into(),
-        Role::Main => "content".into(),
+        Role::ScrollView => "content".into(),
         _ => element.label().unwrap().to_string(),
     }
 }
@@ -82,7 +95,7 @@ async fn opens_one_named_window(cx: &mut TestAppContext) {
 async fn opens_signed_out(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
         assert_eq!(shell.read(cx).route(), Route::Connection);
-        assert_eq!(row(window, Route::Connection).selected(), Some(true));
+        assert_eq!(tab(window, Route::Connection).selected(), Some(true));
         for button in [text::BACK, text::FORWARD] {
             assert_eq!(window.find_by_label(button).disabled(), Some(true));
         }
@@ -91,43 +104,73 @@ async fn opens_signed_out(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-async fn a_click_goes_to_a_screen(cx: &mut TestAppContext) {
+async fn a_click_goes_to_every_screen(cx: &mut TestAppContext) {
     let (window, shell) = open(cx).await;
     let mut cx = VisualTestContext::from_window(window, cx);
-    for route in Route::all() {
+    let mut click = |find: &dyn Fn(&Window) -> ElementSnapshot| {
         let centre = cx.update(|window, cx| {
             window.render_frame(cx);
-            row(window, route).bounds().center()
+            find(window).bounds().center()
         });
         cx.simulate_click(centre, Modifiers::none());
         cx.update(|window, cx| {
             window.render_frame(cx);
-            assert_eq!(shell.read(cx).route(), route);
-            for other in Route::all() {
-                assert_eq!(row(window, other).selected(), Some(other == route));
+            for other in AREAS {
+                let current = other == shell.read(cx).route().area();
+                assert_eq!(place(window, other).selected(), Some(current));
             }
-        });
+            shell.read(cx).route()
+        })
+    };
+    for area in AREAS {
+        assert_eq!(click(&|window| place(window, area)), area.main());
+        // A place with one screen has nothing to choose from.
+        for &route in area.routes.iter().filter(|_| area.routes.len() > 1) {
+            assert_eq!(click(&|window| tab(window, route)), route);
+        }
     }
 }
 
 #[gpui_kit::test]
-async fn the_navigation_works_from_the_keyboard(cx: &mut TestAppContext) {
+async fn the_side_bar_works_from_the_keyboard(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        // Back and Forward are disabled, so the navigation is right before.
-        press(window, cx, &["shift-tab", "down", "down"]);
+        // The tabs are right before the screen, and the side bar before them:
+        // Back and Forward are disabled.
+        press(window, cx, &["shift-tab", "shift-tab"]);
+        assert_eq!(focus(window), "Account", "it starts at the current place");
+        press(window, cx, &["up", "up"]);
+        assert_eq!(focus(window), "Cluster");
         assert_eq!(
             shell.read(cx).route(),
             Route::Connection,
             "the arrow keys only move"
         );
-        // From the first group into the second.
         press(window, cx, &["enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Installation);
-        press(window, cx, &["end", "space"]);
+        assert_eq!(shell.read(cx).route(), Route::Nodes);
+        press(window, cx, &["down", "space"]);
         assert_eq!(shell.read(cx).route(), Route::Databases);
-        press(window, cx, &["home", "enter"]);
+        press(window, cx, &["home", "up", "enter"]);
+        assert_eq!(shell.read(cx).route(), Route::Projects);
+        assert_eq!(focus(window), "Projects", "the focus stays in place");
+        press(window, cx, &["end"]);
+        assert_eq!(focus(window), "Account");
+    })
+    .await;
+}
+
+#[gpui_kit::test]
+async fn the_tabs_work_from_the_keyboard(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        press(window, cx, &["shift-tab"]);
+        assert_eq!(focus(window), "Connection", "it starts at the current tab");
+        press(window, cx, &["right", "right"]);
+        assert_eq!(focus(window), "Organisations");
         assert_eq!(shell.read(cx).route(), Route::Connection);
-        assert_eq!(focus(window), "navigation", "the focus stays in place");
+        press(window, cx, &["enter"]);
+        assert_eq!(shell.read(cx).route(), Route::Organisations);
+        press(window, cx, &["home", "space"]);
+        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(focus(window), "Overview");
     })
     .await;
 }
@@ -135,8 +178,8 @@ async fn the_navigation_works_from_the_keyboard(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn back_and_forward_retrace_the_screens(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-5", "secondary-8"]);
-        assert_eq!(shell.read(cx).route(), Route::VirtualMachines);
+        press(window, cx, &["secondary-2", "secondary-3"]);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
 
         window.click("back", cx);
         assert_eq!(shell.read(cx).route(), Route::Nodes);
@@ -151,7 +194,7 @@ async fn back_and_forward_retrace_the_screens(cx: &mut TestAppContext) {
 
         window.click("forward", cx);
         press(window, cx, &["secondary-]"]);
-        assert_eq!(shell.read(cx).route(), Route::VirtualMachines);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
         assert_eq!(window.find("forward").disabled(), Some(true));
     })
     .await;
@@ -171,20 +214,23 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
             text::ADD_PROFILE,
             text::SETUP_SECTION,
         ];
-        for expected in screen.iter().chain(&["navigation", text::ACCOUNT_ID]) {
+        for expected in screen
+            .iter()
+            .chain(&["Account", "Connection", text::ACCOUNT_ID])
+        {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), *expected);
         }
-        press(window, cx, &["shift-tab"]);
-        assert_eq!(focus(window), "navigation");
+        press(window, cx, &["shift-tab", "shift-tab"]);
+        assert_eq!(focus(window), "Account");
 
         // Something behind and something ahead enables both.
-        press(window, cx, &["secondary-2", "secondary-3", "secondary-["]);
-        for expected in [text::BACK, text::FORWARD, text::TRY_AGAIN, "navigation"] {
+        press(window, cx, &["secondary-3", "secondary-2", "secondary-["]);
+        for expected in [text::BACK, text::FORWARD, text::TRY_AGAIN, "Storage"] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);
         }
-        for expected in [text::TRY_AGAIN, text::FORWARD, text::BACK, "navigation"] {
+        for expected in [text::TRY_AGAIN, text::FORWARD, text::BACK, "Storage"] {
             press(window, cx, &["shift-tab"]);
             assert_eq!(focus(window), expected);
         }
@@ -195,14 +241,45 @@ async fn tab_follows_the_reading_order(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn the_focus_survives_the_ends_of_the_history(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["secondary-2", "tab"]);
+        press(window, cx, &["secondary-3", "shift-tab"]);
         assert_eq!(focus(window), text::BACK);
         press(window, cx, &["enter"]);
         assert_eq!(shell.read(cx).route(), Route::Connection);
         assert_eq!(focus(window), text::FORWARD);
         press(window, cx, &["enter"]);
-        assert_eq!(shell.read(cx).route(), Route::Account);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
         assert_eq!(focus(window), text::BACK);
+    })
+    .await;
+}
+
+/// Without the focus on anything, no key would reach the window.
+#[gpui_kit::test]
+async fn keys_still_work_when_what_had_the_focus_is_gone(cx: &mut TestAppContext) {
+    in_shell(cx, |shell, window, cx| {
+        // A tab, on the way to a place without tabs.
+        press(window, cx, &["shift-tab", "right", "right", "enter"]);
+        assert_eq!(focus(window), "Organisations");
+        press(window, cx, &["secondary-3"]);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
+        assert_eq!(focus(window), "content");
+
+        // A tab, on the way to a place with other tabs.
+        press(window, cx, &["secondary-2", "shift-tab"]);
+        assert_eq!(focus(window), Route::Nodes.tab());
+        press(window, cx, &["secondary-["]);
+        assert_eq!(shell.read(cx).route(), Route::Databases);
+        assert_eq!(focus(window), "content");
+
+        // A field on the screen itself.
+        press(window, cx, &["secondary-[", "secondary-[", "tab"]);
+        assert_eq!(shell.read(cx).route(), Route::Connection);
+        assert_eq!(focus(window), text::ACCOUNT_ID);
+        press(window, cx, &["secondary-2"]);
+        assert_eq!(shell.read(cx).route(), Route::Nodes);
+        assert_eq!(focus(window), "content");
+        press(window, cx, &["secondary-4"]);
+        assert_eq!(shell.read(cx).route(), Route::Account);
     })
     .await;
 }
@@ -220,7 +297,7 @@ async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) 
         window.render_frame(cx);
         assert_eq!(focus(window), "content", "the nearest place left");
         press(window, cx, &["secondary-2"]);
-        assert_eq!(shell.read(cx).route(), Route::Account, "keys still work");
+        assert_ne!(shell.read(cx).route(), Route::Connection, "keys still work");
     })
     .await;
 }
@@ -228,12 +305,12 @@ async fn the_focus_moves_on_when_its_control_goes_away(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 async fn changing_the_appearance_keeps_the_place(cx: &mut TestAppContext) {
     in_shell(cx, |shell, window, cx| {
-        press(window, cx, &["shift-tab", "down", "enter"]);
+        press(window, cx, &["shift-tab", "shift-tab", "up", "enter"]);
         for appearance in [Appearance::Dark, Appearance::Light] {
             kit::theme::apply(appearance, cx);
             window.render_frame(cx);
-            assert_eq!(shell.read(cx).route(), Route::Account);
-            assert_eq!(focus(window), "navigation");
+            assert_eq!(shell.read(cx).route(), Route::Databases);
+            assert_eq!(focus(window), "Storage");
         }
     })
     .await;
@@ -271,9 +348,17 @@ async fn a_screen_reader_gets_every_screen(cx: &mut TestAppContext) {
             for text in expected {
                 assert!(tree.contains(&text), "{route:?} lacks {text}: {tree}");
             }
-            // The row, the content, the heading and the announcement.
+            // The content and the announcement name the screen, and the
+            // heading its place.
             let name = format!(r#""label": "{}""#, route.title());
-            assert_eq!(tree.matches(&name).count(), 4, "{route:?}: {tree}");
+            assert!(tree.matches(&name).count() >= 2, "{route:?}: {tree}");
+            // The side bar says it too, so the notice is looked at by itself.
+            let notice = window.find("session");
+            let status = text::session_status(state, session.profile());
+            assert_eq!(notice.label(), Some(status.as_str()));
+            let heading = window.find("screen-title");
+            assert_eq!(heading.role(), Some(Role::Heading));
+            assert_eq!(heading.label(), Some(route.area().title));
         });
     }
 }
@@ -305,7 +390,7 @@ async fn the_profile_and_setup_forms_work_from_the_keyboard(cx: &mut TestAppCont
             text::REPEAT_PASSWORD,
             text::SET_UP,
             text::CANCEL,
-            "navigation",
+            "Account",
         ] {
             press(window, cx, &["tab"]);
             assert_eq!(focus(window), expected);

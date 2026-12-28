@@ -18,7 +18,7 @@ use common::{
     Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
 };
 use gpui_kit::{
-    px, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
     VisualTestContext,
 };
 
@@ -63,12 +63,9 @@ async fn signed_in(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity
     (fixture, window, shell)
 }
 
-/// Makes the window as narrow as it gets, and just as high as the navigation.
+/// Makes the window as small as it gets, where the least is in view.
 fn smallest(cx: &mut TestAppContext, window: AnyWindowHandle) {
-    let mut size = window_options().window_min_size.unwrap();
-    // GPUI's virtual list, which the navigation is, adds its rows twice to
-    // what a screen reader gets when it has to scroll to the focused one.
-    size.height = px(700.);
+    let size = window_options().window_min_size.unwrap();
     VisualTestContext::from_window(window, cx).simulate_resize(size);
     settle(cx);
 }

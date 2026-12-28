@@ -215,6 +215,20 @@ pub fn click_within(
     settle(cx);
 }
 
+/// What the bar above the screen says about the session, if anything.
+pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let id = gpui_kit::ElementId::from("session");
+        let elements = window.elements();
+        let notice = elements
+            .iter()
+            .find(|element| element.path().last() == Some(&id));
+        notice.map(|notice| notice.label().expect("it has words").to_string())
+    })
+    .unwrap()
+}
+
 /// Whether a dialog is open, after its frames are drawn.
 pub fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     cx.update_window(window, |_, window, cx| {
