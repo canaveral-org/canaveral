@@ -309,6 +309,7 @@ impl Args {
             Operation::Node { command } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
+            Operation::Simulator { command, .. } => command.listing(),
             Operation::Org { command } => command.listing(),
             Operation::Member {
                 project, command, ..
