@@ -502,6 +502,12 @@ pub const SERVICE_UNKNOWN: Wording = w(
     "Enter the name of a service of this project, or its ID.",
 );
 
+/// A service typed by a name that several services have.
+pub const SERVICE_NAME_SHARED: Wording = w(
+    "Several services of this project have that name.",
+    "Enter the ID of the one you mean.",
+);
+
 /// A service typed by its name while the services are not read.
 pub const SERVICES_UNREAD: Wording = w(
     "The services of this project are not read yet, so the name can't be looked up.",

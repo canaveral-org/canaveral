@@ -88,6 +88,11 @@ pub(super) fn target_id(
     if services.iter().any(|service| Some(service.id) == id) {
         return Ok(typed.to_owned());
     }
+    // Services that share a name are listed with their IDs behind it.
+    let shared = |service: &ServiceName| service.name == format!("{typed} ({})", service.id);
+    if services.iter().any(shared) {
+        return Err(errors::SERVICE_NAME_SHARED);
+    }
     let mut named = services
         .iter()
         .filter(|service| service.name.trim() == typed);

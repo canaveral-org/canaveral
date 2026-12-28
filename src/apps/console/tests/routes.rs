@@ -594,16 +594,25 @@ async fn a_target_is_looked_up_only_where_that_can_work(cx: &mut TestAppContext)
         Stage::Editing(Some(errors::SERVICES_UNREAD))
     );
 
-    // An ephemeral request has no name, not even one of a service.
+    // A name that two services have says that, not that there is none.
     let screen = cx.update(|cx| shell.read(cx).screens().routes().unwrap().clone());
+    let mut services = common::services();
+    services["items"][1]["spec"]["name"] = json!("Example API");
     fixture
         .api
-        .reply("listServices", FakeResponse::new(200, common::services()));
+        .reply("listServices", FakeResponse::new(200, services));
     cx.update(|cx| {
         let services = screen.read(cx).services().unwrap().clone();
         services.update(cx, |services, cx| services.reload(cx));
     });
     settle(cx);
+    click(cx, window, "submit");
+    assert_eq!(
+        stage(cx, &dialog),
+        Stage::Editing(Some(errors::SERVICE_NAME_SHARED))
+    );
+
+    // An ephemeral request has no name, not even one of a service.
     click(cx, window, "backend-environment");
     click(cx, window, "submit");
     assert_eq!(
