@@ -361,7 +361,7 @@ fn a_resumed_environment_that_cannot_start_keeps_its_files() {
 fn an_environment_that_its_node_paused_before_a_restore_is_paused_again() {
     let mut world = World::new();
     let disk = size(0, 100);
-    world.ready(1, size(700, 100));
+    world.ready(1, size(100, 100));
     let paused = state(world.stopped(1), EphemeralState::Paused);
     assert_eq!(world.held(1), (disk, Some(disk)));
     let lease = paused.lease.unwrap();
