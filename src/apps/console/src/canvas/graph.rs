@@ -813,13 +813,17 @@ impl Canvas {
         self.memberships.get(&block).copied()
     }
 
-    /// The blocks of a group that may be seen.
+    /// The blocks of a group that are shown when it is not collapsed. One that
+    /// failed or has an unknown kind is, and one that may not be seen is not.
     pub fn group_members(&self, id: GroupId) -> impl Iterator<Item = BlockId> + '_ {
         self.memberships
             .iter()
             .filter(move |(_, &group)| group == id)
             .map(|(&block, _)| block)
-            .filter(|&block| self.action(block, Action::Look).is_ok())
+            .filter(|id| {
+                let block = self.blocks.get(id);
+                block.is_some_and(|block| self.block_display(*id, block).is_some())
+            })
     }
 
     pub(super) fn connection_ends(&self, id: ConnectionId) -> Option<[&Endpoint; 2]> {

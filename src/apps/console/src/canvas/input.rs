@@ -35,7 +35,7 @@ use gpui_kit::{
 
 use super::{
     geometry::{Place, Rect, GRID},
-    scene::{Item, Tip},
+    scene::{count, Item, Tip},
     view::{CanvasEvent, CanvasView, Drag, Gesture},
     ConnectionState, Refusal,
 };
@@ -402,7 +402,8 @@ impl CanvasView {
     pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
         self.selection = self.scene.nodes.iter().map(|node| node.id).collect();
         self.selected_line = None;
-        self.say(format!("{} blocks selected.", self.selection.len()));
+        let selected = count(self.selected_blocks().count());
+        self.say(format!("{selected} selected."));
         cx.emit(CanvasEvent::Selected);
     }
 

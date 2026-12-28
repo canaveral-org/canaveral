@@ -16753,6 +16753,11 @@ coverage:
           - canaveral_console::canvas::tests::groups::a_collapsed_group_stands_for_its_blocks
           - canaveral_console::canvas::tests::groups::the_pointer_moves_expands_and_connects_a_group
           - canaveral_console::canvas::tests::groups::a_collapsed_group_shows_trouble_but_nothing_that_is_hidden
+          - canaveral_console::canvas::tests::groups::a_failed_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::an_unknown_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_starting_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_stopped_block_stays_in_its_collapsed_group
+          - canaveral_console::canvas::tests::groups::a_line_that_fails_within_a_collapsed_group_says_why
           - canaveral_console::canvas::tests::groups::a_group_that_is_gone_leaves_its_blocks
           - canaveral_console::canvas::tests::geometry::lines_leave_both_ports_straight_and_turn_square
           - canaveral_console::canvas::tests::geometry::zooming_keeps_the_place_under_the_pointer_within_the_limits

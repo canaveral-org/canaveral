@@ -241,9 +241,12 @@ impl CanvasView {
     /// Asks every provider again. Call this when a block looks different or
     /// an answer changed. It takes effect at once, also halfway a gesture.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let failed = self.scene.lines.iter().find_map(|line| {
-            let removal = line.removal.and_then(|id| self.canvas.removal_state(id));
-            match (self.canvas.connection_state(line.id), removal) {
+        // Also a line within a collapsed group, which has no other sign.
+        let lines = self.scene.lines.iter().map(|line| (line.id, line.removal));
+        let mut lines = lines.chain(self.scene.inner.iter().copied());
+        let failed = lines.find_map(|(id, removal)| {
+            let removal = removal.and_then(|id| self.canvas.removal_state(id));
+            match (self.canvas.connection_state(id), removal) {
                 (Some(ConnectionState::Failed(refusal)), _)
                 | (_, Some(RemovalState::Failed(refusal))) => Some(refusal.clone()),
                 _ => None,
@@ -256,11 +259,17 @@ impl CanvasView {
             _ => None,
         };
         let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
-        let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
+        let nodes = self.scene.nodes.iter();
+        let before: Vec<_> = nodes.map(|node| (node.id, node.blocks.clone())).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
         let shown = |id: Item| self.scene.node(id).is_some();
-        if !before.into_iter().all(shown) {
-            // The last words may be about a block that is hidden now.
+        let all_shown = before.iter().all(|(id, blocks)| {
+            let mut blocks = blocks.iter();
+            shown(*id) && blocks.all(|&block| self.scene.node_for(block).is_some())
+        });
+        if !all_shown {
+            // The last words may be about a block that is hidden now, also
+            // about one in a group that is still there.
             self.spoken = SharedString::default();
         }
         self.selection.retain(|&id| shown(id));
@@ -462,7 +471,7 @@ impl CanvasView {
     }
 
     /// Every block that is selected, also as a part of a group.
-    fn selected_blocks(&self) -> impl Iterator<Item = BlockId> + '_ {
+    pub(super) fn selected_blocks(&self) -> impl Iterator<Item = BlockId> + '_ {
         let nodes = self.selection.iter().filter_map(|&id| self.scene.node(id));
         nodes.flat_map(|node| node.blocks.iter().copied())
     }
