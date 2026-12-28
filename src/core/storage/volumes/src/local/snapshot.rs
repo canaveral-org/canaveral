@@ -39,6 +39,13 @@ use std::{
 };
 use uuid::Uuid;
 
+mod changes;
+mod sealed;
+
+pub use changes::Writes;
+use changes::{copy_parts, rehash, Changes};
+pub use sealed::{CopyKey, Progress, SealedSource};
+
 pub(crate) const DIRECTORY: &str = ".snapshots";
 /// The copy whose filesystem this disk holds. Absent on a disk that was
 /// formatted for its own copy.
@@ -84,6 +91,11 @@ pub trait Freeze: Sync {
     fn freeze(&self) -> io::Result<()>;
     /// Let writes continue. An error when they were not held back.
     fn thaw(&self) -> io::Result<()>;
+    /// Prepare to follow what is written to the disk. Without it, or after an
+    /// error, the whole volume is read again while its writes wait.
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 #[derive(Debug)]
@@ -609,8 +621,15 @@ impl Snapshots {
                 None
             }
             Some(freeze) => {
+                let mut followed = None;
                 if !self.clones {
-                    copy(&source.file, Some(&to), &mut digests, |_| going(stop))?;
+                    let (mut changes, begin) = Changes::follow(freeze, limit, source.logical)?;
+                    copy(&source.file, Some(&to), &mut digests, |_| {
+                        changes.read();
+                        going(stop)
+                    })?;
+                    changes.catch_up(&source.file, &to, &mut digests, || going(stop))?;
+                    followed = Some((changes, begin));
                 }
                 self.boundary()?;
                 freeze.flush()?;
@@ -618,19 +637,28 @@ impl Snapshots {
                     if source.file.metadata()?.len() != source.logical {
                         return Err(SnapshotError::Changed);
                     }
-                    if self.clones {
-                        return clone_file(&disk, &source.file);
-                    }
-                    // What changed since the first pass, and nothing else.
-                    copy(&source.file, Some(&to), &mut digests, |_| {
+                    let Some((changes, _)) = &mut followed else {
+                        clone_file(&disk, &source.file)?;
+                        return Ok(None);
+                    };
+                    let in_time = || {
                         if expired.load(Ordering::Relaxed) {
                             return Err(SnapshotError::PauseTooLong);
                         }
                         going(stop)
-                    })
+                    };
+                    // What changed since it was copied, and nothing else.
+                    if let Some(parts) = changes.finish() {
+                        copy_parts(&source.file, &to, &parts, in_time)?;
+                        return Ok(Some(parts));
+                    }
+                    copy(&source.file, Some(&to), &mut digests, |_| in_time())?;
+                    Ok(None)
                 })?;
-                result?;
-                Some(pause)
+                if let Some(parts) = result? {
+                    rehash(&disk, &parts, &mut digests, || going(stop))?;
+                }
+                Some(pause + followed.map_or(Duration::ZERO, |(_, begin)| begin))
             }
         };
         if disk.metadata()?.len() != source.logical {
@@ -816,17 +844,46 @@ impl Snapshots {
     pub fn restore(&self, id: SnapshotId, target: &Target, stop: &AtomicBool) -> Result<Snapshot> {
         let _lock = self.exclusive()?;
         let (snapshot, disk, digests) = self.open_snapshot(id)?;
+        // Compare each chunk before it is written, so that a damaged snapshot
+        // is told apart from a target that does not keep what it is given.
+        self.fill(&snapshot, &digests, target, stop, |write| {
+            let mut buffer = vec![0; CHUNK as usize];
+            for (index, expected) in digests.iter().enumerate() {
+                going(stop)?;
+                let start = index as u64 * CHUNK;
+                let chunk = read_chunk(&disk, start, snapshot.logical, &mut buffer)?;
+                if digest(chunk) != *expected {
+                    return Err(SnapshotError::Damaged);
+                }
+                if *expected != ZEROS {
+                    write(index, chunk)?;
+                }
+            }
+            Ok(())
+        })?;
+        Ok(snapshot)
+    }
+
+    /// `data` hands every chunk that is not empty to the function it gets.
+    fn fill(
+        &self,
+        snapshot: &Snapshot,
+        digests: &[Digest],
+        target: &Target,
+        stop: &AtomicBool,
+        data: impl FnOnce(&mut dyn FnMut(usize, &[u8]) -> Result<()>) -> Result<()>,
+    ) -> Result<()> {
         if snapshot.logical != target.logical {
             return Err(SnapshotError::Refused(Refusal::InvalidSize));
         }
         let file = &target.file;
         let mut restore = Restore {
-            snapshot: id,
+            snapshot: snapshot.id,
             done: false,
         };
         match restored(file)? {
-            Some(old) if old.snapshot != id => return Err(SnapshotError::Conflict),
-            Some(old) if old.done => return Ok(snapshot),
+            Some(old) if old.snapshot != snapshot.id => return Err(SnapshotError::Conflict),
+            Some(old) if old.done => return Ok(()),
             Some(_) => {}
             None => {
                 if next_data(file, 0)?.is_some() {
@@ -837,27 +894,19 @@ impl Snapshots {
             }
         }
         self.boundary()?;
-        // Compare each chunk before it is written, so that a damaged snapshot
-        // is told apart from a target that does not keep what it is given.
-        let mut buffer = vec![0; CHUNK as usize];
-        for (index, expected) in digests.iter().enumerate() {
-            going(stop)?;
-            let start = index as u64 * CHUNK;
-            let chunk = read_chunk(&disk, start, snapshot.logical, &mut buffer)?;
-            if digest(chunk) != *expected {
-                return Err(SnapshotError::Damaged);
-            }
-            if *expected != ZEROS {
-                write_data(file, start, chunk)?;
-            }
-            if index == digests.len() / 2 {
+        let mut half = false;
+        data(&mut |index, chunk| {
+            write_data(file, index as u64 * CHUNK, chunk)?;
+            if !half && index >= digests.len() / 2 {
+                half = true;
                 self.boundary()?;
             }
-        }
+            Ok(())
+        })?;
         full_sync(file)?;
         self.boundary()?;
         forget(file)?;
-        matches(file, &digests, |_| going(stop)).map_err(|error| match error {
+        matches(file, digests, |_| going(stop)).map_err(|error| match error {
             SnapshotError::Damaged => SnapshotError::Volume(Error::Io(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "the new volume did not keep the restored data",
@@ -873,7 +922,7 @@ impl Snapshots {
         restore.done = true;
         write_attribute(file, RESTORE, &restore, XattrFlags::REPLACE)?;
         full_sync(file)?;
-        Ok(snapshot)
+        Ok(())
     }
 
     /// Remove a snapshot. False when it was already gone.

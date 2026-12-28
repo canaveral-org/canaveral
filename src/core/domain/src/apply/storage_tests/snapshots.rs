@@ -476,6 +476,43 @@ fn a_preview_says_what_a_snapshot_takes_or_why_there_is_none() {
 }
 
 #[test]
+fn a_node_that_follows_the_writes_promises_a_short_pause() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let used_bytes = 10 << 30;
+    let mut value = f.volume(volume);
+    value.usage = Some(VolumeUsage {
+        total_bytes: used_bytes,
+        used_bytes,
+        available_bytes: 0,
+    });
+    let row = Record::Resource(Resource::Volume(Box::new(value)));
+    f.tx.put(RecordKey::Subject(Subject::Object(volume)), row)
+        .unwrap();
+    let mut follow = |f: &mut Volumes, follows: bool| {
+        let mut host = fixture_node(&f.tx, HOST);
+        let feature = VOLUME_SNAPSHOT_FOLLOW_FEATURE.to_owned();
+        match follows {
+            true => host.inventory.features.insert(feature),
+            false => host.inventory.features.remove(&feature),
+        };
+        put_node(&mut f.tx, host);
+        let asked = f.ask(volume);
+        (asked.pause_seconds, asked.measured)
+    };
+    assert_eq!(follow(&mut f, false), (Some(179), false));
+    assert_eq!(follow(&mut f, true), (Some(2), false));
+
+    // Once it is measured, only reading everything takes longer for more data.
+    let snapshot = f.take(500, volume).0;
+    let mut result = NONE;
+    result.stored_bytes = 64 << 20;
+    let made = VolumeSnapshotReport::Created { result };
+    assert_eq!(f.tell(snapshot, HOST, made), Applied::Empty);
+    assert_eq!(follow(&mut f, true), (Some(1), true));
+    assert_eq!(follow(&mut f, false), (Some(7), true));
+}
+
+#[test]
 fn a_preview_says_that_the_project_has_no_room() {
     let (mut f, volume, _) = Volumes::with_snapshots();
     for number in 310..313 {

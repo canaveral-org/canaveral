@@ -4,6 +4,8 @@ use crate::local::VolumeId;
 use crate::{Attachment, Confinement, Exposure, Outcome, Pass, Request};
 use std::sync::Mutex;
 
+mod sealed;
+
 static RUN: AtomicBool = AtomicBool::new(false);
 const PAUSE: Duration = Duration::from_secs(60);
 const SIZE: u64 = 3 * CHUNK + 8192;
@@ -83,6 +85,8 @@ struct Writer<'a> {
     calls: Mutex<Vec<&'static str>>,
     freezing: Duration,
     thaw: fn() -> io::Result<()>,
+    busy: Mutex<Option<Busy>>,
+    before_freeze: Box<dyn Fn() + Send + Sync + 'a>,
 }
 
 impl<'a> Writer<'a> {
@@ -92,23 +96,83 @@ impl<'a> Writer<'a> {
             calls: Mutex::default(),
             freezing: Duration::ZERO,
             thaw: || Ok(()),
+            busy: Mutex::default(),
+            before_freeze: Box::new(|| {}),
         }
     }
 }
 
 impl Freeze for Writer<'_> {
     fn flush(&self) -> io::Result<()> {
-        self.during.lock().unwrap().take().unwrap()();
+        if let Some(during) = self.during.lock().unwrap().take() {
+            during();
+        }
         Ok(())
     }
     fn freeze(&self) -> io::Result<()> {
         self.calls.lock().unwrap().push("freeze");
+        (self.before_freeze)();
         std::thread::sleep(self.freezing);
         Ok(())
     }
     fn thaw(&self) -> io::Result<()> {
         self.calls.lock().unwrap().push("thaw");
         (self.thaw)()
+    }
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        let busy = self.busy.lock().unwrap().take();
+        Ok(Box::new(busy.ok_or(io::ErrorKind::Unsupported)?))
+    }
+}
+
+/// A service that writes each time the copy looks, and names what it wrote.
+struct Busy {
+    file: File,
+    looks: u64,
+    unnamed: Vec<Range<u64>>,
+    complete: bool,
+}
+
+impl Busy {
+    fn new(file: &File) -> Self {
+        Self {
+            file: file.try_clone().unwrap(),
+            looks: 0,
+            unnamed: Vec::new(),
+            complete: true,
+        }
+    }
+
+    fn write(&mut self) {
+        self.looks += 1;
+        if self.looks > 40 {
+            return;
+        }
+        for step in 0..3 {
+            let at = (self.looks * 7 + step * 11) * 61_440 % (SIZE - 9_000);
+            // Some of it goes back to zeros.
+            let byte = [self.looks as u8, 0][usize::from(self.looks.is_multiple_of(3))];
+            self.file.write_all_at(&[byte; 9_000], at).unwrap();
+            self.unnamed.push(at..at + 9_000);
+        }
+    }
+}
+
+impl Writes for Busy {
+    fn begin(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn read(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
+        self.write();
+        self.unnamed.drain(..).for_each(seen);
+        Ok(())
+    }
+    fn finish(mut self: Box<Self>, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<()> {
+        if !self.complete {
+            return Err(io::Error::other("one is missing"));
+        }
+        self.unnamed.drain(..).for_each(seen);
+        Ok(())
     }
 }
 
@@ -195,6 +259,53 @@ fn writes_during_the_copy_are_in_the_snapshot_up_to_the_pause() {
     made(&engine, 3, other(2), SIZE);
     restore(&engine, &snapshots, 1).unwrap();
     assert!(content(&engine, other(2)) == at_the_pause);
+}
+
+#[test]
+fn only_what_a_service_wrote_is_copied_again() {
+    for complete in [true, false] {
+        let (_dir, engine, snapshots) = filled();
+        let holder = attached(&engine);
+        let file = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+        let mut busy = Busy::new(&file);
+        busy.complete = complete;
+        let writer = Writer::new(|| {});
+        *writer.busy.lock().unwrap() = Some(busy);
+        create_attached(&engine, &snapshots, &writer, PAUSE).unwrap();
+        // Once to start following it, and once for the end of the copy.
+        let calls = ["freeze", "thaw", "freeze", "thaw"];
+        assert_eq!(*writer.calls.lock().unwrap(), calls);
+        let at_the_pause = content(&engine, id(1));
+        snapshots.verify(number(1), &RUN).unwrap();
+        made(&engine, 3, other(2), SIZE);
+        restore(&engine, &snapshots, 1).unwrap();
+        assert!(content(&engine, other(2)) == at_the_pause, "{complete}");
+    }
+}
+
+/// Reading the whole volume again would find this write, and take as long.
+#[test]
+fn the_pause_does_not_read_what_nothing_wrote() {
+    let (_dir, engine, snapshots) = filled();
+    let holder = attached(&engine);
+    let file = File::from(holder.disk().unwrap().try_clone_to_owned().unwrap());
+    let mut busy = Busy::new(&file);
+    busy.looks = 40;
+    let before = content(&engine, id(1));
+    let calls = Mutex::new(0);
+    let mut writer = Writer::new(|| {});
+    *writer.busy.lock().unwrap() = Some(busy);
+    writer.before_freeze = Box::new(|| {
+        let mut calls = calls.lock().unwrap();
+        *calls += 1;
+        if *calls == 2 {
+            file.write_all_at(b"unnamed", 0).unwrap();
+        }
+    });
+    create_attached(&engine, &snapshots, &writer, PAUSE).unwrap();
+    made(&engine, 3, other(2), SIZE);
+    restore(&engine, &snapshots, 1).unwrap();
+    assert!(content(&engine, other(2)) == before);
 }
 
 #[test]

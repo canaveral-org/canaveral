@@ -5,7 +5,7 @@
 
 use canaveral_volume::{
     linux,
-    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots},
+    snapshot::{Freeze, SnapshotError, SnapshotId, Snapshots, Writes},
     Attachment, ConsumerId, CopyId, Exposure, Floors, Identity, Limits, LocalVolumes, Outcome,
     Request, VolumeId,
 };
@@ -40,6 +40,7 @@ const LIMITS: Limits = Limits {
     max_logical_bytes: SIZE,
 };
 static RUN: AtomicBool = AtomicBool::new(false);
+const KEY: [u8; 32] = [9; 32];
 
 fn fixture(filesystem: &str) -> PathBuf {
     let base = std::env::var_os("CNV_VOLUME_FIXTURE")
@@ -149,6 +150,12 @@ impl Freeze for Mounted {
     fn thaw(&self) -> io::Result<()> {
         linux::thaw(self.frozen.lock().unwrap().take().unwrap().as_fd())
     }
+    fn follow(&self) -> io::Result<Box<dyn Writes>> {
+        let writes = linux::DiskWrites::new(File::open(&self.path)?.as_fd());
+        Ok(Box::new(
+            writes.expect("the kernel of this guest can trace a disk"),
+        ))
+    }
 }
 
 /// Append numbered records, each flushed in `first` before it goes to
@@ -229,24 +236,59 @@ fn snapshot_under_load(filesystem: &str, clones: bool) {
         .unwrap();
     snapshots.restore(id, &target, &RUN).unwrap();
     drop(target);
-    let (volume_id, copy_id) = (Uuid::from_u128(2), Uuid::from_u128(102));
-    let check = Command::new("e2fsck")
-        .args(["-f", "-n"])
-        .arg(root.join(format!("volume-{volume_id}-{copy_id}-1")))
-        .output()
+    let holds = |engine: &LocalVolumes, root: &Path| {
+        let (volume_id, copy_id) = (Uuid::from_u128(2), Uuid::from_u128(102));
+        let check = Command::new("e2fsck")
+            .args(["-f", "-n"])
+            .arg(root.join(format!("volume-{volume_id}-{copy_id}-1")))
+            .output()
+            .unwrap();
+        assert!(
+            check.status.success(),
+            "{}",
+            String::from_utf8_lossy(&check.stdout)
+        );
+        // The old volume is still in use beside the restored one.
+        let restored = Mounted::new(engine, 4, 2, false);
+        let first = records(&restored.path.join("first"));
+        let second = records(&restored.path.join("second"));
+        assert!(first == second || first == second + 1, "{first} {second}");
+        assert!((before..=after).contains(&second), "{second}");
+        assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    };
+    holds(&engine, &root);
+
+    // The same from a sealed copy, on a machine that never had the volume.
+    // The connection breaks halfway.
+    let away = root.with_file_name("away");
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&away)
         .unwrap();
-    assert!(
-        check.status.success(),
-        "{}",
-        String::from_utf8_lossy(&check.stdout)
-    );
-    // The old volume is still in use beside the restored one.
-    let restored = Mounted::new(&engine, 4, 2, false);
-    let first = records(&restored.path.join("first"));
-    let second = records(&restored.path.join("second"));
-    assert!(first == second || first == second + 1, "{first} {second}");
-    assert!((before..=after).contains(&second), "{second}");
-    assert!(std::fs::read(restored.path.join("large")).unwrap() == fill);
+    let engine = LocalVolumes::open(&away, LIMITS, NO).unwrap();
+    let keeper = Snapshots::open(&away, LIMITS).unwrap();
+    let sealed = snapshots.seal(id, &KEY).unwrap();
+    let length = sealed.length();
+    for breaks in [true, false] {
+        let from = keeper.progress(id, length).unwrap();
+        assert_eq!(from, [length / 2, 0][usize::from(breaks)]);
+        let mut bytes = Vec::new();
+        sealed.send(from, &mut bytes, &RUN).unwrap();
+        if breaks {
+            bytes.truncate(length as usize / 2);
+        }
+        let received = keeper.receive(id, length, &mut &bytes[..], &RUN);
+        assert_eq!(received.is_err(), breaks, "{received:?}");
+    }
+    snapshots.delete(id).unwrap();
+    keeper.check_copy(id, &KEY, &RUN).unwrap();
+    provision(&engine, 3, 2);
+    let target = engine
+        .restore_target(request(3, 2, 1).identity, NO)
+        .unwrap();
+    keeper.restore_copy(id, &KEY, &target, &RUN).unwrap();
+    drop(target);
+    holds(&engine, &away);
 }
 
 #[test]
@@ -263,6 +305,111 @@ fn a_busy_volume_is_cloned_where_the_filesystem_can() {
 }
 
 /// Take every block that the filesystem still has.
+/// Write in every way that a service can, for two seconds.
+fn write_in_every_way(path: &Path) {
+    use rustix::mm::{mmap, msync, munmap, MapFlags, MsyncFlags, ProtFlags};
+    const MAPPED: usize = 1 << 20;
+    let open = |name: &str, flags| {
+        let flags = flags | fs::OFlags::CREATE | fs::OFlags::RDWR;
+        File::from(fs::open(path.join(name), flags, fs::Mode::RWXU).unwrap())
+    };
+    let (buffered, mapped) = (
+        open("buffered", fs::OFlags::empty()),
+        open("mapped", fs::OFlags::empty()),
+    );
+    let direct = open("direct", fs::OFlags::DIRECT);
+    mapped.set_len(MAPPED as u64).unwrap();
+    let (protection, null) = (ProtFlags::READ | ProtFlags::WRITE, std::ptr::null_mut());
+    // SAFETY: Only this function uses the mapping, inside its length.
+    let memory = unsafe { mmap(null, MAPPED, protection, MapFlags::SHARED, &mapped, 0) }.unwrap();
+    let mut blocks = vec![0_u8; 3 * 4096];
+    let aligned = blocks.as_ptr().align_offset(4096);
+    let until = std::time::Instant::now() + Duration::from_secs(2);
+    for round in 1_u64.. {
+        let (byte, at) = (round as u8 | 1, round * 7919 % 256 * 4096);
+        buffered.write_all_at(&[byte; 5000], at).unwrap();
+        blocks.fill(byte);
+        direct
+            .write_all_at(&blocks[aligned..aligned + 4096], at)
+            .unwrap();
+        // SAFETY: `at` is below the length of the mapping.
+        unsafe { memory.cast::<u8>().add(at as usize).write_volatile(byte) };
+        let gone = path.join("gone");
+        std::fs::write(&gone, &blocks).unwrap();
+        if round.is_multiple_of(16) {
+            // SAFETY: The whole mapping is still there.
+            unsafe { msync(memory, MAPPED, MsyncFlags::SYNC) }.unwrap();
+            buffered.sync_all().unwrap();
+        }
+        std::fs::remove_file(gone).unwrap();
+        if std::time::Instant::now() > until {
+            break;
+        }
+    }
+    // SAFETY: Nothing uses the mapping any more.
+    unsafe { munmap(memory, MAPPED) }.unwrap();
+    // The space of the removed files goes back to the disk.
+    let trim = Command::new("fstrim").arg(path).status().unwrap();
+    assert!(trim.success());
+}
+
+/// A write that is not named would be missing from a snapshot.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn the_kernel_names_every_write_to_the_disk_of_a_volume() {
+    let root = fixture("traced");
+    let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+    provision(&engine, 1, 1);
+    let volume = Mounted::new(&engine, 2, 1, true);
+    std::fs::write(volume.path.join("old"), vec![7; 8 << 20]).unwrap();
+    let disk = File::from(volume.writer.disk().unwrap().try_clone_to_owned().unwrap());
+    let content = || {
+        let mut bytes = vec![0; SIZE as usize];
+        disk.read_exact_at(&mut bytes, 0).unwrap();
+        bytes
+    };
+    // As a process that ended while it followed the disk.
+    std::mem::forget(volume.follow().unwrap());
+    let mut writes = volume.follow().unwrap();
+    volume.freeze().unwrap();
+    writes.begin().unwrap();
+    let before = content();
+    volume.thaw().unwrap();
+    let mut named = vec![false; SIZE as usize / 4096];
+    let mut name = |range: std::ops::Range<u64>| {
+        let blocks = range.start as usize / 4096..(range.end as usize).div_ceil(4096);
+        named[blocks].fill(true);
+    };
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| write_in_every_way(&volume.path));
+        while !writer.is_finished() {
+            writes.read(&mut name).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        writer.join().unwrap();
+    });
+    volume.freeze().unwrap();
+    writes.finish(&mut name).unwrap();
+    let after = content();
+    volume.thaw().unwrap();
+    let mut changed = 0;
+    let blocks = before.chunks(4096).zip(after.chunks(4096));
+    for (index, (old, new)) in blocks.enumerate() {
+        if old != new {
+            changed += 1;
+            assert!(named[index], "block {index} changed, and nothing said so");
+        }
+    }
+    let named = named.iter().filter(|named| **named).count();
+    println!("{changed} blocks changed, {named} of {} named", SIZE / 4096);
+    // The trim names all free space, and what the filesystem keeps for itself
+    // was not touched.
+    assert!(
+        changed > 300 && named < SIZE as usize / 4096,
+        "{changed} {named}"
+    );
+}
+
 fn fill_up(path: &Path) {
     let mut fill = File::create(path).unwrap();
     for size in [1 << 16, 4096] {

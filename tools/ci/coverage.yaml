@@ -12657,6 +12657,7 @@ coverage:
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_waits_until_its_volume_is_filled
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_project_can_go_once_its_snapshots_are_gone
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_that_the_project_has_no_room
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_node_that_follows_the_writes_promises_a_short_pause
           - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_copy_of_the_state_holds_only_whole_snapshot_rows
           - canaveral_store::snapshot::a_member_catches_up_while_a_volume_snapshot_exists
           - command_roundtrip::command_roundtrip
@@ -13215,14 +13216,21 @@ coverage:
       - snapshot-error:Changed
       - feature:volume-snapshot-of-a-volume-in-use
     checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::tests::only_a_kernel_that_traces_disks_can_follow_a_volume
       - job: core/storage-local
         tests:
           - canaveral_volume::local::snapshot::tests::writes_during_the_copy_are_in_the_snapshot_up_to_the_pause
+          - canaveral_volume::local::snapshot::tests::only_what_a_service_wrote_is_copied_again
+          - canaveral_volume::local::snapshot::tests::the_pause_does_not_read_what_nothing_wrote
+          - canaveral_volume::linux::writes::tests::a_trace_names_every_write_and_waits_for_the_rest_of_a_record
           - canaveral_volume::local::snapshot::tests::a_service_is_released_at_the_limit_and_the_snapshot_fails
           - canaveral_volume::local::snapshot::tests::a_writer_that_arrives_during_the_copy_makes_it_fail
       - job: core/storage-native
         tests:
           - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
+          - snapshot_native::the_kernel_names_every_write_to_the_disk_of_a_volume
           - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
   - capabilities:
       - snapshot-error:Unused
@@ -13269,6 +13277,30 @@ coverage:
         tests:
           - canaveral_volume::local::snapshot::tests::damage_is_found_before_a_volume_can_use_it
           - canaveral_volume::local::snapshot::tests::a_restore_never_overwrites_a_volume_that_holds_data
+  - capabilities:
+      - snapshot-operation:seal
+      - snapshot-operation:copies
+      - snapshot-operation:progress
+      - snapshot-operation:receive
+      - snapshot-operation:check_copy
+      - snapshot-operation:restore_copy
+      - snapshot-operation:delete_copy
+      - feature:volume-snapshot-sealed-copy
+      - feature:volume-snapshot-copy-format
+    checks:
+      - job: core/storage-local
+        tests:
+          - canaveral_volume::local::snapshot::tests::sealed::a_copy_on_another_machine_fills_a_volume_after_the_first_machine_is_gone
+          - canaveral_volume::local::snapshot::tests::sealed::sending_goes_on_where_it_stopped
+          - canaveral_volume::local::snapshot::tests::sealed::an_interruption_at_any_step_of_a_copy_is_made_good
+          - canaveral_volume::local::snapshot::tests::sealed::a_changed_copy_never_fills_a_volume
+          - canaveral_volume::local::snapshot::tests::sealed::a_damaged_snapshot_is_never_sent
+          - canaveral_volume::local::snapshot::tests::sealed::a_full_machine_keeps_nothing_of_a_copy
+          - canaveral_volume::local::snapshot::tests::sealed::sealed_golden
+      - job: core/storage-native
+        tests:
+          - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
+          - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
   - capabilities:
       - feature:local-volume-directory-reservation
     checks:

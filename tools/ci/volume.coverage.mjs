@@ -11,6 +11,7 @@ export const rustRuns = [{
   platformJob: true,
   explicitIgnored: [
     'a_busy_ext4_volume_is_copied_with_a_pause',
+    'the_kernel_names_every_write_to_the_disk_of_a_volume',
     'a_busy_volume_is_cloned_where_the_filesystem_can',
     'a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume',
     'data_written_during_the_copy_does_not_use_room_promised_to_a_volume',
@@ -38,6 +39,9 @@ export function derive(add, rustMembers) {
   }
   add('volume-pass', rustMembers(transfer, 'pub enum Pass\\b', /^    ([A-Z]\w*)[ {(,]/gm));
   add('snapshot-error', rustMembers(snapshot, 'pub enum SnapshotError\\b', /^    ([A-Z]\w*)[ {(,]/gm));
-  add('snapshot-operation', rustMembers(snapshot, 'impl Snapshots\\b', /^    pub fn (\w+)\b/gm));
+  const sealed = 'src/core/storage/volumes/src/local/snapshot/sealed.rs';
+  for (const file of [snapshot, sealed]) {
+    add('snapshot-operation', rustMembers(file, 'impl Snapshots\\b', /^    pub fn (\w+)\b/gm));
+  }
   add('volume-attachment', rustMembers(local, 'impl Attachment\\b', /^    pub fn (\w+)\b/gm));
 }
