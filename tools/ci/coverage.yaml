@@ -12532,6 +12532,16 @@ coverage:
           - canaverald::storage_compose::substitution::fake::out_of_date_dispatch_is_refused_before_the_engine
           - canaverald::storage_compose::substitution::local::out_of_date_dispatch_is_refused_before_the_engine
   - capabilities:
+      - feature:volume-delete-returns-space
+    checks:
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit
+      - job: core/foundation
+        tests:
+          - canaverald::storage_compose::substitution::fake::a_delete_waits_for_its_node_and_never_reaches_a_newer_volume
+          - canaverald::storage_compose::substitution::local::a_delete_waits_for_its_node_and_never_reaches_a_newer_volume
+  - capabilities:
       - feature:volume-storage-host-replay
     checks:
       - job: core/foundation
