@@ -435,8 +435,6 @@ pub fn pick(
     let menu = Button::new(id)
         .ghost()
         .min_w_0()
-        .max_w_64()
-        .flex_shrink(1.)
         .accessibility_label(format!("{name}, {shown}"))
         // Not `label`, which does not cut off a name that has no room.
         .child(div().min_w_0().truncate().child(shown))
@@ -484,8 +482,10 @@ pub fn pick(
         .role(Role::Group)
         .test_support()
         .aria_label(name)
-        .flex()
+        // Not a flex box: the library puts a box around the button that would
+        // stay as wide as the whole name in one.
         .min_w_0()
+        .max_w_64()
         .child(menu)
 }
 
