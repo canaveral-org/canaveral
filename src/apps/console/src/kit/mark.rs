@@ -24,7 +24,7 @@ pub fn mark(tone: Tone, size: f32) -> impl IntoElement {
         },
     )
     .flex_none()
-    .size(px(size))
+    .size(super::points(size))
 }
 
 /// Draws a mark: full for what does well, open at rest, half full on its way,

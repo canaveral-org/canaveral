@@ -133,6 +133,8 @@ pub struct Snapshot {
     pub steps: Vec<Step>,
     /// How many blocks the project has on its canvas.
     pub blocks: usize,
+    /// The virtual machines beside them.
+    pub vms: usize,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -198,6 +200,9 @@ pub fn render_pieces(snapshot: &Snapshot) -> Result<RgbaImage> {
 
 pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     let mut shop = shop::Shop::new(snapshot.blocks);
+    for (name, state) in VMS.into_iter().cycle().take(snapshot.vms) {
+        shop.vm(name, state, None);
+    }
     let creates = snapshot
         .steps
         .iter()
@@ -435,6 +440,13 @@ fn answer_picture(fixture: &Fixture) -> FakeStream {
 
 /// So many projects in Example Lab, from an empty one to a large shop. The
 /// seventh may not be looked into.
+/// Virtual machines and how they do.
+const VMS: [(&str, &str); 3] = [
+    ("builder", "ready"),
+    ("desktop", "starting"),
+    ("tester", "stopped"),
+];
+
 fn answer_projects(fixture: &Fixture, count: usize) {
     const NAMES: [&str; 8] = [
         "Website",
@@ -464,6 +476,9 @@ fn answer_projects(fixture: &Fixture, count: usize) {
             reply("listRoutes", FakeResponse::problem(403, "forbidden"));
         } else {
             let mut shop = shop::Shop::new(BLOCKS[index % BLOCKS.len()]);
+            if index % 4 == 1 {
+                shop.vm("builder", "ready", None);
+            }
             if shop.services.is_empty() {
                 // There is nothing to place, so nobody asks for the places.
                 shop.answer_lists(fixture);

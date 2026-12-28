@@ -190,6 +190,70 @@ then. It adds two services that start with the machine:
 
 An upgrade keeps the network in place, and `uninstall` removes both.
 
+### Containers (Linux)
+
+Add `--runtime containers` as well, and the machine runs containers for
+projects. It turns `--managed-mesh` on by itself and needs `--mode host-join`.
+
+```sh
+sudo ./canaverald install --mode host-join --runtime containers --stage
+```
+
+Canaveral downloads the versions of containerd and runc that belong to its
+release, checks them and keeps them in `/var/lib/canaveral-containers`. A new
+release brings newer versions along. Docker or another runtime on the same
+machine is neither used nor changed. The machine needs the memory controller of
+cgroup v2, 8 GB of free disk space and a few common programs. The installer
+names the packages that are missing and changes nothing then.
+
+Two more services start with the machine, both as root:
+
+- `canaveral-containerd.service` runs the containers.
+- `canaveral-executor.service` starts and stops them for the daemon.
+
+The machine takes work once an administrator dedicates it to an organisation. It
+then stays with that organisation. To give it to another one, remove it with its
+data and install it again.
+`uninstall` ends the containers and keeps their images and volumes. With
+`--purge-all-state-without-confirmation` it deletes those too.
+
+#### Take over a node you set up by hand
+
+A Linux node that runs from your own services can become a managed one and
+keep its identity and volumes. Use the version it runs today, and
+upgrade afterwards. For a node with containers:
+
+1. Stop every service with a container on this node, with
+   `canaveral permanent … service stop`, and wait until it shows `stopped`.
+   Its volumes and settings stay.
+2. Stop and disable your own system services, then restart the machine.
+3. Install, and name the directories your system services used:
+
+   ```sh
+   sudo ./canaverald install --mode host-join --runtime containers --adopt '{
+     "state": "/srv/node/state",
+     "executor": "/srv/node/executor.json",
+     "queue": "/srv/node/queue",
+     "imageDisk": "/srv/node/images.ext4"
+   }'
+   ```
+
+`state` is what you pass as `--state-dir`, `executor` as `--config` and `queue`
+as `--queue`. `imageDisk` is the file behind your directory for images. A node
+without containers needs only `state`, and `--managed-mesh` in place of
+`--runtime`. The node keeps its address range and the limits in `executor`.
+
+The installer moves the data and makes no copy, so everything must be on the
+file system that holds `/var/lib`. It refuses while something still uses the
+data. It also refuses while the node has containers, and then prints the
+command for each one. Afterwards, start the services again with
+`canaveral permanent … service start`.
+
+To go back, stop the services in the same way, run
+`sudo ./canaverald uninstall --give-back` with the same version, and enable
+your system services again.
+If the earlier setup had no volumes, delete the volumes you made since then first.
+
 ## Verify a download
 
 Use the tag of the release you downloaded. For the first release candidate,
