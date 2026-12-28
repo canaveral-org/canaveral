@@ -466,10 +466,15 @@ impl Checkpoint {
 
 impl Proof {
     pub fn has_valid_signature(&self, trusted: &Checkpoint, signer: Uuid) -> bool {
+        trusted
+            .authorities
+            .get(&signer)
+            .is_some_and(|authority| self.is_signed_with(authority, signer))
+    }
+
+    /// The same with the certificate of `signer` at hand.
+    pub fn is_signed_with(&self, authority: &PublicControlCa, signer: Uuid) -> bool {
         let Some(signature) = self.signatures.get(&signer) else {
-            return false;
-        };
-        let Some(authority) = trusted.authorities.get(&signer) else {
             return false;
         };
         let (Ok(key), Ok(message)) = (ca_public_key(authority), self.checkpoint.message()) else {
