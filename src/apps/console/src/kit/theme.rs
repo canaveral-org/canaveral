@@ -32,6 +32,15 @@ pub fn apply(appearance: Appearance, cx: &mut App) {
     Theme::change(mode(appearance), None, cx);
 }
 
+/// The appearance that the windows have now.
+pub fn shown(cx: &App) -> Appearance {
+    if Theme::global(cx).is_dark() {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    }
+}
+
 fn appearance(system: WindowAppearance) -> Appearance {
     match system {
         WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,

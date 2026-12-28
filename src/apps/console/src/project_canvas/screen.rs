@@ -1,0 +1,566 @@
+//! A project as its admins see it first: everything in it on a canvas, or in
+//! a list. What the canvas shows is what the API answered last. When the API
+//! stops answering, that stays, dimmed and with the time it is from.
+
+use std::{
+    collections::BTreeMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
+use gpui_kit::{
+    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+};
+
+use super::{
+    details::{self, Address, Joined},
+    map::{Answers, Map, Thing},
+    provider::ProjectBlocks,
+    text as words,
+};
+use crate::{
+    api::{
+        live::{self, ProjectThings},
+        Live, Session,
+    },
+    canvas::{BlockPosition, BlockRow, CanvasEvent, CanvasView},
+    kit::{self, ListRow},
+    model::{live::LiveState, look::Kind, palette::Appearance, route::Route, text},
+    screens::{self, Navigate},
+};
+
+/// The canvas once it has been drawn, and what it knows of the project.
+struct Drawn {
+    blocks: ProjectBlocks,
+    view: Entity<CanvasView>,
+    appearance: Option<Appearance>,
+    _events: Subscription,
+}
+
+pub struct ProjectCanvas {
+    place: (Id, Id),
+    session: Entity<Session>,
+    project: Entity<Live<Project>>,
+    /// Only an admin may read them, which tells who is one.
+    members: Entity<Live<Vec<ProjectMember>>>,
+    admin: Option<bool>,
+    things: Entity<Live<ProjectThings>>,
+    /// The nodes, for their names. Only an operator may list them.
+    nodes: Option<(Entity<Live<Vec<Node>>>, Subscription)>,
+    /// The last answer, and when it came.
+    known: Option<(ProjectThings, u64)>,
+    /// The last read failed, so what is known may be old.
+    lost: bool,
+    /// The list was chosen over the canvas.
+    list: bool,
+    drawn: Option<Drawn>,
+    /// Where blocks were put. Before the first move there are none, and the
+    /// layout decides.
+    places: BTreeMap<Thing, BlockPosition>,
+    navigate: Navigate,
+    _observing: [Subscription; 4],
+}
+
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
+}
+
+impl ProjectCanvas {
+    pub fn new(organisation: Id, id: Id, navigate: Navigate, cx: &mut Context<Self>) -> Self {
+        let session = Session::global(cx);
+        let project = live::project(organisation, id, cx);
+        let members = live::project_members(organisation, id, cx);
+        let things = live::project_things(organisation, id, cx);
+        let mut this = Self {
+            _observing: [
+                cx.observe(&session, |this, _, cx| this.follow(cx)),
+                cx.observe(&project, |_, _, cx| cx.notify()),
+                cx.observe(&members, |this, _, cx| this.follow(cx)),
+                cx.observe(&things, |this, _, cx| this.read(cx)),
+            ],
+            place: (organisation, id),
+            session,
+            project,
+            members,
+            admin: None,
+            things,
+            nodes: None,
+            known: None,
+            lost: false,
+            list: false,
+            drawn: None,
+            places: BTreeMap::new(),
+            navigate,
+        };
+        this.follow(cx);
+        this
+    }
+
+    /// The name of the project, once it is read.
+    pub fn name(&self, cx: &App) -> Option<String> {
+        let project = self.project.read(cx).state().loaded()?;
+        Some(project.name.clone())
+    }
+
+    pub fn things(&self) -> &Entity<Live<ProjectThings>> {
+        &self.things
+    }
+
+    /// The canvas, once it has been drawn.
+    pub fn view(&self) -> Option<&Entity<CanvasView>> {
+        self.drawn.as_ref().map(|drawn| &drawn.view)
+    }
+
+    /// Shows one thing selected on the canvas.
+    pub fn select(&mut self, thing: Thing, cx: &mut Context<Self>) {
+        if let Some(drawn) = &self.drawn {
+            let block = drawn.blocks.block(thing);
+            drawn.view.update(cx, |view, cx| view.select(block, cx));
+        }
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        if let Some(drawn) = &self.drawn {
+            drawn.view.update(cx, |view, cx| view.select(None, cx));
+        }
+    }
+
+    /// Closes the details. The keyboard goes on at the canvas, where they were
+    /// opened from.
+    fn close(canvas: &WeakEntity<Self>, window: &mut Window, cx: &mut App) {
+        let _ = canvas.update(cx, |canvas, cx| {
+            canvas.clear(cx);
+            if let Some(drawn) = &canvas.drawn {
+                window.focus(&drawn.view.focus_handle(cx), cx);
+            }
+        });
+    }
+
+    /// Follows who is signed in and what they may read.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let session = self.session.read(cx);
+        let Some(me) = session.state().me() else {
+            // Someone else may sign in, so nothing of this person stays.
+            self.known = None;
+            self.drawn = None;
+            self.nodes = None;
+            self.admin = None;
+            self.places.clear();
+            cx.notify();
+            return;
+        };
+        if !me.account.operator {
+            self.nodes = None;
+        } else if self.nodes.is_none() {
+            let nodes = live::nodes(cx);
+            let observing = cx.observe(&nodes, |this, _, cx| this.draw(cx));
+            self.nodes = Some((nodes, observing));
+        }
+        match self.members.read(cx).state() {
+            LiveState::Loaded(_) | LiveState::Empty => self.admin = Some(true),
+            // A read that fails later may only mean that nothing answers.
+            LiveState::Failed(_) if self.admin.is_none() => self.admin = Some(false),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn read(&mut self, cx: &mut Context<Self>) {
+        match self.things.read(cx).state() {
+            LiveState::Loaded(things) => {
+                self.known = Some((things.clone(), now()));
+                self.lost = false;
+            }
+            LiveState::Failed(_) => self.lost = true,
+            _ => {}
+        }
+        self.draw(cx);
+    }
+
+    fn map(&self, cx: &App) -> Map {
+        let Some((things, _)) = &self.known else {
+            return Map::default();
+        };
+        Map::new(Answers {
+            services: &things.services,
+            volumes: &things.volumes,
+            routes: &things.routes,
+            hostnames: Some(&things.hostnames),
+            nodes: self.known_nodes(cx),
+        })
+    }
+
+    fn known_nodes<'a>(&self, cx: &'a App) -> &'a [Node] {
+        let nodes = self.nodes.as_ref();
+        nodes
+            .and_then(|(nodes, _)| nodes.read(cx).state().loaded())
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// Makes the canvas the same as what is known.
+    fn draw(&mut self, cx: &mut Context<Self>) {
+        let map = self.map(cx);
+        if let Some(drawn) = &mut self.drawn {
+            drawn.blocks.set_stale(self.lost);
+            let (blocks, places) = (&mut drawn.blocks, &self.places);
+            let shown = drawn.view.update(cx, |view, cx| {
+                view.update(cx, |canvas| blocks.show(map, places, canvas))
+            });
+            // The canvas and what it knows differ, so it starts again.
+            if shown.is_err() {
+                self.drawn = None;
+            }
+        }
+        cx.notify();
+    }
+
+    /// The canvas, made when it is first on screen.
+    fn canvas(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<CanvasView> {
+        if self.drawn.is_none() {
+            let (blocks, canvas) = ProjectBlocks::canvas();
+            let view = cx.new(|cx| CanvasView::new(canvas, window, cx));
+            let events = cx.subscribe_in(&view, window, Self::on_canvas);
+            self.drawn = Some(Drawn {
+                blocks,
+                view,
+                appearance: None,
+                _events: events,
+            });
+            self.draw(cx);
+        }
+        let drawn = self.drawn.as_mut().expect("an empty canvas shows any map");
+        let shown = kit::theme::shown(cx);
+        if drawn.appearance.replace(shown) != Some(shown) {
+            let view = &drawn.view;
+            view.update(cx, |view, cx| view.set_appearance(shown, cx));
+        }
+        drawn.view.clone()
+    }
+
+    fn on_canvas(
+        &mut self,
+        _: &Entity<CanvasView>,
+        event: &CanvasEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(drawn) = &self.drawn else {
+            return;
+        };
+        match event {
+            CanvasEvent::Open(block) => {
+                let to = drawn.blocks.thing(*block);
+                if let Some(to) = to.and_then(|thing| self.screen(thing)) {
+                    (self.navigate)(to, window, cx);
+                }
+            }
+            // The first move also fixes every other block where it stands, so
+            // that nothing jumps when the project grows.
+            CanvasEvent::Moved(_) => {
+                let canvas = drawn.view.read(cx).canvas();
+                self.places = drawn
+                    .blocks
+                    .all()
+                    .filter_map(|(thing, block)| Some((thing, canvas.block_position(block)?)))
+                    .collect();
+            }
+            CanvasEvent::Selected | CanvasEvent::Drafted(_) => cx.notify(),
+        }
+    }
+
+    /// The screen of one thing, for what has one.
+    fn screen(&self, thing: Thing) -> Option<Route> {
+        let (organisation, project) = self.place;
+        match thing {
+            Thing::Service(id) => Some(Route::Service(organisation, project, id)),
+            Thing::Route(id) => Some(Route::RouteDetail(organisation, project, id)),
+            Thing::Volume(_) => None,
+        }
+    }
+
+    fn open(&self, thing: Thing, label: &str) -> Option<AnyElement> {
+        let to = self.screen(thing)?;
+        let navigate = self.navigate.clone();
+        let id = match thing {
+            Thing::Route(id) | Thing::Service(id) | Thing::Volume(id) => id,
+        };
+        let button = kit::action(
+            ElementId::Name(format!("open-{id}").into()),
+            words::OPEN,
+            Some(words::open(label)),
+            true,
+            move |_, window, cx| navigate(to, window, cx),
+        );
+        Some(button.into_any_element())
+    }
+
+    /// What stands beside the name of the project, at the top.
+    pub fn tools(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let canvas = self.shows_canvas();
+        let (organisation, project) = self.place;
+        let navigate = self.navigate.clone();
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .when(self.admin == Some(true), |bar| {
+                bar.child(kit::views(
+                    "views",
+                    words::SHOW_AS,
+                    [words::CANVAS, words::LIST],
+                    usize::from(self.list),
+                    cx.listener(|this, chosen: &usize, _, cx| {
+                        this.list = *chosen == 1;
+                        cx.notify();
+                    }),
+                ))
+            })
+            .when(canvas, |bar| {
+                bar.child(kit::action(
+                    "show-all",
+                    words::SHOW_ALL,
+                    None,
+                    true,
+                    cx.listener(|this, _, _, cx| {
+                        if let Some(drawn) = &this.drawn {
+                            drawn.view.update(cx, |view, cx| view.fit(cx));
+                        }
+                    }),
+                ))
+            })
+            .child(kit::action(
+                "project-settings",
+                words::SETTINGS,
+                None,
+                true,
+                move |_, window, cx| {
+                    navigate(Route::Project(organisation, project), window, cx);
+                },
+            ))
+            .into_any_element()
+    }
+
+    /// Whether the canvas is on screen, and not the list or a message.
+    fn shows_canvas(&self) -> bool {
+        let known = self.known.as_ref();
+        let filled = known.is_some_and(|(things, _)| !things.is_empty());
+        self.admin == Some(true) && !self.list && filled
+    }
+
+    /// Said above what is known while the API does not answer.
+    fn old(&self, since: u64, cx: &mut Context<Self>) -> impl IntoElement {
+        let what = match self.things.read(cx).state() {
+            LiveState::Failed(wording) => wording.what.to_string(),
+            _ => words::READING_AGAIN.into(),
+        };
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_4()
+            .px_6()
+            .pb_4()
+            .child(kit::note("old", vec![words::old(since), what], cx))
+            .child(kit::button("read-again", text::TRY_AGAIN, {
+                let things = self.things.clone();
+                move |_, _, cx| things.update(cx, |things, cx| things.reload(cx))
+            }))
+    }
+
+    /// Everything in the project, by what it is.
+    fn rows(&self, cx: &App) -> AnyElement {
+        let map = self.map(cx);
+        let part = |id, title, belongs: fn(&Thing) -> bool| {
+            let rows: Vec<_> = map
+                .blocks
+                .iter()
+                .filter(|(thing, _)| belongs(thing))
+                .map(|(thing, block)| {
+                    let state = block.state.as_ref().map(|state| state.text.as_str());
+                    let beside: Vec<_> = state.into_iter().chain(block.detail.as_deref()).collect();
+                    let beside = beside.join(". ");
+                    ListRow {
+                        main: block.label.clone(),
+                        name: format!("{}. {beside}", block.label),
+                        beside,
+                        current: false,
+                        actions: self.open(*thing, &block.label).into_iter().collect(),
+                    }
+                })
+                .collect();
+            (!rows.is_empty()).then(|| {
+                let rows = kit::rows(id, title, rows, cx);
+                kit::section(id, title, rows, cx)
+            })
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .children(part("addresses", words::ADDRESSES, |thing| {
+                matches!(thing, Thing::Route(_))
+            }))
+            .children(part("services", words::SERVICES, |thing| {
+                matches!(thing, Thing::Service(_))
+            }))
+            .children(part("volumes", words::VOLUMES, |thing| {
+                matches!(thing, Thing::Volume(_))
+            }))
+            .into_any_element()
+    }
+
+    /// The only thing selected on the canvas.
+    fn selected(&self, cx: &App) -> Option<Thing> {
+        let drawn = self.drawn.as_ref()?;
+        let mut selection = drawn.view.read(cx).selection();
+        let block = selection.next().filter(|_| selection.next().is_none())?;
+        drawn.blocks.thing(block)
+    }
+
+    /// The address of a route, to copy.
+    fn address(&self, thing: Thing, cx: &App) -> Option<AnyElement> {
+        let Thing::Route(id) = thing else {
+            return None;
+        };
+        let (things, _) = self.known.as_ref()?;
+        let route = things.routes.iter().find(|route| route.id == id)?;
+        let address = match &route.spec.workload.config.listener {
+            PermanentRouteConfigListener::Https(https) => {
+                let shown = format!("https://{}", https.hostname);
+                let copied = shown.clone();
+                Address { shown, copied }
+            }
+            PermanentRouteConfigListener::Tcp(tcp) => Address {
+                shown: words::tcp_port(tcp.port),
+                copied: tcp.port.to_string(),
+            },
+        };
+        Some(details::address(address, cx))
+    }
+
+    /// What is known of the one block selected, beside the canvas.
+    fn details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let thing = self.selected(cx)?;
+        let map = self.map(cx);
+        let shown = map.blocks.get(&thing)?;
+        let rows = shown.rows.iter().filter_map(|row| match row {
+            BlockRow::Text { name, value } | BlockRow::Meter { name, value, .. } => {
+                Some((name.clone(), value.clone()))
+            }
+            BlockRow::Chart(_) => None,
+        });
+        let facts = map.facts.get(&thing).into_iter().flatten();
+        let facts = facts.map(|(name, value)| ((*name).to_owned(), value.clone()));
+        let facts: Vec<_> = rows.chain(facts).collect();
+        let joined: Vec<_> = map
+            .lines
+            .iter()
+            .filter_map(|line| match thing {
+                from if line.from == from => Some(line.to),
+                to if line.to == to => Some(line.from),
+                _ => None,
+            })
+            .map(|other| {
+                let label = map.blocks[&other].label.clone();
+                let show = kit::action(
+                    ElementId::Name(format!("joined-{other:?}").into()),
+                    words::SHOW,
+                    Some(words::show(&label)),
+                    true,
+                    cx.listener(move |this, _, _, cx| this.select(other, cx)),
+                );
+                Joined {
+                    thing: other,
+                    label,
+                    show: show.into_any_element(),
+                }
+            })
+            .collect();
+        let about = words::about(thing, shown.detail.as_deref());
+        let open = self.open(thing, &shown.label);
+        let parts = [
+            Some(details::about(about, shown.state.as_ref(), cx)),
+            self.address(thing, cx),
+            details::facts(facts, cx),
+            details::joined(joined, cx),
+            open.map(|open| div().flex().child(open).into_any_element()),
+        ];
+        let parts = div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .text_sm()
+            .children(parts.into_iter().flatten());
+        let parts = vec![parts.into_any_element()];
+        let canvas = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
+        let panel = kit::side_panel("details", shown.label.clone(), close, parts, cx);
+        Some(panel.into_any_element())
+    }
+}
+
+impl Render for ProjectCanvas {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let frame = div().size_full().flex().flex_col().pt_4();
+        let padded = |content: AnyElement| {
+            div()
+                .id("content-below")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_6()
+                .pb_6()
+                .child(content)
+        };
+        if self.session.read(cx).state().me().is_none() {
+            let content = screens::signed_out(&self.session, cx);
+            return frame.child(padded(content));
+        }
+        let (known, since) = match &self.known {
+            Some((things, since)) if self.admin.is_some() => (things, *since),
+            _ => {
+                let things = self.things.clone();
+                let state = match self.things.read(cx).state() {
+                    LiveState::Failed(wording) => LiveState::<()>::Failed(wording.clone()),
+                    _ => LiveState::Loading,
+                };
+                let content = kit::live(
+                    "project-things",
+                    &state,
+                    kit::LiveText {
+                        loading: words::LOADING,
+                        empty: Vec::new(),
+                    },
+                    move |_, _, cx| things.update(cx, |things, cx| things.reload(cx)),
+                    |()| div().into_any_element(),
+                    cx,
+                )
+                .into_any_element();
+                return frame.child(padded(content));
+            }
+        };
+        let empty = known.is_empty();
+        let canvas = self.shows_canvas();
+        let frame = frame.when(self.lost, |frame| frame.child(self.old(since, cx)));
+        if empty {
+            let service = kit::Symbol::Kind(Kind::Service);
+            let content = kit::empty("empty", service, words::EMPTY, words::EMPTY_THEN, None, cx);
+            return frame.child(padded(content.into_any_element()));
+        }
+        if !canvas {
+            return frame.child(padded(self.rows(cx)));
+        }
+        let view = self.canvas(window, cx);
+        let view = div()
+            .size_full()
+            .when(self.lost, |canvas| canvas.opacity(0.5))
+            .child(view);
+        let details = self.details(cx);
+        frame.child(kit::beside(view, details, cx))
+    }
+}

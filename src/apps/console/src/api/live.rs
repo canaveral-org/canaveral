@@ -14,7 +14,7 @@ use canaveral_sdk::{
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
         ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
-        VmResource,
+        VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -33,6 +33,11 @@ use crate::{
         live::LiveState,
     },
 };
+
+#[path = "../project_canvas/api/read.rs"]
+mod project_canvas;
+
+pub use project_canvas::{project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
@@ -507,8 +512,10 @@ decode!(
     EphemeralPlacement,
     EphemeralPolicy,
     EphemeralQueue,
+    HostnameStatus,
     IngressStatus,
-    DatabaseResource
+    DatabaseResource,
+    VolumeResource
 );
 
 /// A service of a project, by its ID and name only. A service whose spec this
