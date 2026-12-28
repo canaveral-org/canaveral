@@ -402,7 +402,7 @@ pub enum Failure {
     Uncertain {
         operation_id: Option<Uuid>,
         status: Option<u16>,
-        refusal: Option<Refusal>,
+        refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
         named: Option<Uuid>,
     },
@@ -643,7 +643,7 @@ impl From<Error> for Failure {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
                     status: uncertain.cause.status(),
-                    refusal: refusal(&error),
+                    refusal: refusal(&error).map(Box::new),
                     named: None,
                 };
             }
