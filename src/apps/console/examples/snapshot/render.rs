@@ -6,6 +6,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[path = "../../tests/common/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "../../tests/common/shop.rs"]
+#[allow(dead_code)]
+mod shop;
 
 #[path = "pieces.rs"]
 mod pieces;
@@ -102,6 +105,8 @@ pub struct Snapshot {
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
+    /// How many blocks the project has on its canvas.
+    pub blocks: usize,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -121,6 +126,7 @@ pub fn detail(name: &str) -> Option<Route> {
             ("organisation", &[id]) => Some(Route::Organisation(id)),
             ("node", &[id]) => Some(Route::Node(id)),
             ("project", &[organisation, id]) => Some(Route::Project(organisation, id)),
+            ("canvas", &[organisation, id]) => Some(Route::ProjectCanvas(organisation, id)),
             ("service", &[organisation, project, id]) => {
                 Some(Route::Service(organisation, project, id))
             }
@@ -139,6 +145,7 @@ pub fn detail(name: &str) -> Option<Route> {
     match name {
         "placement" => Some(Route::Placement),
         "organisation" => Some(Route::Organisation(lab)),
+        "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
@@ -180,6 +187,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
+            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
+                let shop = shop::Shop::new(snapshot.blocks);
+                shop.answer(&fixture);
+                // The arrow to the right selects this service first.
+                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+            }
             fixture.api.reply(
                 "getOrganisation",
                 FakeResponse::new(200, fixture::organisation()),
@@ -268,12 +281,11 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    if !snapshot.steps.is_empty() {
-        // A dialog that a step opened fades in by the clock of the context.
-        cx.advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    }
+    // What moves by the clock of the context, such as a dialog that fades in
+    // or a canvas that glides, comes to rest.
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
 }
 
