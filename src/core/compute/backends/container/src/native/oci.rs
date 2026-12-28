@@ -43,31 +43,9 @@ const X86_FIXED_CLONES: &[(&str, u64)] = &[
 ];
 
 // What PostgreSQL calls on top of the common list, from a trace of the pinned
-// image; `chmod` is the x86-64 form of `fchmodat`. System V shared memory
-// stays inside the container's own IPC namespace, and the rest acts on its
-// own files, timers and descriptors.
-const POSTGRESQL_CALLS: &[&str] = &[
-    "chmod",
-    "fchmodat",
-    "setitimer",
-    "shmat",
-    "shmctl",
-    "shmdt",
-    "shmget",
-    "signalfd4",
-    "sync_file_range",
-    "truncate",
-];
-
-fn postgresql_rules() -> [serde_json::Value; 2] {
-    [
-        json!({"names":POSTGRESQL_CALLS,"action":"SCMP_ACT_ALLOW"}),
-        // PR_SET_PDEATHSIG: every server process asks to be told when the main
-        // one dies, and exits when the kernel refuses.
-        json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
-               "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}),
-    ]
-}
+// image: it writes out its own data files early. Without it, it logs a warning
+// and leaves that to the kernel.
+const POSTGRESQL_CALL: &str = "sync_file_range";
 
 // SOCK_NONBLOCK and SOCK_CLOEXEC may accompany either socket type.
 const SOCKET_TYPE_MASK: u64 = 0xffff_ffff & !(0x800 | 0x8_0000);
@@ -95,11 +73,18 @@ pub(super) enum Rendering {
     TcpAndUdp,
     /// Any port can be listened on, and `/run` is writable memory.
     LowPorts,
+    /// File modes, file locks and the parent death signal are allowed.
+    FileCalls,
 }
 
 impl Rendering {
-    pub(super) const CURRENT: Self = Self::LowPorts;
-    pub(super) const ALL: [Self; 3] = [Self::LowPorts, Self::TcpAndUdp, Self::AnyProtocol];
+    pub(super) const CURRENT: Self = Self::FileCalls;
+    pub(super) const ALL: [Self; 4] = [
+        Self::FileCalls,
+        Self::LowPorts,
+        Self::TcpAndUdp,
+        Self::AnyProtocol,
+    ];
 }
 
 pub(super) fn spec(
@@ -447,8 +432,26 @@ fn render(
         .position(|rule| rule["names"][0] == "socket")
         .expect("the AF_UNIX rule is present");
     rules.splice(unix + 1..unix + 1, internet_socket_rules(rendering));
+    if rendering >= Rendering::FileCalls {
+        // Databases set the mode of their own files and lock them. A set-user-ID
+        // bit gives nothing: a process owns only files of its own user, it can
+        // gain no privilege, and no writable mount runs programs.
+        rules.push(json!({"names":[
+            "chmod", "fchmod", "fchmodat", "fchmodat2", "flock",
+            // What else the official PostgreSQL and other programs need to
+            // start. Shared memory stays in the container's own IPC namespace
+            // and counts towards its memory limit.
+            "fchdir", "sched_getparam", "sched_getscheduler", "setitimer",
+            "signalfd4", "shmat", "shmctl", "shmdt", "shmget",
+            // PostgreSQL empties the file of a dropped table by its path.
+            "truncate",
+        ],"action":"SCMP_ACT_ALLOW"}));
+        // PR_SET_PDEATHSIG: a child asks to be told when its parent ends.
+        rules.push(json!({"names":["prctl"],"action":"SCMP_ACT_ALLOW",
+            "args":[{"index":0,"value":1,"op":"SCMP_CMP_EQ"}]}));
+    }
     if member.profile == Profile::Postgresql {
-        rules.extend(postgresql_rules());
+        rules.push(json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"}));
     }
     // The directory pilot has only its own loopback interface. The .NET
     // network-change listener and libc getifaddrs use NETLINK_ROUTE. Allow
@@ -459,9 +462,14 @@ fn render(
         let rules = value["linux"]["seccomp"]["syscalls"]
             .as_array_mut()
             .unwrap();
-        // A .NET File.Copy backup restores mode and timestamps on the
-        // new file. The root and read-only mounts stay immutable.
-        rules.push(json!({"names":["utimensat","fchmod"],"action":"SCMP_ACT_ALLOW"}));
+        // A .NET File.Copy backup restores timestamps on the new file. The
+        // root and read-only mounts stay immutable.
+        let names: &[&str] = if rendering >= Rendering::FileCalls {
+            &["utimensat"]
+        } else {
+            &["utimensat", "fchmod"]
+        };
+        rules.push(json!({"names":names,"action":"SCMP_ACT_ALLOW"}));
         for kind in [3, 3 | 0x80000] {
             // SOCK_RAW, optionally SOCK_CLOEXEC
             rules.push(json!({"names":["socket"],"action":"SCMP_ACT_ALLOW",
@@ -577,7 +585,7 @@ mod tests {
         }
         assert_eq!(
             rules.pop().unwrap(),
-            json!({"names":["utimensat","fchmod"],"action":"SCMP_ACT_ALLOW"})
+            json!({"names":["utimensat"],"action":"SCMP_ACT_ALLOW"})
         );
         assert_eq!(policy, original["linux"]);
         let network = crate::attached_network::fixture_network(
@@ -703,6 +711,10 @@ mod tests {
             (
                 Rendering::LowPorts,
                 "90281ed30102f677a6a581c54242dd1f6f78ae44a0d582d720a5c48983dab6d0",
+            ),
+            (
+                Rendering::FileCalls,
+                "0b005af44c57147180e82caa40ec0acdf6497568ae4c676d4f4d4967949afc39",
             ),
         ] {
             assert_eq!(
@@ -924,7 +936,6 @@ mod tests {
         }
         for name in [
             "alarm",
-            "chmod",
             "chown",
             "futimesat",
             "inotify_init",
@@ -970,17 +981,18 @@ mod tests {
             let rules = extended["linux"]["seccomp"]["syscalls"]
                 .as_array_mut()
                 .unwrap();
-            let added = rules.split_off(rules.len() - 2);
-            assert_eq!(added[0]["names"], json!(POSTGRESQL_CALLS));
-            assert_eq!(added[1]["names"], json!(["prctl"]));
-            assert_eq!(added[1]["args"].as_array().unwrap().len(), 1);
-            assert_eq!(added[1]["args"][0]["value"], 1);
+            let added = rules.pop().unwrap();
+            assert_eq!(
+                added,
+                json!({"names":[POSTGRESQL_CALL],"action":"SCMP_ACT_ALLOW"})
+            );
             // Nothing else about the sandbox differs.
             assert_eq!(extended, plain);
             for rule in plain["linux"]["seccomp"]["syscalls"].as_array().unwrap() {
-                for name in POSTGRESQL_CALLS {
-                    assert!(!rule["names"].as_array().unwrap().contains(&json!(name)));
-                }
+                assert!(!rule["names"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(POSTGRESQL_CALL)));
             }
         }
     }
@@ -1077,13 +1089,20 @@ mod tests {
                 "io_uring_setup",
                 "mknod",
                 "mknodat",
+                "chown",
+                "fchownat",
+                "setuid",
+                "setresuid",
+                "seccomp",
+                "sched_setparam",
+                "sched_setscheduler",
             ] {
                 assert!(!allow.iter().any(|rule| rule["names"]
                     .as_array()
                     .unwrap()
                     .contains(&Value::from(forbidden))));
             }
-            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39])] {
+            for (name, wanted) in [("socketpair", vec![1]), ("prctl", vec![15, 16, 39, 1])] {
                 let mut selected = Vec::new();
                 for rule in &allow {
                     if rule["names"]
