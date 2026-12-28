@@ -174,7 +174,7 @@ fn an_image_stays_while_a_vm_of_its_project_starts_from_it() {
     );
     let confirm = command(
         Actor::Node(CONTROL),
-        20_000,
+        11_000,
         None,
         Mutation::ConfirmPermanentRemoval { object: machine },
     );
