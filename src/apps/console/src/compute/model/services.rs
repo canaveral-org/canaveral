@@ -43,7 +43,7 @@ pub enum CopyState {
 /// One copy of a service.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Copy {
-    /// Its number, counted from 0 as the API and the command line tool do.
+    /// Its number, counted from 0 as the API does. People read it from 1.
     pub replica: u64,
     pub state: CopyState,
     /// The node it is placed on, where the API says so.
