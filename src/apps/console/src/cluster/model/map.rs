@@ -11,6 +11,7 @@ use canaveral_sdk::types::{
 };
 
 use super::{
+    route::Route,
     services::{self, CopyState},
     tone::Tone,
 };
@@ -26,6 +27,8 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The name of each project that these are in.
+    pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.
     pub hidden: u64,
 }
@@ -129,6 +132,10 @@ pub struct Tile {
     pub removing: bool,
     /// The worst of its copies.
     pub tone: Tone,
+    /// The name of its project, because two can have an app of the same name.
+    pub project: Option<String>,
+    /// Its own screen, for what has one.
+    pub opens: Option<Route>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,9 +306,11 @@ fn machine(node: &Node, usage: Option<&NodeUsage>, now: u64) -> Machine {
 fn copy_tone(state: &CopyState) -> Tone {
     match state {
         CopyState::Healthy => Tone::Good,
-        CopyState::Starting | CopyState::Waiting | CopyState::Replacing | CopyState::Removing => {
-            Tone::Busy
-        }
+        CopyState::Starting
+        | CopyState::Waiting
+        | CopyState::Replacing
+        | CopyState::Removing
+        | CopyState::Stopping => Tone::Busy,
         CopyState::Unhealthy | CopyState::Uncertain | CopyState::Blocked(_) => Tone::Warning,
         CopyState::Broken | CopyState::Stopped => Tone::Danger,
         CopyState::Unreported | CopyState::Other(_) => Tone::Idle,
@@ -461,6 +470,7 @@ fn place(map: &mut ClusterMap, work: &Work) {
             .map(|volume| volume.id),
     );
     let colours = colours(apps.collect());
+    let project = |id: Id| work.projects.get(&id).cloned();
 
     let mut placed: HashMap<Id, Vec<Tile>> = HashMap::new();
     let mut homes: HashMap<Id, Vec<Id>> = HashMap::new();
@@ -474,6 +484,12 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: service.state == PermanentState::Deleting,
             tone,
+            project: project(service.project.project_id),
+            opens: Some(Route::Service(
+                service.project.organisation_id,
+                service.project.project_id,
+                service.id,
+            )),
         };
         let mut here: BTreeMap<Id, (usize, Tone)> = BTreeMap::new();
         let mut unknown = (0, Tone::Good);
@@ -521,6 +537,12 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: None,
             removing: vm.state == PermanentState::Deleting,
             tone: vm_tone(vm),
+            project: project(vm.project.project_id),
+            opens: Some(Route::Vm(
+                vm.project.organisation_id,
+                vm.project.project_id,
+                vm.id,
+            )),
         };
         let blocked = vm
             .conditions
@@ -547,6 +569,8 @@ fn place(map: &mut ClusterMap, work: &Work) {
             bytes: Some(volume.spec.size_bytes),
             removing: volume.state == VolumeState::Deleting,
             tone: volume_tone(volume),
+            project: project(volume.project.project_id),
+            opens: None,
         };
         let attached = volume
             .observed
@@ -642,7 +666,8 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
         width
     }
     .max(1.);
-    let dense = machines > ROOMY;
+    // Beside an open panel there may be no room for a large card either.
+    let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
     let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
     let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
@@ -1078,7 +1103,7 @@ mod tests {
 
     #[test]
     fn the_cards_fit_every_window() {
-        for width in 396..2_300 {
+        for width in 184..2_300 {
             let width = width as f32;
             for machines in [1, 5, 12, 13, 40, 100] {
                 for waiting in [false, true] {
