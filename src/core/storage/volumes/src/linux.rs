@@ -13,10 +13,23 @@ pub fn open_mount_root(path: &Path) -> Result<File, Error> {
     Ok(Root::open(path)?.directory)
 }
 
+/// Whether writes of a volume may go around the page cache of its node. With
+/// them in it, all data is in memory twice, both times on the account of the
+/// service, and a service with little memory waits long for its writes.
+///
+/// Btrfs stays with the page cache: it checks what it stored against a sum,
+/// which can differ when a page changes during a direct write.
+fn takes_direct_io(disk: BorrowedFd<'_>) -> io::Result<bool> {
+    const EXT4: u64 = 0xef53;
+    const XFS: u64 = 0x5846_5342;
+    Ok(matches!(fs::fstatfs(disk)?.f_type as u64, EXT4 | XFS))
+}
+
 /// Bind a Linux loop device to the original locked disk description. The
 /// mount keeps the lock if its owner dies before unmounting.
 pub fn loop_device(disk: BorrowedFd<'_>) -> io::Result<File> {
     let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let direct = takes_direct_io(disk)?;
     let control = fs::open("/dev/loop-control", flags, Mode::empty())?;
     for _ in 0..8 {
         // LOOP_CONFIGURE atomically binds the same open file description.
@@ -31,6 +44,12 @@ pub fn loop_device(disk: BorrowedFd<'_>) -> io::Result<File> {
         let mut config: loopdev::loop_config = unsafe { std::mem::zeroed() };
         config.fd = disk.as_raw_fd() as u32;
         config.info.lo_flags = loopdev::LO_FLAGS_AUTOCLEAR as u32;
+        // The size that every volume was formatted on. On a disk with larger
+        // sectors the kernel then goes on through its page cache.
+        config.block_size = 512;
+        if direct {
+            config.info.lo_flags |= loopdev::LO_FLAGS_DIRECT_IO as u32;
+        }
         // SAFETY: LOOP_CONFIGURE reads one initialized loop_config for this FD.
         if unsafe { libc::ioctl(device.as_raw_fd(), loopdev::LOOP_CONFIGURE as _, &config) } == 0 {
             return Ok(device.into());
