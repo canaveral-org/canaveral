@@ -605,11 +605,41 @@ impl Queue {
         }
     }
 
+    /// Control leaves out the images of a service that only has to end. A
+    /// virtual machine never names any, so its dispatch does not tell.
     fn is_cleanup_dispatch(dispatch: &RemoteDispatch) -> bool {
         dispatch.images.is_empty()
+            && !matches!(dispatch.spec.workload, PermanentConfig::Vm(_))
             && dispatch
                 .progress
                 .is_some_and(|progress| progress.work == dispatch.work)
+    }
+
+    /// What became of `dispatch`, from this host's own records.
+    fn observation(
+        &self,
+        dispatch: &RemoteDispatch,
+        clock: Option<(Uuid, Instant)>,
+    ) -> RemoteResult {
+        if Self::is_cleanup_dispatch(dispatch) {
+            return self.terminal_cleanup_result(dispatch);
+        }
+        if matches!(dispatch.spec.workload, PermanentConfig::Vm(_)) {
+            // A machine that ended may have newer settings by now, which no
+            // longer match what this host was asked to run.
+            let ended = self.terminal_cleanup_result(dispatch);
+            if ended != RemoteResult::Unknown {
+                return ended;
+            }
+        }
+        let result = self.result(dispatch, clock);
+        if let (RemoteResult::Started, Some((boot, now))) = (result, clock) {
+            if let Ok(Some(intent)) = self.intent(dispatch) {
+                return probes::observed(self, &intent, dispatch.progress, boot, now)
+                    .unwrap_or(RemoteResult::Unknown);
+            }
+        }
+        result
     }
 
     fn terminal_cleanup_result(&self, dispatch: &RemoteDispatch) -> RemoteResult {
@@ -905,22 +935,9 @@ impl placement::Executor for Queue {
         let queue = self.clone();
         let dispatch = dispatch.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                if Self::is_cleanup_dispatch(&dispatch) {
-                    return queue.terminal_cleanup_result(&dispatch);
-                }
-                let clock = queue.sample();
-                let result = queue.result(&dispatch, clock);
-                if let (RemoteResult::Started, Some((boot, now))) = (result, clock) {
-                    if let Ok(Some(intent)) = queue.intent(&dispatch) {
-                        return probes::observed(&queue, &intent, dispatch.progress, boot, now)
-                            .unwrap_or(RemoteResult::Unknown);
-                    }
-                }
-                result
-            })
-            .await
-            .unwrap_or(RemoteResult::Unknown)
+            tokio::task::spawn_blocking(move || queue.observation(&dispatch, queue.sample()))
+                .await
+                .unwrap_or(RemoteResult::Unknown)
         })
     }
 }
@@ -2074,6 +2091,65 @@ pub(super) mod tests {
             RemoteResult::Unknown
         );
         assert!(queue.enqueue(&dispatch).is_err());
+    }
+
+    /// A machine names no container image, and neither does a request to end
+    /// a service.
+    #[tokio::test]
+    async fn a_running_vm_is_reported_and_so_is_its_end_under_newer_settings() {
+        let (subject, mut dispatch) = fixture();
+        dispatch.images.clear();
+        dispatch.spec.workload = PermanentConfig::Vm(VmSpec {
+            architecture: "x86_64".into(),
+            resources: Resources {
+                cpu_millicores: 1000,
+                memory_bytes: 1 << 30,
+                disk_bytes: 0,
+                gpu_memory_bytes: 0,
+            },
+            boot: VmBoot::Linux {
+                image: ImageRef {
+                    id: Uuid::from_u128(40),
+                },
+            },
+            volumes: vec![VolumeRef {
+                id: Uuid::from_u128(41),
+            }],
+            secrets: vec![],
+            stopped: false,
+            ssh_keys: vec![],
+        });
+        let directory = private_scratch();
+        let queue =
+            Queue::open_with_clock(directory.path().join("private"), subject, None).unwrap();
+        assert_eq!(queue.start(&dispatch).await, RemoteResult::Unknown);
+        let intent = queue.intent(&dispatch).unwrap().unwrap();
+        let boot = Uuid::from_u128(33);
+        let now = Some((boot, Instant(49)));
+        queue.save_started(&intent, boot, Instant(50)).unwrap();
+        // Control has heard of the machine from its second question on.
+        let mut asked = dispatch.clone();
+        for result in [RemoteResult::Unknown, RemoteResult::Started] {
+            asked.progress = Some(RemoteProgress {
+                work: dispatch.work,
+                sequence: 2,
+                result,
+            });
+            assert_eq!(queue.observation(&asked, now), RemoteResult::Started);
+        }
+        let PermanentConfig::Vm(vm) = &mut asked.spec.workload else {
+            unreachable!()
+        };
+        vm.resources.memory_bytes *= 2;
+        assert_eq!(queue.observation(&asked, now), RemoteResult::Unknown);
+        let ended = RemoteResult::Exited {
+            container: 0,
+            exit_status: 0,
+        };
+        queue
+            .save_receipt(&intent, boot, Instant(0), ended)
+            .unwrap();
+        assert_eq!(queue.observation(&asked, now), ended);
     }
 
     #[tokio::test]
