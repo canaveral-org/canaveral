@@ -402,6 +402,7 @@ impl Shell {
         kit::top_bar(
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
+            self.screens.place(self.route(), cx),
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
@@ -443,6 +444,8 @@ impl Shell {
                         // A canvas reaches the edges and moves by itself. The
                         // form keeps its buttons in sight below what moves.
                         Route::ProjectCanvas(..) | Route::NewService(..) => content,
+                        // The map and the panel beside it each scroll by themselves.
+                        Route::Nodes | Route::Node(_) => content,
                         _ => kit::scrolling(
                             SharedString::from(format!("{route:?}")),
                             div().p_6().child(content),

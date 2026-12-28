@@ -10,8 +10,19 @@ use uuid::Uuid;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RouteListener {
-    Https { hostname: String },
-    Tcp { port: u16 },
+    Https {
+        hostname: String,
+        /// Whether plain HTTP is sent to HTTPS. Absent means yes.
+        #[serde(
+            default,
+            rename = "redirectHttp",
+            skip_serializing_if = "Option::is_none"
+        )]
+        redirect_http: Option<bool>,
+    },
+    Tcp {
+        port: u16,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -50,10 +61,12 @@ impl RouteSpec {
     /// [`admit_hostnames`] before proposal.
     pub(crate) fn validate(&self) -> Result<bool, ErrorCode> {
         let listener = match &self.listener {
-            RouteListener::Https { hostname } => match crate::replay_canonical_hostname(hostname) {
-                Err(ErrorCode::HostnameReserved) => return Err(ErrorCode::HostnameReserved),
-                result => result.is_ok(),
-            },
+            RouteListener::Https { hostname, .. } => {
+                match crate::replay_canonical_hostname(hostname) {
+                    Err(ErrorCode::HostnameReserved) => return Err(ErrorCode::HostnameReserved),
+                    result => result.is_ok(),
+                }
+            }
             RouteListener::Tcp { port } => *port != 0,
         };
         Ok(listener
@@ -71,7 +84,7 @@ impl RouteSpec {
     /// name is refused here; apply decides every other problem.
     fn admit(&self) -> Result<(), ErrorCode> {
         match &self.listener {
-            RouteListener::Https { hostname }
+            RouteListener::Https { hostname, .. }
                 if crate::canonical_hostname(hostname) == Err(ErrorCode::HostnameReserved) =>
             {
                 Err(ErrorCode::HostnameReserved)
@@ -143,6 +156,7 @@ mod tests {
     fn https(hostname: &str) -> RouteListener {
         RouteListener::Https {
             hostname: hostname.into(),
+            redirect_http: None,
         }
     }
 
