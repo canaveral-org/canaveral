@@ -24,10 +24,10 @@ use crate::{
         fills::{self, Fills, Takes, Uses},
         forms::{self, BudgetForm},
         live::LiveState,
+        look::Tone,
         map::{Condition, Gauge, Kind, Machine, Share, Tile},
         route::Route,
         text::{map, nodes as words},
-        tone::Tone,
     },
 };
 
@@ -47,14 +47,16 @@ struct Reads {
 struct Apps {
     of: Vec<(Id, Id, Id)>,
     live: Entity<Live<Uses>>,
+    /// Whether it has not answered yet.
+    first: bool,
     _observing: Subscription,
 }
 
 /// Says that an app is pointed at, or no longer.
 pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
 
-/// How wide the bars beside an app are.
-const BAR: f32 = 88.;
+/// How wide a bar beside an app is, with its number.
+const BAR: f32 = 92.;
 
 pub struct NodeScreen {
     session: Entity<Session>,
@@ -153,21 +155,42 @@ impl NodeScreen {
             self.apps = None;
             self.uses.clear();
         } else if self.apps.as_ref().is_none_or(|apps| apps.of != of) {
-            // The numbers of the apps that stay are kept until the new answer.
             let live = api::service_uses(of.clone(), cx);
-            let observing = cx.observe(&live, |this, live, cx| {
-                this.uses = live.read(cx).state().loaded().cloned().unwrap_or_default();
+            let observing = cx.observe(&live, |this, _, cx| {
+                this.take_uses(cx);
                 cx.notify();
             });
             self.apps = Some(Apps {
                 of,
                 live,
+                first: true,
                 _observing: observing,
             });
         }
-        if let Some(apps) = &self.apps {
-            apps.live.update(cx, |live, cx| live.seen(cx));
+        let Some(apps) = &self.apps else {
+            return;
+        };
+        let live = apps.live.clone();
+        live.update(cx, |live, cx| live.seen(cx));
+        // A read that rested starts now, and what it said may be hours old.
+        if live.read(cx).state().is_loading() {
+            self.take_uses(cx);
         }
+    }
+
+    /// Takes over what the apps use from their read.
+    fn take_uses(&mut self, cx: &App) {
+        let Some(apps) = &mut self.apps else {
+            return;
+        };
+        let state = apps.live.read(cx).state();
+        // The numbers of the apps that stay are kept until the first answer
+        // about the new list.
+        if state.is_loading() && apps.first {
+            return;
+        }
+        apps.first = false;
+        self.uses = state.loaded().cloned().unwrap_or_default();
     }
 
     pub fn node(&self) -> Option<&Entity<Live<Node>>> {
@@ -309,6 +332,7 @@ impl NodeScreen {
             outcome: None,
         };
         self.open(change, about, window, cx);
+        change_dialog::destructive(&self.dialog, cx);
     }
 }
 
@@ -445,7 +469,7 @@ impl NodeScreen {
                             .child(map::DISK)
                             .child(div().text_color(colors.quiet).child(text)),
                     )
-                    .child(meter(share.fraction(), colors.strong, cx))
+                    .child(meter(Some(share.fraction()), colors.strong, cx))
             }));
         // One that is away says so already.
         let why = machine.unmeasured.as_ref().filter(|_| !gone).map(|why| {
@@ -490,7 +514,23 @@ impl NodeScreen {
         let bars = |takes: &Takes| {
             let bar = |of: Gauge, color| {
                 let part = |share: Option<Share>| share.map(Share::fraction);
-                column().child(gauge_bar(part(of.used), part(of.reserved), color, cx))
+                let bar = gauge_bar(part(of.used), part(of.reserved), color, cx);
+                // Not known is not the same as nothing.
+                let number = of
+                    .used
+                    .map_or("–".into(), |share| format!("{}%", share.percent()));
+                let number = div()
+                    .flex_none()
+                    .w(px(32.))
+                    .text_right()
+                    .text_size(px(11.))
+                    .text_color(quiet)
+                    .child(number);
+                column()
+                    .flex()
+                    .items_center()
+                    .child(div().flex_1().child(bar))
+                    .child(number)
             };
             [
                 bar(takes.processor, hue::processor(cx)),
