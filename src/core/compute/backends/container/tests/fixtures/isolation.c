@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/netlink.h>
+#include <netinet/in.h>
 #include <sched.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -146,6 +147,32 @@ int main(int argc, char **argv) {
     if (!denied(unshare(CLONE_NEWNS))) return 10;
     if (!denied(mount("tmpfs", "/tmp", "tmpfs", 0, "size=4096"))) return 11;
     if (!denied(socket(AF_VSOCK, SOCK_STREAM, 0))) return 12;
+    // A protocol other than TCP and UDP would load its kernel module.
+    if (!denied(socket(AF_INET, SOCK_STREAM, IPPROTO_SCTP))) return 35;
+    if (!denied(socket(AF_INET6, SOCK_SEQPACKET | SOCK_CLOEXEC, IPPROTO_SCTP))) return 35;
+    if (!denied(socket(AF_INET, SOCK_DCCP, IPPROTO_DCCP))) return 35;
+    if (!denied(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDPLITE))) return 35;
+    const int flags = SOCK_CLOEXEC | SOCK_NONBLOCK;
+    const int allowed[][2] = {
+        {SOCK_STREAM, 0}, {SOCK_STREAM | flags, IPPROTO_TCP},
+        {SOCK_DGRAM | SOCK_CLOEXEC, 0}, {SOCK_DGRAM | SOCK_NONBLOCK, IPPROTO_UDP},
+    };
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(*allowed); ++i) {
+        int internet = socket(AF_INET, allowed[i][0], allowed[i][1]);
+        if (internet < 0) return 36;
+        close(internet);
+        // The host may lack IPv6, but the filter must not be what refuses it.
+        internet = socket(AF_INET6, allowed[i][0], allowed[i][1]);
+        if (denied(internet)) return 37;
+        if (internet >= 0) close(internet);
+    }
+    int multipath = socket(AF_INET, SOCK_STREAM | flags, 262);
+    if (denied(multipath)) return 38;
+    if (multipath >= 0) close(multipath);
+    // The kernel ignores the upper half of the protocol register.
+    long padded = syscall(SYS_socket, (long)AF_INET, (long)SOCK_STREAM, (1L << 32) | IPPROTO_TCP);
+    if (padded < 0) return 39;
+    close((int)padded);
     int root = open("/was-writable", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (root != -1 || errno != EROFS) return 13;
     int kcore = open("/proc/kcore", O_RDONLY);

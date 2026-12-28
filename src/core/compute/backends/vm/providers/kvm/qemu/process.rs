@@ -316,6 +316,22 @@ fn configure_parent_death(command: &mut Command, parent: Option<Pid>) {
     }
 }
 
+/// Run the command inside the network namespace at `path`. The kernel
+/// refuses a file that is not one.
+pub(super) fn enter_network(command: &mut Command, path: &Path) -> io::Result<()> {
+    let namespace = File::open(path)?;
+    // SAFETY: the callback makes one raw system call on a descriptor it owns.
+    unsafe {
+        command.pre_exec(move || {
+            if libc::setns(namespace.as_raw_fd(), libc::CLONE_NEWNET) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(())
+}
+
 const MAX_EXEC_ITEMS: usize = 128;
 
 fn native_file(path: &Path) -> io::Result<File> {
