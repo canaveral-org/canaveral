@@ -9,7 +9,7 @@ use super::{hue, ring::HIGH};
 
 /// As wide as the space it gets. The words beside it say what it is.
 pub fn meter(part: f32, color: Hsla, cx: &App) -> impl IntoElement {
-    track(cx).child(filled(part, color, cx).min_w(px(4.)))
+    track(4., cx).child(filled(part, color, cx).min_w(px(4.)))
 }
 
 /// A [`super::gauge::gauge`] as a bar: the part in `used`, over a pale band
@@ -25,22 +25,22 @@ pub fn gauge_bar(
     let reserved = known(reserved);
     let layer = || div().absolute().top_0().left_0().size_full();
     let band = |part| layer().w(relative(part)).min_w(px(3.)).rounded_full();
-    track(cx)
+    track(6., cx)
         .relative()
         .children(reserved.map(|part| band(part).bg(color.opacity(0.35))))
         .children(known(used).map(|part| layer().child(filled(part, color, cx).min_w(px(3.)))))
         .children(reserved.map(|part| {
             let ink = cx.theme().foreground.opacity(0.75);
             // Its end is where the band ends, and it stays inside the bar.
-            let mark = div().flex_none().w(px(1.5)).h(px(8.)).mt(px(-2.)).bg(ink);
+            let mark = div().flex_none().w(px(1.5)).h(px(10.)).mt(px(-2.)).bg(ink);
             band(part).flex().justify_end().child(mark)
         }))
 }
 
-fn track(cx: &App) -> Div {
+fn track(height: f32, cx: &App) -> Div {
     div()
         .w_full()
-        .h(px(4.))
+        .h(px(height))
         .rounded_full()
         .bg(cx.theme().foreground.opacity(0.09))
 }

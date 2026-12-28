@@ -54,7 +54,7 @@ struct Apps {
 pub(super) type Point = Rc<dyn Fn(Id, bool, &mut App)>;
 
 /// How wide the bars beside an app are.
-const BAR: f32 = 72.;
+const BAR: f32 = 88.;
 
 pub struct NodeScreen {
     session: Entity<Session>,
