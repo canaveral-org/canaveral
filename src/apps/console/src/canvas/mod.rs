@@ -50,6 +50,7 @@
 //!     .unwrap();
 //! ```
 
+mod arrange;
 mod geometry;
 mod graph;
 mod input;
