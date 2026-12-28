@@ -8962,6 +8962,7 @@ coverage:
         tests:
           - queue::an_operator_sees_the_installation_queue_and_the_ceiling
           - queue::a_project_lists_its_requests_and_its_policies
+          - queue::a_request_that_is_cleaned_up_is_not_over_yet
           - queue::a_member_of_an_organisation_does_not_read_its_policy
           - queue::a_queue_opened_without_a_connection_is_complete_once_it_is_back
           - queue::a_request_shows_its_lease_and_what_holds_it_back
