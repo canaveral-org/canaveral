@@ -1576,7 +1576,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 76 knows settings. An earlier version cannot read the entry.
+    // Schema 78 knows settings. An earlier version cannot read the entry.
     Settings {
         settings: RuleCommand,
     },
@@ -1588,6 +1588,10 @@ enum EncodedCommand {
     // Admits waiting environments by priority level.
     LevelOrder {
         level_order: RuleCommand,
+    },
+    // Schema 77 keeps the settings that a service edit replaces.
+    ServiceHistory {
+        service_history: RuleCommand,
     },
     // Before schema 71 a drain of a host with services was refused. Keep
     // that answer for the entries that were logged then.
@@ -1674,11 +1678,6 @@ enum EncodedCommand {
 impl From<EncodedCommand> for Prepared {
     fn from(encoded: EncodedCommand) -> Self {
         match encoded {
-            EncodedCommand::Settings { settings } => Self::Command {
-                command: Box::new(settings.command),
-                forwarded_by: settings.forwarded_by,
-                rules: CommandRules::Settings,
-            },
             EncodedCommand::ServiceFolders { service_folders } => Self::Command {
                 command: Box::new(service_folders.command),
                 forwarded_by: service_folders.forwarded_by,
@@ -1688,6 +1687,16 @@ impl From<EncodedCommand> for Prepared {
                 command: Box::new(level_order.command),
                 forwarded_by: level_order.forwarded_by,
                 rules: CommandRules::LevelOrder,
+            },
+            EncodedCommand::Settings { settings } => Self::Command {
+                command: Box::new(settings.command),
+                forwarded_by: settings.forwarded_by,
+                rules: CommandRules::Settings,
+            },
+            EncodedCommand::ServiceHistory { service_history } => Self::Command {
+                command: Box::new(service_history.command),
+                forwarded_by: service_history.forwarded_by,
+                rules: CommandRules::ServiceHistory,
             },
             EncodedCommand::ServiceClients { service_clients } => Self::Command {
                 command: Box::new(service_clients.command),
@@ -1795,16 +1804,6 @@ impl From<Prepared> for EncodedCommand {
             Prepared::Command {
                 command,
                 forwarded_by,
-                rules: CommandRules::Settings,
-            } => Self::Settings {
-                settings: RuleCommand {
-                    forwarded_by,
-                    command: *command,
-                },
-            },
-            Prepared::Command {
-                command,
-                forwarded_by,
                 rules: CommandRules::ServiceFolders,
             } => Self::ServiceFolders {
                 service_folders: RuleCommand {
@@ -1818,6 +1817,26 @@ impl From<Prepared> for EncodedCommand {
                 rules: CommandRules::LevelOrder,
             } => Self::LevelOrder {
                 level_order: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::Settings,
+            } => Self::Settings {
+                settings: RuleCommand {
+                    forwarded_by,
+                    command: *command,
+                },
+            },
+            Prepared::Command {
+                command,
+                forwarded_by,
+                rules: CommandRules::ServiceHistory,
+            } => Self::ServiceHistory {
+                service_history: RuleCommand {
                     forwarded_by,
                     command: *command,
                 },

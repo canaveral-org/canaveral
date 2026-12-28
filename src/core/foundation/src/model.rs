@@ -58,6 +58,8 @@ pub enum Collection {
     VolumeEngineFloors {
         node_id: Uuid,
     },
+    /// Moves that still hold a second copy, by the volume's engine ID.
+    VolumeMoves,
     VolumeSnapshots {
         project: ProjectScope,
     },
@@ -137,6 +139,7 @@ impl Collection {
         match self {
             Self::Nodes
             | Self::VolumeEngineFloors { .. }
+            | Self::VolumeMoves
             | Self::VolumeSnapshotWork { .. }
             | Self::PermanentReconcile
             | Self::HostnameReconcile
@@ -217,6 +220,9 @@ errors! {
     VolumeNotReady => ("volume_not_ready", 409, "A required volume is unready"),
     VolumeWriterBusy => ("volume_writer_busy", 409, "The volume already has a writer"),
     VolumeDetachHeld => ("volume_detach_held", 409, "Volume detach is unconfirmed"),
+    VolumeMoving => ("volume_moving", 409, "The volume still has a second copy from a move"),
+    VolumeMoveRefused => ("volume_move_refused", 409, "The volume cannot move to this node now"),
+    VolumeMoveFinished => ("volume_move_finished", 409, "The volume has already moved"),
     VolumeSnapshotInProgress => ("volume_snapshot_in_progress", 409, "A snapshot of the volume is being made"),
     VolumeSnapshotNotReady => ("volume_snapshot_not_ready", 409, "The snapshot is not complete"),
     VolumeSnapshotInUse => ("volume_snapshot_in_use", 409, "Volumes are being filled from the snapshot"),
@@ -307,6 +313,8 @@ errors! {
     PermanentReportAuthority => ("permanent_report_authority", 409, "Node has no current observation authority"),
     PermanentReportStale => ("permanent_report_stale", 409, "Observation is outside the current generation or order"),
     PermanentPlacementStale => ("permanent_placement_stale", 409, "Placement no longer matches the live slot, generation or spec"),
+    ServiceVersionNotKept => ("service_version_not_kept", 409, "This version of the service is not kept"),
+    ServiceVersionVolumeMissing => ("service_version_volume_missing", 409, "A volume of this version no longer exists"),
     ServiceClockUnavailable => ("service_clock_unavailable", 503, "Service clock unavailable"),
     ClientPortClosed => ("client_port_closed", 403, "This port is not open to clients"),
     ClientNoHealthyCopy => ("client_no_healthy_copy", 503, "No healthy copy of the service is running"),

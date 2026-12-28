@@ -393,6 +393,35 @@ pub enum Mutation {
         copy_id: Uuid,
         epoch: Version,
     },
+    StartVolumeMove {
+        object: Object,
+        id: Uuid,
+        copy_id: Uuid,
+        node_id: Uuid,
+        keep_seconds: u64,
+    },
+    CancelVolumeMove {
+        object: Object,
+        id: Uuid,
+    },
+    /// Remove the second copy before its time.
+    RemoveVolumeMoveCopy {
+        object: Object,
+        id: Uuid,
+        /// Also while the volume itself is lost or its node is away.
+        even_if_last: bool,
+    },
+    ReportVolumeMove {
+        object: Object,
+        id: Uuid,
+        report: crate::VolumeMoveReport,
+    },
+    /// The step that control finds due.
+    AdvanceVolumeMove {
+        object: Object,
+        id: Uuid,
+        give_up: bool,
+    },
 
     CreatePermanent {
         object: Object,
@@ -407,6 +436,12 @@ pub enum Mutation {
     EditPermanent {
         object: Object,
         patch: serde_json::Value,
+        manager: PermanentManager,
+    },
+    /// Gives a service the settings and images of an earlier generation.
+    RollBackService {
+        object: Object,
+        generation: Version,
         manager: PermanentManager,
     },
     DeletePermanent {

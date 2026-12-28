@@ -515,7 +515,7 @@ fn project_actions_match_the_role_table() {
         "use_ephemeral",
         "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 14] = [
+    const ADMIN_ONLY: [&str; 15] = [
         "write_permanent",
         "manage_permanent",
         "write_volume",
@@ -530,6 +530,7 @@ fn project_actions_match_the_role_table() {
         "read_project_keys",
         "manage_project_keys",
         "manage_project_ephemeral",
+        "manage_project_settings",
     ];
     // An organisation owner, the operator or a lease key, without a role.
     const NEITHER: [&str; 5] = [

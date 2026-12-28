@@ -299,6 +299,19 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         DiscardVolumeCopy { object, .. } => {
             return storage::access(object, route(OperationId::DiscardVolumeCopy), false)
         }
+        StartVolumeMove { object, id, .. } => {
+            return storage::move_access(object, "PUT", &format!("/moves/{id}"))
+        }
+        CancelVolumeMove { object, id } => {
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}"))
+        }
+        RemoveVolumeMoveCopy { object, id, .. } => {
+            return storage::move_access(object, "DELETE", &format!("/moves/{id}/previous-copy"))
+        }
+        ReportVolumeMove { object, .. } => return storage::internal_access(object, "move-report"),
+        AdvanceVolumeMove { object, .. } => {
+            return storage::internal_access(object, "move-advance")
+        }
         GrantVolumeAttachments { work } => {
             return permanent::internal_path(work.object, "grant-volumes")
         }
@@ -310,6 +323,22 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         }
         EditPermanent { object, .. } => {
             return permanent::path(object, "PATCH", Action::WritePermanent)
+        }
+        RollBackService { object, .. } => {
+            let Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Service,
+            } = object.collection
+            else {
+                return Err(ErrorCode::InvalidRequest.into());
+            };
+            let route = route(OperationId::RollBackService);
+            return Ok(Access {
+                action: route.action(),
+                target: Target::Object(object),
+                method: Some(route.method),
+                path: route.path(&[project.organisation_id, project.project_id, object.id]),
+            });
         }
         DeletePermanent { object } => {
             return permanent::path(object, "DELETE", Action::WritePermanent)
@@ -790,7 +819,14 @@ pub(super) fn prepare_under(
             reader,
             *object,
             at,
-            permanent::prepare_under(reader, &environment::Quota, identity, command, rules)?,
+            permanent::prepare_under(
+                reader,
+                &environment::Quota,
+                identity,
+                command,
+                rules,
+                proposed_at,
+            )?,
         ),
         Mutation::RegisterSecretsKey { .. }
         | Mutation::CreateSecret { .. }
@@ -807,11 +843,17 @@ pub(super) fn prepare_under(
         | Mutation::ReportVolume { .. }
         | Mutation::ClearVolumeHold { .. }
         | Mutation::DiscardVolumeCopy { .. }
+        | Mutation::StartVolumeMove { .. }
+        | Mutation::CancelVolumeMove { .. }
+        | Mutation::RemoveVolumeMoveCopy { .. }
+        | Mutation::ReportVolumeMove { .. }
+        | Mutation::AdvanceVolumeMove { .. }
         | Mutation::GrantVolumeAttachments { .. }
         | Mutation::RefreshPermanentVolumes { .. } => storage::prepare(reader, identity, command),
         Mutation::CreatePermanent { .. }
         | Mutation::CreateClusterVm { .. }
         | Mutation::EditPermanent { .. }
+        | Mutation::RollBackService { .. }
         | Mutation::DeletePermanent { .. }
         | Mutation::ManagePermanent { .. }
         | Mutation::PermitPermanentReport { .. }
@@ -821,9 +863,14 @@ pub(super) fn prepare_under(
         | Mutation::RefreshServiceReadiness { .. }
         | Mutation::UpdatePermanentRun { .. }
         | Mutation::FencePermanentExecution { .. }
-        | Mutation::FinishServiceScaleDown { .. } => {
-            permanent::prepare_under(reader, &environment::Quota, identity, command, rules)
-        }
+        | Mutation::FinishServiceScaleDown { .. } => permanent::prepare_under(
+            reader,
+            &environment::Quota,
+            identity,
+            command,
+            rules,
+            proposed_at,
+        ),
         Mutation::RelativeTime { .. } | Mutation::AdvanceClock { .. } => {
             Err(StoreError::Corrupt.into())
         }

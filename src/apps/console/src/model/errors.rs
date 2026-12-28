@@ -1148,6 +1148,14 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "Who manages this resource is not settled.",
             "Settle its management first.",
         ),
+        ServiceVersionNotKept => w(
+            "This earlier version of the service is no longer kept.",
+            "Choose another version.",
+        ),
+        ServiceVersionVolumeMissing => w(
+            "A volume that this version uses no longer exists.",
+            "Choose another version, or change the settings yourself.",
+        ),
         PermanentReportAuthority | PermanentReportStale | PermanentPlacementStale => w(
             "The resource moved or changed while this was sent.",
             "Load it again, then try again.",
@@ -1221,6 +1229,18 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         VolumeDetachHeld => w(
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
+        ),
+        VolumeMoving => w(
+            "The volume has a second copy because of a move.",
+            "Wait for the move to end, cancel it, or remove the previous copy.",
+        ),
+        VolumeMoveRefused => w(
+            "The volume cannot move to this node now.",
+            "Read the reason in the preview of the move, or choose another node.",
+        ),
+        VolumeMoveFinished => w(
+            "The volume is already on its new node.",
+            "Start a new move to bring it back.",
         ),
         VolumeSnapshotInProgress => w(
             "A snapshot of the volume is being made.",

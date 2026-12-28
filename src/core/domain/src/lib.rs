@@ -16,6 +16,7 @@ pub mod persistence;
 mod recovery_approval;
 mod recovery_key;
 mod remote_service;
+mod service_history;
 mod store;
 mod wire;
 
@@ -88,20 +89,24 @@ pub use canaveral_domain_network::{
     MAX_HOSTNAME_PRIVATE_KEY_BYTES, MAX_INGRESS_BINDS, MAX_INGRESS_LISTENERS_PER_NODE,
 };
 pub use canaveral_domain_storage::{
-    database_object, database_service_id, default_volume_name, secret_object, volume_consumer_id,
-    volume_detach_proof_id, volume_engine_id, volume_object, volume_snapshot_engine_id,
-    volume_snapshot_object, Database, DatabaseEngine, DatabasePhase, DatabaseRuntime,
-    DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy, ModelFile,
-    ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret, Secret, SecretsKeyId,
-    Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor,
-    VolumeEngineState, VolumeEvent, VolumeExposure, VolumeObservation, VolumeOperation,
-    VolumePlacement, VolumeRecoveryAction, VolumeRefusal, VolumeReport, VolumeRequirements,
-    VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData, VolumeSnapshotFailure,
-    VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotReport, VolumeSnapshotResult,
-    VolumeSnapshotSource, VolumeSnapshotState, VolumeSnapshotTask, VolumeSpec, VolumeState,
-    VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES, MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES,
-    MAX_SERVED_DATABASE_NAME, MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES,
-    MIN_DATABASE_BYTES, SECRET_PADDING_BYTES, VOLUME_SNAPSHOT_FEATURE,
+    database_object, database_service_id, default_volume_name, moved_volume_engine_id,
+    secret_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
+    volume_snapshot_engine_id, volume_snapshot_object, Database, DatabaseEngine, DatabasePhase,
+    DatabaseRuntime, DatabaseServer, DatabaseSpec, DatabaseState, DatabaseStatus, Model, ModelCopy,
+    ModelFile, ModelProgress, ModelRefusal, ModelReport, ModelSpec, SealedSecret, Secret,
+    SecretsKeyId, Volume, VolumeAccess, VolumeCondition, VolumeCopy, VolumeDispatch,
+    VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure, VolumeMove, VolumeMoveBlock,
+    VolumeMoveFailure, VolumeMoveFirstCopy, VolumeMoveJob, VolumeMovePass, VolumeMovePhase,
+    VolumeMovePreview, VolumeMoveProof, VolumeMoveReport, VolumeMoveSide, VolumeMoveStatus,
+    VolumeMoveStep, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
+    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock,
+    VolumeSnapshotData, VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview,
+    VolumeSnapshotReport, VolumeSnapshotResult, VolumeSnapshotSource, VolumeSnapshotState,
+    VolumeSnapshotTask, VolumeSpec, VolumeState, VolumeUsage, MAX_MODEL_FILES, MAX_MODEL_NODES,
+    MAX_PROJECT_SECRETS, MAX_SECRET_VALUE_BYTES, MAX_SERVED_DATABASE_NAME,
+    MAX_SNAPSHOT_PAUSE_SECONDS, MAX_SNAPSHOT_RESTORES, MAX_VOLUME_MOVE_KEEP_SECONDS,
+    MIN_DATABASE_BYTES, SECRET_PADDING_BYTES, VOLUME_MOVE_FEATURE, VOLUME_MOVE_KEEP_SECONDS,
+    VOLUME_SNAPSHOT_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
@@ -152,6 +157,10 @@ pub use remote_service::{
     MoveReason, PlacementTime, RemoteDispatch, RemotePlacement, RemoteProgress, RemoteRefusal,
     RemoteResult, RemoteVolumeWork, ServiceMove, ServiceMoves, ServiceVolumeCopy, StandIn,
     WithdrawnSlot,
+};
+pub use service_history::{
+    KeptServiceVersion, ServiceChange, ServiceChangeActor, ServiceHistory, ServiceVersion,
+    ServiceVersions, MAX_SERVICE_VERSIONS,
 };
 pub use store::LocalVolumeCursor;
 pub use store::MAX_OPEN_PERMITS;

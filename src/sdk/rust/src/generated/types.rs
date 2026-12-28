@@ -7264,6 +7264,13 @@ impl Fits for ResourceAmounts {
     }
 }
 
+union! {
+    RollBackServiceResponse {
+        ServiceResource(ServiceResource),
+        PermanentWriteReceipt(PermanentWriteReceipt),
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RoutePage {
     #[serde(rename = "items")]
@@ -7510,6 +7517,48 @@ impl Fits for SecretResource {
 
 pub type SecretValue = String;
 
+union! {
+    ServiceChangeActor {
+        Person(ServiceChangeActorPerson),
+        ProjectKey(ServiceChangeActorProjectKey),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorPerson {
+    #[serde(rename = "accountId")]
+    pub account_id: Id,
+    #[serde(rename = "displayName")]
+    pub display_name: String,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorPerson {
+    fn fits(&self) -> bool {
+        true
+            && self.account_id.fits()
+            && self.display_name.fits()
+            && crate::generated_support::is_const(&self.kind, "\"person\"")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceChangeActorProjectKey {
+    #[serde(rename = "keyId")]
+    pub key_id: Id,
+    #[serde(rename = "kind")]
+    pub kind: String,
+}
+
+impl Fits for ServiceChangeActorProjectKey {
+    fn fits(&self) -> bool {
+        true
+            && self.key_id.fits()
+            && crate::generated_support::is_const(&self.kind, "\"project_key\"")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceCopyMetrics {
     #[serde(rename = "latest", default, skip_serializing_if = "Option::is_none")]
@@ -7728,6 +7777,22 @@ impl Fits for ServiceResource {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceRollback {
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "manager", default, skip_serializing_if = "Option::is_none")]
+    pub manager: Option<PermanentWriteManager>,
+}
+
+impl Fits for ServiceRollback {
+    fn fits(&self) -> bool {
+        true
+            && self.generation.fits()
+            && self.manager.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ServiceSpec {
     #[serde(rename = "name")]
     pub name: String,
@@ -7775,6 +7840,59 @@ impl Fits for ServiceStreamTail {
         true
             && self.text.fits()
             && self.truncated.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersion {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "missingVolumes")]
+    pub missing_volumes: Vec<Id>,
+    #[serde(rename = "spec")]
+    pub spec: ServiceSpec,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersion {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.missing_volumes.fits()
+            && self.spec.fits()
+            && self.was_ready.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ServiceVersions {
+    #[serde(rename = "changedAt", default, skip_serializing_if = "Option::is_none")]
+    pub changed_at: Option<Timestamp>,
+    #[serde(rename = "changedBy", default, skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<ServiceChangeActor>,
+    #[serde(rename = "generation")]
+    pub generation: Version,
+    #[serde(rename = "versions")]
+    pub versions: Vec<ServiceVersion>,
+    #[serde(rename = "wasReady")]
+    pub was_ready: bool,
+}
+
+impl Fits for ServiceVersions {
+    fn fits(&self) -> bool {
+        true
+            && self.changed_at.fits()
+            && self.changed_by.fits()
+            && self.generation.fits()
+            && self.versions.fits()
+            && self.was_ready.fits()
     }
 }
 
@@ -8808,6 +8926,104 @@ impl Fits for VolumeEdit {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMove {
+    #[serde(rename = "downtimeSeconds")]
+    pub downtime_seconds: u64,
+    #[serde(rename = "failure")]
+    pub failure: Option<VolumeMoveFailure>,
+    #[serde(rename = "firstCopy")]
+    pub first_copy: Option<VolumeMoveFirstCopy>,
+    #[serde(rename = "fromNodeId")]
+    pub from_node_id: Id,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "keepSeconds")]
+    pub keep_seconds: u64,
+    #[serde(rename = "moved")]
+    pub moved: bool,
+    #[serde(rename = "phase")]
+    pub phase: VolumeMovePhase,
+    #[serde(rename = "removeAt")]
+    pub remove_at: Option<u64>,
+    #[serde(rename = "toNodeId")]
+    pub to_node_id: Id,
+    #[serde(rename = "waiting")]
+    pub waiting: Option<VolumeMoveBlock>,
+}
+
+impl Fits for VolumeMove {
+    fn fits(&self) -> bool {
+        true
+            && self.downtime_seconds.fits()
+            && self.failure.fits()
+            && self.first_copy.fits()
+            && self.from_node_id.fits()
+            && self.id.fits()
+            && self.keep_seconds.fits()
+            && self.moved.fits()
+            && self.phase.fits()
+            && self.remove_at.fits()
+            && self.to_node_id.fits()
+            && self.waiting.fits()
+    }
+}
+
+string_enum! {
+    VolumeMoveBlock {
+        MoveInProgress => "move_in_progress",
+        SnapshotInProgress => "snapshot_in_progress",
+        VolumeNotReady => "volume_not_ready",
+        PlacementUnsupported => "placement_unsupported",
+        SameNode => "same_node",
+        NodeNotFound => "node_not_found",
+        NodeUnsuitable => "node_unsuitable",
+        NodeUnavailable => "node_unavailable",
+        SourceUnavailable => "source_unavailable",
+        NodeOutdated => "node_outdated",
+        NodeFull => "node_full",
+        SeveralVolumes => "several_volumes",
+        ServiceDoesNotFit => "service_does_not_fit",
+    }
+}
+
+string_enum! {
+    VolumeMoveFailure {
+        Cancelled => "cancelled",
+        SourceFailed => "source_failed",
+        TargetFailed => "target_failed",
+        TargetFull => "target_full",
+        ChecksumMismatch => "checksum_mismatch",
+        TimedOut => "timed_out",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct VolumeMoveFirstCopy {
+    #[serde(rename = "seconds")]
+    pub seconds: u64,
+    #[serde(rename = "sentBytes")]
+    pub sent_bytes: u64,
+}
+
+impl Fits for VolumeMoveFirstCopy {
+    fn fits(&self) -> bool {
+        true
+            && self.seconds.fits()
+            && self.sent_bytes.fits()
+    }
+}
+
+string_enum! {
+    VolumeMovePhase {
+        Copying => "copying",
+        Finishing => "finishing",
+        Keeping => "keeping",
+        Removing => "removing",
+        Ended => "ended",
+    }
+}
+
 pub type VolumeName = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -8964,6 +9180,8 @@ pub struct VolumeResource {
     pub id: Id,
     #[serde(rename = "managedBy")]
     pub managed_by: PermanentManager,
+    #[serde(rename = "move", default, skip_serializing_if = "Option::is_none")]
+    pub r#move: Option<VolumeMove>,
     #[serde(rename = "observed")]
     pub observed: Option<VolumeObservation>,
     #[serde(rename = "project")]
@@ -8988,6 +9206,7 @@ impl Fits for VolumeResource {
             && self.generation.fits()
             && self.id.fits()
             && self.managed_by.fits()
+            && self.r#move.fits()
             && self.observed.fits()
             && self.project.fits()
             && self.restored_from.fits()
@@ -9003,6 +9222,7 @@ string_enum! {
         VolumeNotReady => "volume_not_ready",
         VolumeUnused => "volume_unused",
         SnapshotInProgress => "snapshot_in_progress",
+        MoveInProgress => "move_in_progress",
         NodeUnavailable => "node_unavailable",
         NodeOutdated => "node_outdated",
         NodeFull => "node_full",
@@ -10176,6 +10396,7 @@ pub fn round_trip(
         "RemotePlacementStepPending" => again::<RemotePlacementStepPending>(value),
         "RemotePlacementStepPlaced" => again::<RemotePlacementStepPlaced>(value),
         "ResourceAmounts" => again::<ResourceAmounts>(value),
+        "RollBackServiceResponse" => again::<RollBackServiceResponse>(value),
         "RoutePage" => again::<RoutePage>(value),
         "RouteResource" => again::<RouteResource>(value),
         "RouteSpec" => again::<RouteSpec>(value),
@@ -10190,6 +10411,9 @@ pub fn round_trip(
         "SecretRef" => again::<SecretRef>(value),
         "SecretResource" => again::<SecretResource>(value),
         "SecretValue" => again::<SecretValue>(value),
+        "ServiceChangeActor" => again::<ServiceChangeActor>(value),
+        "ServiceChangeActorPerson" => again::<ServiceChangeActorPerson>(value),
+        "ServiceChangeActorProjectKey" => again::<ServiceChangeActorProjectKey>(value),
         "ServiceCopyMetrics" => again::<ServiceCopyMetrics>(value),
         "ServiceImage" => again::<ServiceImage>(value),
         "ServiceMemberOutput" => again::<ServiceMemberOutput>(value),
@@ -10202,9 +10426,12 @@ pub fn round_trip(
         "ServiceReplicaOutputVariant2State" => again::<ServiceReplicaOutputVariant2State>(value),
         "ServiceReplicaSteps" => again::<ServiceReplicaSteps>(value),
         "ServiceResource" => again::<ServiceResource>(value),
+        "ServiceRollback" => again::<ServiceRollback>(value),
         "ServiceSpec" => again::<ServiceSpec>(value),
         "ServiceSpecWorkload" => again::<ServiceSpecWorkload>(value),
         "ServiceStreamTail" => again::<ServiceStreamTail>(value),
+        "ServiceVersion" => again::<ServiceVersion>(value),
+        "ServiceVersions" => again::<ServiceVersions>(value),
         "ServiceVolumeRef" => again::<ServiceVolumeRef>(value),
         "ServiceWrite" => again::<ServiceWrite>(value),
         "Session" => again::<Session>(value),
@@ -10265,6 +10492,11 @@ pub fn round_trip(
         "VolumeCondition" => again::<VolumeCondition>(value),
         "VolumeCreate" => again::<VolumeCreate>(value),
         "VolumeEdit" => again::<VolumeEdit>(value),
+        "VolumeMove" => again::<VolumeMove>(value),
+        "VolumeMoveBlock" => again::<VolumeMoveBlock>(value),
+        "VolumeMoveFailure" => again::<VolumeMoveFailure>(value),
+        "VolumeMoveFirstCopy" => again::<VolumeMoveFirstCopy>(value),
+        "VolumeMovePhase" => again::<VolumeMovePhase>(value),
         "VolumeName" => again::<VolumeName>(value),
         "VolumeObservation" => again::<VolumeObservation>(value),
         "VolumePage" => again::<VolumePage>(value),

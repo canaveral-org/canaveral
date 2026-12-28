@@ -368,6 +368,9 @@
                         "volume_not_ready",
                         "volume_writer_busy",
                         "volume_detach_held",
+                        "volume_moving",
+                        "volume_move_refused",
+                        "volume_move_finished",
                         "volume_report_stale",
                         "secret_quota",
                         "secret_in_use",
@@ -442,6 +445,8 @@
                         "volume_snapshot_in_use",
                         "volume_snapshot_not_ready",
                         "volume_snapshot_unsupported",
+                        "service_version_not_kept",
+                        "service_version_volume_missing",
                         "setting_level"
                       ]
                     },
@@ -3752,6 +3757,9 @@
           "volume_not_ready",
           "volume_writer_busy",
           "volume_detach_held",
+          "volume_moving",
+          "volume_move_refused",
+          "volume_move_finished",
           "volume_report_stale",
           "volume_report_authority",
           "volume_snapshot_in_progress",
@@ -3862,6 +3870,8 @@
           "permanent_report_authority",
           "permanent_report_stale",
           "permanent_placement_stale",
+          "service_version_not_kept",
+          "service_version_volume_missing",
           "ephemeral_intent_conflict",
           "ephemeral_transition",
           "ephemeral_quota",
@@ -9463,6 +9473,44 @@
         "type": "string",
         "writeOnly": true
       },
+      "ServiceChangeActor": {
+        "oneOf": [
+          {
+            "properties": {
+              "accountId": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "displayName": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "person"
+              }
+            },
+            "required": [
+              "kind",
+              "accountId",
+              "displayName"
+            ],
+            "type": "object"
+          },
+          {
+            "properties": {
+              "keyId": {
+                "$ref": "#/components/schemas/Id"
+              },
+              "kind": {
+                "const": "project_key"
+              }
+            },
+            "required": [
+              "kind",
+              "keyId"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "ServiceCopyMetrics": {
         "additionalProperties": false,
         "properties": {
@@ -9752,6 +9800,22 @@
         ],
         "type": "object"
       },
+      "ServiceRollback": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "$ref": "#/components/schemas/Version",
+            "description": "The version to go back to, as listServiceVersions names it."
+          },
+          "manager": {
+            "$ref": "#/components/schemas/PermanentWriteManager"
+          }
+        },
+        "required": [
+          "generation"
+        ],
+        "type": "object"
+      },
       "ServiceSpec": {
         "properties": {
           "name": {
@@ -9802,6 +9866,78 @@
         "required": [
           "text",
           "truncated"
+        ],
+        "type": "object"
+      },
+      "ServiceVersion": {
+        "properties": {
+          "changedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When these settings were made. Absent for settings from before versions were kept."
+          },
+          "changedBy": {
+            "$ref": "#/components/schemas/ServiceChangeActor",
+            "description": "Who made these settings. Absent when nobody is known, and for a project key when it was a person."
+          },
+          "generation": {
+            "$ref": "#/components/schemas/Version"
+          },
+          "missingVolumes": {
+            "description": "The volumes of this version that no longer exist. The service cannot go back to it while there are any.",
+            "items": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "maxItems": 256,
+            "type": "array",
+            "uniqueItems": true
+          },
+          "spec": {
+            "$ref": "#/components/schemas/ServiceSpec"
+          },
+          "wasReady": {
+            "description": "Whether every copy was ready with these settings when they were replaced, or when the service was stopped or scaled before that.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generation",
+          "wasReady",
+          "spec",
+          "missingVolumes"
+        ],
+        "type": "object"
+      },
+      "ServiceVersions": {
+        "properties": {
+          "changedAt": {
+            "$ref": "#/components/schemas/Timestamp",
+            "description": "When the current settings were made. Absent for settings from before versions were kept."
+          },
+          "changedBy": {
+            "$ref": "#/components/schemas/ServiceChangeActor",
+            "description": "Who made the current settings. Absent when nobody is known, and for a project key when it was a person."
+          },
+          "generation": {
+            "$ref": "#/components/schemas/Version",
+            "description": "The generation of the current settings."
+          },
+          "versions": {
+            "description": "The earlier settings, newest first.",
+            "items": {
+              "$ref": "#/components/schemas/ServiceVersion"
+            },
+            "maxItems": 10,
+            "type": "array"
+          },
+          "wasReady": {
+            "description": "Whether every copy is ready with the current settings, or was when the service was last stopped or scaled.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "generation",
+          "wasReady",
+          "versions"
         ],
         "type": "object"
       },
@@ -11086,6 +11222,158 @@
         },
         "type": "object"
       },
+      "VolumeMove": {
+        "additionalProperties": false,
+        "description": "The last move of the volume to another node.",
+        "properties": {
+          "downtimeSeconds": {
+            "description": "How long the services are expected to be down.",
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "firstCopy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveFirstCopy"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fromNodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "keepSeconds": {
+            "maximum": 31536000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "moved": {
+            "description": "Whether the volume is on its new node.",
+            "type": "boolean"
+          },
+          "phase": {
+            "$ref": "#/components/schemas/VolumeMovePhase"
+          },
+          "removeAt": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the previous copy is removed, on the cluster's clock in seconds."
+          },
+          "toNodeId": {
+            "$ref": "#/components/schemas/Id"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeMoveBlock"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "fromNodeId",
+          "toNodeId",
+          "phase",
+          "moved",
+          "failure",
+          "waiting",
+          "firstCopy",
+          "downtimeSeconds",
+          "keepSeconds",
+          "removeAt"
+        ],
+        "type": "object"
+      },
+      "VolumeMoveBlock": {
+        "description": "Why the volume cannot move to the node, or why its services were not stopped for it yet.",
+        "enum": [
+          "move_in_progress",
+          "snapshot_in_progress",
+          "volume_not_ready",
+          "placement_unsupported",
+          "same_node",
+          "node_not_found",
+          "node_unsuitable",
+          "node_unavailable",
+          "source_unavailable",
+          "node_outdated",
+          "node_full",
+          "several_volumes",
+          "service_does_not_fit"
+        ],
+        "type": "string"
+      },
+      "VolumeMoveFailure": {
+        "description": "Why the volume stayed where it was.",
+        "enum": [
+          "cancelled",
+          "source_failed",
+          "target_failed",
+          "target_full",
+          "checksum_mismatch",
+          "timed_out"
+        ],
+        "type": "string"
+      },
+      "VolumeMoveFirstCopy": {
+        "additionalProperties": false,
+        "properties": {
+          "seconds": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sentBytes": {
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sentBytes",
+          "seconds"
+        ],
+        "type": "object"
+      },
+      "VolumeMovePhase": {
+        "description": "Copying runs beside the services. They are stopped while the move is finishing. Keeping means that the volume is on its new node and the previous copy is kept. Removing waits while the node with the volume itself is away.",
+        "enum": [
+          "copying",
+          "finishing",
+          "keeping",
+          "removing",
+          "ended"
+        ],
+        "type": "string"
+      },
       "VolumeName": {
         "description": "Unique among the volumes of the project, including one that is being deleted.",
         "maxLength": 63,
@@ -11287,6 +11575,9 @@
           "managedBy": {
             "$ref": "#/components/schemas/PermanentManager"
           },
+          "move": {
+            "$ref": "#/components/schemas/VolumeMove"
+          },
           "observed": {
             "anyOf": [
               {
@@ -11353,6 +11644,7 @@
           "volume_not_ready",
           "volume_unused",
           "snapshot_in_progress",
+          "move_in_progress",
           "node_unavailable",
           "node_outdated",
           "node_full",
@@ -25084,6 +25376,244 @@
             "minLength": 1,
             "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
             "type": "string"
+          }
+        }
+      ]
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/rollback": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "description": "The service gets the settings and the exact images of the version, as a new generation. It keeps the number of copies it has now, stays stopped if it is stopped, and leaves each port it has now as open to clients as it is. Data in volumes does not go back. A version whose volume no longer exists is refused with service_version_volume_missing, and one that is no longer kept with service_version_not_kept.",
+        "operationId": "rollBackService",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ServiceRollback"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ServiceResource"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PermanentWriteReceipt"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "Give a service earlier settings again",
+        "x-authorization": [
+          {
+            "action": "write_permanent",
+            "actors": [
+              "project_admin",
+              "permanent_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::RollBackService"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/versions": {
+      "get": {
+        "description": "Every edit that changes a service's settings keeps the settings before it, at most 10. A change of the number of copies, a stop and a start keep none. The settings include variables that were removed since, so this asks for the same access as the output of the service.",
+        "operationId": "listServiceVersions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceVersions"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          },
+          {
+            "projectKey": []
+          }
+        ],
+        "summary": "List the earlier settings of a service",
+        "x-authorization": [
+          {
+            "action": "read_service_output",
+            "actors": [
+              "project_admin",
+              "project_key"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "QueryKind::ServiceVersions"
+      },
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
           }
         }
       ]

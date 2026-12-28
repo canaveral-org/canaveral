@@ -403,6 +403,18 @@ impl PermanentSpec {
         spec
     }
 
+    /// Takes from `other` what is not part of a version: the number of copies,
+    /// the stop, and which ports are open to clients.
+    pub(crate) fn keep_run_state(&mut self, other: &Self) {
+        if let (PermanentConfig::Service(service), PermanentConfig::Service(other)) =
+            (&mut self.workload, &other.workload)
+        {
+            service.replicas = other.replicas;
+            service.stopped = other.stopped;
+            service.keep_client_ports(other);
+        }
+    }
+
     pub(crate) fn without_client_ports(&self) -> Self {
         let mut spec = self.clone();
         if let PermanentConfig::Service(service) = &mut spec.workload {

@@ -198,6 +198,8 @@ enum Endpoint {
     ServiceConnection,
     ServiceMetrics,
     ImageLookup,
+    ServiceVersions,
+    ServiceRollback,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -647,10 +649,12 @@ impl Endpoint {
                 project: ids.project()?,
                 resource_kind,
             },
-            Self::ServiceConnection => Collection::Permanent {
-                project: ids.project()?,
-                resource_kind: PermanentKind::Service,
-            },
+            Self::ServiceConnection | Self::ServiceVersions | Self::ServiceRollback => {
+                Collection::Permanent {
+                    project: ids.project()?,
+                    resource_kind: PermanentKind::Service,
+                }
+            }
             Self::Database | Self::Databases | Self::DatabaseRunning => Collection::Databases {
                 project: ids.project()?,
             },
@@ -720,7 +724,9 @@ impl Endpoint {
             | Self::SealSecret
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_)
-            | Self::ServiceConnection => ids.resource_id,
+            | Self::ServiceConnection
+            | Self::ServiceVersions
+            | Self::ServiceRollback => ids.resource_id,
             Self::Node => ids.node_id,
             Self::Model => ids.model_id,
             Self::EphemeralRequest => ids.request_id,
@@ -816,6 +822,7 @@ async fn dispatch<S: Store + 'static>(
         endpoint,
         Endpoint::PermanentManagement(_)
             | Endpoint::VolumeManagement
+            | Endpoint::ServiceRollback
             | Endpoint::HostnameVerification
             | Endpoint::NodePlacement
             | Endpoint::PriorityLevels
@@ -902,12 +909,16 @@ async fn dispatch<S: Store + 'static>(
             Ok(response)
         }
         Applied::PermanentReceipt { version } => {
-            let status =
-                if expected == Method::PUT && !matches!(endpoint, Endpoint::DatabaseRunning) {
-                    StatusCode::CREATED
-                } else {
-                    StatusCode::OK
-                };
+            let created = expected == Method::PUT
+                && !matches!(
+                    endpoint,
+                    Endpoint::ServiceRollback | Endpoint::DatabaseRunning
+                );
+            let status = if created {
+                StatusCode::CREATED
+            } else {
+                StatusCode::OK
+            };
             let mut response = (status, Json(json!({ "version": version }))).into_response();
             set_etag(&mut response, version);
             Ok(response)
@@ -920,6 +931,7 @@ async fn dispatch<S: Store + 'static>(
                         endpoint,
                         Endpoint::PermanentManagement(_)
                             | Endpoint::VolumeManagement
+                            | Endpoint::ServiceRollback
                             | Endpoint::DatabaseRunning
                     )) {
                 StatusCode::CREATED
@@ -1690,9 +1702,11 @@ mod tests {
                     "editService",
                     "getService",
                     "getServiceMetrics",
+                    "listServiceVersions",
                     "listServices",
                     "lookupImage",
                     "manageService",
+                    "rollBackService",
                 ],
             ),
             (
