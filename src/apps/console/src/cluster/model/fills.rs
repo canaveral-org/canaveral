@@ -170,6 +170,7 @@ mod tests {
             tiles,
             unseen: false,
             vms: false,
+            vm_disks: false,
             empty: false,
         }
     }
