@@ -17,7 +17,7 @@ use canaveral_volume::{Copied, CopySource, CopyTarget, Error, Pass, Refusal};
 use ring::digest::{digest, SHA256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -30,7 +30,7 @@ const MAX_JOBS: usize = 64;
 /// A peer that is silent for this long is gone. The other half may first
 /// flush what its disk still holds.
 const SILENCE: Duration = Duration::from_secs(120);
-/// A caller that does not show its secret soon is not a target.
+/// A caller that does not show its whole secret by then is not a target.
 const GREETING: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(100);
 /// How long a target waits before it repeats a half that control accepted
@@ -42,6 +42,8 @@ const REPEAT: Duration = Duration::from_secs(30);
 pub trait MoveNetwork: Send + Sync {
     fn listen(&self) -> io::Result<TcpListener>;
     fn connect(&self, peer: NodeActor) -> io::Result<TcpStream>;
+    /// Where `peer` calls from. Nobody else can use that address.
+    fn address(&self, peer: NodeActor) -> IpAddr;
 }
 
 /// The halves this node runs now, by the volume they open.
@@ -297,11 +299,19 @@ impl Moves {
                 Ended::Again
             })?);
         }
-        let door = self.door.as_ref().ok_or(Ended::Again)?;
-        let caller = door.expect(access);
+        let callers = self.door.as_ref().ok_or(Ended::Again)?.callers.clone();
+        let address = self.network.address(job.peer);
         let (stop, pass) = (stop.clone(), job.pass);
         let (id, epoch) = (job.floor.copy_id, job.floor.epoch);
         spawn("volume-move-source", move || {
+            // A final pass reads from the disk. What it still has to store
+            // can take long, so do that before a target waits for it.
+            if pass == VolumeMovePass::Final {
+                if let Err(error) = copy.disk().sync_all() {
+                    return ended(VolumeMoveSide::Source, error.into());
+                }
+            }
+            let caller = Caller::expect(callers, address, access);
             let Some(stream) = caller.wait(&stop) else {
                 return Ended::Again;
             };
@@ -396,6 +406,9 @@ fn fetch(
     pass: VolumeMovePass,
     stop: &Stop,
 ) -> Result<Copied, MoveFault> {
+    // An interrupted copy can have left much to store. Do that before the
+    // source waits for this half.
+    copy.disk().sync_all()?;
     let stream = prepared(network.connect(peer)?, stop)?;
     (&stream).write_all(secret)?;
     let (copy, copied) = copy.fetch(&stream, &stream, &stop.now, || stop.close())?;
@@ -444,7 +457,8 @@ fn ended(side: VolumeMoveSide, fault: MoveFault) -> Ended {
     })
 }
 
-type Callers = Arc<Mutex<BTreeMap<Fingerprint, SyncSender<TcpStream>>>>;
+/// The targets that may call now: each one's secret, address and half.
+type Callers = Arc<Mutex<BTreeMap<Fingerprint, (IpAddr, SyncSender<TcpStream>)>>>;
 
 /// The one port on which targets call. Open only while a source half runs.
 struct Door {
@@ -471,9 +485,9 @@ impl Door {
             .spawn(move || {
                 while !stopped.load(Ordering::Relaxed) {
                     match listener.accept() {
-                        Ok((stream, _)) => {
+                        Ok((stream, caller)) => {
                             // A stream that shows no known secret is closed.
-                            let _ = greet(&known, stream);
+                            let _ = greet(&known, caller.ip(), stream, &stopped, GREETING);
                         }
                         Err(error)
                             if matches!(
@@ -499,16 +513,6 @@ impl Door {
     fn is_closed(&self) -> bool {
         self.work.as_ref().is_none_or(JoinHandle::is_finished)
     }
-
-    fn expect(&self, access: Fingerprint) -> Caller {
-        let (sender, stream) = sync_channel(1);
-        lock(&self.callers).insert(access, sender);
-        Caller {
-            access,
-            stream,
-            callers: self.callers.clone(),
-        }
-    }
 }
 
 impl Drop for Door {
@@ -520,19 +524,58 @@ impl Drop for Door {
     }
 }
 
-fn greet(callers: &Callers, mut stream: TcpStream) -> io::Result<()> {
+/// One caller at a time. Only the address of an expected target is heard, and
+/// it must show its whole secret `within` this time.
+fn greet(
+    callers: &Callers,
+    address: IpAddr,
+    mut stream: TcpStream,
+    stopped: &AtomicBool,
+    within: Duration,
+) -> io::Result<()> {
+    if !lock(callers).values().any(|(known, _)| *known == address) {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
     // An accepted stream can inherit the port's mode.
     stream.set_nonblocking(false)?;
-    stream.set_read_timeout(Some(GREETING))?;
-    let mut secret = [0; 32];
-    stream.read_exact(&mut secret)?;
-    if let Some(caller) = lock(callers).get(&fingerprint(&secret)) {
-        let _ = caller.try_send(stream);
+    stream.set_read_timeout(Some(POLL))?;
+    let deadline = Instant::now() + within;
+    let (mut secret, mut length) = ([0; 32], 0);
+    while length < secret.len() {
+        if stopped.load(Ordering::Relaxed) || Instant::now() >= deadline {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        match stream.read(&mut secret[length..]) {
+            Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(read) => length += read,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                ) => {}
+            Err(error) => return Err(error),
+        }
     }
-    Ok(())
+    match lock(callers).get(&fingerprint(&secret)) {
+        Some((known, caller)) if *known == address => {
+            let _ = caller.try_send(stream);
+            Ok(())
+        }
+        _ => Err(ErrorKind::PermissionDenied.into()),
+    }
 }
 
 impl Caller {
+    fn expect(callers: Callers, address: IpAddr, access: Fingerprint) -> Self {
+        let (sender, stream) = sync_channel(1);
+        lock(&callers).insert(access, (address, sender));
+        Self {
+            access,
+            stream,
+            callers,
+        }
+    }
+
     fn wait(&self, stop: &Stop) -> Option<TcpStream> {
         while !stop.is_set() {
             match self.stream.recv_timeout(POLL) {

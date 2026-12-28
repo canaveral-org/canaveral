@@ -21,6 +21,10 @@ const LIMITS: Limits = Limits {
 #[derive(Default)]
 struct Loopback(Mutex<Option<std::net::SocketAddr>>);
 
+const TARGET: [u8; 4] = [127, 0, 0, 1];
+/// A node that is not part of the move.
+const STRANGER: Uuid = Uuid::from_u128(8);
+
 impl MoveNetwork for Loopback {
     fn listen(&self) -> io::Result<TcpListener> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
@@ -31,6 +35,14 @@ impl MoveNetwork for Loopback {
     fn connect(&self, _: NodeActor) -> io::Result<TcpStream> {
         let address = (*lock(&self.0)).ok_or(ErrorKind::ConnectionRefused)?;
         TcpStream::connect(address)
+    }
+
+    fn address(&self, peer: NodeActor) -> IpAddr {
+        if peer.node_id == STRANGER {
+            [192, 0, 2, 8].into()
+        } else {
+            TARGET.into()
+        }
     }
 }
 
@@ -91,6 +103,18 @@ impl Machine {
         content
     }
 
+    /// The half first stores what its disk still holds, then it listens.
+    fn listens(&self) {
+        let door = self.moves.door.as_ref().unwrap();
+        for _ in 0..500 {
+            if !lock(&door.callers).is_empty() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the source does not listen");
+    }
+
     fn restart(&mut self, network: &Arc<Loopback>) {
         self.moves = Moves::new(network.clone());
     }
@@ -111,6 +135,7 @@ fn call(floor: VolumeEngineFloor, operation_id: u64, effect: VolumeEffect) -> Vo
 /// What control has committed, and what it lists because of that.
 struct Control {
     id: Uuid,
+    peer: Uuid,
     pass: VolumeMovePass,
     listed: bool,
     access: Option<Fingerprint>,
@@ -121,6 +146,7 @@ impl Control {
     fn new(pass: VolumeMovePass) -> Self {
         Self {
             id: Uuid::from_u128(500),
+            peer: Uuid::from_u128(9),
             pass,
             listed: true,
             access: None,
@@ -148,7 +174,7 @@ impl Control {
                                 side,
                                 pass: self.pass,
                                 peer: NodeActor {
-                                    node_id: Uuid::from_u128(9),
+                                    node_id: self.peer,
                                     incarnation: 1,
                                 },
                                 floor,
@@ -371,6 +397,7 @@ async fn a_caller_without_the_secret_learns_nothing() {
         .turn(VolumeMoveSide::Source, &mut source)
         .await
         .unwrap();
+    source.listens();
     let read = |secret: [u8; 32]| {
         let mut stream = network
             .connect(NodeActor {
@@ -394,6 +421,67 @@ async fn a_caller_without_the_secret_learns_nothing() {
         .await
         .unwrap();
     assert!(source.moves.halves.is_empty() && source.moves.door.is_none());
+}
+
+/// The secret alone is not enough: the caller must be the move's target.
+#[tokio::test]
+async fn only_the_address_of_the_target_is_heard() {
+    let (network, mut source, _) = pair();
+    let mut control = Control::new(VolumeMovePass::Final);
+    control.access = Some(fingerprint(&[1; 32]));
+    control.peer = STRANGER;
+    control
+        .turn(VolumeMoveSide::Source, &mut source)
+        .await
+        .unwrap();
+    source.listens();
+    let peer = NodeActor {
+        node_id: Uuid::nil(),
+        incarnation: 1,
+    };
+    let mut stream = network.connect(peer).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    // The port may close before the secret is written.
+    let _ = stream.write_all(&[1; 32]);
+    let mut header = [0; 8];
+    assert!(stream.read_exact(&mut header).is_err());
+}
+
+#[test]
+fn a_slow_caller_holds_the_port_only_for_a_moment() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut slow = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, address) = listener.accept().unwrap();
+    let callers = Callers::default();
+    let access = fingerprint(&[1; 32]);
+    let expected = Caller::expect(callers.clone(), address.ip(), access);
+    let dribble = std::thread::spawn(move || {
+        for _ in 0..32 {
+            if slow.write_all(&[1]).is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
+    let run = AtomicBool::new(false);
+    let within = Duration::from_millis(500);
+    let started = Instant::now();
+    let error = greet(&callers, address.ip(), stream, &run, within).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(expected.stream.try_recv().is_err());
+    dribble.join().unwrap();
+
+    // A port that closes does not wait for its caller at all.
+    let _silent = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (stream, address) = listener.accept().unwrap();
+    run.store(true, Ordering::Relaxed);
+    let started = Instant::now();
+    let long = Duration::from_secs(60);
+    assert!(greet(&callers, address.ip(), stream, &run, long).is_err());
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]

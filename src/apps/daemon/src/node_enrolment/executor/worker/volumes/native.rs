@@ -28,8 +28,8 @@ pub(crate) fn networks(installation: Uuid, nodes: [Uuid; 2]) -> [Arc<dyn MoveNet
         let namespace = mesh.namespace.descriptor().unwrap();
         let path = format!("/proc/{}/fd/{}", std::process::id(), namespace.as_raw_fd());
         ip(&["link", "set", ends[index], "netns", &path]);
-        let own = format!("{}/128", mesh.address(nodes[index]).ip());
-        let peer = format!("{}/128", mesh.address(nodes[1 - index]).ip());
+        let own = format!("{}/128", mesh.socket(nodes[index]).ip());
+        let peer = format!("{}/128", mesh.socket(nodes[1 - index]).ip());
         let mtu = canaveral_mesh::MESH_MTU.to_string();
         mesh.enter(move || {
             ip(&["link", "set", ends[index], "name", LINK]);

@@ -58,17 +58,23 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which spec features it carries out,
-/// and whether it can move volumes.
+/// What this executor tells its daemon: the spec features it carries out, and
+/// whether it can move volumes.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn publish_features(queue: &std::path::Path, moves: bool) -> Result<(), Failure> {
+fn features(moves: bool) -> Vec<&'static str> {
     let mut features = SERVICE_FEATURES.to_vec();
     if moves {
         features.push(VOLUME_MOVE_FEATURE);
     }
+    features
+}
+
+/// Tells the daemon beside this executor its features.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn publish_features(queue: &std::path::Path, moves: bool) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &features,
+        &features(moves),
         true,
     )
 }

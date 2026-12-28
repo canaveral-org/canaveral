@@ -110,6 +110,11 @@ struct Tool {
 }
 
 impl Settings {
+    /// A volume moves over the cluster network, from one root to another.
+    fn moves_volumes(&self) -> bool {
+        self.routed_network.is_some() && self.volume_root.is_some()
+    }
+
     fn cgroups(&self) -> containers::CgroupBudget {
         containers::CgroupBudget {
             parent: self.cgroup_parent.clone(),
@@ -572,7 +577,7 @@ impl Worker {
         };
         let (host, _owner) = self.build_host(served.as_ref().map(|served| served.daemon))?;
         let _door = served
-            .map(|served| served.open(&host.io, host.queue.clone()))
+            .map(|served| served.open(&host.io, host.queue.clone(), host.settings.moves_volumes()))
             .transpose()?;
         host.run_loop(|| false)
     }
@@ -614,7 +619,7 @@ impl Worker {
                     socket,
                     daemon: own,
                 }
-                .open(&host.io, host.queue.clone())
+                .open(&host.io, host.queue.clone(), host.settings.moves_volumes())
             })
             .transpose()?;
         host.registry_ca = Some(ca);
@@ -650,9 +655,7 @@ impl Worker {
         let queue = Queue::open(self.queue, subject)?;
         // A daemon with an account of its own reads them beside the socket.
         if daemon.is_none() {
-            // A volume moves over the cluster network, from one root to another.
-            let moves = settings.routed_network.is_some() && settings.volume_root.is_some();
-            super::publish_features(&queue.root, moves)?;
+            super::publish_features(&queue.root, settings.moves_volumes())?;
         }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
