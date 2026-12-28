@@ -714,10 +714,14 @@ fn a_replica_that_has_to_go_is_named_for_as_long_as_its_end_is_unconfirmed() {
         (started, ReadinessPending),
     ] {
         // Contact with the host does not prove that its clean-up works.
-        for wait in [0, 3_600] {
+        for (wait, sequence) in [(0, 3), (3_600, 4)] {
             tick(&mut tx, wait);
             attest(&mut tx, HOST);
             attest(&mut tx, SECOND);
+            if carrier == ScalingDown {
+                // The replica that stays keeps reporting.
+                report(&mut tx, works[0], sequence, RemoteResult::Started);
+            }
             let value = shown(&tx, owner, object);
             assert!(!value.conditions.iter().any(|c| c.kind == HostUncertain));
             let named = value.conditions.iter().find(|c| c.kind == carrier).unwrap();

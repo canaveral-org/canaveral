@@ -39,7 +39,8 @@ pub(in crate::apply) fn require_ready(
 /// names have stopped using it by then. The stored state stays, because only
 /// its host may change it. The checks of a copy of an earlier generation are
 /// no longer known, so only the age of its last report counts. A condition
-/// that already says why its host is unsure of the copy says enough, so this
+/// that already says why its host is unsure of the copy says enough, and so
+/// does the one of a stop, which names the hosts that are away. This therefore
 /// comes before `project_expected_holds`, which leaves such conditions out.
 pub(in crate::apply) fn project_silence(
     reader: &impl Reader,
@@ -72,7 +73,9 @@ pub(in crate::apply) fn project_silence(
         value.observed[index].state = ReplicaState::Uncertain;
         let message = Some(refusal_message(replica, permit));
         let explained = value.conditions.iter().any(|condition| {
-            condition.kind == PermanentConditionType::HostUncertain && condition.message == message
+            (condition.kind == PermanentConditionType::HostUncertain
+                && condition.message == message)
+                || (leaving && condition.kind == PermanentConditionType::Stopping)
         });
         if !explained && !(leaving && in_contact(reader, object, replica, permit, now)?) {
             value.conditions.push(PermanentCondition {
