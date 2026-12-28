@@ -14,6 +14,10 @@ pub(crate) struct Worker {
     adapter_runtime: PathBuf,
     #[arg(long)]
     project_guard: Option<PathBuf>,
+    /// The host created the WireGuard link with `mesh-link prepare`, so its
+    /// packets leave from the host's own network namespace.
+    #[arg(long, conflicts_with_all = ["inside", "outside", "underlay"])]
+    host_socket: bool,
     #[arg(long, default_value = "cnvgin")]
     inside: String,
     #[arg(long, default_value = "cnvgout")]
@@ -218,7 +222,7 @@ mod tests {
 mod native {
     use super::*;
     use canaveral_mesh::{
-        linux::{LinuxAdapter, LinuxClock, LinuxConfig, RouteChanges},
+        linux::{LinuxAdapter, LinuxClock, LinuxConfig, RouteChanges, Transport},
         FileRevisionStore, InterfaceConfig, Path as MeshPath, PathEvidence, DIRECT_FRESHNESS,
     };
     use std::{
@@ -330,9 +334,15 @@ mod native {
             scope,
             node: subject.node_id,
             wireguard: interface.clone(),
-            inside: worker.inside.clone(),
-            outside: worker.outside.clone(),
-            underlay: worker.underlay.clone(),
+            transport: if worker.host_socket {
+                Transport::HostSocket
+            } else {
+                Transport::Bridged {
+                    inside: worker.inside.clone(),
+                    outside: worker.outside.clone(),
+                    underlay: worker.underlay.clone(),
+                }
+            },
             bpffs: worker.bpffs.clone(),
             runtime: worker.adapter_runtime.clone(),
         })
@@ -397,6 +407,7 @@ mod native {
         let mut last_audit: Option<tokio::time::Instant> = None;
         let mut deferred: Option<tokio::time::Instant> = None;
         let mut datagram = [0; 18];
+        let mut discarded = None;
         loop {
             // Read a frame to completion in a single future. Admission expiry
             // is native and remains effective even if the client stops writing.
@@ -404,15 +415,33 @@ mod native {
                 let next = read_frame(&mut *stream, REPLY_BYTES);
                 tokio::pin!(next);
                 loop {
+                    let ending = running.deadline.filter(|_| running.deadline != discarded);
+                    let remaining = ending.map(|at| at.saturating_sub(running.clock.now()));
                     tokio::select! {
                         // A ready frame (such as a newer plan) is served before a
                         // due check, and the periodic check before notifications and
                         // probe datagrams so neither can postpone it.
                         biased;
                         call = &mut next => break call?,
+                        () = expiry(remaining) => {
+                            if ending.is_some_and(|at| running.clock.now() >= at) {
+                                discarded = ending;
+                                running
+                                    .mesh
+                                    .discard_expired()
+                                    .map_err(|error| io_error("discard queued packets", error))?;
+                            }
+                        }
                         _ = poll.tick() => {
                             last_audit = Some(tokio::time::Instant::now());
                             deferred = None;
+                            if running.mesh.link_replaced() {
+                                tracing::warn!(
+                                    condition = "mesh_link_replaced",
+                                    "the host replaced the mesh interface; opening it again"
+                                );
+                                return Err(unavailable());
+                            }
                             paths.reconcile(running);
                             paths.poll(running)?;
                         }
@@ -490,6 +519,13 @@ mod native {
             tokio::time::timeout(PROBE_INTERVAL, write_frame(stream, &response, REPLY_BYTES))
                 .await
                 .map_err(|_| unavailable())??;
+        }
+    }
+
+    async fn expiry(remaining: Option<Duration>) {
+        match remaining {
+            Some(remaining) => tokio::time::sleep(remaining).await,
+            None => std::future::pending().await,
         }
     }
 

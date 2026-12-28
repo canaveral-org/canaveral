@@ -46,6 +46,7 @@ pub(crate) mod network;
 mod storage;
 // TODO(CVRL-105): callers outside the Network adapter still use these paths;
 // they move to `api::network::hostname` when the router is composed.
+pub use container::{ImageInspection, ImageRegistry};
 pub(crate) use network::hostname;
 pub use network::hostname::{HostnameTxtResolver, TxtLookup};
 
@@ -75,6 +76,7 @@ pub(crate) struct State<S> {
     pub watch_limits: watch::Admission,
     proposals: Arc<Semaphore>,
     hostname_verifier: hostname::Verifier,
+    image_lookups: container::ImageLookups,
     pub rate: Arc<Mutex<RateLimit>>,
     pub shutdown: Option<tokio::sync::watch::Receiver<()>>,
     // Order watch snapshots with API mutations. Socket I/O never takes this permit.
@@ -185,6 +187,8 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceMetrics,
+    ImageLookup,
     ControlSet,
     ControlMembership,
     Nodes,
@@ -203,6 +207,8 @@ enum Endpoint {
     EphemeralQueue,
     Node,
     NodeUsage,
+    NodesMetrics,
+    NodeMetrics,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -510,6 +516,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         },
         |local| (local.node_id, Arc::clone(&local.hostname_resolver)),
     );
+    let images = diagnostics.as_ref().and_then(|local| local.images.clone());
     Ok(Arc::new(State {
         archive_failure: std::sync::Mutex::new(None),
         store,
@@ -530,6 +537,7 @@ async fn build_state_with_connector<S: Store + 'static>(
         proposals: Arc::new(Semaphore::new(limits.connections)),
         changes: RwLock::default(),
         hostname_verifier: hostname::Verifier::new(node_id, resolver),
+        image_lookups: container::ImageLookups::new(images),
     }))
 }
 
@@ -1582,7 +1590,9 @@ mod tests {
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceMetrics",
                     "listServices",
+                    "lookupImage",
                     "manageService",
                 ],
             ),
