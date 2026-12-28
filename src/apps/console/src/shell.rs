@@ -401,6 +401,7 @@ impl Shell {
         kit::top_bar(
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
+            self.screens.place(self.route(), cx),
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
