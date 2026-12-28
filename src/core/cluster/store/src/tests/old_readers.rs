@@ -3,8 +3,8 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
-    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_operator_accounts as before_gate, before_service_inputs, before_volume_destinations,
+    ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -99,7 +99,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
 
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
-        before_gate::SCHEMA_VERSION,
+        before_service_inputs::SCHEMA_VERSION,
         |container| {
             container.image = ServiceImage::Registry(RegistryImageRef {
                 registry: "docker.io".into(),
@@ -112,7 +112,7 @@ async fn service_image_and_environment_edits_replay_the_rule_of_the_original_ent
     .await;
     edits_replay_the_rule_of_the_original_entry(
         "admins_build",
-        before_gate::SCHEMA_VERSION,
+        before_service_inputs::SCHEMA_VERSION,
         |container| {
             container.environment = Some(vec![EnvironmentVariable {
                 name: "LOG_LEVEL".into(),
