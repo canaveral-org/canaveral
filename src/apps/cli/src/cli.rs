@@ -48,6 +48,8 @@ mod mcp;
 mod model;
 #[path = "access/operators.rs"]
 mod operators;
+#[path = "cluster/os/mod.rs"]
+mod os;
 mod output;
 #[path = "cluster/overview.rs"]
 mod overview;
@@ -150,6 +152,11 @@ enum Operation {
     JoinToken {
         #[command(subcommand)]
         command: cluster::Token,
+    },
+    /// Make an install medium for Canaveral OS.
+    Os {
+        #[command(subcommand)]
+        command: os::Os,
     },
     Setup {
         #[arg(long)]
@@ -341,6 +348,7 @@ enum Operation {
     /// The port has to be open to clients: set "clients": true on it in the
     /// service's spec. It stays reachable until you stop the command, and
     /// only for programs on this computer.
+    #[command(after_help = "Example:\n  canaveral connect web")]
     Connect(client_connect::Connect),
     #[command(
         about = "Show what machines and services really use, now and in the last hour",
@@ -594,6 +602,9 @@ pub enum Failure {
         reason: String,
         /// What the next run needs to finish a removal that was begun.
         remove: Option<String>,
+        /// What has to be deleted by hand, because the next run cannot find it,
+        /// and what that run must then leave out.
+        delete: Option<(Uuid, Option<String>)>,
         /// The service may be stopped now.
         down: bool,
         cause: Option<Box<Failure>>,
@@ -734,6 +745,7 @@ impl Failure {
             Self::StackStopped {
                 item,
                 remove,
+                delete,
                 down,
                 cause,
                 ..
@@ -742,6 +754,7 @@ impl Failure {
                 "title": self.to_string(),
                 "resource": item,
                 "nextRunNeeds": remove,
+                "deleteById": delete.as_ref().map(|(id, _)| id),
                 "mayBeStopped": down,
                 "cause": cause.as_ref().map(|cause| cause.json()),
             }),
@@ -807,19 +820,32 @@ impl fmt::Display for Failure {
             Self::StackBlocked => out.write_str("Nothing was changed."),
             Self::StackMissing(item) => write!(out, "this project has no {item}"),
             Self::StackNeedsYes => out.write_str(
-                "Nothing was changed. This removes something, or stops it for a while. Look at the \
-                 plan, and add --yes to do it.",
+                "Nothing was changed. This removes something, stops it for a while, or takes \
+                 a volume from it. Look at the plan, and add --yes to do it.",
             ),
             Self::StackStopped {
                 item,
                 reason,
                 remove,
+                delete,
                 down,
                 ..
             } => {
                 write!(out, "Stopped at {item}: {reason}. ")?;
                 if *down {
                     write!(out, "The {item} may not be running now. ")?;
+                }
+                if let Some((id, without)) = delete {
+                    write!(
+                        out,
+                        "What was done before it stays. Nothing manages the {item} now, and the \
+                         next run cannot remove it. Look at {id} and delete it by that ID. Then \
+                         run the same command again"
+                    )?;
+                    if let Some(flag) = without {
+                        write!(out, " without {flag}")?;
+                    }
+                    return out.write_str(" to continue.");
                 }
                 out.write_str("What was done before it stays. Run the same command again")?;
                 if let Some(flag) = remove {
@@ -1195,6 +1221,9 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         mcp::run(api, options).await?;
         return Ok(None);
     }
+    if let Operation::Os { command } = args.command {
+        return command.run_offline().map(Some);
+    }
     if let Operation::RecoveryKey { command } = &args.command {
         if let Some(result) = command.run_offline() {
             return result.map(Some);
@@ -1223,9 +1252,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
     let client = &api.client;
     let result = match args.command {
         Operation::Use(command) => command.run(&api).await?,
-        Operation::Mcp(_) | Operation::Backup { .. } | Operation::Completion { .. } => {
-            unreachable!()
-        }
+        Operation::Mcp(_)
+        | Operation::Backup { .. }
+        | Operation::Completion { .. }
+        | Operation::Os { .. } => unreachable!(),
         Operation::Node { command } => command.run(&api).await?,
         Operation::NodeDefaults { command } => command.run(&api).await?,
         Operation::JoinToken { command } => command.run(&api).await?,

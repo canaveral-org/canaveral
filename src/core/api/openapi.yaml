@@ -10584,14 +10584,18 @@ paths:
     put:
       description: |
         Sets the node's placement drain flag. A draining node takes no new
-        placements, and control moves its cluster VMs to other nodes. The
-        node's fence is never changed here. In phase 1 only an active,
-        unfenced node whose single role is the VM host role can be drained:
-        any other role set returns no_role, a fenced node returns node_fenced
-        and a removed node returns node_not_active. A changed incarnation
-        returns stale_incarnation. Setting the current value returns the node
-        unchanged. A replicated installation refuses the command with
-        unavailable until control commits VM dispatch support.
+        placements, and control moves what it runs to other nodes. Cluster
+        VMs stop and start elsewhere. A service copy that serves first gets an
+        extra copy on another node and stops once that one is ready; without
+        room elsewhere it stays and the drain waits. A service with volumes
+        stops last, waits for the node with reason host_draining, and starts
+        again once the node is undrained. Published routes stay on the node.
+        The node's fence is never changed here. A node without a host role
+        returns no_role, a fenced node returns node_fenced and a removed node
+        returns node_not_active. A changed incarnation returns
+        stale_incarnation. Setting the current value returns the node
+        unchanged. An installation with protected VMs answers unavailable for
+        a VM host until every control node can move those VMs.
       operationId: setNodePlacement
       parameters:
       - $ref: '#/components/parameters/OperationId'
@@ -16637,6 +16641,76 @@ paths:
         minLength: 1
         pattern: ^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$
         type: string
+  /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/restart:
+    parameters:
+    - $ref: '#/components/parameters/organisationId'
+    - in: path
+      name: projectId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    - in: path
+      name: resourceId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    post:
+      description: Stops the service and starts it again with the settings that it has. Every copy is replaced, so the service does not answer for a moment. Its settings, volumes and manager stay. A service that is stopped or being deleted is refused with permanent_busy, and one that a stack manages needs a project admin. A caller that has not enough changes left for both steps is refused with receipt_quota_exceeded before the service is stopped. If a restart fails halfway, the service stays stopped. If it was cut off, the same request with the same operation ID finishes it. If the start itself was refused, start the service with an ordinary change.
+      operationId: restartService
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PermanentWriteReceipt'
+          description: The restart is recorded. The new copies start when the old ones have ended.
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      - projectKey: []
+      summary: Replace every copy of a service
+      x-authorization:
+      - action: write_permanent
+        actors:
+        - project_admin
+        - permanent_key
+        scope: project
+      x-domain-binding: Mutation::EditPermanent
   /organisations/{organisationId}/projects/{projectId}/system-images:
     get:
       description: Every image is one exact build with its publisher's checksum. A newer build gets an ID of its own, and the older one stays for the VMs that started from it.
