@@ -291,7 +291,10 @@ async fn emptying_a_machine_says_what_moves_and_what_stops(cx: &mut TestAppConte
     spoken(cx, window);
     click(cx, window, "empty");
     let tree = spoken(cx, window);
-    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO, nodes_words::VMS_STOP]);
+    assert_spoken(&tree, &[nodes_words::EMPTY_INTRO]);
+    // The virtual machine on it is known by name.
+    assert_eq!(listed(&tree, nodes_words::RESTARTS), ["Example"]);
+    assert!(!tree.contains(nodes_words::VMS_STOP), "{tree}");
     assert!(!tree.contains(nodes_words::STOPS), "{tree}");
     assert!(!tree.contains(nodes_words::ADDRESSES_STAY), "{tree}");
     assert_eq!(listed(&tree, nodes_words::MOVES), ["web"]);

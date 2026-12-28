@@ -1452,6 +1452,16 @@ impl Fixture {
             // The disk of this one keeps it on its machine.
             vms[0]["spec"]["workload"]["config"]["volumes"] = json!([{ "id": UPLOADS }]);
         }
+        for vm in &vms {
+            let mut vm = vm.clone();
+            if count == 5 {
+                vm["replicaSteps"] = json!([
+                    { "replica": 0,
+                      "remotePlacement": { "state": "placed", "nodeId": machine_id(1) } }
+                ]);
+            }
+            reply("getVm", vm);
+        }
         reply("listVms", page(vms));
         let mut volumes = vec![volume(1, 2 % count, 10)];
         if count == 4 {

@@ -419,6 +419,7 @@ pub const MOVES: &str = "Moves without stopping";
 /// Its copy here does not wait until one on another machine is healthy.
 pub const MOVES_UNWELL: &str = "May stop, because it is not healthy now";
 pub const STOPS: &str = "Stops, because its data is here";
+pub const RESTARTS: &str = "Stops until another machine has room for it";
 pub const VMS_STOP: &str =
     "Virtual machines here stop at once. To start again, they need room on another machine.";
 pub const VMS_WITH_DISKS_STOP: &str = "Virtual machines here stop at once. One with a disk here starts again only when this machine is used again. Others need room on another machine.";
