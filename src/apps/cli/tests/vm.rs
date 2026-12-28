@@ -214,6 +214,7 @@ async fn a_machine_that_cannot_be_reached_says_why() {
 
     *fixture.api.refusal.lock().unwrap() = Some((403, "forbidden"));
     let (code, _, problem) = fixture.run(&path, &["ssh", "web"]).await;
-    let problem: Value = serde_json::from_str(&problem).unwrap();
-    assert_eq!((code, &problem["code"]), (3, &json!("forbidden")));
+    // The proxy command says it, beside what ssh says itself.
+    assert_eq!(code, 3, "{problem}");
+    assert!(problem.contains("forbidden"), "{problem}");
 }
