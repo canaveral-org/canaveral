@@ -75,6 +75,7 @@ an SSH port forward.
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
 | `connect` | Reach a private service from this computer (preview) |
+| `vm` | A terminal in a VM, and its files (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
