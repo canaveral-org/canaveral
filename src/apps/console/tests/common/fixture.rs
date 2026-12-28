@@ -7,7 +7,7 @@ use canaveral_console::api::Connection;
 use canaveral_sdk::{
     generate_credential,
     stored::{Profile, ProfileName, ProfileStore, SessionStore},
-    testing::{FakeApi, FakeResponse},
+    testing::{FakeApi, FakeResponse, FakeStream},
     ApiOrigin, CredentialKind,
 };
 use serde_json::{json, Map, Value};
@@ -797,6 +797,25 @@ pub fn borrowed_simulator() -> Value {
     request
 }
 
+/// Sends what a simulator shows to whoever watches it.
+pub fn send_picture(stream: &FakeStream, sequence: u64, picture: &image::RgbImage) {
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+    let png = png.into_inner();
+    let digest = ring::digest::digest(&ring::digest::SHA256, &png);
+    let digest: String = digest
+        .as_ref()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let (width, height) = picture.dimensions();
+    stream.send(json!({ "type": "frame", "frame": {
+        "sequence": sequence, "width": width, "height": height, "mime": "image/png",
+        "manifest": { "bytes": png.len(), "sha256": digest } } }));
+    stream.send_binary(png);
+    stream.send(json!({ "type": "frame_end", "sequence": sequence }));
+}
+
 /// The ephemeral requests of Example Website, as `listEphemeral` answers.
 pub fn ephemeral_requests() -> Value {
     json!({ "items": [waiting_request(), leased_request()], "nextCursor": null,
@@ -830,6 +849,67 @@ impl Fixture {
             .reply("listRoutes", FakeResponse::new(200, routes()));
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
+    }
+
+    /// The key of the lease, which its borrower gets once.
+    pub fn answer_lease_key(&self) {
+        let key = generate_credential(CredentialKind::LeaseKey).unwrap();
+        self.api.reply(
+            "issueLeaseKey",
+            FakeResponse::new(201, json!({ "leaseKey": key.expose() })),
+        );
+    }
+
+    /// What a borrowed simulator answers when its screen opens, and to `changes`
+    /// after that.
+    pub fn answer_screen(&self, reopened: bool, changes: usize) {
+        let limits = [
+            "list_entries",
+            "list_bytes",
+            "directory_scan_entries",
+            "file_bytes",
+            "transfer_bytes",
+            "chunk_bytes",
+            "concurrent_transfers",
+            "concurrent_commands",
+            "concurrent_terminals",
+            "process_output_bytes",
+            "terminal_replay_bytes",
+            "timeout_ms",
+            "idle_ms",
+            "absolute_ms",
+            "env_entries",
+            "env_bytes",
+            "stdin_bytes",
+            "reconnect_ms",
+            "receipts",
+        ];
+        let limits: serde_json::Map<_, _> = limits
+            .map(|name| (name.to_owned(), json!(1)))
+            .into_iter()
+            .collect();
+        let operations = [
+            "display.open",
+            "display.frames",
+            "input.pointer",
+            "device.press",
+        ];
+        self.api.reply(
+            "getCapabilities",
+            FakeResponse::new(
+                200,
+                json!({ "channel": PROJECT, "advertisement": {
+                    "version": 1, "operations": operations, "limits": limits } }),
+            ),
+        );
+        let answers = reopened.then(|| json!({})).into_iter().chain([
+            json!({ "view": 1 }),
+            json!({ "buttons": ["home", "lock"], "settings": [], "permissions": [] }),
+        ]);
+        for answer in answers.chain((0..changes).map(|_| json!({}))) {
+            self.api
+                .reply("invokeCapability", FakeResponse::new(200, answer));
+        }
     }
 
     /// What the Queue screen reads for Example Website, once each, for its

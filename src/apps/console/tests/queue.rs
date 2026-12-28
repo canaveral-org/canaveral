@@ -413,89 +413,15 @@ fn until(cx: &mut TestAppContext, mut done: impl FnMut(&mut TestAppContext) -> b
     panic!("it did not happen");
 }
 
-fn answer_key(fixture: &Fixture) {
-    let key = generate_credential(CredentialKind::LeaseKey).unwrap();
-    fixture.api.reply(
-        "issueLeaseKey",
-        FakeResponse::new(201, json!({ "leaseKey": key.expose() })),
-    );
-}
-
-/// What the simulator answers when its screen opens, and to `changes` after that.
 fn answer_screen(fixture: &Fixture, reopened: bool, changes: usize) -> FakeStream {
-    answer_open(fixture, reopened, changes);
+    fixture.answer_screen(reopened, changes);
     fixture.api.accept("streamCapabilities")
-}
-
-fn answer_open(fixture: &Fixture, reopened: bool, changes: usize) {
-    let limits = [
-        "list_entries",
-        "list_bytes",
-        "directory_scan_entries",
-        "file_bytes",
-        "transfer_bytes",
-        "chunk_bytes",
-        "concurrent_transfers",
-        "concurrent_commands",
-        "concurrent_terminals",
-        "process_output_bytes",
-        "terminal_replay_bytes",
-        "timeout_ms",
-        "idle_ms",
-        "absolute_ms",
-        "env_entries",
-        "env_bytes",
-        "stdin_bytes",
-        "reconnect_ms",
-        "receipts",
-    ];
-    let limits: serde_json::Map<_, _> = limits
-        .map(|name| (name.to_owned(), json!(1)))
-        .into_iter()
-        .collect();
-    let operations = [
-        "display.open",
-        "display.frames",
-        "input.pointer",
-        "device.press",
-    ];
-    fixture.api.reply(
-        "getCapabilities",
-        FakeResponse::new(
-            200,
-            json!({ "channel": WORKS, "advertisement": {
-                "version": 1, "operations": operations, "limits": limits } }),
-        ),
-    );
-    let answers = reopened.then(|| json!({})).into_iter().chain([
-        json!({ "view": 1 }),
-        json!({ "buttons": ["home", "lock"], "settings": [], "permissions": [] }),
-    ]);
-    for answer in answers.chain((0..changes).map(|_| json!({}))) {
-        fixture
-            .api
-            .reply("invokeCapability", FakeResponse::new(200, answer));
-    }
 }
 
 /// A picture of 4 by 2 red pixels.
 fn picture(stream: &FakeStream, sequence: u64) {
-    let mut png = std::io::Cursor::new(Vec::new());
-    image::RgbImage::from_pixel(4, 2, image::Rgb([255, 0, 0]))
-        .write_to(&mut png, image::ImageFormat::Png)
-        .unwrap();
-    let png = png.into_inner();
-    let digest = ring::digest::digest(&ring::digest::SHA256, &png);
-    let digest: String = digest
-        .as_ref()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    stream.send(json!({ "type": "frame", "frame": {
-        "sequence": sequence, "width": 4, "height": 2, "mime": "image/png",
-        "manifest": { "bytes": png.len(), "sha256": digest } } }));
-    stream.send_binary(png);
-    stream.send(json!({ "type": "frame_end", "sequence": sequence }));
+    let red = image::RgbImage::from_pixel(4, 2, image::Rgb([255, 0, 0]));
+    common::send_picture(stream, sequence, &red);
 }
 
 /// Every numbered change of the simulator so far, in the order of their numbers.
@@ -522,7 +448,7 @@ async fn a_borrower_watches_and_controls_their_simulator(cx: &mut TestAppContext
     let screen = screen_of(cx, &shell);
     assert!(spoken(cx, window).contains(words::SCREEN_INTRO));
 
-    answer_key(&fixture);
+    fixture.answer_lease_key();
     let stream = answer_screen(&fixture, false, 8);
     click(cx, window, "open-screen");
     stream.send(json!({ "type": "open" }));
@@ -593,7 +519,7 @@ async fn a_key_that_arrives_after_the_screen_closed_is_kept(cx: &mut TestAppCont
     let answer = common::borrowed_simulator();
     let (window, _) = on_request(cx, &fixture, LEASED, answer, true).await;
     let key = fixture.api.reply_later("issueLeaseKey");
-    answer_open(&fixture, false, 0);
+    fixture.answer_screen(false, 0);
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         window.click("open-screen", cx);
@@ -641,7 +567,7 @@ async fn a_simulator_that_is_not_theirs_or_ends_says_so(cx: &mut TestAppContext)
         until(cx, |cx| spoken(cx, window).contains(&*wording.what));
     }
 
-    answer_key(&fixture);
+    fixture.answer_lease_key();
     let stream = answer_screen(&fixture, false, 1);
     click(cx, window, "open-screen");
     stream.send(json!({ "type": "open" }));

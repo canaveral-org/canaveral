@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use canaveral_sdk::types::{EphemeralPlacement, EphemeralRequest, EphemeralState, Id};
 use gpui_kit::{
-    div, AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
+    div, px, AnyElement, Context, Entity, Focusable as _, IntoElement, ParentElement as _, Render,
     Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -21,6 +21,9 @@ use super::{
     change_dialog::{self, Change, ChangeDialog},
     permanent::{field, Reload},
 };
+
+/// How tall a simulator's screen is drawn at most.
+const SCREEN_HEIGHT: f32 = 640.;
 
 pub struct EphemeralScreen {
     organisation: Id,
@@ -237,15 +240,19 @@ impl EphemeralScreen {
             return closed(vec![words::SCREEN_INTRO.into()], cx).into_any_element();
         };
         let connection = screen.connection.read(cx);
-        let shown = match connection.state().clone() {
+        // A whole phone fits in the window that the Console opens with. Until the first
+        // picture tells the shape, the screen is as wide as a phone.
+        let (shown, shape) = match connection.state().clone() {
             SimulatorState::Ended(wording) => {
                 return part
                     .child(kit::announcement("screen-state", wording.what.to_string()))
                     .child(closed(vec![wording.what.into(), wording.then.into()], cx))
                     .into_any_element();
             }
-            SimulatorState::Shown(_) => true,
-            SimulatorState::Connecting => false,
+            SimulatorState::Shown(picture) => {
+                (true, f32::from(picture.width) / f32::from(picture.height))
+            }
+            SimulatorState::Connecting => (false, 0.46),
         };
         let (said, text) = if shown {
             (words::SCREEN_OPEN, words::SCREEN_KEYS)
@@ -280,7 +287,12 @@ impl EphemeralScreen {
         let actions = std::iter::once(close.into_any_element()).chain(buttons);
         part.child(kit::announcement("screen-state", said))
             .child(kit::row("screen-actions", actions.collect()))
-            .child(screen.view.clone())
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(SCREEN_HEIGHT * shape))
+                    .child(screen.view.clone()),
+            )
             .child(kit::paragraphs("screen-text", vec![text.into()], cx))
             .into_any_element()
     }
@@ -381,12 +393,6 @@ impl Render for EphemeralScreen {
         if !actions.is_empty() {
             details_part = details_part.child(kit::row("request-actions", actions));
         }
-        content = content.child(kit::section(
-            "details",
-            words::DETAILS_SECTION,
-            details_part.child(details),
-            cx,
-        ));
         if let Some(screen) = screen {
             content = content.child(kit::wide_section(
                 "simulator-screen",
@@ -395,6 +401,12 @@ impl Render for EphemeralScreen {
                 cx,
             ));
         }
+        content = content.child(kit::section(
+            "details",
+            words::DETAILS_SECTION,
+            details_part.child(details),
+            cx,
+        ));
         content = content.child(kit::section(
             "placement",
             words::PLACEMENT_SECTION,
