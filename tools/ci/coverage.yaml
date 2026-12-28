@@ -7297,6 +7297,8 @@ coverage:
     checks:
       - job: validate
         tests:
+          - coverage-checker::a lost connection does not end a required job or a round
+          - coverage-checker::a download runs three times before it fails
           - ci-scoping::unselected skips require a successful detector and cancellation cannot pass
           - ci-scoping::unexpected nested skip
           - ci-scoping::missing coverage proof
@@ -7900,7 +7902,7 @@ coverage:
     checks:
       - job: core/linux-agent
         commands:
-          - rustup target add aarch64-unknown-linux-musl
+          - tools/ci/retry.sh rustup target add aarch64-unknown-linux-musl
           - bash tools/build/linux-agent/build-static.sh "$RUNNER_TEMP/static"
   # The tests open no real window and read the accessibility tree, not a screen
   # reader. The session tests reach a fake API through the SDK, on the SDK's own

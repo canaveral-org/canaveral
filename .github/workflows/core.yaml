@@ -34,6 +34,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -80,6 +81,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -93,7 +95,7 @@ jobs:
           DENY_SHA256: ${{ matrix.deny-sha256 }}
         run: |
           release="cargo-deny-0.22.0-${DENY_TARGET}"
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
           printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$release.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
@@ -118,6 +120,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
       - run: cargo clippy -p canaveral-vm --all-targets --all-features --locked -- -D warnings
@@ -144,6 +147,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo clippy -p canaveral-mesh --all-targets --locked -- -D warnings
 
@@ -173,6 +177,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-supervisor --check
       - run: cargo clippy -p canaveral-supervisor --all-targets --locked -- -D warnings
@@ -192,6 +197,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         with:
           platform: ${{ matrix.os }}
@@ -214,6 +220,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:
@@ -239,6 +246,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo clippy -p canaveral-install --all-targets --all-features --locked -- -D warnings
       - run: cargo check -p canaverald --bin canaverald --test install_commands --locked
@@ -257,6 +265,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --check
       - run: cargo clippy -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --all-targets --locked -- -D warnings
@@ -270,6 +279,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
+        shell: bash
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --check
       - run: cargo clippy -p canaveral-capability -p canaveral-agent-protocol -p canaveral-agent --all-targets --locked -- -D warnings
@@ -287,6 +298,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-volume --check
       - run: cargo clippy -p canaveral-volume --all-targets --locked -- -D warnings
@@ -304,6 +316,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-image-cache --check
       - run: cargo clippy -p canaveral-image-cache --all-targets --all-features --locked -- -D warnings
@@ -321,6 +334,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - run: cargo fmt -p canaveral-container --check
       - run: cargo clippy -p canaveral-container --all-targets --locked -- -D warnings
 
@@ -337,6 +351,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
+        shell: bash
       - run: cargo fmt -p canaveral-network --check
       - run: cargo clippy -p canaveral-network --all-features --all-targets --locked -- -D warnings
 
@@ -353,6 +369,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-sdk -p canaveral-stack --check
       - run: cargo clippy -p canaveral-sdk -p canaveral-stack --all-targets --locked -- -D warnings
@@ -370,6 +387,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-boot-bundle --check
       - run: cargo clippy -p canaveral-boot-bundle --all-targets --locked -- -D warnings
@@ -387,13 +405,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-apple-native --check
       - run: cargo clippy -p canaveral-apple-native --all-targets --locked -- -D warnings
       - name: Check the helper on ARM64 Linux
         if: runner.os == 'Linux'
         run: |
-          rustup target add aarch64-unknown-linux-gnu
+          tools/ci/retry.sh rustup target add aarch64-unknown-linux-gnu
           cargo check -p canaveral-apple-native --target aarch64-unknown-linux-gnu --locked
 
   mobile-native:
@@ -409,6 +428,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
       - run: cargo fmt -p canaveral-mobile-native --check
       - run: cargo clippy -p 'canaveral-mobile*' --all-targets --locked -- -D warnings
@@ -455,11 +475,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - run: bash tools/build/linux-agent/build.sh "$RUNNER_TEMP/canaveral-agent" "$RUNNER_TEMP/session-probe"
       # The static musl build that the Linux guest builder ships, with its
       # fully-static checks. Its kernel, root file system and erofs steps stay
       # operator-run.
-      - run: rustup target add aarch64-unknown-linux-musl
+      - run: tools/ci/retry.sh rustup target add aarch64-unknown-linux-musl
       - run: bash tools/build/linux-agent/build-static.sh "$RUNNER_TEMP/static"
 
   console:
@@ -497,8 +518,9 @@ jobs:
       - name: Install the libraries that GPUI links on Linux
         run: |
           [[ $RUNNER_OS == Linux ]] || exit 0
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+          tools/ci/retry.sh sudo apt-get update
+          tools/ci/retry.sh sudo apt-get install -y --no-install-recommends libfontconfig-dev libxcb1-dev libxkbcommon-x11-dev
+      - run: tools/ci/retry.sh bash -c 'cd src/apps/console && rustup toolchain install'
       - run: cargo fmt --check
         working-directory: src/apps/console
       - run: cargo clippy --all-targets --locked --features daemon-integration -- -D warnings
@@ -520,7 +542,7 @@ jobs:
           DENY_SHA256: ${{ matrix.deny-sha256 }}
         run: |
           release="cargo-deny-0.22.0-${DENY_TARGET}"
-          curl --fail --location --retry 3 -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
+          curl --fail --location --retry 3 --retry-all-errors -o "$RUNNER_TEMP/$release.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.0/$release.tar.gz"
           printf '%s  %s\n' "$DENY_SHA256" "$RUNNER_TEMP/$release.tar.gz" | shasum -a 256 --check
           tar -xzf "$RUNNER_TEMP/$release.tar.gz" -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
@@ -553,6 +575,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - run: tools/ci/retry.sh rustup toolchain install
       - uses: ./.github/actions/cargo-cache
         id: cargo-cache
         with:

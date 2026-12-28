@@ -303,6 +303,8 @@ test('a job running a workspace-wide or globbed command must have an area that c
   assert.equal(check({ mesh: ["cargo test -p 'canaveral-mobile*' --locked"] }).length, 1);
   assert.deepEqual(check({ mesh: ['cargo test -p canaveral-mesh && cargo test -p canaveral-store'] }),
     ['Job mesh runs `cargo test` on canaveral-store outside its areas']);
+  assert.deepEqual(check({ mesh: ['tools/ci/retry.sh cargo test -p canaveral-store'] }),
+    ['Job mesh runs `cargo test` on canaveral-store outside its areas'], 'a repeated command is read like any other');
   assert.deepEqual(check({ mesh: ['cargo deny --locked check'] }),
     ['Job mesh runs cargo deny over the workspace graph but has no area in workspaceGraph']);
   assert.deepEqual(check({ foundation: ['cargo deny --locked check advisories licenses'] }), []);

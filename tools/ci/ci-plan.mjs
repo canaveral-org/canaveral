@@ -444,7 +444,7 @@ const shellFile = /\.(?:sh|bash)$/;
 const processFunctions = new Set(['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork']);
 // Programs that run the command given by their remaining operands, with the
 // number of operands they take first.
-const wrappers = { env: 0, exec: 0, command: 0, time: 0, nohup: 0, sudo: 0, nice: 0, timeout: 1, 'xvfb-run': 0 };
+const wrappers = { env: 0, exec: 0, command: 0, time: 0, nohup: 0, sudo: 0, nice: 0, timeout: 1, 'xvfb-run': 0, 'tools/ci/retry.sh': 0 };
 const nodeValueFlags = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
   '--env-file', '--input-type', '--test-reporter', '--test-reporter-destination', '--test-name-pattern', '--test-concurrency']);
 

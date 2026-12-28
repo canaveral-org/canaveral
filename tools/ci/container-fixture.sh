@@ -87,7 +87,7 @@ fetch_pin() {
   url=$(jq -er --arg arch "$arch" --arg name "$name" '.[$arch][] | select(.name == $name) | .url' "$pins")
   digest=$(jq -er --arg arch "$arch" --arg name "$name" '.[$arch][] | select(.name == $name) | .sha256' "$pins")
   bytes=$(jq -er --arg arch "$arch" --arg name "$name" '.[$arch][] | select(.name == $name) | .bytes' "$pins")
-  curl --fail --location --retry 2 --max-time 120 --output "$downloads/$name" "$url"
+  curl --fail --location --retry 2 --retry-all-errors --max-time 120 --output "$downloads/$name" "$url"
   test "$(wc -c < "$downloads/$name" | tr -d ' ')" = "$bytes"
   printf '%s  %s\n' "$digest" "$downloads/$name" | sha256sum --check
 }
