@@ -1970,6 +1970,7 @@ pub(super) mod tests {
                 name: "GREETING".into(),
                 value: "hello".into(),
             }]),
+            model: None,
         });
         queue.enqueue(&dispatch).unwrap();
         assert!(serde_json::from_slice::<EarlierIntent>(&read(&dispatch)).is_err());

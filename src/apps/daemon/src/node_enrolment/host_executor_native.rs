@@ -838,7 +838,8 @@ async fn run(case: Case) {
                                     value: "hello from the service".into(),
                                 }]
                             }),
-                            model: managed.then_some(canaverald::ServiceModelRef { id: MODEL }),
+                            model: managed
+                                .then_some(canaveral_domain::ServiceModelRef { id: MODEL }),
                         }],
                         stopped: false,
                     }),
