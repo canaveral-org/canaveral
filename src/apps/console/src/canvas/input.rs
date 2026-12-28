@@ -99,7 +99,8 @@ impl CanvasView {
             self.look_from_map(at, cx);
             return;
         }
-        if let Some(tip) = self.port_at(at) {
+        let port = self.port_at(at);
+        if let Some(tip) = port.filter(|&tip| self.scene.dot(tip).starts) {
             self.connect(tip, Some(at), cx);
             return;
         }
@@ -490,11 +491,14 @@ impl CanvasView {
     pub(super) fn start_with_keys(&mut self, cx: &mut Context<Self>) {
         let from = match &self.gesture {
             Gesture::Connect(connect) => {
-                let count = self.scene.nodes[connect.from.node].dots.len();
-                Tip {
-                    dot: (connect.from.dot + 1) % count,
-                    ..connect.from
-                }
+                let from = connect.from;
+                let count = self.scene.nodes[from.node].dots.len();
+                let others = (1..=count).map(|step| Tip {
+                    dot: (from.dot + step) % count,
+                    ..from
+                });
+                let mut others = others.filter(|&tip| self.scene.dot(tip).starts);
+                others.next().unwrap_or(from)
             }
             _ => {
                 let Some(id) = self.only_selected() else {
@@ -508,7 +512,12 @@ impl CanvasView {
                     self.refuse(Refusal::new("This block has no connection points."));
                     return;
                 }
-                Tip { node, dot: 0 }
+                let dots = &self.scene.nodes[node].dots;
+                let Some(dot) = dots.iter().position(|dot| dot.starts) else {
+                    self.refuse(Refusal::new("No line can start at this block."));
+                    return;
+                };
+                Tip { node, dot }
             }
         };
         self.gesture = Gesture::Idle;

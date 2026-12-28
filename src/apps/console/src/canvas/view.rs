@@ -677,8 +677,12 @@ impl CanvasView {
 
     /// Why no line may start at this port.
     pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
-        let block = self.scene.dot(port).block;
-        self.canvas.action(block, Action::ConnectFrom).err()
+        let dot = self.scene.dot(port);
+        // Without an answer it is only the end of a line.
+        if !dot.starts {
+            return None;
+        }
+        self.canvas.action(dot.block, Action::ConnectFrom).err()
     }
 
     /// Starts a line at a port, or says why not.
@@ -816,7 +820,12 @@ impl CanvasView {
     /// away there is none, because a block is too small to be pressed beside it.
     pub(super) fn port_at(&self, at: Place) -> Option<Tip> {
         (self.camera.zoom >= paint::NAMELESS)
-            .then(|| self.port_near(at, PORT_REACH, |_| true))
+            .then(|| {
+                self.port_near(at, PORT_REACH, |tip| {
+                    let dot = self.scene.dot(tip);
+                    dot.starts || dot.connected
+                })
+            })
             .flatten()
     }
 
@@ -1000,7 +1009,12 @@ impl Render for CanvasView {
             Gesture::Connect(_) => CursorStyle::Crosshair,
             Gesture::Refused { .. } => CursorStyle::OperationNotAllowed,
             _ if self.port_refusal.is_some() => CursorStyle::OperationNotAllowed,
-            _ if self.hovered_port.is_some() => CursorStyle::Crosshair,
+            _ if self
+                .hovered_port
+                .is_some_and(|tip| self.scene.dot(tip).starts) =>
+            {
+                CursorStyle::Crosshair
+            }
             _ => CursorStyle::Arrow,
         };
         let reason = |refusal: &Refusal| {

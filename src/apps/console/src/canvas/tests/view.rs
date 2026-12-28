@@ -443,9 +443,13 @@ fn answers_that_change_while_drawing_take_effect_at_once(cx: &mut TestAppContext
         assert!(stage.drafts(cx).is_empty());
 
         // Nor does a new one start. The reason shows at the pointer.
+        let refusal = Some(Err(Refusal::new("Output is locked.")));
+        let answer = Some((Action::ConnectFrom, refusal));
+        stage.counter.action_override.replace(answer);
+        stage.refresh(cx);
         press(from, Modifiers::none(), window, cx);
         assert!(stage.fits(cx).is_empty());
-        assert_eq!(stage.hint(cx).as_deref(), Some("This cannot be done here."));
+        assert_eq!(stage.hint(cx).as_deref(), Some("Output is locked."));
         release(from, window, cx);
     });
 }
@@ -885,6 +889,57 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
         let connected = drawn(window, cx);
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
         assert_eq!((drawn(window, cx) - connected) * 2, both, "one is left");
+    });
+}
+
+#[gpui_kit::test]
+fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let drawn = |window: &mut Window, cx: &mut App| {
+            window.render_frame(cx);
+            window.painted_quads().len()
+        };
+        let rest = drawn(window, cx);
+        let none = Some((Action::ConnectFrom, None));
+        stage.counter.action_override.replace(none);
+        stage.refresh(cx);
+        // There is no point to draw from, and what is there is the block.
+        let port = stage.on(COUNTER, 240., 28., cx);
+        window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
+        assert_eq!(drawn(window, cx), rest);
+        window.simulate_mouse_move(port, cx);
+        assert_eq!(drawn(window, cx), rest);
+        assert_eq!(stage.hint(cx), None);
+        let near = port - point(px(4.), px(0.));
+        click(near, Modifiers::none(), window, cx);
+        assert_eq!(stage.selection(cx), [COUNTER]);
+        keys(&["c"], window, cx);
+        let words = Some("No line can start at this block.");
+        assert_eq!(stage.notice(cx).as_deref(), words);
+
+        // The end of a line stays, with its name and without a refusal.
+        stage.view.update(cx, |view, cx| {
+            let (start, end) = points();
+            view.update(cx, |canvas| canvas.observe_connection(start, end))
+                .unwrap();
+            view.select(None, cx);
+        });
+        assert!(drawn(window, cx) > rest, "the line and both its ports");
+        window.simulate_mouse_move(port + point(px(2.), px(0.)), cx);
+        assert!(stage.view.read(cx).named_port().is_some());
+        assert_eq!(stage.hint(cx), None);
+        press(port, Modifiers::none(), window, cx);
+        assert!(stage.fits(cx).is_empty());
+        release(port, window, cx);
+
+        // Another block can still draw a line to it.
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        keys(&["c", "shift-right"], window, cx);
+        let view = stage.view.read(cx);
+        assert!(matches!(view.gesture, Gesture::Connect(_)));
+        assert!(view.named_port().is_some());
     });
 }
 

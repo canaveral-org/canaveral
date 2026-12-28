@@ -314,7 +314,8 @@ pub(super) fn paint(view: &CanvasView, bounds: Bounds<Pixels>, window: &mut Wind
         pen.layer(|pen| {
             for (dot, port) in node.dots.iter().enumerate() {
                 let tip = Tip { node: index, dot };
-                if wanted || port.connected || view.hovered_port == Some(tip) {
+                let useful = wanted && (port.starts || connecting.is_some());
+                if useful || port.connected || view.hovered_port == Some(tip) {
                     pen.port(view, tip, moved(node.id));
                 }
             }

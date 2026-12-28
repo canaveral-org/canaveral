@@ -12,7 +12,7 @@ use gpui_kit::point;
 use super::{
     geometry::{End, Place, Rect, Route, GRID},
     paint::Texts,
-    BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
+    Action, BlockColor, BlockId, BlockKind, BlockRow, BlockState, BlockView, BlockVisual, Canvas,
     ConnectionId, ConnectionState, DisplayEndpoint, DisplayNode, Endpoint, GroupId, Port,
     RemovalDraftId, RemovalState, Side, Tone, Zoom,
 };
@@ -56,6 +56,8 @@ pub(super) struct Dot {
     pub port: Port,
     pub at: Place,
     pub connected: bool,
+    /// A line can start here, or there is a reason why not.
+    pub starts: bool,
 }
 
 pub(super) struct Node {
@@ -346,7 +348,7 @@ fn node(canvas: &Canvas, id: BlockId, view: BlockView, before: Option<Node>) -> 
         icon,
         color: kind.map(|kind| kind.color),
         area,
-        dots: dots(ports.iter().map(|&port| (id, port)).collect(), area),
+        dots: dots(canvas, ports.iter().map(|&port| (id, port)).collect(), area),
         visual,
         overview,
         texts,
@@ -429,7 +431,7 @@ fn group(
         icon: "icons/gallery-vertical-end.svg",
         color: None,
         area,
-        dots: dots(ports, area),
+        dots: dots(canvas, ports, area),
         overview: visual.label.clone(),
         visual,
         texts,
@@ -439,7 +441,10 @@ fn group(
 /// Ports start level with the name of their block, so that a line between
 /// two blocks side by side runs straight. When there are too many for that,
 /// they share the whole edge.
-fn dots(ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
+fn dots(canvas: &Canvas, ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
+    let blocks: HashSet<_> = ports.iter().map(|&(block, _)| block).collect();
+    let starts = |&block: &BlockId| canvas.offered(block, Action::ConnectFrom).is_some();
+    let starting: HashSet<_> = blocks.into_iter().filter(starts).collect();
     let on = |side| ports.iter().filter(move |(_, port)| port.side == side);
     [Side::Left, Side::Right, Side::Top, Side::Bottom]
         .into_iter()
@@ -464,6 +469,7 @@ fn dots(ports: Vec<(BlockId, Port)>, area: Rect) -> Vec<Dot> {
                     port,
                     at,
                     connected: false,
+                    starts: starting.contains(&block),
                 }
             })
         })
