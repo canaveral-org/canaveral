@@ -226,6 +226,21 @@ fn next_look(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
     spoken(cx, window)
 }
 
+/// Moves the pointer to the corner of the window, where nothing is.
+fn point_at_nothing(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    use gpui_kit::InputEvent as _;
+    cx.update_window(window, |_, window, cx| {
+        let event = gpui_kit::MouseMoveEvent {
+            position: gpui_kit::point(gpui_kit::px(1.), gpui_kit::px(1.)),
+            ..Default::default()
+        };
+        window.dispatch_event(event.to_platform_input(), cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    settle(cx);
+}
+
 #[gpui_kit::test]
 async fn an_app_that_is_gone_does_not_stay_lit_up(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
@@ -238,6 +253,7 @@ async fn an_app_that_is_gone_does_not_stay_lit_up(cx: &mut TestAppContext) {
     answer_without_apps(&fixture, 40);
     let tree = next_look(cx, window);
     assert!(!tree.contains("lighting up web"), "{tree}");
+    point_at_nothing(cx, window);
     // Nothing remembers it when it is back.
     let tree = next_look(cx, window);
     assert_spoken(&tree, &[words::RINGS, "Light up web"]);
@@ -261,7 +277,8 @@ async fn a_tile_that_goes_from_under_the_pointer_is_not_lit_up(cx: &mut TestAppC
 
     answer_without_apps(&fixture, 5);
     next_look(cx, window);
-    // It comes back elsewhere as far as anyone knows, so nothing lights up.
+    // The tile is not there to say that the pointer leaves.
+    point_at_nothing(cx, window);
     let tree = next_look(cx, window);
     assert_spoken(&tree, &[words::RINGS, "web"]);
     assert!(!tree.contains("web is on "), "{tree}");
