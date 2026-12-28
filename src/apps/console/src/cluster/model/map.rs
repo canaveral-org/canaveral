@@ -565,12 +565,22 @@ pub fn map(
         ..ClusterMap::default()
     };
     if let Some(work) = work {
-        place(&mut map, work);
+        place(&mut map, work, true);
     }
     map
 }
 
-fn place(map: &mut ClusterMap, work: &Work) {
+/// The same for someone who may not see the machines. All that runs is
+/// elsewhere then, and is as well as it says itself.
+pub fn without_machines(work: &Work) -> ClusterMap {
+    let mut map = ClusterMap::default();
+    place(&mut map, work, false);
+    map
+}
+
+/// Puts what runs where it is. `listed` is whether the machines are known, so
+/// that one that is not among them is gone.
+fn place(map: &mut ClusterMap, work: &Work, listed: bool) {
     // The app that uses each volume, and where that app runs.
     let mut users: HashMap<Id, &ServiceResource> = HashMap::new();
     for service in &work.services {
@@ -761,11 +771,14 @@ fn place(map: &mut ClusterMap, work: &Work) {
             }
         }
     }
-    // On a machine that the list does not have, so one that is gone.
+    // On a machine that is not on the map.
     let mut lost: Vec<_> = placed.into_values().flatten().collect();
     lost.sort_by(|a, b| (&a.name, a.app, a.kind).cmp(&(&b.name, b.app, b.kind)));
-    for tile in &mut lost {
-        tile.tone = Tone::Idle;
+    if listed {
+        // It is gone, so nobody knows how they are.
+        for tile in &mut lost {
+            tile.tone = Tone::Idle;
+        }
     }
     // Any of these may be on the machine that is away.
     let away = |machine: &Machine| matches!(machine.condition, Condition::Away(_));
