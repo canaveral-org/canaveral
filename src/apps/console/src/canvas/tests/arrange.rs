@@ -28,7 +28,7 @@ fn scattered(blocks: usize) -> Vec<Rect> {
 /// on the grid, and to change nothing when it is done again.
 fn arranged(areas: &[Rect], joins: &[(usize, usize)], groups: &[&[usize]]) -> Vec<Rect> {
     let put = |areas: &[Rect]| -> Vec<Rect> {
-        let places = arrange(areas, joins, groups);
+        let places = arrange(areas, &vec![false; areas.len()], joins, groups);
         let moved = areas.iter().zip(places);
         moved
             .map(|(area, Place { x, y })| Rect { x, y, ..*area })
@@ -91,7 +91,7 @@ fn many_blocks_fit_the_shape_of_a_window() {
     // A long chain, which must not fill the stack either.
     let chain: Vec<_> = (1..5000).map(|to| (to - 1, to)).collect();
     let mut areas = scattered(5000);
-    let after = arrange(&areas, &chain, &[]);
+    let after = arrange(&areas, &vec![false; areas.len()], &chain, &[]);
     assert_eq!(after[4999].x - after[0].x, 340. * 4999.);
 
     areas.truncate(500);
@@ -126,6 +126,33 @@ fn a_group_stays_together_with_nothing_else_in_it() {
             assert_eq!(area.meets(&frame), within, "{index} at {area:?}");
         }
     }
+}
+
+#[test]
+fn what_is_fixed_stays_and_is_not_covered() {
+    let areas = scattered(12);
+    let joins = [(0, 1), (1, 2), (3, 4)];
+    let fixed: Vec<_> = (0..12).map(|index| index % 5 == 1).collect();
+    let put = |areas: &[Rect]| -> Vec<Rect> {
+        let places = arrange(areas, &fixed, &joins, &[&[7, 8]]);
+        let moved = areas.iter().zip(places);
+        moved
+            .map(|(area, Place { x, y })| Rect { x, y, ..*area })
+            .collect()
+    };
+    let after = put(&areas);
+    for (index, area) in after.iter().enumerate() {
+        if fixed[index] {
+            assert_eq!(*area, areas[index]);
+            continue;
+        }
+        let mut others = after
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index);
+        assert!(!others.any(|(_, other)| area.meets(other)), "{area:?}");
+    }
+    assert_eq!(put(&after), after);
 }
 
 #[gpui_kit::test]
@@ -169,8 +196,20 @@ fn all_blocks_are_arranged_from_the_menu_and_come_back_in_one_step(cx: &mut Test
 }
 
 #[gpui_kit::test]
-fn no_block_is_arranged_when_one_may_not_move(cx: &mut TestAppContext) {
-    let events = stage(cx, |stage, _, cx| {
+fn a_block_that_may_not_move_stays_while_the_others_are_arranged(cx: &mut TestAppContext) {
+    let events = stage(cx, |stage, window, cx| {
+        let group = |group: Option<GroupId>, cx: &mut gpui_kit::App| {
+            stage.view.update(cx, |view, cx| {
+                view.update(cx, |canvas| {
+                    if group.is_some() {
+                        canvas.create_group(GroupId(1), "Shelf").unwrap();
+                    }
+                    for block in [READOUT, OTHER_COUNTER] {
+                        canvas.set_block_group(block, group).unwrap();
+                    }
+                });
+            });
+        };
         let may = |answer: Option<Result<(), Refusal>>, cx: &mut gpui_kit::App| {
             let over = Some((Action::Move, answer));
             stage.readout.action_override.replace(over);
@@ -179,22 +218,48 @@ fn no_block_is_arranged_when_one_may_not_move(cx: &mut TestAppContext) {
         };
         let refusal = Refusal::new("It is fixed here.");
         assert_eq!(may(Some(Ok(())), cx), Some(Ok(())));
-        assert_eq!(may(Some(Err(refusal.clone())), cx), Some(Err(refusal)));
+        assert_eq!(may(Some(Err(refusal.clone())), cx), Some(Ok(())));
+        // Its whole group stays with it, as when it is dragged.
+        group(Some(GroupId(1)), cx);
+        stage.view.update(cx, |view, cx| view.arrange(cx));
+        let words = "The blocks are arranged already.";
+        assert_eq!(stage.view.read(cx).spoken.as_ref(), words);
+        assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
+        group(None, cx);
+        stage.view.update(cx, |view, cx| {
+            let away = BlockPosition { x: 500., y: 300. };
+            view.update(cx, |canvas| canvas.place_block(OTHER_COUNTER, away))
+                .unwrap();
+            view.arrange(cx);
+        });
+        assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
+        let words = "1 block moved. 1 block cannot move.";
+        assert_eq!(stage.view.read(cx).spoken.as_ref(), words);
+        assert_eq!(stage.notice(cx), None);
+        assert_eq!(stage.position(READOUT, cx), (400., 0.));
+        keys(&["secondary-z"], window, cx);
+
+        // When none may move, the entry says why.
+        let over = Some((Action::Move, Some(Err(refusal.clone()))));
+        stage.counter.action_override.replace(over);
+        let answer = may(Some(Err(refusal.clone())), cx);
+        assert_eq!(answer, Some(Err(refusal)));
         stage.view.update(cx, |view, cx| view.arrange(cx));
         assert_eq!(stage.notice(cx).as_deref(), Some("It is fixed here."));
-        assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
 
-        // One without an answer cannot move either.
-        assert!(matches!(may(None, cx), Some(Err(_))));
-        // The entry is not there when no block can ever move.
+        // It is not there when no block can ever move.
         let over = Some((Action::Move, None));
         stage.counter.action_override.replace(over);
         assert_eq!(may(None, cx), None);
         stage.view.update(cx, |view, cx| view.arrange(cx));
-        assert_eq!(stage.position(OTHER_COUNTER, cx), (0., 200.));
+        assert_eq!(stage.position(OTHER_COUNTER, cx), (500., 300.));
     });
-    let moved = |event: &CanvasEvent| matches!(event, CanvasEvent::Moved(_));
-    assert!(!events.iter().any(moved));
+    let moved = events.iter().filter_map(|event| match event {
+        CanvasEvent::Moved(blocks) => Some(blocks.clone()),
+        _ => None,
+    });
+    let moved: Vec<_> = moved.flatten().collect();
+    assert_eq!(moved, [OTHER_COUNTER; 2], "there and back");
 }
 
 #[gpui_kit::test]

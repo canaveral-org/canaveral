@@ -10,7 +10,7 @@ use super::{
     geometry::{Place, Rect, GRID},
     scene::{count, Scene},
     view::{CanvasEvent, CanvasView},
-    Action, BlockPosition, Direction, Refusal,
+    Action, BlockId, BlockPosition, Direction, Refusal,
 };
 
 /// Between two blocks that a line joins, side by side.
@@ -31,8 +31,9 @@ const SWEEPS: usize = 8;
 type Join = (usize, usize);
 
 impl CanvasView {
-    /// Gives every block a new place, as one step to undo, and shows them all.
-    /// If one of them may not move, none do.
+    /// Gives every block that may move a new place, as one step to undo, and
+    /// shows them all. The others stay where they are, also those in a group
+    /// with one that may not move.
     pub fn arrange(&mut self, cx: &mut Context<Self>) {
         match self.may_arrange() {
             Some(Ok(())) => {}
@@ -43,7 +44,8 @@ impl CanvasView {
             None => return,
         }
         let mut moves = Vec::new();
-        for (node, to) in self.scene.nodes.iter().zip(places(&self.scene)) {
+        let fixed = self.fixed();
+        for (node, to) in self.scene.nodes.iter().zip(places(&self.scene, &fixed)) {
             let by = point(to.x - node.area.x, to.y - node.area.y);
             if by == Place::default() {
                 continue;
@@ -61,7 +63,14 @@ impl CanvasView {
         }
         match self.update(cx, |canvas| canvas.move_blocks(&moves)) {
             Ok(()) => {
-                self.say(format!("{} moved.", count(moves.len())));
+                let nodes = self.scene.nodes.iter().zip(&fixed);
+                let kept = nodes.filter(|(_, fixed)| **fixed);
+                let kept: usize = kept.map(|(node, _)| node.blocks.len()).sum();
+                let stayed = match kept {
+                    0 => String::new(),
+                    kept => format!(" {} cannot move.", count(kept)),
+                };
+                self.say(format!("{} moved.{stayed}", count(moves.len())));
                 let blocks = moves.into_iter().map(|(id, _)| id).collect();
                 cx.emit(CanvasEvent::Moved(blocks));
                 self.fit(cx);
@@ -70,18 +79,36 @@ impl CanvasView {
         }
     }
 
-    /// None if there is nothing to arrange, or no block that can move here.
+    /// For each node of the scene, whether it stays where it is.
+    fn fixed(&self) -> Vec<bool> {
+        let may = |&id: &BlockId| self.canvas().action(id, Action::Move).is_ok();
+        let nodes = self.scene.nodes.iter();
+        let mut fixed: Vec<_> = nodes.map(|node| !node.blocks.iter().all(may)).collect();
+        for frame in &self.scene.frames {
+            if frame.nodes.iter().any(|&node| fixed[node]) {
+                frame.nodes.iter().for_each(|&node| fixed[node] = true);
+            }
+        }
+        fixed
+    }
+
+    /// None if there is nothing to arrange, or no block that can ever move
+    /// here. Otherwise why none of them may.
     pub(super) fn may_arrange(&self) -> Option<Result<(), Refusal>> {
         let blocks = || self.scene.nodes.iter().flat_map(|node| &node.blocks);
         let canvas = self.canvas();
         let offered = |&id| canvas.offered(id, Action::Move).is_some();
-        (self.scene.nodes.len() > 1 && blocks().any(offered))
-            .then(|| blocks().try_for_each(|&id| canvas.action(id, Action::Move)))
+        (self.scene.nodes.len() > 1 && blocks().any(offered)).then(|| {
+            match self.fixed().contains(&false) {
+                true => Ok(()),
+                false => blocks().try_for_each(|&id| canvas.action(id, Action::Move)),
+            }
+        })
     }
 }
 
 /// The new place of each node of the scene.
-fn places(scene: &Scene) -> Vec<Place> {
+fn places(scene: &Scene, fixed: &[bool]) -> Vec<Place> {
     let areas: Vec<_> = scene.nodes.iter().map(|node| node.area).collect();
     let joins: Vec<_> = scene
         .lines
@@ -92,11 +119,56 @@ fn places(scene: &Scene) -> Vec<Place> {
         })
         .collect();
     let groups: Vec<_> = scene.frames.iter().map(|frame| &frame.nodes[..]).collect();
-    arrange(&areas, &joins, &groups)
+    arrange(&areas, fixed, &joins, &groups)
+}
+
+/// The `fixed` areas keep their place, and nothing comes over them.
+pub(super) fn arrange(
+    areas: &[Rect],
+    fixed: &[bool],
+    joins: &[Join],
+    groups: &[&[usize]],
+) -> Vec<Place> {
+    let free: Vec<_> = (0..areas.len()).filter(|&index| !fixed[index]).collect();
+    let at: BTreeMap<_, _> = free.iter().enumerate().map(|(at, &of)| (of, at)).collect();
+    let own: Vec<_> = free.iter().map(|&index| areas[index]).collect();
+    let joins = joins.iter();
+    let joins = joins.filter_map(|(from, to)| Some((*at.get(from)?, *at.get(to)?)));
+    let groups: Vec<Vec<_>> = groups
+        .iter()
+        .map(|group| {
+            group
+                .iter()
+                .filter_map(|index| at.get(index).copied())
+                .collect()
+        })
+        .filter(|group: &Vec<_>| !group.is_empty())
+        .collect();
+    let mut placed = arrange_free(&own, &joins.collect::<Vec<_>>(), &groups);
+    let kept = || {
+        (0..areas.len())
+            .filter(|&index| fixed[index])
+            .map(|index| areas[index])
+    };
+    let covers = own.iter().zip(&placed).any(|(area, at)| {
+        let area = put(area, *at).grown(BELOW);
+        kept().any(|kept| area.meets(&kept))
+    });
+    if covers {
+        // All of it goes below what stays. A group has its label on top.
+        let top = placed.iter().map(|at| at.y).fold(f32::MAX, f32::min);
+        let below = after(around(kept()).bottom() + APART + TOP) - top;
+        placed.iter_mut().for_each(|at| at.y += below);
+    }
+    let mut places: Vec<_> = areas.iter().map(|area| point(area.x, area.y)).collect();
+    for (index, at) in free.into_iter().zip(placed) {
+        places[index] = at;
+    }
+    places
 }
 
 /// Each group is arranged by itself first, and is one large block after that.
-pub(super) fn arrange(areas: &[Rect], joins: &[Join], groups: &[&[usize]]) -> Vec<Place> {
+fn arrange_free(areas: &[Rect], joins: &[Join], groups: &[Vec<usize>]) -> Vec<Place> {
     let within = |members: &[usize]| {
         let at: BTreeMap<_, _> = members
             .iter()
