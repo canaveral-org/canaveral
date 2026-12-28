@@ -156,6 +156,13 @@ async fn assert_applied_trust_claims_nothing_current(
                 },
             },
         ),
+        (
+            "simulator line",
+            Request::SimulatorLineV1 {
+                lease: Uuid::new_v4(),
+                offer: canaveral_mobile_control::SimulatorControl::advertisement(),
+            },
+        ),
         ("client", Request::ClientPollV1),
     ];
     // Keep each batch below the per-prefix TLS handshake limit.

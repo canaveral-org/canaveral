@@ -52,7 +52,7 @@ const REPAIR_RETRY_MAX: Duration = Duration::from_secs(30);
 /// How often a repair that keeps failing is reported again at warning level.
 #[cfg(any(test, target_os = "linux"))]
 const REPAIR_REMINDER: Duration = Duration::from_secs(60);
-const KEY_FILE: &str = "mesh-key.json";
+pub(crate) const KEY_FILE: &str = "mesh-key.json";
 const STATUS_FILE: &str = "mesh-status.json";
 const CONTACT_INTERVAL: Duration = Duration::from_secs(5);
 /// How soon a contact that did not reach control is tried again. A grant lasts
@@ -205,7 +205,23 @@ impl IdentityFile {
         Ok(())
     }
 
+    /// Whether other nodes do not know the current key yet.
+    pub(crate) fn pending(directory: &Path) -> Result<bool, Failure> {
+        Ok(load::<Self>(&directory.join(KEY_FILE))?.is_some_and(|record| record.key.pending))
+    }
+
     pub(crate) fn rotate(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, false)
+    }
+
+    /// A new key for a node restored from a backup. The mesh worker finds no
+    /// journal of peer plans on the new machine, and starts one only for the
+    /// first use of a key.
+    pub(crate) fn rotate_restored(directory: &Path) -> Result<(), Failure> {
+        Self::replace_key(directory, true)
+    }
+
+    fn replace_key(directory: &Path, restored: bool) -> Result<(), Failure> {
         let _lock = member::lock_state(directory)?;
         let path = directory.join(KEY_FILE);
         let mut record = load::<Self>(&path)?.ok_or_else(|| local("no local mesh identity"))?;
@@ -213,7 +229,7 @@ impl IdentityFile {
             return Err(local("the current mesh key is still pending publication"));
         }
         let mut next = LocalKey::generate()?;
-        next.first_use = record.key.first_use;
+        next.first_use = restored || record.key.first_use;
         next.previous_public = Some(record.key.public());
         record.key = next;
         save(&path, &record, true)

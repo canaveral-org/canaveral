@@ -94,6 +94,64 @@ pub struct DisplayStream {
 }
 
 impl DisplayStream {
+    /// A stream of a display that has to be asked for each picture: its width, its height
+    /// and its PNG. `picture` gets the last one, and answers once the display differs.
+    pub(super) fn asking<F>(
+        view: Arc<View>,
+        cursor: u64,
+        mut picture: impl FnMut(Option<Vec<u8>>) -> F + Send + 'static,
+    ) -> CapabilityResult<Self>
+    where
+        F: std::future::Future<Output = CapabilityResult<(u32, u32, Vec<u8>)>> + Send,
+    {
+        view.subscribe()?;
+        let (publish, frames) = watch::channel(Ok(None));
+        let (demand, mut requests) = mpsc::channel::<Demand>(1);
+        tokio::spawn(async move {
+            let (mut sequence, mut last) = (cursor, None);
+            while let Some(Demand { mut deliver, .. }) = requests.recv().await {
+                let picture = tokio::select! {
+                    picture = picture(last.clone()) => picture,
+                    // The viewer left.
+                    () = deliver.closed() => continue,
+                };
+                let frame = picture.and_then(|(width, height, bytes)| {
+                    if bytes.len() > MAX_FRAME_BYTES {
+                        return Err(ErrorCode::CapabilityDisplaySizeExceeded);
+                    }
+                    last = Some(bytes.clone());
+                    sequence = sequence
+                        .checked_add(1)
+                        .ok_or(ErrorCode::CapabilityChannelLost)?;
+                    Ok(Arc::new(Frame {
+                        descriptor: DisplayFrame {
+                            sequence,
+                            width,
+                            height,
+                            mime: "image/png".into(),
+                            manifest: Manifest::of(&bytes),
+                        },
+                        bytes,
+                    }))
+                });
+                let ended = frame.as_ref().err().copied();
+                let _ = deliver.send(frame);
+                if let Some(error) = ended {
+                    let _ = publish.send_replace(Err(error));
+                    return;
+                }
+            }
+        });
+        Ok(Self {
+            view,
+            frames,
+            cursor,
+            demand,
+            release: Arc::default(),
+            progress: None,
+        })
+    }
+
     /// Report that the caller delivered a frame, which counts as progress on
     /// the shared channel.
     pub fn delivered(&self) {
@@ -163,11 +221,44 @@ impl Drop for DisplayStream {
     }
 }
 
-struct View {
+pub(super) struct View {
     id: u64,
     allowed: Size,
     closed: watch::Sender<Option<ErrorCode>>,
     subscribed: std::sync::atomic::AtomicBool,
+}
+
+impl View {
+    pub(super) fn new(id: u64, width: u32, height: u32) -> CapabilityResult<Arc<Self>> {
+        Ok(Arc::new(Self {
+            id,
+            allowed: Size::new(width, height)?,
+            closed: watch::channel(None).0,
+            subscribed: Default::default(),
+        }))
+    }
+
+    pub(super) fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub(super) fn largest(&self) -> (u32, u32) {
+        (self.allowed.width.into(), self.allowed.height.into())
+    }
+
+    pub(super) fn close(&self, reason: ErrorCode) {
+        self.closed.send_replace(Some(reason));
+    }
+
+    fn subscribe(&self) -> CapabilityResult<()> {
+        if self
+            .subscribed
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return Err(ErrorCode::CapabilityBusy);
+        }
+        Ok(())
+    }
 }
 
 struct Demand {
@@ -584,13 +675,7 @@ impl HostCapabilityProvider for RfbProvider {
                         return Err(ErrorCode::CapabilityConflict);
                     }
                     let id = request.mutation.ok_or(ErrorCode::InvalidRequest)?;
-                    let (closed, _) = watch::channel(None);
-                    state.view = Some(Arc::new(View {
-                        id,
-                        allowed,
-                        closed,
-                        subscribed: Default::default(),
-                    }));
+                    state.view = Some(View::new(id, args.max_width, args.max_height)?);
                     Ok(Reply::from_result(Ok(ViewId { view: id })))
                 }
                 DisplayClose => {
@@ -654,12 +739,7 @@ impl HostCapabilityProvider for RfbProvider {
             if args.cursor > last {
                 return Err(ErrorCode::InvalidRequest);
             }
-            if view
-                .subscribed
-                .swap(true, std::sync::atomic::Ordering::AcqRel)
-            {
-                return Err(ErrorCode::CapabilityBusy);
-            }
+            view.subscribe()?;
             Ok(DisplayStream {
                 view: view.clone(),
                 frames: state.connection.frames.clone(),

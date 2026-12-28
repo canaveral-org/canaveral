@@ -108,6 +108,9 @@ enum Operation {
         #[arg(long)]
         system: bool,
     },
+    /// Restore this cluster's lost control node on this machine from a backup.
+    /// Stop the daemon first. The machine must have the lost node's addresses.
+    Restore(crate::state_backup::Restore),
     Status {
         #[arg(long, required = true)]
         local: bool,
@@ -207,7 +210,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 crate::takeover::vacant()?;
             }
             #[cfg(not(target_os = "linux"))]
-            let takeover = None;
+            let takeover = match command.adopts() {
+                Some(_) => return Err(Failure::Local("taking over a setup requires Linux")),
+                None => None,
+            };
             // Say what this machine lacks before anything changes.
             // The installer itself refuses anybody but root.
             if command.manages_mesh() && rustix::process::geteuid().is_root() {
@@ -229,6 +235,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             Box::pin(serve.run(args.output)).await?;
             Ok(None)
         }
+        Operation::Restore(restore) => restore.run().await.map(Some),
         Operation::VmPlacement { state_dir, system } => {
             let state = config::state_path(system, state_dir)?;
             crate::node_enrolment::MemberState::vm_placement(&state).map(Some)
@@ -346,6 +353,7 @@ mod tests {
             "simulators status",
             "mesh-rotate-local",
             "vm-placement",
+            "restore",
             "status",
         ];
         expected.extend(
