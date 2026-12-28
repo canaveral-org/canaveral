@@ -1,5 +1,8 @@
 mod ingress;
+mod internet;
 mod routed;
+
+pub use internet::{Internet, InternetPath, InternetTools};
 
 use crate::link::Link;
 use crate::policy::{self, Filter, Port};
@@ -169,7 +172,9 @@ impl NetNamespace {
 
 /// In local mode the uplink is an operator-prepared WAN interface. Supply
 /// all additional host, mesh and control IPv4 addresses that must be excluded
-/// from that link. Routed mode requires both `uplink` and `upstream` to be absent.
+/// from that link. In routed mode the only uplink is the link of an
+/// [`InternetPath`], which denies those addresses itself, and `upstream` must
+/// be absent.
 pub struct LinuxConfig {
     pub ip: Tool,
     pub nft: Tool,
@@ -321,10 +326,7 @@ impl Linux {
         config.nft.verify()?;
         config.nsenter.verify()?;
         config.conntrack.verify()?;
-        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?
-            .trim()
-            .parse()
-            .map_err(|_| Error::Engine)?;
+        let boot = boot_id()?;
         Ok(Self {
             config,
             boot,
@@ -355,13 +357,16 @@ impl Linux {
     }
 
     fn open_routed(
-        config: LinuxConfig,
+        mut config: LinuxConfig,
         namespace: NetNamespace,
         interface: String,
         fixture: bool,
     ) -> Result<Self, Error> {
         policy::check_routed_egress(config.uplink.as_deref(), config.upstream)?;
+        // The checks in `new` are about an uplink in the host's namespace.
+        let uplink = config.uplink.take();
         let mut engine = Self::new(config)?;
+        engine.config.uplink = uplink;
         let routed = routed::RoutedNamespace::new(namespace, interface, fixture)?;
         routed.enter(|| {
             if std::fs::read_to_string("/proc/sys/net/ipv4/ip_forward")?.trim() != "1" {
@@ -525,7 +530,7 @@ impl Linux {
         let contents = serde_json::to_vec(&(
             inventory.subnet,
             projection,
-            &self.config.uplink,
+            self.uplink(inventory),
             &self.config.denied,
             self.config.dns_port,
             self.mesh_interface(inventory.subnet)?,
@@ -536,6 +541,41 @@ impl Linux {
             names.table_owner,
             Sha256::digest(contents)
         ))
+    }
+
+    /// The uplink a project's rules name. On a routed host that is only a
+    /// project with a workload that asked for the internet, so offering or
+    /// losing internet access never changes the rules of any other project.
+    fn uplink(&self, inventory: &Inventory) -> Option<&str> {
+        let uplink = self.config.uplink.as_deref()?;
+        let asked = inventory
+            .endpoints
+            .iter()
+            .any(|endpoint| endpoint.spec.egress == Egress::Outbound);
+        (self.routed.is_none() || asked).then_some(uplink)
+    }
+
+    /// Whether a workload that asked for the internet can be attached: the
+    /// uplink exists and, on a routed host, both the link and the rules
+    /// beside it are in place.
+    fn uplink_ready(&self) -> Result<bool, Error> {
+        let Some(uplink) = &self.config.uplink else {
+            return Ok(false);
+        };
+        if self.routed.is_none() {
+            return Ok(true);
+        }
+        Ok(self.links()?.iter().any(|link| {
+            link.ifname == *uplink
+                && link.is_kind("veth")
+                && link.is_up()
+                && link
+                    .ifalias
+                    .as_ref()
+                    .is_some_and(|alias| alias.starts_with("canaveral-internet:"))
+        }) && self
+            .nft(&["list", "table", "inet", internet_rules::TABLE], None)
+            .is_ok())
     }
 
     fn mesh_interface(&self, subnet: Subnet) -> Result<Option<&str>, Error> {
@@ -556,7 +596,7 @@ impl Linux {
             .iter()
             .map(|endpoint| names.port(endpoint))
             .collect();
-        if !self.uplink_placeholder_free()? {
+        if !self.uplink_placeholder_free(inventory)? {
             return Err(Error::Engine);
         }
         let signature = self.signature(names, inventory)?;
@@ -569,7 +609,7 @@ impl Linux {
                 name: &names.bridge,
                 owner: &signature,
                 subnet: inventory.subnet,
-                uplink: self.config.uplink.as_deref().unwrap_or(policy::NO_UPLINK),
+                uplink: self.uplink(inventory).unwrap_or(policy::NO_UPLINK),
                 denied: &self.config.denied,
                 dns_port: self.config.dns_port,
                 mesh: self.mesh_interface(inventory.subnet)?,
@@ -596,10 +636,10 @@ impl Linux {
         }
     }
 
-    /// Whether no link carries a missing-uplink placeholder, or the engine has
-    /// a real uplink and so names none (see [`policy::uplink_placeholder_taken`]).
-    fn uplink_placeholder_free(&self) -> Result<bool, Error> {
-        if self.config.uplink.is_some() {
+    /// Whether no link carries a missing-uplink placeholder, or the project's
+    /// rules name a real uplink (see [`policy::uplink_placeholder_taken`]).
+    fn uplink_placeholder_free(&self, inventory: &Inventory) -> Result<bool, Error> {
+        if self.uplink(inventory).is_some() {
             return Ok(true);
         }
         let links = self.links()?;
@@ -613,7 +653,7 @@ impl Linux {
     }
 
     fn rules_match(&self, names: &Names, inventory: &Inventory) -> Result<bool, Error> {
-        if !self.uplink_placeholder_free()? {
+        if !self.uplink_placeholder_free(inventory)? {
             return Ok(false);
         }
         let tables = self.tables(names)?;
@@ -981,7 +1021,7 @@ impl Engine for Linux {
     }
 
     fn admit(&self, spec: &AttachmentSpec, target: &NetNamespace) -> Result<(), Refusal> {
-        if spec.egress == Egress::Outbound && self.config.uplink.is_none() {
+        if spec.egress == Egress::Outbound && !matches!(self.uplink_ready(), Ok(true)) {
             return Err(Refusal::InvalidTarget);
         }
         if let Some(deadline) = spec.deadline {
@@ -1354,6 +1394,13 @@ impl Engine for Linux {
         self.bind_resolver(inventory)?;
         Ok(Confirmation::Confirmed)
     }
+}
+
+fn boot_id() -> Result<Uuid, Error> {
+    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?
+        .trim()
+        .parse()
+        .map_err(|_| Error::Engine)
 }
 
 fn boottime(boot: Uuid) -> Result<Deadline, Error> {
