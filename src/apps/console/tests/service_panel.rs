@@ -6,7 +6,7 @@ mod common;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use canaveral_console::{
-    model::route::Route,
+    model::{route::Route, text::TRY_AGAIN},
     service_panel::{
         self,
         model::{facts::NameUse, text as words},
@@ -222,8 +222,8 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
         &[
             "Waiting for a machine",
             "Without a machine",
-            "2 copies cannot be placed: no node has enough of its budget free.",
-            "1 copy cannot be placed: the node is draining.",
+            "2 copies cannot be placed: no machine has enough room left.",
+            "1 copy cannot be placed: the machine is draining.",
         ],
     );
     assert!(!tree.contains(words::VOLUMES), "{tree}");
@@ -521,4 +521,34 @@ async fn use_is_shown_only_for_its_own_settings_and_session(cx: &mut TestAppCont
     settle(cx);
     let tree = said(cx, window);
     assert!(!tree.contains(NUMBER), "keeps numbers: {tree}");
+}
+
+#[gpui_kit::test]
+async fn a_cluster_that_does_not_measure_use_yet_says_so(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let answer = |operation: &str, body| fixture.api.reply(operation, FakeResponse::new(200, body));
+    answer("listRoutes", common::routes());
+    answer("listVolumes", common::volumes());
+    answer("listServices", common::service_resources());
+    let missing = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", missing);
+    let (window, _) = beside_project(cx, &fixture, common::healthy_service()).await;
+    let tree = said(cx, window);
+    let why = "This cluster doesn't measure what services use yet. Update it to see charts.";
+    expect(&tree, &["Memory: 512 MB", why]);
+    for wrong in [words::USE_UNREAD, TRY_AGAIN] {
+        assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+
+    // One that answered before does measure, so the service is gone.
+    let fixture = Fixture::signed_in();
+    let used = common::healthy_use();
+    let window = with_use(cx, &fixture, common::healthy_service(), used).await;
+    let gone = FakeResponse::problem(404, "not_found");
+    fixture.api.reply("getServiceMetrics", gone);
+    cx.executor().advance_clock(Duration::from_secs(10));
+    settle(cx);
+    let tree = said(cx, window);
+    expect(&tree, &[words::USE_UNREAD, "Memory: 512 MB"]);
+    assert!(!tree.contains(why), "blames the cluster: {tree}");
 }
