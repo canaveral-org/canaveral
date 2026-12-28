@@ -13,6 +13,7 @@ testing = []
 testing-http = ["testing", "tokio/net"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+flate2 = "1"
 futures-util = { version = "0.3", default-features = false }
 hex = "0.4"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots"] }

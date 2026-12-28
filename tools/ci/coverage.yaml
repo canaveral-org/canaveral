@@ -13646,6 +13646,7 @@ coverage:
           - canaveral_image_cache::download::tests::damaged_earlier_bytes_cost_one_fresh_start
           - canaveral_image_cache::download::tests::a_server_without_ranges_starts_over
           - canaveral_image_cache::download::tests::cancelling_keeps_the_bytes_and_discard_removes_them
+          - canaveral_image_cache::download::tests::an_unreliable_server_gets_as_many_tries_after_a_fresh_start
   - capabilities:
       - feature:download-checksum
     checks:
@@ -13653,6 +13654,7 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::a_changed_file_is_refused_and_not_kept
           - canaveral_image_cache::download::tests::checksums_read_back_as_they_print
+          - canaveral_image_cache::download::tests::a_file_that_moved_while_waiting_is_not_taken_for_the_download
   - capabilities:
       - feature:download-limits
     checks:
@@ -13660,8 +13662,35 @@ coverage:
         tests:
           - canaveral_image_cache::download::tests::sizes_and_room_are_checked_before_the_disk_fills
           - canaveral_image_cache::download::tests::a_server_that_keeps_failing_is_given_up
+          - canaveral_image_cache::download::tests::a_server_cannot_keep_a_download_going_for_ever
+          - canaveral_image_cache::download::tests::a_trickle_is_given_up
           - canaveral_image_cache::download::tests::a_wrong_range_is_never_appended
           - canaveral_image_cache::download::tests::a_token_never_leaves_over_plain_http
+
+  - capabilities:
+      - feature:image-qcow2-reader
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::qcow2::tests::a_disk_comes_out_exactly_as_it_was_packed
+          - canaveral_image_cache::qcow2::tests::a_file_that_names_other_files_or_unknown_features_is_refused
+          - canaveral_image_cache::qcow2::tests::a_damaged_part_is_an_error_and_not_zeros
+  - capabilities:
+      - feature:node-image-folder
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::system::node::tests::a_listed_image_is_fetched_once_and_shared_as_a_plain_disk
+          - canaveral_image_cache::system::node::tests::an_image_in_use_stays_across_a_restart_and_goes_when_unused
+          - canaveral_image_cache::system::node::tests::an_own_image_is_invisible_to_other_projects
+          - canaveral_image_cache::system::node::tests::a_new_image_takes_the_room_of_unused_ones_only
+          - canaveral_image_cache::system::node::tests::an_unusable_file_says_why_and_is_not_fetched_in_a_loop
+  - capabilities:
+      - feature:listed-system-images
+    checks:
+      - job: core/storage-image
+        tests:
+          - canaveral_image_cache::system::listed::tests::every_listed_image_is_pinned_to_one_dated_build
 
   - capabilities:
       - feature:publisher-image-catalog
