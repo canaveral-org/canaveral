@@ -1,154 +1,16 @@
-use std::{
-    fs,
-    io::{self, BufRead, BufReader},
-    net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    thread::{self, JoinHandle},
-    time::Duration,
-};
+use std::{fs, net::TcpStream, time::Duration};
 
 use crate::common::private_folder;
 use canaveral_console::{api, model::route::Route};
 use canaveral_sdk::{
     generate_credential,
     stored::SessionStore,
-    types::{
-        Account, Id, OrganisationMember, OrganisationMemberPut, OrganisationPut, OrganisationRole,
-        SessionCreated, SessionPut, SessionPutDelivery, SetupGrant, SetupRedeem,
-        SetupRedeemNewAccount,
-    },
+    types::{Id, OrganisationMember, OrganisationMemberPut, OrganisationRole, SetupGrant},
     ApiOrigin, CanaveralClient, ClientOptions, CredentialKind, Credentials, Secret, Uuid,
 };
 use gpui_kit::TestAppContext;
-use serde_json::Value;
 
-const PASSWORD: &str = "Local Console integration fixture password";
-
-struct Daemon {
-    child: Child,
-    output: Option<JoinHandle<()>>,
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        if let Some(output) = self.output.take() {
-            let _ = output.join();
-        }
-    }
-}
-
-impl Daemon {
-    fn start(work: &Path) -> (Self, SocketAddr) {
-        let binary = PathBuf::from(
-            std::env::var_os("CANAVERAL_CONSOLE_TEST_DAEMON")
-                .expect("daemon-integration requires CANAVERAL_CONSOLE_TEST_DAEMON"),
-        );
-        assert!(
-            binary.is_absolute() && binary.is_file(),
-            "expected an absolute path to the built canaverald"
-        );
-        fs::write(work.join("config.json"), "{}").unwrap();
-        let child = Command::new(binary)
-            .current_dir(work)
-            .env_clear()
-            // User-mode paths are computed before the explicit paths are applied.
-            .env(
-                "HOME",
-                std::env::var_os("HOME").expect("the daemon requires HOME"),
-            )
-            .args([
-                "--output=json",
-                "serve",
-                "--bind=127.0.0.1:0",
-                "--config=config.json",
-                "--state-dir=state",
-                "--runtime-dir=run",
-                "--control=true",
-                "--host=false",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the test daemon");
-        let mut daemon = Self {
-            child,
-            output: None,
-        };
-        let mut output = BufReader::new(daemon.child.stderr.take().unwrap());
-        let (ready, listener) = mpsc::channel();
-        daemon.output = Some(thread::spawn(move || {
-            for line in (&mut output).lines().map_while(Result::ok) {
-                let Ok(record) = serde_json::from_str::<Value>(&line) else {
-                    continue;
-                };
-                let fields = &record["fields"];
-                if fields["message"] == "control role listening" {
-                    let address: SocketAddr = fields["address"].as_str().unwrap().parse().unwrap();
-                    let _ = ready.send(address);
-                    break;
-                }
-            }
-            // Only the listener address escapes this pipe.
-            let _ = io::copy(&mut output, &mut io::sink());
-        }));
-        let address = listener
-            .recv_timeout(Duration::from_secs(30))
-            .expect("test daemon did not report its listener");
-        assert!(address.ip().is_loopback());
-        (daemon, address)
-    }
-}
-
-async fn set_up_account(client: &CanaveralClient, setup: &str, name: &str) -> (Id, Secret) {
-    let account: Account = client
-        .redeem_setup(SetupRedeem::SetupRedeemNewAccount(SetupRedeemNewAccount {
-            token: setup.to_owned(),
-            password: PASSWORD.into(),
-            display_name: name.into(),
-        }))
-        .await
-        .unwrap_or_else(|_| panic!("set up the fixture account"))
-        .decode()
-        .unwrap();
-    let response: SessionCreated = client
-        .sign_in(
-            Uuid::new_v4(),
-            SessionPut {
-                account_id: account.id,
-                password: PASSWORD.into(),
-                delivery: SessionPutDelivery::Bearer,
-            },
-        )
-        .await
-        .unwrap_or_else(|_| panic!("sign in the fixture account"))
-        .decode()
-        .unwrap();
-    let SessionCreated::BearerSession(session) = response else {
-        panic!("expected a bearer session for the fixture account");
-    };
-    (account.id, Secret::new(session.token))
-}
-
-async fn create_organisation(operator: &CanaveralClient, owner: Id, name: &str) -> Id {
-    let id = Uuid::new_v4();
-    operator
-        .create_organisation(
-            id,
-            OrganisationPut {
-                first_owner_id: owner,
-                name: name.into(),
-                setup: None,
-            },
-        )
-        .await
-        .expect("create the fixture organisation");
-    id
-}
+use super::common::daemon::{create_organisation, set_up_account, Daemon};
 
 async fn invite_member(operator: &CanaveralClient, organisation: Id) -> (Id, Secret) {
     let invitation = generate_credential(CredentialKind::Setup).unwrap();
