@@ -5,18 +5,9 @@ mod common;
 use canaveral_console::model::{errors, route::Route, text};
 use canaveral_sdk::{testing::FakeResponse, ErrorCode};
 use common::{
-    click, dialog_open, installation, open, operator, settle, visit, walk::Tree, Fixture,
+    click, dialog_open, installation, open, operator, said_aloud, settle, visit, Fixture,
 };
-use gpui_kit::{AnyWindowHandle, TestAppContext};
-
-/// The texts of the regions that are read out when they change.
-fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
-    let nodes = Tree::read(cx, window).nodes.into_iter();
-    nodes
-        .filter(|node| node.role == "Status")
-        .map(|node| node.name)
-        .collect()
-}
+use gpui_kit::TestAppContext;
 
 #[gpui_kit::test]
 async fn a_failed_read_is_said_with_what_to_do(cx: &mut TestAppContext) {
@@ -32,7 +23,7 @@ async fn a_failed_read_is_said_with_what_to_do(cx: &mut TestAppContext) {
     visit(cx, window, &shell, Route::Installation);
     let wording = errors::code(&ErrorCode::Unavailable);
     let expected = format!("{} {}", wording.what, wording.then);
-    let said = said(cx, window);
+    let said = said_aloud(cx, window);
     assert!(said.contains(&expected), "{said:?}");
 }
 
@@ -43,7 +34,7 @@ async fn a_change_is_said_each_time_it_is_made(cx: &mut TestAppContext) {
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Installation);
-    let mut before = said(cx, window);
+    let mut before = said_aloud(cx, window);
     for _ in 0..2 {
         for operation in ["editInstallation", "getInstallation"] {
             let answer = FakeResponse::new(200, installation());
@@ -52,7 +43,7 @@ async fn a_change_is_said_each_time_it_is_made(cx: &mut TestAppContext) {
         click(cx, window, "rename");
         click(cx, window, "submit");
         assert!(!dialog_open(cx, window));
-        let after = said(cx, window);
+        let after = said_aloud(cx, window);
         let new: Vec<_> = after.iter().filter(|text| !before.contains(text)).collect();
         // Text that stays the same is not read out again.
         assert_eq!(new.len(), 1, "{new:?}");
@@ -72,5 +63,5 @@ async fn a_lost_connection_is_said(cx: &mut TestAppContext) {
         text::session_status(session.state(), session.profile())
     });
     assert_eq!(status, "Connection lost");
-    assert!(said(cx, window).contains(&status));
+    assert!(said_aloud(cx, window).contains(&status));
 }
