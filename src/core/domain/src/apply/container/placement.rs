@@ -772,7 +772,7 @@ fn project_volume_wait(
         Err(error) => return Err(error),
     };
     // A local reconciler maintains its own conditions.
-    if host.cluster.roles.control || !eligible_host(&host, value) {
+    if serves_own_volumes(&host) || !eligible_host(&host, value) {
         return Ok(());
     }
     let clock = maintenance::clock(reader)?.at;
@@ -998,6 +998,12 @@ fn dispatch_host(
     Ok((actor, node))
 }
 
+/// Whether a control node serves its volumes itself. One that joined as a host
+/// leaves them to its host executor and says so.
+fn serves_own_volumes(node: &Node) -> bool {
+    node.cluster.roles.control && !node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE)
+}
+
 /// A new host has no run to walk yet: its local pin must be provisioned
 /// before placement can issue a permit. Keep this discovery on control and
 /// require the same live identity and controller-specific mesh grant. Every
@@ -1018,9 +1024,7 @@ pub(in crate::apply) fn enrolled_volume_candidate(
     };
     let (_, node) = dispatch_host(reader, Identity::Node(host), enrolment_key, controller)?;
     let cluster = &node.cluster;
-    let own_volumes =
-        cluster.roles.control && !node.inventory.features.contains(EXECUTOR_VOLUMES_FEATURE);
-    if own_volumes
+    if serves_own_volumes(&node)
         || !cluster.roles.host.contains(&HostRole::Volume)
         || !(cluster.roles.host.contains(&HostRole::Container)
             || cluster.roles.host.contains(&HostRole::Vm))
@@ -1152,6 +1156,13 @@ fn volume_step(
         }
         return Ok(storage::service_copies(reader, work, grants)?
             .map(|copies| RemoteVolumeWork::Release { work, copies }));
+    }
+    if view.volumes.access == VolumeAccess::Ready
+        && view.volumes.node == Some(work.node())
+        && storage::growing(reader, grants)?
+    {
+        return Ok(storage::service_copies(reader, work, grants)?
+            .map(|copies| RemoteVolumeWork::Grow { work, copies }));
     }
     if view.volumes.access != VolumeAccess::RequiresAttachment
         || view.volumes.node != Some(work.node())

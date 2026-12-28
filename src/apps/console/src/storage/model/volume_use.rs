@@ -310,8 +310,10 @@ mod tests {
         let mut volume = json!({
             "id": id(number), "version": 2, "generation": 1, "state": "desired", "conditions": [],
             "observed": { "attached": false, "copyId": ONE, "sizeBytes": 10 * GB },
+            "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
             "project": { "organisationId": ONE, "projectId": ONE },
-            "spec": { "sizeBytes": 10 * GB, "placement": { "kind": "local", "nodeId": node } },
+            "spec": { "name": "data", "sizeBytes": 10 * GB,
+                      "placement": { "kind": "local", "nodeId": node } },
         });
         for (name, value) in changes.as_object().unwrap() {
             volume[name] = value.clone();
@@ -401,7 +403,7 @@ mod tests {
             volume(
                 5,
                 TWO,
-                json!({ "spec": { "sizeBytes": 10 * GB,
+                json!({ "spec": { "name": "data", "sizeBytes": 10 * GB,
                                               "placement": { "kind": "scheduled" } } }),
             ),
         ];

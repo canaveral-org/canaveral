@@ -110,7 +110,8 @@ impl Project {
             serde_json::from_value(json!({
                 "id": id(3, number), "version": 1, "generation": 1, "state": "desired",
                 "project": { "organisationId": SCOPE, "projectId": SCOPE },
-                "spec": { "sizeBytes": 10_u64 << 30,
+                "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+                "spec": { "name": format!("volume-{number}"), "sizeBytes": 10_u64 << 30,
                           "placement": { "kind": "local", "nodeId": NODE } },
                 "observed": { "attached": true, "copyId": id(4, number),
                               "sizeBytes": 10_u64 << 30 },
@@ -474,6 +475,8 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     unused.observed.as_mut().unwrap().attached = false;
     // A newer cluster can say more than this Console knows.
     project.volume(json!(["being_mirrored"]));
+    // Who manages it says nothing about how it does.
+    project.volume(json!(["management_drift", "nearly_full"]));
     let map = project.map();
     assert_eq!(
         state(&map, Thing::Volume(id(3, 1))),
@@ -486,6 +489,10 @@ fn a_volume_says_the_worst_of_what_is_wrong_with_it() {
     assert_eq!(
         state(&map, Thing::Volume(id(3, 3))),
         (Tone::Idle, "Other state (being_mirrored)")
+    );
+    assert_eq!(
+        state(&map, Thing::Volume(id(3, 4))),
+        (Tone::Warning, "Nearly full")
     );
 }
 

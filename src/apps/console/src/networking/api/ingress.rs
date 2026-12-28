@@ -72,14 +72,15 @@ pub fn published(
 
 /// What was read, none in it where there is nothing, and none at all where only
 /// this answer could not be read. A failure that the others would meet too, such
-/// as no connection, is one of all of them.
+/// as no connection or too much work for the server, is one of all of them, so
+/// that the next read waits longer.
 fn found<T>(answer: Result<T, Error>) -> Result<Option<Option<T>>, Error> {
     match answer {
         Ok(value) => Ok(Some(Some(value))),
         Err(error) => match error.code() {
             Some(ErrorCode::NotFound) => Ok(Some(None)),
             _ => match &error {
-                Error::Api(problem) if !matches!(problem.status, 401 | 429) => Ok(None),
+                Error::Api(problem) if !matches!(problem.status, 401 | 429 | 503) => Ok(None),
                 Error::InvalidResponse(_) | Error::ResponseTooLarge { .. } => Ok(None),
                 _ => Err(error),
             },
