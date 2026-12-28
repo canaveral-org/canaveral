@@ -34,7 +34,14 @@ async fn a_refused_change_never_reaches_the_log() {
         store: Arc::clone(&f.s),
         proposals: AtomicUsize::new(0),
     });
-    let server = Server::start_with(Arc::clone(&store), ListenConfig::default()).await;
+    let server = Server::start_with(
+        Arc::clone(&store),
+        ListenConfig {
+            bind: ([127, 0, 0, 1], 0).into(),
+            ..ListenConfig::default()
+        },
+    )
+    .await;
     // A lease key is only issued while the clock runs. It ticks past the count.
     let server = capability_routes::keep_clock(server, Arc::clone(&f.s)).await;
     let mut written = Vec::new();
