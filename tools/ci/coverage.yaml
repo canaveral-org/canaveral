@@ -17328,6 +17328,7 @@ coverage:
           - canaveral_console::project_canvas::tests::only_what_works_may_be_done_with_a_block
           - canaveral_console::project_canvas::tests::a_thing_is_described_in_one_line_without_repeating_it
           - canaveral_console::project_canvas::tests::a_service_that_is_not_made_yet_is_a_draft_that_counts_its_copies
+          - canaveral_console::project_canvas::provider::tests::every_kind_of_block_has_an_icon_that_the_application_carries
 
   - capabilities:
       - feature:console-project-canvas
