@@ -8141,6 +8141,7 @@ coverage:
           - canaveral_console::service_panel::model::facts::tests::copies_are_grouped_by_the_node_they_are_on
           - canaveral_console::service_panel::model::facts::tests::a_service_is_reached_by_its_routes_and_its_name
           - canaveral_console::service_panel::model::facts::tests::a_name_is_an_address_when_the_project_answers_to_it
+          - canaveral_console::service_panel::model::facts::tests::a_port_is_open_only_when_it_takes_visitors
           - canaveral_console::service_panel::model::facts::tests::a_volume_does_as_the_worst_that_is_said_of_it
           - canaveral_console::model::services::tests::a_copy_is_told_by_its_placement_and_its_newest_report
           - canaveral_console::model::services::tests::copies_that_are_no_longer_wanted_are_shown_until_they_stop
@@ -8169,6 +8170,7 @@ coverage:
       - job: core/console
         tests:
           - routes::the_routes_of_a_project_are_listed
+          - routes::a_route_with_all_its_connections_is_full
           - routes::an_https_route_shows_its_claim_and_the_proof_it_needs
           - routes::a_hostname_is_claimed_verified_and_withdrawn
           - routes::a_tcp_publication_is_withdrawn_and_published

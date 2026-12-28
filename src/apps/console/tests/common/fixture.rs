@@ -669,8 +669,12 @@ pub fn database() -> Value {
 }
 
 /// The routes of Example Website, as `listRoutes` answers.
+///
+/// A list leaves out where a publication stands.
 pub fn routes() -> Value {
-    json!({ "items": [web(), database()], "nextCursor": null, "watchCursor": "r1" })
+    let mut database = database();
+    database["ingressRoutes"] = Value::Null;
+    json!({ "items": [web(), database], "nextCursor": null, "watchCursor": "r1" })
 }
 
 /// The claim of app.example.com, waiting for its proof.

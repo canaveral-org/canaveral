@@ -3,12 +3,14 @@
 //! is reached and how its volumes do.
 
 use canaveral_sdk::types::{
-    Id, IngressStatusState, PermanentRouteConfigAudience, PermanentRouteConfigBackend,
-    PermanentRouteConfigListener, PermanentState, RouteResource, ServiceResource, VolumeCondition,
-    VolumeResource, VolumeState,
+    Id, PermanentRouteConfigAudience, PermanentRouteConfigBackend, PermanentRouteConfigListener,
+    PermanentState, RouteResource, ServiceResource, VolumeCondition, VolumeResource, VolumeState,
 };
 
-use crate::model::services::{Copy, CopyState};
+use crate::model::{
+    ingress::Open,
+    services::{Copy, CopyState},
+};
 
 /// How something does. A tone always comes with a word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,7 +139,7 @@ pub struct Address {
     pub shown: Shown,
     pub reach: Reach,
     /// Whether the port takes traffic, where the API says so.
-    pub open: Option<bool>,
+    pub open: Option<Open>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,9 +211,10 @@ pub fn addresses(
         if !leads_here || route.state == PermanentState::Deleting {
             continue;
         }
-        let statuses = service.ingress_routes.iter().flatten();
-        let mut statuses = statuses.chain(route.ingress_routes.iter().flatten());
-        let status = statuses.find(|status| status.route_id == route.id);
+        // The service names each published TCP route that leads to it. The list
+        // of routes says nothing of this, and nobody does of an HTTPS route.
+        let mut published = service.ingress_routes.iter().flatten();
+        let published = published.find(|status| status.route_id == route.id);
         addresses.push(Address {
             shown: match &config.listener {
                 PermanentRouteConfigListener::Https(https) => {
@@ -220,7 +223,10 @@ pub fn addresses(
                 PermanentRouteConfigListener::Tcp(tcp) => Shown::Port(tcp.port),
             },
             reach: Reach::Route(config.audience.clone()),
-            open: status.map(|status| status.state == IngressStatusState::Serving),
+            open: match &config.listener {
+                PermanentRouteConfigListener::Https(_) => None,
+                PermanentRouteConfigListener::Tcp(_) => published.map_or(Some(Open::No), Open::of),
+            },
         });
     }
     if name == NameUse::Works {
@@ -356,16 +362,11 @@ mod tests {
         .unwrap()
     }
 
-    fn route(listener: Value, service: &str, serving: Option<bool>) -> RouteResource {
-        let status = serving.map(|serving| {
-            let state = if serving { "serving" } else { "pending" };
-            json!([{ "routeId": TWO, "state": state, "reason": state, "port": 1,
-                     "claimGeneration": 1 }])
-        });
+    fn route(listener: Value, service: &str) -> RouteResource {
         serde_json::from_value(json!({
             "id": TWO, "version": 1, "generation": 1, "state": "desired",
             "managedBy": { "kind": "direct" }, "drift": null, "conditions": [], "observed": [],
-            "ingressRoutes": status, "project": { "organisationId": ONE, "projectId": ONE },
+            "project": { "organisationId": ONE, "projectId": ONE },
             "spec": { "name": "web", "schemaVersion": 1, "workload": { "kind": "route",
                 "config": { "listener": listener, "audience": "public",
                     "backend": { "kind": "service", "serviceId": service, "port": "http" } } } },
@@ -436,9 +437,9 @@ mod tests {
         let https = json!({ "kind": "https", "hostname": "app.example.com" });
         let tcp = json!({ "kind": "tcp", "port": 5432 });
         let routes = [
-            route(https.clone(), ONE, None),
-            route(tcp, ONE, Some(false)),
-            route(https, TWO, Some(true)),
+            route(https.clone(), ONE),
+            route(tcp, ONE),
+            route(https, TWO),
         ];
         let found = addresses(&service("web-api", "desired"), &routes, NameUse::Works);
         let found: Vec<_> = found
@@ -449,7 +450,7 @@ mod tests {
             found,
             [
                 (Shown::Whole("https://app.example.com".into()), None),
-                (Shown::Port(5432), Some(false)),
+                (Shown::Port(5432), Some(Open::No)),
                 (Shown::Whole("web-api:8080".into()), None),
             ]
         );
@@ -457,6 +458,35 @@ mod tests {
             addresses(&service("web", "desired"), &[], NameUse::Unknown),
             []
         );
+    }
+
+    #[test]
+    fn a_port_is_open_only_when_it_takes_visitors() {
+        let open = |kind: Value, published: Value| {
+            let mut service = service("web", "desired");
+            service.ingress_routes = serde_json::from_value(published).unwrap();
+            addresses(&service, &[route(kind, ONE)], NameUse::Unknown)[0].open
+        };
+        let port = |state: &str, reason: &str| {
+            let tcp = json!({ "kind": "tcp", "port": 5432 });
+            let status = json!({ "routeId": TWO, "state": state, "reason": reason,
+                                 "port": 5432, "claimGeneration": 1 });
+            open(tcp, json!([status]))
+        };
+        assert_eq!(port("serving", "serving"), Some(Open::Yes));
+        assert_eq!(port("pending", "no_ready_replica"), Some(Open::No));
+        for full in [
+            "node_connection_limit_exhausted",
+            "project_connection_share_exhausted",
+        ] {
+            assert_eq!(port("serving", full), Some(Open::Full), "{full}");
+        }
+        assert_eq!(port("later", "later"), None);
+        // A route that is not published is left out by the API.
+        let tcp = json!({ "kind": "tcp", "port": 5432 });
+        assert_eq!(open(tcp, Value::Null), Some(Open::No));
+        let https = json!({ "kind": "https", "hostname": "app.example.com" });
+        assert_eq!(open(https, Value::Null), None);
     }
 
     #[test]

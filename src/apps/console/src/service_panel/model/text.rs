@@ -4,7 +4,7 @@
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigAudience};
 
 use super::facts::{Glance, NameUse, Reach, Shown, Volume, VolumeHealth, Where};
-use crate::model::{format, services::CopyState, text::services as words};
+use crate::model::{format, ingress::Open, services::CopyState, text::services as words};
 
 pub const CLOSE: &str = "Close";
 pub const OWN_SCREEN: &str = "Open on its own screen";
@@ -122,7 +122,7 @@ pub fn copy_address(shown: &Shown) -> String {
     format!("{COPY} {}", address(shown))
 }
 
-pub fn reach(reach: &Reach, open: Option<bool>) -> String {
+pub fn reach(reach: &Reach, open: Option<Open>) -> String {
     let who = match reach {
         Reach::Project(None) => "For this project".into(),
         Reach::Project(Some(port)) => format!("For this project, {port}"),
@@ -136,8 +136,9 @@ pub fn reach(reach: &Reach, open: Option<bool>) -> String {
         Reach::Route(PermanentRouteConfigAudience::Unknown(other)) => format!("For {other}"),
     };
     match open {
-        Some(false) => format!("{who}. Not open yet"),
-        _ => who,
+        Some(Open::No) => format!("{who}. Not open now"),
+        Some(Open::Full) => format!("{who}. Full, new visitors are refused"),
+        Some(Open::Yes) | None => who,
     }
 }
 
