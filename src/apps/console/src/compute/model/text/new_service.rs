@@ -36,7 +36,7 @@ pub const NO_PORTS: &str = "None. Nothing can reach this service.";
 pub const CHECK_FIELD: &str = "Send traffic only while the first port answers";
 pub const INTERNET: &str = "Internet access";
 pub const INTERNET_FIELD: &str = "Let it open connections to the internet";
-pub const INTERNET_HELP: &str = "Such as to send mail or to fetch data. It can still not reach the machines, your local network or other projects, and nobody can reach it from the internet because of this.";
+pub const INTERNET_HELP: &str = "For example to send mail or fetch data. It still cannot reach the machines, your local network or other projects, and this lets nobody in from the internet.";
 pub const INTERNET_WAITS: &str =
     "It runs only on a machine whose internet connection was checked, and waits for one if there is none.";
 pub const COMMAND: &str = "Command";
