@@ -390,3 +390,41 @@ fn a_service_whose_model_is_gone_still_takes_other_edits() {
         Applied::Rejected(ErrorCode::ModelUnresolved)
     );
 }
+
+#[test]
+fn a_node_reads_only_the_models_it_has_a_copy_of() {
+    let mut f = Fixture::new();
+    for (model, node) in [(1, CONTROL), (2, SECOND), (3, CONTROL)] {
+        let mutation = Mutation::AddModel {
+            id: id(MODEL + model),
+            spec: Box::new(spec()),
+            nodes: vec![node.node_id],
+        };
+        let added = f.send(f.operator, None, mutation);
+        assert!(matches!(added, Applied::Resource(_)), "{added:?}");
+    }
+    let ask = |node: NodeActor, after, limit| QueryKind::NodeModels {
+        node: node.node_id,
+        after,
+        limit,
+    };
+    let read = |node, after, limit| {
+        let Ok(View::Page(page)) = read_as(&f.tx, Actor::Internal, ask(node, after, limit)) else {
+            panic!("expected a page");
+        };
+        let ids = page.items.iter().map(|item| match item {
+            Resource::Model(model) => model.id,
+            other => panic!("expected a model, got {other:?}"),
+        });
+        (ids.collect::<Vec<_>>(), page.next_after)
+    };
+    let (first, second, third) = (id(MODEL + 1), id(MODEL + 2), id(MODEL + 3));
+    assert_eq!(read(CONTROL, None, 10), (vec![first, third], None));
+    assert_eq!(read(CONTROL, None, 1), (vec![first], Some(first)));
+    assert_eq!(read(CONTROL, Some(first), 10), (vec![third], None));
+    assert_eq!(read(SECOND, None, 10), (vec![second], None));
+
+    for actor in [f.operator, Actor::Node(SECOND), Actor::Anonymous] {
+        assert!(read_as(&f.tx, actor, ask(SECOND, None, 10)).is_err());
+    }
+}

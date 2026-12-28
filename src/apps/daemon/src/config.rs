@@ -121,6 +121,17 @@ pub struct Settings {
     #[arg(long, env = "CANAVERAL_CORE_ACME_WRAPPING_KEY_FILE")]
     pub acme_wrapping_key_file: Option<PathBuf>,
 
+    /// Hosts that AI model files may come from, for this machine. A name with a
+    /// leading dot stands for every name under it.
+    #[arg(
+        long,
+        env = "CANAVERAL_CORE_MODEL_DOWNLOAD_HOSTS",
+        value_delimiter = ','
+    )]
+    pub model_download_hosts: Option<Vec<String>>,
+    /// How fast this machine may download AI models.
+    #[arg(long, env = "CANAVERAL_CORE_MODEL_DOWNLOAD_BYTES_PER_SECOND")]
+    pub model_download_bytes_per_second: Option<std::num::NonZeroU64>,
     #[arg(long, env = "CANAVERAL_CORE_REGISTRY_IMPORTS")]
     pub registry_imports: Option<PathBuf>,
     #[arg(long, env = "CANAVERAL_CORE_ORIGIN")]

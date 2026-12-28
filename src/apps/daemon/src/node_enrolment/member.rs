@@ -1808,6 +1808,7 @@ pub(super) async fn exchange(
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
             | Reply::OutputOfferV1 { .. }
+            | Reply::ModelsV1 { .. }
             | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
@@ -1988,6 +1989,39 @@ fn pinned_voter(
     )
     .map_err(|_| crypto_error())?;
     Ok(subject.actor())
+}
+
+/// Asks one control node about this machine's AI models.
+pub(super) async fn contact_models(
+    state: &MemberState,
+    request: models::Request,
+) -> Result<models::Reply, Failure> {
+    let key = state.local_identity()?.1;
+    let Phase::Active { certificate } = &state.phase else {
+        return Err(crypto_error());
+    };
+    tokio::time::timeout(DEADLINE, async {
+        let mut stream = connect(
+            &state.endpoints,
+            &state.authorities,
+            Some((&key, certificate)),
+        )
+        .await?;
+        pinned_voter(
+            &stream,
+            state.installation_id,
+            &state.authorities,
+            state.checkpoint.as_ref(),
+        )?;
+        write_frame(&mut stream, &Request::ModelsV1 { request }, REQUEST_LIMIT).await?;
+        match read_frame(&mut stream, REPLY_LIMIT).await? {
+            Reply::ModelsV1 { reply } => Ok(reply),
+            Reply::Rejected { code } => Err(Failure::Api(code)),
+            _ => Err(crypto_error()),
+        }
+    })
+    .await
+    .map_err(|_| Failure::Network)?
 }
 
 /// Sends one part of the measurements to every control node, since the API can
