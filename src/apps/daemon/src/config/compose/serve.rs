@@ -648,7 +648,8 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
-        () = node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state)) => Err(local("AI model downloads stopped")),
+        // Boxed, like the control role: its future is too deep to lay out inline.
+        () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
     }
 }
@@ -944,9 +945,9 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
-                () = node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
+                () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
                     store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
-                }) => Err(local("AI model downloads stopped")),
+                })) => Err(local("AI model downloads stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
                 _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
