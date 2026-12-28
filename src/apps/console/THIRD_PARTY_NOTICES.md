@@ -1,9 +1,9 @@
 # Canaveral Console: third-party notices
 
 The application ships these notices. They cover what needs more than the
-licence file a Rust package was published with. The app bundle also carries the
-generated list of every linked package and its licence, as the daemon's
-archives do.
+licence file a Rust package was published with. The app bundle and the Debian
+package also carry the generated list of every linked package and its licence,
+as the daemon's archives do.
 
 ## option-ext 0.2.0
 
@@ -71,11 +71,12 @@ SOFTWARE.
 ## Rust packages published without a licence file
 
 The application contains these packages, unmodified, under the MIT licence
-below.
+below. Those that belong to one operating system are only in its build.
 
 | Package | Copyright |
 | --- | --- |
 | [block2 0.6.2] | Mads Marquart |
+| [harfrust 0.5.2] | HarfBuzz developers, 2020 Yevhenii Reizner |
 | [objc-sys 0.3.5] | Steven Sheldon and Mads Marquart |
 | [objc2 0.5.3] | Steven Sheldon and Mads Marquart |
 | [objc2 0.6.5] | Mads Marquart |
@@ -86,6 +87,8 @@ below.
 | [rust-i18n-support 4.2.4] | 2021 Longbridge |
 | [seahash 4.1.0] | ticki and Tom Almeida |
 | [taffy 0.16.1] | 2018 Visly Inc., 2026 Taffy Authors |
+| [zed-xim-ctext 0.3.0] | 2020 Riey |
+| [zed-xim-parser 0.3.0] | 2020 Riey |
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy

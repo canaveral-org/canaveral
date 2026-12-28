@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Canaveral Console
+GenericName=Cluster console
+Comment=Manage a Canaveral installation
+Exec=canaveral-console
+Icon=com.canaveral.console
+Terminal=false
+Categories=Development;
+Keywords=canaveral;cluster;containers;virtual machines;
+StartupNotify=true
+StartupWMClass=com.canaveral.console

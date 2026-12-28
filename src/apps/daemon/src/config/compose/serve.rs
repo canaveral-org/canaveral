@@ -494,6 +494,9 @@ pub(super) async fn compose(
     let local_enrolment_address = enrolment.bound_address().and_then(|bound| {
         enrolment_advertise.or_else(|| (!bound.ip().is_unspecified()).then_some(bound))
     });
+    // The configured address, so a listener that has to retry its bind does
+    // not keep control from starting.
+    let mesh = mesh.on_control(enrolment_advertise.or(enrolment_bind))?;
     if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }
@@ -753,6 +756,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         #[cfg(not(target_os = "linux"))]
         let volumes = std::future::ready(());
         let output_relay = Arc::clone(&enrolment.output);
+        let image_registry = Arc::new(images.clone());
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -797,6 +801,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     Diagnostics::sqlite(&store, host, started, bootstrap.node.actor().incarnation);
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
+                diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
