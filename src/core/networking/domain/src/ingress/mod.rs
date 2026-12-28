@@ -210,6 +210,10 @@ pub struct IngressProjection {
     pub node: NodeActor,
     pub revision: Version,
     pub clock: Timestamp,
+    /// The time of day that certificate dates are compared with. Sent only to
+    /// a node that announced HTTPS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub certificate_clock: Option<Timestamp>,
     pub grant_deadline: Timestamp,
     pub limits: IngressLimits,
     pub publications: Vec<IngressPublication>,

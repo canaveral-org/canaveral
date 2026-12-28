@@ -1001,7 +1001,7 @@ components:
           minimum: 0
           description: Committed start time of the last certificate attempt in Unix seconds.
         failureReason:
-          enum: [null, cancelled, proof_recheck_failed, creation_uncertain, order_rejected, challenge_timed_out, validation_rejected, finalisation_rejected, certificate_rejected, hostname_wrapping_key_unavailable, address_not_found, port_unreachable, wrong_answer, authority_limited, order_limit_reached]
+          enum: [null, cancelled, proof_recheck_failed, creation_uncertain, order_rejected, challenge_timed_out, validation_rejected, finalisation_rejected, certificate_rejected, hostname_wrapping_key_unavailable, address_not_found, port_unreachable, wrong_answer, authority_limited, order_limit_reached, control_clock_wrong]
         nextAttemptAt:
           type: integer
           minimum: 0

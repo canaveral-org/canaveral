@@ -183,6 +183,7 @@ enum Endpoint {
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
+    ServiceMetrics,
     ImageLookup,
     ControlSet,
     ControlMembership,
@@ -202,6 +203,8 @@ enum Endpoint {
     EphemeralQueue,
     Node,
     NodeUsage,
+    NodesMetrics,
+    NodeMetrics,
     JoinMaterial,
     RemoveNode,
     NodeIdentity,
@@ -217,6 +220,8 @@ enum Endpoint {
     SetupCredentials,
     SetupCredential,
     FirstOwnerSetup,
+    Operators,
+    Operator,
     Projects,
     Project,
     ProjectMembers,
@@ -226,6 +231,7 @@ enum Endpoint {
     Keys,
     Key,
     Me,
+    Password,
     OpenApi,
     Setup,
     Login,
@@ -566,6 +572,7 @@ struct Ids {
     organisation_id: Option<Uuid>,
     organisation_member_id: Option<Uuid>,
     setup_id: Option<Uuid>,
+    operator_id: Option<Uuid>,
     project_id: Option<Uuid>,
     project_member_id: Option<Uuid>,
     key_id: Option<Uuid>,
@@ -624,6 +631,7 @@ impl Endpoint {
             },
             Self::Node | Self::Nodes => Collection::Nodes,
             Self::JoinTokens => Collection::JoinTokens,
+            Self::Operators | Self::Operator => Collection::Operators,
             Self::EphemeralRequest | Self::EphemeralRequests => Collection::Ephemeral {
                 project: ids.project()?,
             },
@@ -669,6 +677,7 @@ impl Endpoint {
             Self::ProjectMember => ids.project_member_id,
             Self::Key => ids.key_id,
             Self::SetupCredential => ids.setup_id,
+            Self::Operator => ids.operator_id,
             _ => return Err(ErrorCode::Internal.into()),
         };
         Ok(Object {
@@ -729,7 +738,10 @@ async fn dispatch<S: Store + 'static>(
         let mut response =
             get(&state, endpoint, &ids, credentials.actor, parts.uri.query()).await?;
         if environment::times_list(endpoint)
-            || matches!(endpoint, Endpoint::JoinTokens | Endpoint::SetupCredentials)
+            || matches!(
+                endpoint,
+                Endpoint::JoinTokens | Endpoint::SetupCredentials | Endpoint::Operators
+            )
         {
             timing_headers(&state, &mut response, None).await?;
         }
@@ -758,6 +770,9 @@ async fn dispatch<S: Store + 'static>(
     let request = Request::from_parts(parts, body);
     if matches!(endpoint, Endpoint::Login) {
         return identity::sign_in(&state, &credentials, &ids, request, id).await;
+    }
+    if matches!(endpoint, Endpoint::Password) {
+        return identity::change_password(&state, credentials.actor, request, id).await;
     }
     let (actor, mutation) = if matches!(endpoint, Endpoint::HostnameVerification) {
         let actor = credentials.actor;
@@ -1413,6 +1428,7 @@ mod tests {
             organisation_id: id(5),
             organisation_member_id: id(6),
             setup_id: id(7),
+            operator_id: id(7),
             project_id: id(8),
             project_member_id: id(9),
             key_id: id(10),
@@ -1563,6 +1579,7 @@ mod tests {
                     "deleteService",
                     "editService",
                     "getService",
+                    "getServiceMetrics",
                     "listServices",
                     "lookupImage",
                     "manageService",

@@ -222,6 +222,7 @@ fn put_person(tx: &mut MemoryTransaction, mark: u8, operator: bool) -> (Actor, U
                 expires_at: 20_000,
             },
             revoked: false,
+            generation: 0,
         },
     )
     .unwrap();
@@ -1966,6 +1967,9 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::EditOrganisationMember { .. }
         | Mutation::IssueSetup { .. }
         | Mutation::IssueFirstOwnerSetup { .. }
+        | Mutation::InviteOperator { .. }
+        | Mutation::RemoveOperator { .. }
+        | Mutation::ChangePassword { .. }
         | Mutation::CreateProject { .. }
         | Mutation::EditProject { .. }
         | Mutation::CreateProjectMember { .. }
@@ -2030,6 +2034,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::ObserveHostnameNode { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
