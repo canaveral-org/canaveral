@@ -598,6 +598,159 @@ pub(in crate::apply) fn explain(
     }))
 }
 
+/// Whether a node's hold, if it has one, lets this request in.
+pub(in crate::apply) fn open_to(
+    reader: &impl Reader,
+    node: Uuid,
+    at: Timestamp,
+    value: &EphemeralRequest,
+) -> StorageResult<bool> {
+    Ok(active_hold(reader, node, at)?.is_none_or(|hold| triggered_by(&hold.trigger, value)))
+}
+
+/// One waiting request, at its place in line.
+pub(in crate::apply) struct InLine {
+    pub(in crate::apply) request: EphemeralRequest,
+    /// Its project or organisation already uses all it may.
+    pub(in crate::apply) limited: bool,
+}
+
+/// A project's waiting requests, taken in the order it is served in.
+struct Lane {
+    project: ProjectScope,
+    service: Service,
+    heads: Vec<Option<Box<EphemeralRequest>>>,
+}
+
+impl Lane {
+    fn open(reader: &impl Reader, project: ProjectScope) -> StorageResult<Self> {
+        Ok(Self {
+            project,
+            service: service(reader, EphemeralScope::Project { project })?.unwrap_or_default(),
+            heads: (0..=7)
+                .map(|priority| priority_head(reader, project, priority, None))
+                .collect::<StorageResult<_>>()?,
+        })
+    }
+
+    fn take(&mut self, reader: &impl Reader) -> StorageResult<Option<EphemeralRequest>> {
+        let turns = self.service.turns;
+        let Some((priority, value)) = self
+            .heads
+            .iter()
+            .enumerate()
+            .filter_map(|(priority, head)| Some((priority, head.as_ref()?)))
+            .min_by_key(|(_, value)| {
+                (
+                    Reverse(effective_priority(
+                        turns,
+                        value.submitted_turn,
+                        value.spec.priority,
+                    )),
+                    value.sequence,
+                )
+            })
+            .map(|(priority, value)| (priority, EphemeralRequest::clone(value)))
+        else {
+            return Ok(None);
+        };
+        self.heads[priority] = priority_head(
+            reader,
+            self.project,
+            priority as u8,
+            Some(Uuid::from_u128(value.sequence.into())),
+        )?;
+        Ok(Some(value))
+    }
+
+    fn waits(&self) -> bool {
+        self.heads.iter().any(Option::is_some)
+    }
+}
+
+impl Service {
+    /// The counters after one more admission, as [`remove_waiting`] writes
+    /// them.
+    fn served(&mut self, floor: u64, resources: Resources, rotation: u64) {
+        self.work = self.work.max(floor).saturating_add(charge(resources));
+        self.turns = self.turns.wrapping_add(1);
+        self.active = Some(rotation);
+    }
+}
+
+/// The first `limit` waiting requests in the order their turn comes, and
+/// whether more wait. This follows [`choose`] as if every request were
+/// admitted in turn: one that does not fit yet keeps its place.
+pub(in crate::apply) fn line(
+    reader: &impl Reader,
+    only: Option<ProjectScope>,
+    at: Timestamp,
+    limit: usize,
+) -> Decision<(Vec<InLine>, bool)> {
+    let queue = queue(reader)?;
+    let mut floor = queue.floor;
+    let mut rotation = queue.sequence;
+    let mut organisations: Vec<(Service, Vec<Lane>)> = Vec::new();
+    if let Some(project) = only {
+        organisations.push((Service::default(), vec![Lane::open(reader, project)?]));
+    } else {
+        rank_rows(reader, None, |scope| {
+            let EphemeralScope::Organisation { organisation_id } = scope else {
+                return Err(StoreError::Corrupt.into());
+            };
+            if !organisation(reader, organisation_id)?
+                .is_some_and(|org| org.state == OrganisationState::Active)
+            {
+                return Ok(false);
+            }
+            let mut lanes = Vec::new();
+            rank_rows(reader, Some(organisation_id), |scope| {
+                let EphemeralScope::Project { project } = scope else {
+                    return Err(StoreError::Corrupt.into());
+                };
+                lanes.push(Lane::open(reader, project)?);
+                Ok(false)
+            })?;
+            organisations.push((service(reader, scope)?.unwrap_or_default(), lanes));
+            Ok(false)
+        })?;
+    }
+    let mut line = Vec::new();
+    let turn = |service: &Service| (service.work, service.active);
+    while let Some((organisation, lanes)) = organisations
+        .iter_mut()
+        .filter(|(_, lanes)| lanes.iter().any(Lane::waits))
+        .min_by_key(|(service, _)| turn(service))
+    {
+        if line.len() == limit {
+            return Ok((line, true));
+        }
+        let lane = lanes
+            .iter_mut()
+            .filter(|lane| lane.waits())
+            .min_by_key(|lane| turn(&lane.service))
+            .ok_or(StoreError::Corrupt)?;
+        let request = lane.take(reader)?.ok_or(StoreError::Corrupt)?;
+        let resources = request.spec.resources;
+        let project_floor = organisation.floor;
+        organisation.floor = project_floor.max(lane.service.work.max(project_floor));
+        lane.service.served(project_floor, resources, rotation);
+        let organisation_floor = floor;
+        floor = floor.max(organisation.work);
+        organisation.served(organisation_floor, resources, rotation);
+        rotation = rotation.saturating_add(1);
+        if at < request.spec.queue_deadline {
+            line.push(InLine {
+                limited: load_scopes(reader, request.project, queue)?
+                    .iter()
+                    .any(|scope| !admission_fits(scope, &request)),
+                request,
+            });
+        }
+    }
+    Ok((line, false))
+}
+
 pub(super) fn remove_waiting(
     plan: &mut Plan,
     reader: &impl Reader,
