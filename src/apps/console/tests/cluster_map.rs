@@ -11,7 +11,7 @@ use canaveral_console::{
 use canaveral_sdk::testing::FakeResponse;
 use common::{
     click, dialog_open, machine_id, node_usage, nodes, open, operations, press, settle, spoken,
-    visit, Fixture,
+    visit, Fixture, NODE_ONE,
 };
 use gpui_kit::{
     test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
@@ -119,6 +119,31 @@ async fn a_machine_opens_beside_the_map_and_closes_again(cx: &mut TestAppContext
     })
     .unwrap();
     assert_eq!(route(cx), Route::Node(machine_id(3).parse().unwrap()));
+    // The keyboard is in the panel again.
+    spoken(cx, window);
+    press(cx, window, &["escape"]);
+    assert_eq!(route(cx), Route::Nodes);
+}
+
+#[gpui_kit::test]
+async fn a_machine_that_the_map_lacks_has_no_state(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_operator();
+    fixture
+        .api
+        .reply("listNodes", FakeResponse::problem(500, "internal"));
+    fixture.answer_one_project();
+    fixture
+        .api
+        .reply("listServices", FakeResponse::problem(403, "forbidden"));
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    fixture.answer_node();
+    visit(cx, window, &shell, Route::Node(NODE_ONE.parse().unwrap()));
+    let tree = spoken(cx, window);
+    // It can still be changed, by its own read.
+    assert_spoken(&tree, &[words::STATE_UNKNOWN, "Debian 12"]);
+    assert!(!tree.contains(words::HEALTHY), "{tree}");
 }
 
 #[gpui_kit::test]

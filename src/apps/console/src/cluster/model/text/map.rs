@@ -31,10 +31,13 @@ pub const HEALTHY: &str = "Healthy";
 /// In the panel of a machine that is away.
 pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
 /// At Remove, for a machine that is away with work on it.
-pub const REMOVE_AWAY: &str = "Nobody can see whether its apps still run there. Removing the machine does not stop them or free what they have reserved, and the data on it stays there. If it may come back, wait for it.";
+pub const REMOVE_AWAY: &str =
+    "Nobody can see whether its apps still run there. If it may come back, wait for it.";
 /// Below an amount, which is what a ring shows.
 pub const RESERVED_PART: &str = "reserved";
 pub const RUNS_HERE: &str = "Runs here";
+/// In the panel of a machine that the map does not have, or not yet.
+pub const STATE_UNKNOWN: &str = "How this machine is, is not known now.";
 /// Without tiles, where that does not say that nothing runs.
 pub const NOT_KNOWN_HERE: &str = "What runs here is not known in full.";
 pub const WAITING: &str = "Waiting for a machine";
