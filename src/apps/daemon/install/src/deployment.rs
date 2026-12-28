@@ -57,6 +57,9 @@ pub struct Network {
     pub replication_bind: Option<SocketAddr>,
     pub enrolment_bind: Option<SocketAddr>,
     pub mesh_advertise: Option<MeshAdvertise>,
+    /// The list of registry images, a private file of the service account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry_imports: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ordinary_renewal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -121,6 +124,7 @@ impl Deployment {
             replication_bind,
             enrolment_bind,
             mesh_advertise,
+            registry_imports,
             ordinary_renewal,
             protected_host_failover,
             loss_timing_lab,
@@ -133,7 +137,8 @@ impl Deployment {
                 || tls_key.is_some()
                 || api_advertise.is_some()
                 || replication_bind.is_some()
-                || enrolment_bind.is_some())
+                || enrolment_bind.is_some()
+                || registry_imports.is_some())
         {
             return Err(Error::Invalid("host-join accepts only mesh settings"));
         }
@@ -214,6 +219,12 @@ impl Deployment {
             return Err(Error::Invalid(
                 "a TLS listener requires absolute certificate and key paths",
             ));
+        }
+        if registry_imports
+            .as_ref()
+            .is_some_and(|path| !path.is_absolute())
+        {
+            return Err(Error::Invalid("registry_imports requires an absolute path"));
         }
         if bind.is_some_and(|bind| !bind.ip().is_loopback()) && tls_cert.is_none() {
             return Err(Error::Invalid("a non-loopback API listener requires TLS"));
