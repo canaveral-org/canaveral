@@ -157,6 +157,7 @@ mod tests {
             node,
             revision: 1,
             clock: 10,
+            certificate_clock: None,
             grant_deadline: 45,
             limits: Default::default(),
             publications: Vec::new(),
@@ -183,6 +184,7 @@ mod tests {
             }],
             hostname_http: Vec::new(),
             hostname_https: Vec::new(),
+            hostname_upstreams: Vec::new(),
         };
         let clock = FakeClock(boot, 0);
         let horizon = Horizon {

@@ -1983,6 +1983,11 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::PlaceCanvasBlocks { .. }
+        | Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
+        | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateVolume { .. }
@@ -2036,6 +2041,7 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AuthorizeHostnameServing { .. }
         | Mutation::ObserveHostnameNode { .. }
         | Mutation::CheckHostnameWrappingKey { .. }
+        | Mutation::SetCertificateClock { .. }
         | Mutation::UpdateHostnameAcmeAccount { .. }
         | Mutation::BeginHostnameOrder { .. }
         | Mutation::UpdateHostnameOrder { .. }
@@ -4444,7 +4450,7 @@ fn custom_internal_receipt_uses_its_budget_once() {
 /// admission and the receipt invariants both see a full budget.
 fn fill_budget(tx: &mut MemoryTransaction, budget: ReceiptBudget, at: Timestamp) {
     let principal = match budget {
-        ReceiptBudget::Ordinary(principal) => principal,
+        ReceiptBudget::Ordinary(principal) | ReceiptBudget::Canvas(principal) => principal,
         ReceiptBudget::Scheduler(node)
         | ReceiptBudget::Observation(node)
         | ReceiptBudget::Terminal(node) => ReceiptPrincipal::Node(node),
@@ -4819,8 +4825,12 @@ mod ephemeral_tests;
 #[path = "permanent_tests.rs"]
 mod permanent_tests;
 
+#[path = "canvas_tests.rs"]
+mod canvas_tests;
 #[path = "database_tests.rs"]
 mod database_tests;
+#[path = "model_tests.rs"]
+mod model_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
 #[path = "settings_tests.rs"]
