@@ -276,7 +276,7 @@ async fn prepare(
     // The lost node may come back with the old key. Other nodes must not send
     // their traffic to it, wherever it is.
     if new.join(mesh::KEY_FILE).try_exists().map_err(unwritable)? {
-        mesh::IdentityFile::rotate(new)?;
+        mesh::IdentityFile::rotate_restored(new)?;
     }
     let addresses = BootstrapReplica::addresses(new)?;
     private_file::write_durable(&new.join(RESTORED), b"{}", true).map_err(unwritable)?;

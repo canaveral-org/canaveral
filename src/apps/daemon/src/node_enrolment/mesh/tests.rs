@@ -889,10 +889,17 @@ fn durable_mesh_identity_rotates_without_disclosing_the_private_key() {
     assert_eq!(reopened.key.public(), public);
     first.published(&directory).unwrap();
     IdentityFile::rotate(&directory).unwrap();
-    let rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    let mut rotated = IdentityFile::open_or_create(&directory, local, None).unwrap();
     assert_ne!(rotated.key.public(), public);
     assert_eq!(rotated.key.previous_public, Some(public));
     assert!(!rotated.key.first_use && rotated.key.pending);
+    // A restore brings no journal of peer plans, so the worker starts one.
+    let public = rotated.key.public();
+    rotated.published(&directory).unwrap();
+    IdentityFile::rotate_restored(&directory).unwrap();
+    let restored = IdentityFile::open_or_create(&directory, local, None).unwrap();
+    assert_eq!(restored.key.previous_public, Some(public));
+    assert!(restored.key.first_use && restored.key.pending);
     assert!(IdentityFile::open_or_create(
         &directory,
         SubjectId {
