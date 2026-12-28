@@ -34,7 +34,13 @@ impl Clock for TestClock {
     }
 }
 
-struct Loopback;
+/// A port that answers nothing, as the port of a machine without power.
+const SILENT: u16 = 1;
+
+#[derive(Default)]
+struct Loopback {
+    unanswered: Arc<AtomicUsize>,
+}
 
 impl Connector for Loopback {
     fn connect<'a>(
@@ -42,6 +48,10 @@ impl Connector for Loopback {
         _: &'a IngressPublication,
         backend: canaveral_domain::IngressBackend,
     ) -> Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send + 'a>> {
+        if backend.port == SILENT {
+            self.unanswered.fetch_add(1, Ordering::Relaxed);
+            return Box::pin(std::future::pending());
+        }
         Box::pin(TcpStream::connect((backend.address, backend.port)))
     }
 }
@@ -170,6 +180,7 @@ struct Fixture {
     certificates: Arc<Certificates>,
     projection: IngressProjection,
     bound: Arc<Mutex<Option<SocketAddr>>>,
+    unanswered: Arc<AtomicUsize>,
     ca: rcgen::CertifiedIssuer<'static, rcgen::KeyPair>,
 }
 
@@ -250,10 +261,12 @@ impl Fixture {
         let certificates = Arc::new(Certificates::default());
         let bound = Arc::new(Mutex::new(None));
         let address = Arc::clone(&bound);
+        let connector = Loopback::default();
+        let unanswered = Arc::clone(&connector.unanswered);
         let engine = Engine::spawn_configured(
             node,
             clock.clone(),
-            Arc::new(Loopback),
+            Arc::new(connector),
             Box::new(|_| panic!("no port 80 grant")),
             Some((
                 Box::new(move |_| {
@@ -272,6 +285,7 @@ impl Fixture {
             certificates,
             projection,
             bound,
+            unanswered,
             ca,
         };
         fixture.deliver(&fixture.issue(APP));
@@ -579,6 +593,35 @@ async fn https_explains_what_it_refuses() {
     assert!(body(answer)
         .await
         .contains("No copy of this service is ready"));
+}
+
+#[tokio::test]
+async fn https_waits_only_once_for_a_replica_that_is_silent() {
+    let working = replica("working").await;
+    let mut fixture = Fixture::new(&[SILENT, working.port]).await;
+    fixture.apply().await;
+    let ask = async |fixture: &Fixture| {
+        for _ in 0..4 {
+            let answer = fixture.client().await.get("/").await;
+            assert_eq!(answer.headers()["x-replica"], "working");
+        }
+        fixture.unanswered.load(Ordering::Relaxed)
+    };
+    assert_eq!(ask(&fixture).await, 1);
+    assert_eq!(ask(&fixture).await, 1);
+    // Later it gets another chance, for a machine that is back.
+    let later = Duration::from_secs(10).as_nanos() as u64;
+    fixture.clock.0.fetch_add(later, Ordering::Relaxed);
+    fixture.apply().await;
+    assert_eq!(ask(&fixture).await, 2);
+
+    // The only replica is tried every time, however often it was silent.
+    fixture.projection.hostname_upstreams[0]
+        .backends
+        .truncate(1);
+    fixture.apply().await;
+    assert_eq!(fixture.client().await.get("/").await.status(), 502);
+    assert_eq!(fixture.unanswered.load(Ordering::Relaxed), 3);
 }
 
 #[tokio::test]
