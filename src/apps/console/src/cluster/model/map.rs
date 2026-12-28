@@ -104,8 +104,8 @@ pub enum Condition {
     /// It only runs the cluster, and such a machine sends no reports. So its
     /// silence says nothing about it.
     Unheard,
-    /// The same, but it sends what it uses. So it is there, which does not say
-    /// that it is well.
+    /// The same, but it has joined just now or sends what it uses. So it is
+    /// there, which does not say that it is well.
     Unreported,
     Working,
 }
@@ -301,18 +301,23 @@ fn machine(
         && !reserves(processor)
         && !reserves(memory);
     let current = metrics.is_some_and(|metrics| metrics.state == MetricsState::Current);
-    let condition = match condition(node, now) {
+    let said = match condition(node, now) {
         // Anything at all is more than a budget of nothing. That says that no
         // budget was set, and not that the machine is too full.
         Condition::Overcommitted if !takes_apps && !beyond(processor) && !beyond(memory) => {
             Condition::Working
         }
+        condition => condition,
+    };
+    let condition = match said {
         // What the cluster has on record about it holds without its reports.
         Condition::Away(_) if only_control => match condition(node, inventory.reported_at) {
             known @ (Condition::Fenced | Condition::Unwell) => known,
             _ if current => Condition::Unreported,
             _ => Condition::Unheard,
         },
+        // Nothing says that it is well, however new its record is.
+        Condition::Working if only_control && inventory.health.is_none() => Condition::Unreported,
         condition => condition,
     };
     let unmeasured = metrics.filter(|_| !current).map(|metrics| Unmeasured {
@@ -877,7 +882,8 @@ mod tests {
         let machine = draw(&nodes, None, 1_100).machines.remove(0);
         assert_eq!(machine.name, "Two");
         assert!(machine.only_control);
-        assert_eq!(machine.condition, Condition::Working);
+        // It is there, and does not say that it is well.
+        assert_eq!(machine.condition, Condition::Unreported);
         // It sends no reports, so among several nobody knows how it is.
         nodes[0].cluster.roles.control = true;
         let map = draw(&nodes, None, 1_100);
@@ -1019,9 +1025,20 @@ mod tests {
         };
         assert_eq!(condition(&nodes, "current"), Condition::Unreported);
         assert_eq!(condition(&nodes, "outdated"), Condition::Unheard);
+        // Nor is the one whose record is the newest.
+        nodes[1].inventory.reported_at = 1_100;
+        assert_eq!(condition(&nodes, "current"), Condition::Unreported);
+        assert_eq!(condition(&nodes, "outdated"), Condition::Unreported);
+        // What is on record about it is said, however old it is.
+        nodes[1].inventory.reported_at = 1_000;
         nodes[1].cluster.placement.fenced = true;
         assert_eq!(condition(&nodes, "current"), Condition::Fenced);
         assert_eq!(condition(&nodes, "outdated"), Condition::Fenced);
+        nodes[1].cluster.placement.fenced = false;
+        nodes[1].cluster.roles.host.clear();
+        let unwell = json!({ "healthy": false, "reportedAt": 1_000 });
+        nodes[1].inventory.health = serde_json::from_value(unwell).unwrap();
+        assert_eq!(condition(&nodes, "current"), Condition::Unwell);
     }
 
     #[test]
