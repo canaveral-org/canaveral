@@ -12,7 +12,7 @@
 //! so rows and snapshots are unchanged.
 
 pub(in crate::apply) mod history;
-pub(in crate::apply) mod moves;
+pub(in crate::apply) mod images;
 pub(in crate::apply) mod placement;
 pub(in crate::apply) mod readiness;
 pub(in crate::apply) mod restart;
@@ -58,7 +58,6 @@ container_value!(PermanentProtection => PermanentProtection);
 container_value!(u16 => ServiceReplicaSpan);
 container_value!(RemoteProgress => RemoteProgress);
 container_value!(ServiceHistory => ServiceHistory);
-container_value!(ServiceMoves => ServiceMoves);
 
 impl ContainerValue for Health {
     fn decode(record: Record) -> StorageResult<Self> {
@@ -148,11 +147,6 @@ container_key!(
 container_key!(
     /// The probe health an execution reported, by report permit.
     HealthKey(permit: Version) => ServiceHealth, Health
-);
-
-container_key!(
-    /// The extra copies and withdrawn slots of a service on the move.
-    MovesKey(object: Object) => ServiceMoves, ServiceMoves
 );
 
 /// Container's typed read and staging port for one service's by-kind
@@ -246,21 +240,6 @@ impl ServiceView {
     pub(in crate::apply) fn stage_history(self, history: Option<ServiceHistory>) -> Staged {
         Staged::new(HistoryKey(self.object), history)
     }
-
-    /// The service's extra copies and withdrawn slots.
-    pub(in crate::apply) fn moves(self, view: &OwnerView<'_>) -> StorageResult<ServiceMoves> {
-        Ok(view
-            .get(&MovesKey(self.object))?
-            .flatten()
-            .unwrap_or_default())
-    }
-
-    /// Stages the service's extra copies and withdrawn slots; an empty value
-    /// prunes the row.
-    pub(in crate::apply) fn stage_moves(self, moves: ServiceMoves) -> Staged {
-        let value = (moves != ServiceMoves::default()).then_some(moves);
-        Staged::new(MovesKey(self.object), value)
-    }
 }
 
 /// One replica slot's remote placement progress. Container owns it for
@@ -298,7 +277,6 @@ pub(in crate::apply) fn stage_health(permit: Version, health: Option<Health>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
 
     fn object(resource_kind: PermanentKind) -> Object {
         Object {
@@ -335,18 +313,6 @@ mod tests {
             generation: 2,
             count: 4,
         };
-        let moves = ServiceMoves {
-            standins: BTreeMap::from([(
-                31,
-                StandIn {
-                    home: 1,
-                    generation: 2,
-                    reason: MoveReason::Drain,
-                    retiring: false,
-                },
-            )]),
-            withdrawn: BTreeMap::new(),
-        };
         let writes = [
             view.runs(None),
             view.stage_restart(1, Some(restart)),
@@ -354,7 +320,6 @@ mod tests {
             view.stage_restart_streak(1, Some(streak)),
             view.stage_replica_span(Some(3)),
             view.stage_history(None),
-            view.stage_moves(moves.clone()),
             stage_health(9, None),
             stage_progress(service, 1, None),
         ]
@@ -383,10 +348,6 @@ mod tests {
                     Record::ServiceReplicaSpan(3)
                 ),
                 (RecordKey::ServiceHistory(service), Record::Pruned),
-                (
-                    RecordKey::ServiceMoves(service),
-                    Record::ServiceMoves(moves)
-                ),
                 (RecordKey::ServiceHealth(9), Record::Pruned),
                 (RecordKey::RemoteProgress(service, 1), Record::Pruned),
             ]

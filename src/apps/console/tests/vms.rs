@@ -7,7 +7,7 @@ use canaveral_console::{
         errors,
         live::LiveState,
         route::Route,
-        text::{permanent as shared, vms as words},
+        text::{self, permanent as shared, vms as words},
     },
     screens::{change_dialog::Stage, vm::VmScreen},
     shell::Shell,
@@ -130,19 +130,17 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
     for expected in [
         r#""label": "Organisation, Example Lab""#,
         r#""label": "Project, Example Website""#,
-        "Example Builder, Desired, x86-64, reported ready",
+        "Open virtual machine Example Builder, Running, Linux, Intel or AMD, 64-bit, \
+         Processor 2 CPUs, Memory 4 GB",
         // A block reason is worded, not given as a code.
-        "Example Mac, Desired, ARM64 (aarch64), placement blocked, no node has its architecture",
-        "Open virtual machine Example Builder",
+        "Example Mac, No machine has the processor it needs, macOS, ARM, 64-bit",
         words::NEW,
         shared::NEW_JSON,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    // What the API does not offer is said where a person would look for it.
-    for gap in words::gaps() {
-        assert!(tree.contains(&gap), "lacks {gap}: {tree}");
-    }
+    // One of them runs, so nothing says that no machine runs them.
+    assert!(!tree.contains(words::NONE_RUN), "{tree}");
     assert!(!tree.contains(r#""label": "Start""#), "{tree}");
 
     // Another project lists its own; this one has none.
@@ -161,7 +159,21 @@ async fn the_virtual_machines_of_a_project_are_listed(cx: &mut TestAppContext) {
         screen.vms().unwrap().read(cx).state().clone()
     });
     assert_eq!(vms, LiveState::Empty);
-    assert!(spoken(cx, window).contains(words::EMPTY));
+    let tree = spoken(cx, window);
+    assert!(tree.contains(words::EMPTY), "{tree}");
+    assert!(!tree.contains(words::NONE_RUN), "{tree}");
+
+    // Below virtual machines that no machine reported, it is said.
+    let waiting = json!({ "items": [common::mac()], "nextCursor": null, "watchCursor": "v2" });
+    fixture
+        .api
+        .reply("listVms", FakeResponse::new(200, waiting));
+    common::choose(cx, window, "project-choice", "Example Website");
+    settle(cx);
+    let tree = spoken(cx, window);
+    for expected in ["Open virtual machine Example Mac", words::NONE_RUN] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
 }
 
 #[gpui_kit::test]
@@ -170,13 +182,14 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     let (window, shell) = on_builder(cx, &fixture).await;
     assert_eq!(cx.update(|cx| shell.read(cx).route()), builder_route());
     assert!(request(&fixture, "getVm").path.ends_with(BUILDER));
+    assert_eq!(common::screen_title(cx, window), "Example Builder");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Virtual machine""#,
         "Example Builder",
         &format!("Linux from image {IMAGE}"),
-        "Replica 0 is ready, after 1 restarts.",
-        "Direct changes",
+        "Copy 1 is ready, after 1 restart.",
+        shared::DIRECT,
         BUILDER,
         shared::EDIT_JSON,
         shared::MANAGE,
@@ -184,8 +197,13 @@ async fn a_virtual_machine_shows_its_spec_in_plain_labels(cx: &mut TestAppContex
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
-    for gap in words::gaps() {
-        assert!(tree.contains(&gap), "lacks {gap}: {tree}");
+    // It runs, so only what the Console does not offer yet is missing.
+    for (gap, said) in [
+        ("cannot be started or stopped from here yet", true),
+        ("screen, terminal and logs are not available yet", true),
+        (words::NOT_RUN, false),
+    ] {
+        assert_eq!(tree.contains(gap), said, "{gap}: {tree}");
     }
 }
 
@@ -200,7 +218,7 @@ async fn a_virtual_machine_is_created_from_the_form(cx: &mut TestAppContext) {
         common::focused(cx, window),
         canaveral_console::model::text::NAME
     );
-    let typed = ["Example Runner", IMAGE, "1500, 2 GiB, 20 GiB, 0", "", ""];
+    let typed = ["Example Runner", IMAGE, "1500, 2 GB, 20 GB, 0", "", ""];
     for (index, text) in typed.into_iter().enumerate() {
         let field = field(cx, &dialog, index);
         retype(cx, window, &field, text);
@@ -373,7 +391,7 @@ async fn an_edit_keeps_unknown_fields_and_a_conflict_reads_again(cx: &mut TestAp
         Stage::Editing(Some(errors::NOTHING_CHANGED))
     );
     let resources = field(cx, &dialog, 2);
-    retype(cx, window, &resources, "3000, 4 GiB, 40 GiB, 0");
+    retype(cx, window, &resources, "3000, 4 GB, 40 GB, 0");
     fixture
         .api
         .reply("editVm", FakeResponse::problem(412, "version_conflict"));
@@ -482,8 +500,8 @@ async fn a_refused_deletion_is_worded_and_a_deletion_goes_back(cx: &mut TestAppC
     let (window, shell) = on_builder(cx, &fixture).await;
     click(cx, window, "delete");
     let dialog = detail_dialog(cx, &shell);
-    // A dialog without fields opens on its button.
-    assert_eq!(common::focused(cx, window), shared::DELETE_SUBMIT);
+    // A dialog that takes something away opens on Cancel, not on its button.
+    assert_eq!(common::focused(cx, window), text::CANCEL);
     fixture
         .api
         .reply("deleteVm", FakeResponse::problem(409, "volume_referenced"));
