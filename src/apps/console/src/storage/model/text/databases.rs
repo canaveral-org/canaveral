@@ -4,25 +4,21 @@
 
 use canaveral_sdk::types::{DatabaseEngine, DatabaseResource, DatabaseStatusPhase, Id};
 
-use crate::model::databases::ServiceName;
+use crate::model::{databases::ServiceName, look::Tone};
 
 pub const LIST: &str = "Databases";
 pub const LOADING: &str = "Loading databases…";
-pub const EMPTY: &str = "This project has no database.";
-pub const EMPTY_THEN: &str = "Choose New database to create a PostgreSQL or SQLite database.";
-pub const REFRESH: &str = "Refresh";
-pub const REFRESH_NAME: &str = "Read the databases and services again";
-
-/// What a connection is, and what this screen does not know.
-pub const INTENT: &str = "A connection is saved intent: it records which service of this project the database is meant for.";
-pub const INTENT_THEN: &str = "This screen shows what is saved and whether the database runs, not whether the service has connected to it, and it never shows credentials.";
+/// Said while the project has no volume either.
+pub const EMPTY: &str = "Nothing is stored here yet";
+pub const EMPTY_THEN: &str = "New database makes a PostgreSQL or SQLite database. Volumes, where services keep their files, show here too.";
+pub const REFRESH_NAME: &str = "Read the databases, volumes and services again";
 
 pub const SERVICES_LOADING: &str = "Loading the project's services…";
 pub const NO_SERVICE: &str = "This project has no service to connect a database to.";
 
 pub const NEW: &str = "New database";
 /// Said before a database is created, with what this screen cannot undo.
-pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GiB of disk space on one node and starts right away. It starts without a connection; connect it to a service once it is created. This screen cannot delete a database yet, but the command line can, and a project that holds one cannot be deleted.";
+pub const NEW_INTRO: &str = "A managed database of this project. A PostgreSQL database gets 10 GB of disk space on one machine and starts right away. It starts without a connection; connect it to a service once it is created. This screen cannot delete a database yet, but the command line can, and a project that holds one cannot be deleted.";
 pub const DATABASE_NAME: &str = "Name: lowercase letters, digits and hyphens";
 pub const ENGINE: &str = "Engine";
 pub const CREATE: &str = "Create";
@@ -71,7 +67,7 @@ fn service_name(id: Id, services: Option<&[ServiceName]>) -> Option<&str> {
 /// names the ID.
 pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
     match database.service_id {
-        None => "Not connected".into(),
+        None => NOT_CONNECTED.into(),
         Some(id) => match (service_name(id, services), services) {
             (Some(name), _) => format!("Connected to {name}"),
             (None, Some(_)) => {
@@ -84,30 +80,51 @@ pub fn connection(database: &DatabaseResource, services: Option<&[ServiceName]>)
 
 /// What the server of a database does now, or nothing for one without a
 /// server.
-fn phase(database: &DatabaseResource) -> Option<String> {
+pub fn server(database: &DatabaseResource) -> Option<(Tone, String)> {
     let status = database.status.as_ref()?;
-    let phase = match &status.phase {
+    let (tone, phase) = match &status.phase {
         DatabaseStatusPhase::Declared => return None,
-        DatabaseStatusPhase::Starting => "Starting",
-        DatabaseStatusPhase::Running => "Running",
-        DatabaseStatusPhase::NotReady => "Not ready",
-        DatabaseStatusPhase::Stopping => "Stopping",
-        DatabaseStatusPhase::Stopped => "Stopped",
-        DatabaseStatusPhase::Deleting => "Being deleted",
-        DatabaseStatusPhase::Unknown(other) => return Some(format!("Other state ({other})")),
+        DatabaseStatusPhase::Starting => (Tone::Busy, "Starting"),
+        DatabaseStatusPhase::Running => (Tone::Active, "Running"),
+        DatabaseStatusPhase::NotReady => (Tone::Warning, "Not ready"),
+        DatabaseStatusPhase::Stopping => (Tone::Busy, "Stopping"),
+        DatabaseStatusPhase::Stopped => (Tone::Idle, "Stopped"),
+        DatabaseStatusPhase::Deleting => (Tone::Busy, "Being deleted"),
+        DatabaseStatusPhase::Unknown(other) => {
+            return Some((Tone::Idle, format!("Other state ({other})")))
+        }
     };
-    Some(match &status.address {
+    let words = match &status.address {
         Some(address) => format!("{phase} at {address}"),
         None => phase.into(),
-    })
+    };
+    Some((tone, words))
+}
+
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const NOT_LISTED: &str = "Its service is not listed";
+
+/// The service that the database is connected to, for its card, or what to say
+/// where that service would stand.
+pub fn service(
+    database: &DatabaseResource,
+    services: Option<&[ServiceName]>,
+) -> Result<String, &'static str> {
+    let id = database.service_id.ok_or(NOT_CONNECTED)?;
+    match (service_name(id, services), services) {
+        (Some(name), _) => Ok(name.into()),
+        (None, Some(_)) => Err(NOT_LISTED),
+        // The services are not read, so only its ID is known.
+        (None, None) => Ok(format!("Service {id}")),
+    }
 }
 
 /// What the row of a database shows below its name.
 pub fn row_detail(database: &DatabaseResource, services: Option<&[ServiceName]>) -> String {
     let connection = connection(database, services);
     let engine = engine(&database.spec.engine);
-    match phase(database) {
-        Some(phase) => format!("{engine}, {phase}, {connection}"),
+    match server(database) {
+        Some((_, server)) => format!("{engine}, {server}, {connection}"),
         None => format!("{engine}, {connection}"),
     }
 }
@@ -179,6 +196,8 @@ mod tests {
         let services = [ServiceName {
             id: SERVICE_ID.parse().unwrap(),
             name: "Example API".into(),
+            leaving: false,
+            volumes: Vec::new(),
         }];
         assert_eq!(
             row_name(&database(Some(SERVICE_ID)), Some(&services)),
@@ -198,6 +217,17 @@ mod tests {
             connection(&database(Some(SERVICE_ID)), Some(&[])),
             format!("Connected to service {SERVICE_ID}, which this project does not list")
         );
+        let shown = |id, services| service(&database(id), services);
+        assert_eq!(
+            shown(Some(SERVICE_ID), Some(&services)),
+            Ok("Example API".into())
+        );
+        assert_eq!(shown(Some(SERVICE_ID), Some(&[])), Err(NOT_LISTED));
+        assert_eq!(
+            shown(Some(SERVICE_ID), None),
+            Ok(format!("Service {SERVICE_ID}"))
+        );
+        assert_eq!(shown(None, None), Err(NOT_CONNECTED));
         assert_eq!(engine(&DatabaseEngine::Sqlite), "SQLite");
         assert_eq!(
             engine(&DatabaseEngine::Unknown("valkey".into())),

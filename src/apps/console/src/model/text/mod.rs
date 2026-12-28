@@ -34,6 +34,8 @@ pub mod routes;
 pub mod services;
 #[path = "../../compute/model/text/vms.rs"]
 pub mod vms;
+#[path = "../../storage/model/text/volumes.rs"]
+pub mod volumes;
 
 use canaveral_sdk::types::OrganisationRole;
 
