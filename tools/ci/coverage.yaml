@@ -17984,7 +17984,6 @@ coverage:
 
   - capabilities:
       - feature:postgresql-server
-      - container-operation:Runtime.request_stop
     checks:
       - job: core/container
         tests:
