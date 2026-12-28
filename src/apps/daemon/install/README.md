@@ -152,6 +152,25 @@ sudo -u canaveral-core /usr/lib/canaveral-core/canaverald join --system < privat
 sudo ./canaverald install
 ```
 
+A control node needs more steps, because the cluster must admit it first:
+
+1. Run `install --mode control-join --stage --network-config JSON`. The JSON
+   sets `replication_bind`.
+2. Enrol it with `join --system` as above, using an offer with control
+   disabled, then grant it the control role through the existing cluster.
+3. As the service account, run the staged executable with
+   `control-request --system --replication-address ADDRESS:PORT`, the same
+   address as `replication_bind`. It prints an `AddLearner` change.
+4. On the existing cluster, commit that change in two calls of
+   `canaveral --operation-id ID node membership REQUEST.json`. Choose one new
+   UUID as `ID` and use it for both. `REVISION` is the `term`, `index` and
+   `leader` of the current membership, from
+   `canaveral node control-set --output json`. The first file holds
+   `{"action":"prepare","expectedRevision":REVISION,"change":CHANGE}`, the
+   second `{"action":"apply","expectedRevision":REVISION}`.
+5. Run `sudo ./canaverald install` again. It checks the admission before it
+   starts the service. Wait until the node has caught up before you promote it.
+
 ### The mesh network (Linux)
 
 Add `--managed-mesh` next to `--mode` and the installer also sets up the
@@ -195,25 +214,6 @@ Two more services start with the machine, both as root:
 The machine takes work once an administrator dedicates it to an organisation.
 `uninstall` ends the containers and keeps their images and volumes. With
 `--purge-all-state-without-confirmation` it deletes those too.
-
-A control node needs more steps, because the cluster must admit it first:
-
-1. Run `install --mode control-join --stage --network-config JSON`. The JSON
-   sets `replication_bind`.
-2. Enrol it with `join --system` as above, using an offer with control
-   disabled, then grant it the control role through the existing cluster.
-3. As the service account, run the staged executable with
-   `control-request --system --replication-address ADDRESS:PORT`, the same
-   address as `replication_bind`. It prints an `AddLearner` change.
-4. On the existing cluster, commit that change in two calls of
-   `canaveral --operation-id ID node membership REQUEST.json`. Choose one new
-   UUID as `ID` and use it for both. `REVISION` is the `term`, `index` and
-   `leader` of the current membership, from
-   `canaveral node control-set --output json`. The first file holds
-   `{"action":"prepare","expectedRevision":REVISION,"change":CHANGE}`, the
-   second `{"action":"apply","expectedRevision":REVISION}`.
-5. Run `sudo ./canaverald install` again. It checks the admission before it
-   starts the service. Wait until the node has caught up before you promote it.
 
 ## Verify a download
 
