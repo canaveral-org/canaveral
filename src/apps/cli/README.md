@@ -105,7 +105,7 @@ ID. Without an answer from the cluster within 1.5 seconds there are no names.
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `simulator` | Borrow an iPhone or iPad simulator, and give it back |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
-| `connect` | Reach a private service from this computer (preview) |
+| `connect` | Reach a private service from this computer (preview), as in `canaveral connect web` |
 | `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `secret` | Passwords and keys (preview) |
