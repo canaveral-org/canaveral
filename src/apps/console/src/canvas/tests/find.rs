@@ -1,9 +1,17 @@
 //! Finding a block, and the map of what is out of sight.
 
-use gpui_kit::{point, px, test::TestWindowExt as _, App, Modifiers, TestAppContext, Window};
+use gpui_kit::{
+    point, px, size,
+    test::{TestQueryExt as _, TestWindowExt as _},
+    App, Modifiers, TestAppContext, Window,
+};
 
 use super::{
-    super::{geometry::Rect, scene::Item, view::CanvasEvent},
+    super::{
+        geometry::{Camera, Rect},
+        scene::Item,
+        view::CanvasEvent,
+    },
     view::{click, drag, keys, right_click, stage, Stage},
     *,
 };
@@ -124,6 +132,60 @@ fn a_block_that_is_shown_is_not_below_the_map(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_map_makes_way_for_the_one_selected_block(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let height = window.viewport_size().height;
+        window.resize(size(px(600.), height));
+        window.bounds_changed(cx);
+        stage.far(window, cx);
+        // Puts this block in the lower right corner, at this zoom.
+        let corner = |zoom: f32, window: &mut Window, cx: &mut App| {
+            stage.view.update(cx, |view, cx| {
+                let area = view.scene.node(OTHER_COUNTER).unwrap().area;
+                let viewport = view.viewport();
+                let origin = point(
+                    area.right() + 20. - viewport.x / zoom,
+                    area.bottom() + 20. - viewport.y / zoom,
+                );
+                view.look(Camera { origin, zoom }, cx);
+            });
+            window.render_frame(cx);
+        };
+        let named = |window: &Window| {
+            let elements = window.elements();
+            let map = elements.iter().find(|it| it.label() == Some("Overview"));
+            map.map(|map| f32::from(map.bounds().left()))
+        };
+        let choose = |blocks: &[BlockId], window: &mut Window, cx: &mut App| {
+            let blocks = blocks.iter().map(|&id| Item::Block(id)).collect();
+            stage.view.update(cx, |view, _| view.selection = blocks);
+            window.render_frame(cx);
+        };
+
+        corner(1., window, cx);
+        let right = stage.map(cx).unwrap();
+        assert!(stage.seen(OTHER_COUNTER, cx).meets(&right));
+        assert_eq!(named(window), Some(right.x));
+        choose(&[OTHER_COUNTER], window, cx);
+        let left = stage.map(cx).unwrap();
+        assert!(left.x < right.x && left.y == right.y);
+        assert!(!stage.seen(OTHER_COUNTER, cx).meets(&left));
+        assert_eq!(named(window), Some(left.x));
+        // Another one, or more than one, is not in its way.
+        choose(&[READOUT], window, cx);
+        assert_eq!(stage.map(cx), Some(right));
+        choose(&[READOUT, OTHER_COUNTER], window, cx);
+        assert_eq!(stage.map(cx), Some(right));
+
+        // So large that it is in both corners, there is no map.
+        choose(&[OTHER_COUNTER], window, cx);
+        corner(2., window, cx);
+        assert_eq!(stage.map(cx), None);
+        assert_eq!(named(window), None);
+    });
+}
+
+#[gpui_kit::test]
 fn a_block_is_found_with_the_keys(cx: &mut TestAppContext) {
     let events = stage(cx, |stage, window, cx| {
         stage.far(window, cx);
@@ -233,7 +295,7 @@ fn the_search_follows_the_blocks_and_the_pointer(cx: &mut TestAppContext) {
         stage.view.update(cx, |view, cx| view.find(window, cx));
         window.render_frame(cx);
         assert!(stage.searching(cx));
-        click(stage.on(FAR, 300., 60., cx), Modifiers::none(), window, cx);
+        click(stage.on(FAR, -60., 60., cx), Modifiers::none(), window, cx);
         assert!(!stage.searching(cx));
         assert!(stage.selection(cx).is_empty());
     });

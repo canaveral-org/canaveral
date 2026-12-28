@@ -97,12 +97,19 @@ impl CanvasView {
                         Entry::new(&command.label, choice, command.answer.clone())
                     })
                     .collect(),
-                vec![
-                    Entry::new("Find a block…", Choice::Find, Ok(())),
-                    Entry::new("Show all", Choice::ShowAll, Ok(())),
-                    Entry::new("Select all", Choice::SelectAll, Ok(())),
-                    Entry::new("Undo", Choice::Undo, self.canvas.may_undo()),
-                ],
+                [
+                    Some(Entry::new("Find a block…", Choice::Find, Ok(()))),
+                    Some(Entry::new("Show all", Choice::ShowAll, Ok(()))),
+                    Some(Entry::new("Select all", Choice::SelectAll, Ok(()))),
+                    // With nothing to undo there is no reason worth reading.
+                    self.canvas
+                        .may_undo()
+                        .is_ok()
+                        .then(|| Entry::new("Undo", Choice::Undo, Ok(()))),
+                ]
+                .into_iter()
+                .flatten()
+                .collect(),
             ],
         };
         sections.retain(|section| !section.is_empty());

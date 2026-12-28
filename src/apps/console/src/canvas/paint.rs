@@ -393,13 +393,7 @@ impl Pen<'_> {
 
     /// An area of the canvas in the viewport.
     fn project(&self, area: Rect) -> Rect {
-        let origin = self.camera.to_view(point(area.x, area.y));
-        Rect {
-            x: origin.x,
-            y: origin.y,
-            width: area.width * self.camera.zoom,
-            height: area.height * self.camera.zoom,
-        }
+        self.camera.project(area)
     }
 
     /// The nearest device pixel.
@@ -1116,7 +1110,10 @@ impl Pen<'_> {
                 self.fill(area.grown(1.5), 2.5, colors.ink);
             }
             let color = color.opacity(if view.matches(node.id) { 1. } else { 0.3 });
-            self.fill(area, 1.5, color);
+            // A round corner costs four more pieces to draw, and there can be
+            // hundreds of blocks.
+            let small = area.width.min(area.height) < 5.;
+            self.fill(area, if small { 0. } else { 1.5 }, color);
         }
         let shown = map.project(self.camera.shown(view.viewport()));
         let place = map.place.grown(-2.);

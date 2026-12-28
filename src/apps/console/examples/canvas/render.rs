@@ -132,7 +132,7 @@ pub fn render(
             Moment::Find => {
                 view.update(cx, |view, cx| view.find(window, cx));
                 window.render_frame(cx);
-                window.input("me", cx);
+                window.input("count", cx);
             }
             Moment::Menu => {
                 view.update(cx, |view, cx| {

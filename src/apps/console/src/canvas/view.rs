@@ -93,6 +93,8 @@ pub struct CanvasView {
     pub(super) spoken: SharedString,
     pub(super) menu: Option<(Subject, Menu)>,
     pub(super) search: Option<Search>,
+    /// To be in sight from the next frame on.
+    revealing: Option<BlockId>,
     /// What the menu of an empty spot has for the application.
     pub(super) commands: Vec<Command>,
     placed: bool,
@@ -225,6 +227,7 @@ impl CanvasView {
             spoken: SharedString::default(),
             menu: None,
             search: None,
+            revealing: None,
             commands: Vec::new(),
             placed: false,
             glide: None,
@@ -366,7 +369,7 @@ impl CanvasView {
         if let Some(node) = self.current.and_then(|id| self.scene.node(id)) {
             let area = node.area;
             self.spoken = self.describe(node).into();
-            self.reveal(area, cx);
+            self.reveal_area(area, cx);
         }
         cx.emit(CanvasEvent::Selected);
         cx.notify();
@@ -388,7 +391,7 @@ impl CanvasView {
         let state = if chosen { "" } else { "not selected, " };
         let selected = count(self.selected_blocks().count());
         self.say(format!("{words}, {state}{selected} selected"));
-        self.reveal(area, cx);
+        self.reveal_area(area, cx);
         cx.emit(CanvasEvent::Selected);
         cx.notify();
     }
@@ -421,9 +424,18 @@ impl CanvasView {
         )
     }
 
-    pub(super) fn reveal(&mut self, area: Rect, cx: &mut Context<Self>) {
+    /// Moves the canvas as far as needed to have a block in sight, and not at
+    /// all if it is. For a block in a collapsed group that is the group. The
+    /// next frame decides, so something that takes room beside the canvas can
+    /// open in the same update.
+    pub fn reveal(&mut self, block: BlockId, cx: &mut Context<Self>) {
+        self.revealing = Some(block);
+        cx.notify();
+    }
+
+    pub(super) fn reveal_area(&mut self, area: Rect, cx: &mut Context<Self>) {
         let camera = self.aimed().revealing(area, self.viewport());
-        let map = self.map_from(camera);
+        let map = self.corner_map(camera);
         self.glide_to(map.map_or(camera, |map| map.uncover(area, camera)), cx);
     }
 
@@ -438,11 +450,23 @@ impl CanvasView {
             Gesture::Map { map, .. } => Some(map),
             // A line can end on what would be below it.
             Gesture::Connect(_) => None,
-            _ => self.map_from(self.camera),
+            _ => {
+                let map = self.corner_map(self.camera)?;
+                // Never over the one block that the person works with.
+                let selected = self.only_selected().and_then(|id| self.scene.node(id));
+                match selected {
+                    Some(node) => {
+                        let area = node.area.moved(self.moved(node.id));
+                        map.beside(self.camera.project(area))
+                    }
+                    None => Some(map),
+                }
+            }
         }
     }
 
-    fn map_from(&self, camera: Camera) -> Option<Map> {
+    /// The map in the lower right corner, whatever is below it there.
+    fn corner_map(&self, camera: Camera) -> Option<Map> {
         let viewport = self.viewport();
         Map::new(self.scene.area()?, camera.shown(viewport), viewport)
     }
@@ -474,10 +498,15 @@ impl CanvasView {
             return;
         };
         if area.meets(&self.aimed().shown(before)) {
-            self.reveal(area, cx);
-            if self.glide.is_some() {
-                window.request_animation_frame();
-            }
+            self.reveal_now(area, window, cx);
+        }
+    }
+
+    /// Reveals an area while a frame is being made.
+    fn reveal_now(&mut self, area: Rect, window: &Window, cx: &mut Context<Self>) {
+        self.reveal_area(area, cx);
+        if self.glide.is_some() {
+            window.request_animation_frame();
         }
     }
 
@@ -546,7 +575,7 @@ impl CanvasView {
         let done = if collapsed { "collapsed" } else { "expanded" };
         self.say(format!("{label} {done}, {}.", count(blocks.len())));
         if let Some(area) = area {
-            self.reveal(area, cx);
+            self.reveal_area(area, cx);
         }
         cx.emit(CanvasEvent::Folded { group, collapsed });
         cx.emit(CanvasEvent::Selected);
@@ -881,8 +910,16 @@ impl CanvasView {
     fn prepare(&mut self, bounds: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
         let before = self.viewport();
         self.bounds = bounds;
+        let revealing = self.revealing.take();
         if self.placed {
             self.keep_in_sight(before, window, cx);
+            let node = revealing.and_then(|id| self.scene.node_for(id));
+            if let Some(area) = node.map(|node| node.area) {
+                // What the pointer holds stays below it.
+                if matches!(self.gesture, Gesture::Idle | Gesture::Press { .. }) {
+                    self.reveal_now(area, window, cx);
+                }
+            }
         } else {
             self.placed = true;
             if let Some(area) = self.scene.area() {
@@ -1049,6 +1086,21 @@ impl Render for CanvasView {
                 .absolute()
                 .size_full(),
             )
+            // The map is painted. The keys go over the blocks, so for a screen
+            // reader it only has its name.
+            .children(self.map().map(|map| {
+                let place = map.place;
+                div()
+                    .id("overview")
+                    .test_support()
+                    .role(Role::Image)
+                    .aria_label("Overview")
+                    .absolute()
+                    .left(px(place.x))
+                    .top(px(place.y))
+                    .w(px(place.width))
+                    .h(px(place.height))
+            }))
             .children(hint)
             .children(notice)
             .children(self.render_search(appearance, cx))

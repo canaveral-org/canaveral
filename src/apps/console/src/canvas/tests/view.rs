@@ -730,17 +730,29 @@ fn only_what_shows_is_drawn(cx: &mut TestAppContext) {
             window.painted_quads().len()
         };
         let before = drawn(window, cx);
-        stage.view.update(cx, |view, cx| {
-            view.update(cx, |canvas| {
-                for id in 100..400 {
-                    let x = 5_000. + (id * 300) as f32;
-                    canvas
-                        .observe_block_at(BlockId(id), counter::KIND, BlockPosition { x, y: 0. })
-                        .unwrap();
-                }
+        let add = |ids: std::ops::Range<u64>, cx: &mut App| {
+            stage.view.update(cx, |view, cx| {
+                view.update(cx, |canvas| {
+                    for id in ids {
+                        let x = 5_000. + (id * 300) as f32;
+                        canvas
+                            .observe_block_at(
+                                BlockId(id),
+                                counter::KIND,
+                                BlockPosition { x, y: 0. },
+                            )
+                            .unwrap();
+                    }
+                });
             });
-        });
-        assert_eq!(drawn(window, cx), before);
+        };
+        // The first one that is out of sight brings the map, and each of the
+        // others is no more than a mark on it.
+        add(100..101, cx);
+        let with_map = drawn(window, cx);
+        add(101..400, cx);
+        let marks = drawn(window, cx).saturating_sub(with_map);
+        assert!(marks <= 299, "{marks} pieces for 299 blocks out of sight");
         keys(&["f"], window, cx);
         assert!(drawn(window, cx) > before);
     });
@@ -798,6 +810,49 @@ fn the_selected_block_stays_in_sight_when_the_view_gets_smaller(cx: &mut TestApp
         let away = readout(cx);
         resize(narrow, window, cx);
         assert_eq!(readout(cx), away);
+    });
+}
+
+#[gpui_kit::test]
+fn a_block_is_brought_into_sight_for_the_application(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let whole = window.viewport_size();
+        let reveal = |cx: &mut App| {
+            stage.view.update(cx, |view, cx| view.reveal(READOUT, cx));
+        };
+        let readout = |cx: &App| stage.view.read(cx).block_bounds(READOUT).unwrap();
+        let first = readout(cx);
+
+        // In sight already, so nothing moves.
+        reveal(cx);
+        window.render_frame(cx);
+        assert_eq!(readout(cx), first);
+
+        // In the same update as what takes the room, and without selecting it.
+        let narrow = first.right() - px(100.);
+        reveal(cx);
+        window.resize(size(narrow, whole.height));
+        window.bounds_changed(cx);
+        window.render_frame(cx);
+        assert!(readout(cx).right() < narrow);
+        assert_eq!(readout(cx).size, first.size);
+        assert!(stage.selection(cx).is_empty());
+
+        // Once is once: afterwards the canvas can be moved away from it.
+        let away = ScrollEvent {
+            position: readout(cx).center(),
+            delta: ScrollDelta::Pixels(point(whole.width * 2., px(0.))),
+            ..Default::default()
+        };
+        window.dispatch_event(PlatformInput::Scroll(away), cx);
+        window.render_frame(cx);
+        let away = readout(cx);
+        assert!(away.left() > narrow);
+        window.render_frame(cx);
+        assert_eq!(readout(cx), away);
+        reveal(cx);
+        window.render_frame(cx);
+        assert!(readout(cx).right() < narrow);
     });
 }
 

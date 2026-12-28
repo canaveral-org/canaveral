@@ -249,7 +249,6 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
                 "Find a block…",
                 "Show all",
                 "Select all",
-                "Undo: Nothing was changed.",
             ]
         );
         keys(&["down", "enter"], window, cx);
@@ -260,7 +259,7 @@ fn the_menu_of_an_empty_spot_has_the_commands_of_the_application(cx: &mut TestAp
         assert_eq!(stage.selection(cx).len(), 3);
         stage.view.update(cx, |view, cx| view.select(None, cx));
         stage.view.update(cx, |view, cx| view.zoom_to(0.5, cx));
-        keys(&["m", "down", "down", "enter"], window, cx);
+        keys(&["m", "down", "down", "down", "enter"], window, cx);
         assert_eq!(stage.view.read(cx).camera.zoom, 1.);
 
         stage

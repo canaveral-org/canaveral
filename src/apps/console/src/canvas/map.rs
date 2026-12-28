@@ -43,6 +43,20 @@ impl Map {
         Some(Self { place, area, scale })
     }
 
+    /// This map where it does not lie over `seen`, an area of the viewport: in
+    /// the other corner, or nowhere.
+    pub fn beside(self, seen: Rect) -> Option<Self> {
+        let left = Self {
+            place: Rect {
+                x: EDGE,
+                ..self.place
+            },
+            ..self
+        };
+        let clear = |map: &Self| !map.place.meets(&seen);
+        [self, left].into_iter().find(clear)
+    }
+
     /// An area of the canvas, on the map.
     pub fn project(&self, area: Rect) -> Rect {
         let (middle, center) = (self.place.center(), self.area.center());
@@ -55,7 +69,7 @@ impl Map {
     }
 
     /// The place on the canvas at a place on the map, or at the nearest one.
-    pub fn to_canvas(&self, at: Place) -> Place {
+    pub fn to_canvas(self, at: Place) -> Place {
         let within = self.place.grown(-INSET);
         let (middle, center) = (self.place.center(), self.area.center());
         point(
@@ -67,13 +81,7 @@ impl Map {
     /// Moves what shows so that the map does not cover this area, if there is
     /// room for that.
     pub fn uncover(&self, area: Rect, camera: Camera) -> Camera {
-        let start = camera.to_view(point(area.x, area.y));
-        let seen = Rect {
-            x: start.x,
-            y: start.y,
-            width: area.width * camera.zoom,
-            height: area.height * camera.zoom,
-        };
+        let seen = camera.project(area);
         let kept = self.place.grown(EDGE);
         if !seen.meets(&kept) {
             return camera;

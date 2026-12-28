@@ -92,9 +92,10 @@ fn key<A: Action, V: 'static>(
     on_key: &Rc<impl Fn(&mut V, SearchKey, &mut Window, &mut Context<V>) + 'static>,
     cx: &Context<V>,
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
-    let on_key = on_key.clone();
-    cx.listener(move |view, _: &A, window, cx| {
+    let (view, on_key) = (cx.weak_entity(), on_key.clone());
+    move |_, window, cx| {
         cx.stop_propagation();
-        on_key(view, key, window, cx);
-    })
+        // A view that is gone has no list to move in.
+        let _ = view.update(cx, |view, cx| on_key(view, key, window, cx));
+    }
 }

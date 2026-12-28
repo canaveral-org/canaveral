@@ -126,6 +126,17 @@ impl Camera {
         )
     }
 
+    /// Where an area of the canvas is in the viewport.
+    pub fn project(self, area: Rect) -> Rect {
+        let start = self.to_view(point(area.x, area.y));
+        Rect {
+            x: start.x,
+            y: start.y,
+            width: area.width * self.zoom,
+            height: area.height * self.zoom,
+        }
+    }
+
     pub fn to_canvas(self, at: Place) -> Place {
         point(
             at.x / self.zoom + self.origin.x,

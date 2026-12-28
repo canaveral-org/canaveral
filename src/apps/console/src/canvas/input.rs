@@ -553,7 +553,7 @@ impl CanvasView {
             (connect.pointer, connect.rest) = (None, None);
         }
         self.aim(Some(tip));
-        self.reveal(self.scene.nodes[tip.node].area, cx);
+        self.reveal_area(self.scene.nodes[tip.node].area, cx);
         let node = &self.scene.nodes[tip.node];
         let mut words = format!("{}, {}", node.visual.label, self.scene.dot(tip).port.name);
         if let Some(refusal) = self.refusal_of_target() {
@@ -606,7 +606,7 @@ impl CanvasView {
         );
         let area = Rect::between(self.scene.dot(line.start).at, self.scene.dot(line.end).at);
         self.say(words);
-        self.reveal(area, cx);
+        self.reveal_area(area, cx);
         cx.emit(CanvasEvent::Selected);
     }
 
