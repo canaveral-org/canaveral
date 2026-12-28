@@ -18131,6 +18131,7 @@ coverage:
         tests:
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::ingress_platform_retries_startup_after_a_local_failure
           - canaverald-bin::node_enrolment::executor::worker::ingress::tests::obsolete_ingress_cleanup_rotates_past_a_held_row
+          - canaverald-bin::node_enrolment::executor::worker::ingress::tests::packet_gate_closes_no_later_than_the_reactor
   - capabilities:
       - command:IssueIngressProjection
       - feature:ingress-exact-ready-backend-projection
@@ -18383,6 +18384,8 @@ coverage:
           - canaverald::ingress::http::tests::shared_http_bounds_headers_slow_reads_and_keep_alive
           - canaverald::ingress::http::tests::shared_http_refuses_fragments_in_the_raw_challenge_path
           - canaverald::ingress::http::tests::shared_http_acknowledges_only_after_all_binds_and_retries
+          - canaverald::ingress::http::tests::shared_http_holds_visitors_while_control_is_late_and_closes_with_the_lease
+          - canaverald::ingress::http::tests::shared_http_answers_a_late_request_after_the_next_answer
           - canaverald::ingress::http::tests::shared_http_two_nodes_answer_and_fenced_node_closes
           - canaverald::ingress::http::tests::shared_http_admission_stays_inside_the_node_connection_budget
       - job: core/foundation-store
