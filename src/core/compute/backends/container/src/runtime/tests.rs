@@ -400,6 +400,7 @@ fn replica() -> ReplicaSpec {
         image: format!("registry.example/test/image@sha256:{}", "a".repeat(64))
             .try_into()
             .unwrap(),
+        working_directory: None,
         command: vec!["/bin/process".into()],
         environment: BTreeMap::new(),
         limits: Limits {

@@ -1,0 +1,415 @@
+//! Every screen and every dialog, used with only a keyboard and read as a
+//! screen reader reads it. A screen joins by being a [`Route`]: the walk
+//! opens each dialog and menu that a button of the screen opens.
+
+mod common;
+
+use std::collections::{HashMap, HashSet, VecDeque};
+
+use canaveral_console::{
+    api::Session,
+    model::{route::Route, text},
+    shell::Shell,
+    window_options,
+};
+use canaveral_sdk::testing::FakeResponse;
+use common::{
+    nginx, open, press, settle,
+    shop::Shop,
+    visit,
+    walk::{self, Node, Tree},
+    Fixture, BUILDER, LAB, NODE_ONE, PROJECT, SERVICE, WAITING, WEB,
+};
+use gpui_kit::{
+    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
+};
+
+/// The screen to walk after `route`. A new screen does not compile until it
+/// has its place here, and its data in `Fixture::answer_every_read`.
+fn next(route: Route) -> Option<Route> {
+    let id = |id: &str| id.parse().unwrap();
+    let (lab, project) = (id(LAB), id(PROJECT));
+    Some(match route {
+        Route::Connection => Route::Account,
+        Route::Account => Route::Installation,
+        Route::Installation => Route::Organisations,
+        Route::Organisations => Route::Organisation(lab),
+        Route::Organisation(_) => Route::Nodes,
+        Route::Nodes => Route::Node(id(NODE_ONE)),
+        Route::Node(_) => Route::Placement,
+        Route::Placement => Route::Projects,
+        Route::Projects => Route::ProjectCanvas(lab, project),
+        Route::ProjectCanvas(..) => Route::Project(lab, project),
+        Route::Project(..) => Route::Services,
+        Route::Services => Route::NewService(lab, project),
+        Route::NewService(..) => Route::Service(lab, project, id(SERVICE)),
+        Route::Service(..) => Route::VirtualMachines,
+        Route::VirtualMachines => Route::Vm(lab, project, id(BUILDER)),
+        Route::Vm(..) => Route::Queue,
+        Route::Queue => Route::Ephemeral(lab, project, id(WAITING)),
+        Route::Ephemeral(..) => Route::Routes,
+        Route::Routes => Route::RouteDetail(lab, project, id(WEB)),
+        Route::RouteDetail(..) => Route::Databases,
+        Route::Databases => return None,
+    })
+}
+
+fn every_screen() -> impl Iterator<Item = Route> {
+    std::iter::successors(Some(Route::Connection), |route| next(*route))
+}
+
+async fn signed_in(cx: &mut TestAppContext) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_every_read(150);
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    (fixture, window, shell)
+}
+
+/// Makes the window as small as it gets, where the least is in view.
+fn smallest(cx: &mut TestAppContext, window: AnyWindowHandle) {
+    let size = window_options().window_min_size.unwrap();
+    VisualTestContext::from_window(window, cx).simulate_resize(size);
+    settle(cx);
+}
+
+/// Goes to each screen in turn and walks it.
+fn walk_screens(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity<Shell>) {
+    let mut problems = Vec::new();
+    for route in every_screen() {
+        visit(cx, window, shell, route);
+        let found = walk::problems(cx, window);
+        problems.extend(found.iter().map(|it| format!("{}: {it}", route.title())));
+    }
+    report(problems);
+}
+
+fn report(problems: Vec<String>) {
+    assert!(
+        problems.is_empty(),
+        "{} problems:\n{}",
+        problems.len(),
+        problems.join("\n")
+    );
+}
+
+#[test]
+fn the_walk_visits_every_screen_of_the_navigation() {
+    let walked: Vec<_> = every_screen().collect();
+    for route in Route::all() {
+        assert!(walked.contains(&route), "{route:?} is not walked");
+    }
+}
+
+#[gpui_kit::test]
+async fn every_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    walk_screens(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_signed_out_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    walk_screens(cx, window, &shell);
+}
+
+fn is_there(cx: &mut TestAppContext, window: AnyWindowHandle, button: &Node) -> bool {
+    let buttons = walk::buttons(&Tree::read(cx, window));
+    buttons
+        .iter()
+        .any(|it| it.element == button.element && it.name == button.name)
+}
+
+/// Brings back a button of the screen that another choice took away, such as
+/// a list that is shown now in place of a canvas. A choice changes the names
+/// of its buttons, so this presses those until the button is there.
+fn back_to(cx: &mut TestAppContext, window: AnyWindowHandle, at_first: &[Node], button: &Node) {
+    for choice in at_first {
+        let now = walk::buttons(&Tree::read(cx, window));
+        if now.iter().any(|it| it.element == button.element) {
+            return;
+        }
+        let changed = |it: &&Node| it.element == choice.element && it.name != choice.name;
+        if let Some(choice) = now.iter().find(changed) {
+            walk::go_to(cx, window, choice);
+            press(cx, window, &["enter"]);
+        }
+    }
+}
+
+/// Buttons that end what the walk needs: the second removes the profile in
+/// use. `tests/sign_in.rs` and `tests/profiles.rs` cover them.
+const NOT_PRESSED: &[&str] = &[text::SIGN_OUT];
+const NOT_PRESSED_ID: &str = "confirm-remove";
+
+#[gpui_kit::test]
+async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    let mut problems = Vec::new();
+    let (mut dialogs, mut menus, mut on_choices) = (0, 0, 0);
+    for route in every_screen() {
+        visit(cx, window, &shell, route);
+        let at_first = walk::buttons(&Tree::read(cx, window));
+        let mut waiting = VecDeque::from(at_first.clone());
+        let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
+        // The button that showed each of the ones that were not there at first.
+        let mut shown_by: HashMap<String, Node> = HashMap::new();
+        while let Some(button) = waiting.pop_front() {
+            if NOT_PRESSED.contains(&button.name.as_str())
+                || button.element.contains(NOT_PRESSED_ID)
+            {
+                continue;
+            }
+            let place = format!("{}, {}", route.title(), button.name);
+            if cx.update(|cx| shell.read(cx).route()) != route {
+                visit(cx, window, &shell, route);
+            }
+            let opener = shown_by.get(&button.element);
+            if let Some(opener) = opener.filter(|_| !is_there(cx, window, &button)) {
+                walk::go_to(cx, window, opener);
+                press(cx, window, &["enter"]);
+            } else if opener.is_none() {
+                back_to(cx, window, &at_first, &button);
+            }
+            if !walk::go_to(cx, window, &button) {
+                problems.push(format!("{place}: Tab does not reach it"));
+                continue;
+            }
+            press(cx, window, &["enter"]);
+            let tree = Tree::read(cx, window);
+            if tree.focused().is_none() {
+                problems.push(format!("{place}: the focus is lost after it"));
+            }
+            if tree.menu().is_some() {
+                menus += 1;
+                let found = walk::menu_problems(cx, window, &button, "enter");
+                problems.extend(found.iter().map(|it| format!("{place}: {it}")));
+                continue;
+            }
+            if tree.dialog().is_none() {
+                // It can have shown more of the same screen.
+                if cx.update(|cx| shell.read(cx).route()) == route {
+                    let mut more = walk::buttons(&tree);
+                    more.retain(|button| known.insert(button.element.clone()));
+                    if !more.is_empty() {
+                        let found = walk::problems(cx, window);
+                        problems.extend(found.iter().map(|it| format!("{place}: {it}")));
+                        // Now, because another button can take them away.
+                        for shown in more.into_iter().rev() {
+                            shown_by.insert(shown.element.clone(), button.clone());
+                            waiting.push_front(shown);
+                        }
+                    }
+                }
+                continue;
+            }
+            dialogs += 1;
+            // A choice does nothing with Enter, so the dialog gets it.
+            if tree
+                .focused()
+                .is_some_and(|node| node.role == "RadioButton")
+            {
+                on_choices += 1;
+                press(cx, window, &["enter"]);
+                if !common::dialog_open(cx, window) {
+                    problems.push(format!("{place}: Enter closes it without an answer"));
+                    continue;
+                }
+            }
+            let found = walk::problems(cx, window);
+            problems.extend(found.iter().map(|it| format!("{place}: {it}")));
+            press(cx, window, &["escape"]);
+            if common::dialog_open(cx, window) {
+                problems.push(format!("{place}: Escape does not close the dialog"));
+                cx.update_window(window, |_, window, cx| {
+                    canaveral_console::kit::close_dialog(window, cx);
+                    window.render_frame(cx);
+                })
+                .unwrap();
+                continue;
+            }
+            let tree = Tree::read(cx, window);
+            let back = tree.focused().map(|node| node.name.clone());
+            // To its button, or the one that showed it when that is gone.
+            let stays = match shown_by.get(&button.element) {
+                Some(opener) if !is_there(cx, window, &button) => opener,
+                _ => &button,
+            };
+            if back.as_deref() != Some(&stays.name) {
+                problems.push(format!("{place}: closing leaves the focus on {back:?}"));
+            }
+        }
+        assert!(
+            cx.update(|cx| Session::global(cx).read(cx).state().me().is_some()),
+            "{route:?} ended the session"
+        );
+    }
+    report(problems);
+    assert!(dialogs > 20, "only {dialogs} dialogs were opened");
+    assert!(on_choices > 0, "no dialog opened on a choice");
+    assert!(menus > 5, "only {menus} menus were opened");
+}
+
+/// The form shows most of itself once an image is looked up.
+#[gpui_kit::test]
+async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = signed_in(cx).await;
+    let found = FakeResponse::new(200, nginx());
+    fixture.api.reply("lookupImage", found);
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::NewService(lab, project));
+    let tree = Tree::read(cx, window);
+    let image = tree.nodes.iter().find(|node| node.role == "TextInput");
+    let image = image.expect("a field for the image");
+    assert!(walk::go_to(cx, window, image), "Tab does not reach it");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.input("nginx:1.29", cx);
+    })
+    .unwrap();
+    press(cx, window, &["enter"]);
+    let tree = Tree::read(cx, window);
+    let names: Vec<_> = tree.nodes.iter().map(|node| &node.name).collect();
+    let chosen = tree.nodes.iter().any(|node| node.role == "RadioButton");
+    assert!(chosen, "nothing was found: {names:?}");
+    let mut problems = walk::problems(cx, window);
+
+    // Each part of the settings opens by itself, the last one stays open.
+    for part in ["size", "ports", "command", "variables"] {
+        let buttons = walk::buttons(&Tree::read(cx, window));
+        let named = format!("\"{part}\"");
+        let head = buttons.iter().find(|it| it.element.contains(&named));
+        let head = head.unwrap_or_else(|| panic!("no {part}: {buttons:?}"));
+        assert!(walk::go_to(cx, window, head), "Tab does not reach {part}");
+        press(cx, window, &["enter"]);
+        let found = walk::problems(cx, window);
+        problems.extend(found.iter().map(|it| format!("with {part} open: {it}")));
+    }
+    for _ in 0..2 {
+        let buttons = walk::buttons(&Tree::read(cx, window));
+        let add = buttons
+            .iter()
+            .find(|it| it.element.contains("add-variable"));
+        assert!(walk::go_to(cx, window, add.expect("a variable is added")));
+        press(cx, window, &["enter"]);
+    }
+    let found = walk::problems(cx, window);
+    problems.extend(found.iter().map(|it| format!("with variables: {it}")));
+    report(problems);
+}
+
+/// Tab leads to the canvas as a whole. The keys within it are its own, so this
+/// uses what the walk of the screen leaves alone.
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    // An address, the service behind it and the volume of that service.
+    let shop = Shop::new(3);
+    for _ in 0..40 {
+        shop.answer(&fixture);
+        shop.answer_lists(&fixture);
+        fixture.answer_projects();
+        fixture.answer_project();
+    }
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
+    visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
+
+    let mut problems = Vec::new();
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("a canvas is on screen").clone();
+    assert!(walk::go_to(cx, window, &canvas), "Tab does not reach it");
+    press(cx, window, &["m"]);
+    let found = walk::menu_problems(cx, window, &canvas, "m");
+    problems.extend(found.iter().map(|it| format!("the canvas's menu: {it}")));
+
+    let (mut blocks, mut lines) = (HashSet::new(), HashSet::new());
+    for way in ["right", "down", "left", "up"].repeat(3) {
+        press(cx, window, &[way]);
+        let block = said(cx, window);
+        if !blocks.insert(block.clone()) {
+            continue;
+        }
+        // Its details are open beside it, and the keys still work on the canvas.
+        let details = Tree::read(cx, window);
+        let details = details
+            .nodes
+            .iter()
+            .find(|node| node.role == "Complementary");
+        let name = details.map_or("", |node| &node.name);
+        if name.is_empty() || !block.starts_with(name) {
+            problems.push(format!("{block}: its details are called {name:?}"));
+        }
+        if !on_canvas(cx, window, &canvas) {
+            problems.push(format!("{block}: selecting it takes the focus away"));
+        }
+        let found = walk::problems(cx, window);
+        problems.extend(found.iter().map(|it| format!("{block}: {it}")));
+        assert!(walk::go_to(cx, window, &canvas), "{block}: no way back");
+        press(cx, window, &["m"]);
+        let found = walk::menu_problems(cx, window, &canvas, "m");
+        problems.extend(found.iter().map(|it| format!("the menu of {block}: {it}")));
+
+        for _ in 0..2 {
+            press(cx, window, &["l"]);
+            let line = said(cx, window);
+            if !line.starts_with("Line from ") {
+                problems.push(format!("{block}: L says {line:?}"));
+            } else if lines.insert(line.clone()) {
+                press(cx, window, &["m"]);
+                let found = walk::menu_problems(cx, window, &canvas, "m");
+                problems.extend(found.iter().map(|it| format!("the menu of {line}: {it}")));
+            }
+        }
+        // The menu of a line selects only that line.
+        press(cx, window, &["escape", way]);
+    }
+    report(problems);
+    assert_eq!(blocks.len(), 3, "{blocks:?}");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+
+    // Escape leaves the details, and goes back to the canvas.
+    let tree = Tree::read(cx, window);
+    let buttons = walk::buttons(&tree);
+    let close = buttons.iter().find(|it| it.name == text::CLOSE);
+    let close = close.expect("the details can be closed");
+    assert!(walk::go_to(cx, window, close), "Tab does not reach it");
+    press(cx, window, &["escape"]);
+    assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
+    let tree = Tree::read(cx, window);
+    assert!(!tree.nodes.iter().any(|node| node.role == "Complementary"));
+
+    // Enter opens the screen of a block.
+    for way in ["right", "down", "left", "up"].repeat(3) {
+        press(cx, window, &[way]);
+        if said(cx, window).starts_with("web") {
+            break;
+        }
+    }
+    press(cx, window, &["enter"]);
+    let route = cx.update(|cx| shell.read(cx).route());
+    assert!(matches!(route, Route::Service(..)), "{route:?}");
+}
+
+/// What the canvas announced last.
+fn said(cx: &mut TestAppContext, window: AnyWindowHandle) -> String {
+    let tree = Tree::read(cx, window);
+    let region = tree
+        .nodes
+        .iter()
+        .find(|node| node.element.contains("canvas-announcement"));
+    region.map(|node| node.name.clone()).unwrap_or_default()
+}
+
+fn on_canvas(cx: &mut TestAppContext, window: AnyWindowHandle, canvas: &Node) -> bool {
+    Tree::read(cx, window).focus.as_ref() == Some(&canvas.id)
+}

@@ -84,7 +84,7 @@ pub fn replica_spec_with_volumes(
         let launch = match process {
             Ok(process) => Ok(process),
             Err(ImageProcessRefusal::Volumes) if !volumes.is_empty() => {
-                image.process_for_mounts(&volumes, None).map(Cow::Owned)
+                image.process_for_mounts(&volumes).map(Cow::Owned)
             }
             Err(refusal) => Err(refusal),
         }
@@ -92,7 +92,7 @@ pub fn replica_spec_with_volumes(
         // The Kubernetes override rule over the verified image config. The merged vector
         // is checked again with the rule the control API applies.
         let command = member.launch_arguments(&launch.entrypoint, &launch.cmd);
-        if !canaveral_domain::process_arguments_valid(&command) {
+        if !canaveral_domain::start_arguments_valid(&command) {
             return Err(LaunchRefusal::ProcessInvalid);
         }
         let mut environment = launch.environment.clone();
@@ -103,6 +103,14 @@ pub fn replica_spec_with_volumes(
                 .flatten()
                 .map(|variable| (variable.name.clone(), variable.value.clone())),
         );
+        if command
+            .first()
+            .is_some_and(|program| !program.contains('/'))
+        {
+            environment
+                .entry("PATH".into())
+                .or_insert_with(|| crate::spec::DEFAULT_PATH.into());
+        }
         containers.push(ContainerSpec {
             name: member
                 .name
@@ -111,6 +119,7 @@ pub fn replica_spec_with_volumes(
                 .map_err(|_| LaunchRefusal::InvalidMember)?,
             image: image.image_digest().clone(),
             command,
+            working_directory: launch.working_directory.clone(),
             environment,
             limits: Limits {
                 cpu_millis: member
@@ -203,6 +212,7 @@ mod tests {
             entrypoint: vec!["/bin/server".into()],
             cmd: vec!["--default".into()],
             environment: BTreeMap::from([("MODE".into(), "production".into())]),
+            working_directory: None,
         }
     }
 
@@ -233,6 +243,43 @@ mod tests {
             }]
         );
         assert!(container.volumes.is_empty() && container.secrets.is_empty());
+    }
+
+    /// A container finds a program without a path along `PATH`. The host
+    /// adds one only then, so containers that already run stay the same.
+    #[test]
+    fn a_program_without_a_path_starts_in_the_image_directory() {
+        let launch = |program: &str, path: Option<&str>| {
+            let mut process = process();
+            process.entrypoint = vec![program.into()];
+            process.working_directory = Some("/srv/app".into());
+            if let Some(path) = path {
+                process.environment.insert("PATH".into(), path.into());
+            }
+            let spec = replica_spec(&service(vec![member("web")]), &images(Ok(process)), 64);
+            let mut spec = spec.unwrap();
+            assert!(spec.validate());
+            spec.containers.remove(0)
+        };
+        let bare = launch("server", None);
+        assert_eq!(bare.command[0], "server");
+        assert_eq!(bare.working_directory.as_deref(), Some("/srv/app"));
+        assert_eq!(bare.environment["PATH"], crate::spec::DEFAULT_PATH);
+        assert_eq!(launch("server", Some("/opt")).environment["PATH"], "/opt");
+        for program in ["/bin/server", "./server"] {
+            assert!(!launch(program, None).environment.contains_key("PATH"));
+        }
+        // Arguments of the service take the place of the image's `Cmd`.
+        let mut shell = process();
+        (shell.entrypoint, shell.cmd) = (Vec::new(), vec!["/bin/sh".into()]);
+        let mut web = member("web");
+        (web.command, web.args) = (None, Some(vec!["sleep".into(), "100".into()]));
+        let spec = replica_spec(&service(vec![web]), &images(Ok(shell)), 64).unwrap();
+        assert_eq!(spec.containers[0].command, ["sleep", "100"]);
+        assert_eq!(
+            spec.containers[0].environment["PATH"],
+            crate::spec::DEFAULT_PATH
+        );
     }
 
     /// The service's own value wins over the image's, and the image keeps

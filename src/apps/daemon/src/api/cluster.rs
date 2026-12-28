@@ -33,6 +33,8 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::ExplainPlacement, Endpoint::Placement),
     (OperationId::ListNodes, Endpoint::Nodes),
     (OperationId::GetNodeUsage, Endpoint::NodeUsage),
+    (OperationId::GetWorkQueue, Endpoint::WorkQueue),
+    (OperationId::GetProjectWorkQueue, Endpoint::ProjectWorkQueue),
     (OperationId::ListNodeMetrics, Endpoint::NodesMetrics),
     (OperationId::GetNodeMetrics, Endpoint::NodeMetrics),
     (OperationId::GetJoinMaterial, Endpoint::JoinMaterial),
@@ -97,6 +99,8 @@ pub(super) async fn query<S: Store>(
         Endpoint::NodeDefaults => Read::Query(QueryKind::NodeDefaults),
         Endpoint::RecoveryKey => Read::Query(QueryKind::RecoveryKey),
         Endpoint::Placement => Read::Query(QueryKind::ExplainPlacement(placement_request(query)?)),
+        Endpoint::WorkQueue => Read::Query(QueryKind::WorkQueue),
+        Endpoint::ProjectWorkQueue => Read::Query(QueryKind::ProjectWorkQueue(ids.project()?)),
         Endpoint::NodeUsage => Read::Query(QueryKind::NodeUsage {
             node_id: required(ids.node_id)?,
         }),

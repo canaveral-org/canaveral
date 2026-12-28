@@ -26,7 +26,7 @@ fn main() {
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, render_pieces, FakeService, FakeSession, Snapshot};
+    use render::{render, render_pieces, FakeService, FakeSession, Snapshot, Step};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -89,7 +89,27 @@ fn main() {
         }
         images.push(image);
     }
-    println!("snapshot: drew {} images", images.len());
+    // With nothing selected on it, the canvas shows that it has the focus.
+    let edge = |steps: Vec<Step>| {
+        let appearance = Appearance::Light;
+        let image = render(&Snapshot {
+            route: render::detail("canvas").unwrap(),
+            appearance,
+            session: FakeSession::SignedIn,
+            service: FakeService::Mixed,
+            panel: false,
+            size: (1000, 700),
+            scale: 1.,
+            machines: None,
+            steps,
+            blocks: 12,
+        })
+        .unwrap();
+        *image.get_pixel(999, 400)
+    };
+    let focused = edge(vec![Step::Press("tab".into())]);
+    assert_ne!(edge(Vec::new()), focused, "the canvas hides the focus");
+    println!("snapshot: drew {} images", images.len() + 2);
     canvas_pictures();
 }
 
