@@ -11910,6 +11910,42 @@ coverage:
           - http::tenant_matrix
           - http::a_model_is_looked_up_before_anything_is_downloaded
   - capabilities:
+      - api:listModels
+      - api:getModel
+      - api:addModel
+      - api:setModelNodes
+      - api:removeModel
+      - cli:model add
+      - cli:model list
+      - cli:model show
+      - cli:model set-nodes
+      - cli:model remove
+      - error:model_in_use
+      - error:model_removing
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::model_cli_adds_follows_and_removes_a_model
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - command:AddModel
+      - command:SetModelNodes
+      - command:RemoveModel
+      - command:ReportModel
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::model_tests::only_an_operator_declares_and_only_the_node_reports
+          - canaveral_domain::apply::cluster_tests::model_tests::a_model_goes_only_after_every_node_deleted_its_copy
+          - canaveral_domain::apply::cluster_tests::model_tests::a_copy_that_is_wanted_again_is_fetched_again
+          - canaveral_domain::apply::cluster_tests::model_tests::byte_counts_leave_the_version_alone
+          - canaveral_domain::apply::cluster_tests::model_tests::a_removed_node_is_not_waited_for
+          - canaveral_domain::apply::cluster_tests::model_tests::invalid_declarations_are_refused
+          - canaveral_store::snapshot::models_and_their_copies_survive_restart_and_snapshot
+  - capabilities:
       - feature:model-publisher-listing
     checks:
       - job: core/storage-image

@@ -1411,7 +1411,58 @@ fn samples() -> Golden {
         name: "fixture-db".into(),
         engine: DatabaseEngine::Postgresql,
     };
+    let model_spec = ModelSpec {
+        repository: "example/tiny".into(),
+        revision: "0123456789abcdef0123456789abcdef01234567".into(),
+        license: Some("apache-2.0".into()),
+        files: vec![ModelFile {
+            path: "tiny.gguf".into(),
+            size_bytes: 40,
+            sha256: "ab".repeat(32),
+        }],
+    };
+    let reporter = NodeActor {
+        node_id: id,
+        incarnation: 1,
+    };
     let storage_mutations = [
+        (
+            Actor::Session(verifier),
+            Mutation::AddModel {
+                id,
+                spec: Box::new(model_spec.clone()),
+                nodes: vec![id],
+            },
+        ),
+        (
+            Actor::Session(verifier),
+            Mutation::SetModelNodes {
+                id,
+                nodes: vec![id],
+            },
+        ),
+        (Actor::Session(verifier), Mutation::RemoveModel { id }),
+        (
+            Actor::Node(reporter),
+            Mutation::ReportModel {
+                node: reporter,
+                id,
+                report: ModelReport::Held {
+                    progress: ModelProgress::Refused {
+                        reason: ModelRefusal::NotEnoughSpace,
+                    },
+                    in_use: false,
+                },
+            },
+        ),
+        (
+            Actor::Node(reporter),
+            Mutation::ReportModel {
+                node: reporter,
+                id,
+                report: ModelReport::Gone,
+            },
+        ),
         (
             Actor::Session(verifier),
             Mutation::CreateDatabase {
@@ -1599,6 +1650,16 @@ fn samples() -> Golden {
         }))
     });
     let resources = [
+        Resource::Model(Box::new(Model {
+            id,
+            version,
+            spec: model_spec,
+            removing: false,
+            copies: vec![ModelCopy {
+                progress: ModelProgress::Downloading { received_bytes: 7 },
+                ..ModelCopy::waiting(id)
+            }],
+        })),
         Resource::Database(Box::new(Database {
             id,
             project,

@@ -116,6 +116,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         | Mutation::IssueIngressProjection { node, .. }
         | Mutation::ConfirmIngressWithdrawal { node, .. }
         | Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
         | Mutation::ConfirmControlSet { node, .. } => {
             (*node == actor).then_some(RelayAuthority::OwnNode)
         }
@@ -192,6 +193,7 @@ fn reports_itself(actor: NodeActor, command: &CommandV2) -> bool {
         Mutation::IssueIngressProjection { node, .. }
         | Mutation::ConfirmIngressWithdrawal { node, .. }
         | Mutation::ObserveHost { node, .. }
+        | Mutation::ReportModel { node, .. }
         | Mutation::ConfirmControlSet { node, .. } => node == actor,
         _ => false,
     }
@@ -244,6 +246,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::DeclareProtectedHostLost { .. }
         | Mutation::RetireProtectedExecution { .. }
         | Mutation::ReportInventory { .. }
+        | Mutation::ReportModel { .. }
         | Mutation::ActivateNode { .. }
         | Mutation::PublishControlCa { .. }
         | Mutation::ReplaceNodeEnrolmentKey { .. }
@@ -283,6 +286,9 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         Mutation::EnrolNode { .. }
         | Mutation::ConfigureNode { .. }
         | Mutation::SetNodeDefaults { .. }
+        | Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
         | Mutation::CreateJoinToken { .. }
         | Mutation::RevokeJoinToken { .. }
         | Mutation::RemoveNode { .. }

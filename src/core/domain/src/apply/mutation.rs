@@ -294,7 +294,10 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
                 path: String::new(),
             });
         }
-        ObserveHost { .. } | ReportInventory { .. } | ConfirmControlSet { .. } => {
+        ObserveHost { .. }
+        | ReportInventory { .. }
+        | ReportModel { .. }
+        | ConfirmControlSet { .. } => {
             return Ok(Access {
                 action: Action::Internal,
                 target: Target::Public,
@@ -346,6 +349,13 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
             Target::Installation,
             &[],
         ),
+        AddModel { id, .. } => (route(OperationId::AddModel), Target::Installation, &[id]),
+        SetModelNodes { id, .. } => (
+            route(OperationId::SetModelNodes),
+            Target::Installation,
+            &[id],
+        ),
+        RemoveModel { id } => (route(OperationId::RemoveModel), Target::Installation, &[id]),
         CreateJoinToken { id, .. } => (
             route(OperationId::CreateJoinToken),
             Target::Installation,
@@ -642,6 +652,10 @@ pub(super) fn prepare_under(
             *time,
             action,
         ),
+        Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
+        | Mutation::ReportModel { .. } => storage::models::prepare(reader, command),
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }

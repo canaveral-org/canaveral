@@ -560,11 +560,25 @@ fn conforms(root: &Value, schema: &Value, value: &Value) -> bool {
                 format => panic!("unsupported format {format}"),
             },
             "pattern" => match constraint.as_str().unwrap() {
-                "^[a-f0-9]{64}$" => value.as_str().is_some_and(|s| {
-                    s.len() == 64
-                        && s.bytes()
-                            .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
-                }),
+                pattern @ ("^[a-f0-9]{64}$" | "^[0-9a-f]{64}$" | "^[0-9a-f]{40}$") => {
+                    let length = if pattern.contains("{40}") { 40 } else { 64 };
+                    value.as_str().is_some_and(|s| {
+                        s.len() == length
+                            && s.bytes()
+                                .all(|ch| ch.is_ascii_hexdigit() && !ch.is_ascii_uppercase())
+                    })
+                }
+                "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$" => value
+                    .as_str()
+                    .and_then(|s| s.split_once('/'))
+                    .is_some_and(|(owner, name)| {
+                        [owner, name].into_iter().all(|part| {
+                            part.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+                                && part
+                                    .bytes()
+                                    .all(|ch| ch.is_ascii_alphanumeric() || b"._-".contains(&ch))
+                        })
+                    }),
                 r"[^\s]" => value
                     .as_str()
                     .is_some_and(|s| s.chars().any(|ch| !ch.is_whitespace())),
@@ -713,6 +727,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::Model(value) => ("ModelResource", object(Collection::Models, value.id)),
             Resource::Database(value) => (
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
@@ -776,7 +791,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "{schema}: {frame}"
             );
         } else {
-            assert_eq!(schema, "Account");
+            assert!(matches!(schema, "Account" | "ModelResource"));
         }
     }
     assert_eq!(
@@ -785,6 +800,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "EphemeralRequest",
             "VmResource",
             "DatabaseResource",
+            "ModelResource",
             "VolumeResource",
             "ServiceResource",
             "RouteResource",

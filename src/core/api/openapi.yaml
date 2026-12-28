@@ -218,6 +218,8 @@ components:
             - properties:
                 code:
                   enum:
+                  - model_in_use
+                  - model_removing
                   - volume_shrink
                   - volume_topology_unsupported
                   - volume_quota
@@ -2436,6 +2438,8 @@ components:
       - ephemeral_unsatisfiable
       - ephemeral_admission_changed
       - internal
+      - model_in_use
+      - model_removing
       - model_not_found
       - model_publisher_unavailable
       - unavailable
@@ -3407,6 +3411,24 @@ components:
       description: The full commit. A branch or tag can move to other files, so it is refused.
       pattern: ^[0-9a-f]{40}$
       type: string
+    ModelCopy:
+      additionalProperties: false
+      properties:
+        inUse:
+          type: boolean
+        nodeId:
+          $ref: '#/components/schemas/Id'
+        progress:
+          $ref: '#/components/schemas/ModelProgress'
+        removing:
+          description: The node has been told to delete its copy.
+          type: boolean
+      required:
+      - nodeId
+      - progress
+      - inUse
+      - removing
+      type: object
     ModelFile:
       additionalProperties: false
       properties:
@@ -3456,12 +3478,157 @@ components:
       - needsAccount
       - files
       type: object
+    ModelNodes:
+      additionalProperties: false
+      properties:
+        nodes:
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 64
+          minItems: 1
+          type: array
+          uniqueItems: true
+      required:
+      - nodes
+      type: object
+    ModelPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/ModelResource'
+          type: array
+        nextCursor:
+          anyOf:
+          - $ref: '#/components/schemas/Cursor'
+          - type: 'null'
+        watchCursor:
+          type: 'null'
+      required:
+      - items
+      - nextCursor
+      - watchCursor
+      type: object
+    ModelProgress:
+      additionalProperties: false
+      description: receivedBytes comes with downloading, and reason with refused.
+      properties:
+        reason:
+          $ref: '#/components/schemas/ModelRefusal'
+        receivedBytes:
+          maximum: 9007199254740991
+          minimum: 0
+          type: integer
+        status:
+          enum:
+          - waiting
+          - downloading
+          - ready
+          - refused
+          type: string
+      required:
+      - status
+      type: object
+    ModelPut:
+      additionalProperties: false
+      properties:
+        files:
+          description: In path order, each path once.
+          items:
+            $ref: '#/components/schemas/ModelFile'
+          maxItems: 32
+          minItems: 1
+          type: array
+        license:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The licence as published, or null when the publisher states none.
+        nodes:
+          items:
+            $ref: '#/components/schemas/Id'
+          maxItems: 64
+          minItems: 1
+          type: array
+          uniqueItems: true
+        repository:
+          $ref: '#/components/schemas/ModelRepository'
+        revision:
+          $ref: '#/components/schemas/ModelCommit'
+      required:
+      - repository
+      - revision
+      - license
+      - files
+      - nodes
+      type: object
+    ModelRefusal:
+      enum:
+      - not_enough_space
+      - checksum_mismatch
+      - needs_account
+      - not_found
+      - host_not_allowed
+      - publisher_unavailable
+      - storage_failed
+      type: string
     ModelRepository:
       description: The published name, as owner/name.
       maxLength: 193
       minLength: 3
       pattern: ^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*$
       type: string
+    ModelResource:
+      additionalProperties: false
+      properties:
+        copies:
+          items:
+            $ref: '#/components/schemas/ModelCopy'
+          type: array
+        id:
+          $ref: '#/components/schemas/Id'
+        removing:
+          type: boolean
+        spec:
+          $ref: '#/components/schemas/ModelSpec'
+        version:
+          $ref: '#/components/schemas/Version'
+      required:
+      - id
+      - version
+      - spec
+      - removing
+      - copies
+      type: object
+    ModelSpec:
+      additionalProperties: false
+      properties:
+        files:
+          description: In path order, each path once.
+          items:
+            $ref: '#/components/schemas/ModelFile'
+          maxItems: 32
+          minItems: 1
+          type: array
+        license:
+          anyOf:
+          - maxLength: 256
+            minLength: 1
+            type: string
+          - type: 'null'
+          description: The licence as published, or null when the publisher states none.
+        repository:
+          $ref: '#/components/schemas/ModelRepository'
+        revision:
+          $ref: '#/components/schemas/ModelCommit'
+      required:
+      - repository
+      - revision
+      - license
+      - files
+      type: object
     Name:
       maxLength: 128
       minLength: 1
@@ -7574,6 +7741,260 @@ paths:
         - operator
         scope: installation
       x-domain-binding: NodeLocal::ModelListing
+  /models:
+    get:
+      operationId: listModels
+      parameters:
+      - $ref: '#/components/parameters/ListCursor'
+      - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelPage'
+          description: Success
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '410':
+          $ref: '#/components/responses/Problem410'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: List the AI models of the installation
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::List(Models)
+  /models/{modelId}:
+    delete:
+      description: The model stays listed as removing until every node has deleted its copy. This is refused while a node uses the model.
+      operationId: removeModel
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      responses:
+        '204':
+          description: Completed
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Remove an AI model from every node
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::RemoveModel
+    get:
+      operationId: getModel
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Read an AI model and the state of its copies
+      x-authorization:
+      - action: read_node
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: QueryKind::Get(Models)
+    parameters:
+    - in: path
+      name: modelId
+      required: true
+      schema:
+        $ref: '#/components/schemas/Id'
+    patch:
+      description: A node that is left out deletes its copy. This is refused while that node uses the model.
+      operationId: setModelNodes
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelNodes'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '412':
+          $ref: '#/components/responses/Problem412'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '428':
+          $ref: '#/components/responses/Problem428'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Choose the nodes that hold an AI model
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::SetModelNodes
+    put:
+      description: Send what the look-up showed, with only the wanted files. Each node checks every file against its checksum.
+      operationId: addModel
+      parameters:
+      - $ref: '#/components/parameters/OperationId'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ModelPut'
+        required: true
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModelResource'
+          description: Success
+          headers:
+            ETag:
+              schema:
+                pattern: ^"[1-9][0-9]*"$
+                type: string
+        '400':
+          $ref: '#/components/responses/Problem400'
+        '401':
+          $ref: '#/components/responses/Problem401'
+        '403':
+          $ref: '#/components/responses/Problem403'
+        '404':
+          $ref: '#/components/responses/Problem404'
+        '405':
+          $ref: '#/components/responses/Problem405'
+        '408':
+          $ref: '#/components/responses/Problem408'
+        '409':
+          $ref: '#/components/responses/Problem409'
+        '413':
+          $ref: '#/components/responses/Problem413'
+        '415':
+          $ref: '#/components/responses/Problem415'
+        '429':
+          $ref: '#/components/responses/Problem429'
+        '500':
+          $ref: '#/components/responses/Problem500'
+        '503':
+          $ref: '#/components/responses/Problem503'
+      security:
+      - sessionCookie: []
+      - sessionBearer: []
+      summary: Add an AI model to chosen nodes
+      x-authorization:
+      - action: manage_cluster
+        actors:
+        - operator
+        scope: installation
+      x-domain-binding: Mutation::AddModel
   /nodes:
     get:
       description: Each active control node with a published CA carries one entry in the cluster trust bundle.

@@ -1974,6 +1974,10 @@ fn access_case(mutation: &Mutation) -> Option<AccessCase> {
         | Mutation::AcceptSetup { .. }
         | Mutation::SignIn { .. }
         | Mutation::SignOut
+        | Mutation::AddModel { .. }
+        | Mutation::SetModelNodes { .. }
+        | Mutation::RemoveModel { .. }
+        | Mutation::ReportModel { .. }
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateVolume { .. }
@@ -4776,6 +4780,8 @@ mod permanent_tests;
 
 #[path = "database_tests.rs"]
 mod database_tests;
+#[path = "model_tests.rs"]
+mod model_tests;
 #[path = "project_role_tests.rs"]
 mod project_role_tests;
 #[path = "storage_tests.rs"]

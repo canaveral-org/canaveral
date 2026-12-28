@@ -3887,6 +3887,28 @@ impl Fits for Me {
 pub type ModelCommit = String;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelCopy {
+    #[serde(rename = "inUse")]
+    pub in_use: bool,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "progress")]
+    pub progress: ModelProgress,
+    #[serde(rename = "removing")]
+    pub removing: bool,
+}
+
+impl Fits for ModelCopy {
+    fn fits(&self) -> bool {
+        true
+            && self.in_use.fits()
+            && self.node_id.fits()
+            && self.progress.fits()
+            && self.removing.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ModelFile {
     #[serde(rename = "path")]
     pub path: String,
@@ -3930,7 +3952,151 @@ impl Fits for ModelListing {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelNodes {
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<Id>,
+}
+
+impl Fits for ModelNodes {
+    fn fits(&self) -> bool {
+        true
+            && self.nodes.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelPage {
+    #[serde(rename = "items")]
+    pub items: Vec<ModelResource>,
+    #[serde(rename = "nextCursor")]
+    pub next_cursor: Option<Cursor>,
+    #[serde(rename = "watchCursor")]
+    pub watch_cursor: (),
+}
+
+impl Fits for ModelPage {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+            && self.next_cursor.fits()
+            && self.watch_cursor.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelProgress {
+    #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<ModelRefusal>,
+    #[serde(rename = "receivedBytes", default, skip_serializing_if = "Option::is_none")]
+    pub received_bytes: Option<u64>,
+    #[serde(rename = "status")]
+    pub status: ModelProgressStatus,
+}
+
+impl Fits for ModelProgress {
+    fn fits(&self) -> bool {
+        true
+            && self.reason.fits()
+            && self.received_bytes.fits()
+            && self.status.fits()
+    }
+}
+
+string_enum! {
+    ModelProgressStatus {
+        Waiting => "waiting",
+        Downloading => "downloading",
+        Ready => "ready",
+        Refused => "refused",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelPut {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "nodes")]
+    pub nodes: Vec<Id>,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelPut {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.nodes.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
+
+string_enum! {
+    ModelRefusal {
+        NotEnoughSpace => "not_enough_space",
+        ChecksumMismatch => "checksum_mismatch",
+        NeedsAccount => "needs_account",
+        NotFound => "not_found",
+        HostNotAllowed => "host_not_allowed",
+        PublisherUnavailable => "publisher_unavailable",
+        StorageFailed => "storage_failed",
+    }
+}
+
 pub type ModelRepository = String;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelResource {
+    #[serde(rename = "copies")]
+    pub copies: Vec<ModelCopy>,
+    #[serde(rename = "id")]
+    pub id: Id,
+    #[serde(rename = "removing")]
+    pub removing: bool,
+    #[serde(rename = "spec")]
+    pub spec: ModelSpec,
+    #[serde(rename = "version")]
+    pub version: Version,
+}
+
+impl Fits for ModelResource {
+    fn fits(&self) -> bool {
+        true
+            && self.copies.fits()
+            && self.id.fits()
+            && self.removing.fits()
+            && self.spec.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelSpec {
+    #[serde(rename = "files")]
+    pub files: Vec<ModelFile>,
+    #[serde(rename = "license")]
+    pub license: Option<String>,
+    #[serde(rename = "repository")]
+    pub repository: ModelRepository,
+    #[serde(rename = "revision")]
+    pub revision: ModelCommit,
+}
+
+impl Fits for ModelSpec {
+    fn fits(&self) -> bool {
+        true
+            && self.files.fits()
+            && self.license.fits()
+            && self.repository.fits()
+            && self.revision.fits()
+    }
+}
 
 pub type Name = String;
 
@@ -7792,9 +7958,18 @@ pub fn round_trip(
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
         "Me" => again::<Me>(value),
         "ModelCommit" => again::<ModelCommit>(value),
+        "ModelCopy" => again::<ModelCopy>(value),
         "ModelFile" => again::<ModelFile>(value),
         "ModelListing" => again::<ModelListing>(value),
+        "ModelNodes" => again::<ModelNodes>(value),
+        "ModelPage" => again::<ModelPage>(value),
+        "ModelProgress" => again::<ModelProgress>(value),
+        "ModelProgressStatus" => again::<ModelProgressStatus>(value),
+        "ModelPut" => again::<ModelPut>(value),
+        "ModelRefusal" => again::<ModelRefusal>(value),
         "ModelRepository" => again::<ModelRepository>(value),
+        "ModelResource" => again::<ModelResource>(value),
+        "ModelSpec" => again::<ModelSpec>(value),
         "Name" => again::<Name>(value),
         "NamePatch" => again::<NamePatch>(value),
         "NetworkControl" => again::<NetworkControl>(value),

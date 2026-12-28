@@ -1,10 +1,11 @@
-//! The old-reader gate for service volume destinations.
+//! The old-reader gate for the records of AI models, and the replay of
+//! service edits from before volume destinations.
 
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_volume_destinations as before_gate, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_models as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
+    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -145,7 +146,7 @@ async fn service_volume_edits_replay_the_rule_of_the_original_entry() {
     store.shutdown().await.unwrap();
 
     keep_only_the_log(&lost, &source);
-    set_schema(&lost, before_gate::SCHEMA_VERSION);
+    set_schema(&lost, before_volume_destinations::SCHEMA_VERSION);
     let store = SqliteStore::open(&lost, marker).await.unwrap();
     store.barrier().await.unwrap();
     assert_eq!(committed_rows(&store).await, rejected);

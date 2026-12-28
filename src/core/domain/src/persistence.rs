@@ -175,6 +175,30 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::Database(_))) => {
             return Err("invalid database row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                id,
+            })),
+            Record::Resource(Resource::Model(model)),
+        ) if *id == model.id && model.valid() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Models,
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::Model(_))) => {
+            return Err("invalid model row in snapshot");
+        }
         (RecordKey::DatabaseName(_, name), Record::DatabaseName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {

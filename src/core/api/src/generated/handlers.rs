@@ -19,6 +19,33 @@ use super::operations::{operation, OperationId};
 use crate::server::{self, BoxedCall, BoxedFuture, Context, RawRequest, Registrar};
 use crate::Problem;
 
+/// `addModel`: PUT /models/{modelId}.
+pub trait AddModel: Send + Sync {
+    fn add_model(&self, cx: &Context, params: AddModelParams, body: AddModelRequest) -> impl Future<Output = Result<AddModelResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `addModel`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_add_model<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl AddModel + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.add_model(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::AddModel), call);
+}
+
 /// `bindDatabase`: PATCH /organisations/{organisationId}/projects/{projectId}/databases/{resourceId}.
 pub trait BindDatabase: Send + Sync {
     fn bind_database(&self, cx: &Context, params: BindDatabaseParams, body: BindDatabaseRequest) -> impl Future<Output = Result<BindDatabaseResponse, Problem>> + Send;
@@ -1319,6 +1346,29 @@ pub fn register_get_me<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<im
     registrar.add(operation(OperationId::GetMe), call);
 }
 
+/// `getModel`: GET /models/{modelId}.
+pub trait GetModel: Send + Sync {
+    fn get_model(&self, cx: &Context, params: GetModelParams) -> impl Future<Output = Result<GetModelResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `getModel`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_get_model<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl GetModel + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.get_model(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::GetModel), call);
+}
+
 /// `getNode`: GET /nodes/{nodeId}.
 pub trait GetNode: Send + Sync {
     fn get_node(&self, cx: &Context, params: GetNodeParams) -> impl Future<Output = Result<GetNodeResponse, Problem>> + Send;
@@ -2006,6 +2056,29 @@ pub fn register_list_join_tokens<R: Registrar + ?Sized>(registrar: &mut R, handl
     registrar.add(operation(OperationId::ListJoinTokens), call);
 }
 
+/// `listModels`: GET /models.
+pub trait ListModels: Send + Sync {
+    fn list_models(&self, cx: &Context, params: ListModelsParams) -> impl Future<Output = Result<ListModelsResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `listModels`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_list_models<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl ListModels + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.list_models(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::ListModels), call);
+}
+
 /// `listNodes`: GET /nodes.
 pub trait ListNodes: Send + Sync {
     fn list_nodes(&self, cx: &Context, params: ListNodesParams) -> impl Future<Output = Result<ListNodesResponse, Problem>> + Send;
@@ -2498,6 +2571,29 @@ pub fn register_release_ephemeral<R: Registrar + ?Sized>(registrar: &mut R, hand
     registrar.add(operation(OperationId::ReleaseEphemeral), call);
 }
 
+/// `removeModel`: DELETE /models/{modelId}.
+pub trait RemoveModel: Send + Sync {
+    fn remove_model(&self, cx: &Context, params: RemoveModelParams) -> impl Future<Output = Result<RemoveModelResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `removeModel`: decodes and validates its parameters, calls it and encodes the result.
+pub fn register_remove_model<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl RemoveModel + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.remove_model(&cx, params).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::RemoveModel), call);
+}
+
 /// `removeNode`: DELETE /nodes/{nodeId}.
 pub trait RemoveNode: Send + Sync {
     fn remove_node(&self, cx: &Context, params: RemoveNodeParams) -> impl Future<Output = Result<RemoveNodeResponse, Problem>> + Send;
@@ -2758,6 +2854,33 @@ pub fn register_set_ingress_permission<R: Registrar + ?Sized>(registrar: &mut R,
         })
     });
     registrar.add(operation(OperationId::SetIngressPermission), call);
+}
+
+/// `setModelNodes`: PATCH /models/{modelId}.
+pub trait SetModelNodes: Send + Sync {
+    fn set_model_nodes(&self, cx: &Context, params: SetModelNodesParams, body: SetModelNodesRequest) -> impl Future<Output = Result<SetModelNodesResponse, Problem>> + Send;
+}
+
+/// Registers `handler` for `setModelNodes`: decodes and validates its parameters and body, calls it and encodes the result.
+pub fn register_set_model_nodes<R: Registrar + ?Sized>(registrar: &mut R, handler: Arc<impl SetModelNodes + 'static>) {
+    let call: BoxedCall = Arc::new(move |cx: Context, request: RawRequest| -> BoxedFuture {
+        let handler = Arc::clone(&handler);
+        Box::pin(async move {
+            let params = match server::params(cx.operation, &request) {
+                Ok(params) => params,
+                Err(problem) => return server::problem(problem),
+            };
+            let body = match server::body(&request) {
+                Ok(body) => body,
+                Err(problem) => return server::problem(problem),
+            };
+            match handler.set_model_nodes(&cx, params, body).await {
+                Ok(response) => server::success(response.status(), response.to_json()),
+                Err(problem) => server::problem(problem),
+            }
+        })
+    });
+    registrar.add(operation(OperationId::SetModelNodes), call);
 }
 
 /// `setNodeDefaults`: PATCH /installation/node-defaults.
@@ -3282,12 +3405,13 @@ pub fn register_network<R: Registrar + ?Sized, H: NetworkApi + 'static>(registra
 
 /// Every `storage` operation the API registers: implement each trait and
 /// pass the handler to [`register_storage`].
-pub trait StorageApi: BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes + LookUpModel {}
+pub trait StorageApi: AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListVolumes + LookUpModel + RemoveModel + SetModelNodes {}
 
-impl<T: ?Sized + BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListVolumes + LookUpModel> StorageApi for T {}
+impl<T: ?Sized + AddModel + BindDatabase + ClearVolumeHold + CreateDatabase + CreateVolume + DeleteVolume + DiscardVolumeCopy + GetDatabase + GetModel + GetVolume + GetVolumeRecovery + GrowVolume + ListDatabases + ListModels + ListVolumes + LookUpModel + RemoveModel + SetModelNodes> StorageApi for T {}
 
 /// Registers every `storage` operation of `handler`.
 pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registrar: &mut R, handler: Arc<H>) {
+    register_add_model(registrar, Arc::clone(&handler));
     register_bind_database(registrar, Arc::clone(&handler));
     register_clear_volume_hold(registrar, Arc::clone(&handler));
     register_create_database(registrar, Arc::clone(&handler));
@@ -3295,10 +3419,14 @@ pub fn register_storage<R: Registrar + ?Sized, H: StorageApi + 'static>(registra
     register_delete_volume(registrar, Arc::clone(&handler));
     register_discard_volume_copy(registrar, Arc::clone(&handler));
     register_get_database(registrar, Arc::clone(&handler));
+    register_get_model(registrar, Arc::clone(&handler));
     register_get_volume(registrar, Arc::clone(&handler));
     register_get_volume_recovery(registrar, Arc::clone(&handler));
     register_grow_volume(registrar, Arc::clone(&handler));
     register_list_databases(registrar, Arc::clone(&handler));
+    register_list_models(registrar, Arc::clone(&handler));
     register_list_volumes(registrar, Arc::clone(&handler));
     register_look_up_model(registrar, Arc::clone(&handler));
+    register_remove_model(registrar, Arc::clone(&handler));
+    register_set_model_nodes(registrar, Arc::clone(&handler));
 }
