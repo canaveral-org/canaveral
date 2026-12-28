@@ -6,7 +6,11 @@ mod common;
 mod revocation;
 
 use canaveral_console::{
-    model::{errors, route::Route, text::nodes as words},
+    model::{
+        errors,
+        route::Route,
+        text::{map, nodes as words},
+    },
     screens::{change_dialog::Stage, node::NodeScreen},
     shell::Shell,
 };
@@ -86,9 +90,8 @@ async fn an_operator_lists_the_nodes_and_opens_one(cx: &mut TestAppContext) {
     let (window, shell) = on_nodes(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "Node One, Active · control, vm, container · aarch64",
-        "Node Two, Active · vm, container · aarch64",
-        &words::open("Node One"),
+        "Node One. Runs the cluster · 8 CPUs · 16 GB. Healthy. Processor 19% reserved. Memory 13% reserved. Disk 100 of 200 GB used",
+        "Node Two. 8 CPUs · 16 GB. Healthy.",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
@@ -131,7 +134,7 @@ async fn only_an_operator_reads_the_nodes(cx: &mut TestAppContext) {
         visit(cx, window, &shell, route);
         let tree = spoken(cx, window);
         assert!(tree.contains(&words::operator_only()[0]), "{tree}");
-        for action in [words::EDIT, words::REMOVE, words::OPEN, "Explain"] {
+        for action in [words::EDIT, words::REMOVE, map::ADD, "Explain"] {
             assert!(!tree.contains(&format!(r#""label": "{action}""#)), "{tree}");
         }
     }

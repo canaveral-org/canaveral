@@ -685,7 +685,7 @@ impl Database {
             .gate_fault
             .swap(true, std::sync::atomic::Ordering::AcqRel)
         {
-            eprintln!("consensus gate refused at persistence; Raft is stopping");
+            tracing::error!("consensus gate refused at persistence; Raft is stopping");
         }
     }
 

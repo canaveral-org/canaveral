@@ -2,7 +2,12 @@ use rustix::{
     fs::{self, SeekFrom, XattrFlags},
     io::Errno,
 };
-use std::{fs::File, io, os::unix::fs::FileExt};
+use std::{
+    fs::File,
+    io,
+    os::unix::fs::FileExt,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 #[cfg(target_os = "linux")]
@@ -13,6 +18,10 @@ const ABSENT_XATTR: Errno = Errno::NOATTR;
 const FORMAT_MARKER: &str = "user.canaveral.service-filesystem";
 const FORMATTING: &[u8] = b"ext4-v1:formatting";
 const FORMATTED: &[u8] = b"ext4-v1:ready";
+/// Every service volume is mounted on its own directory of this name.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) const MOUNT_PREFIX: &str = "service-volume-";
+
 pub(super) fn prepare_ext4(
     disk: &File,
     uuid: Uuid,
@@ -76,6 +85,68 @@ pub(super) fn private_mount(info: &str, id: u64) -> bool {
         })
 }
 
+/// The volume mounts right under mount `parent`: each mount's ID, its
+/// directory name and its device numbers.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn volume_mounts(info: &str, parent: u64) -> Vec<(u64, &str, &str)> {
+    info.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_ascii_whitespace();
+            let id = fields.next()?.parse().ok()?;
+            let above: u64 = fields.next()?.parse().ok()?;
+            let device = fields.next()?;
+            let whole = fields.next()? == "/";
+            let (_, name) = fields.next()?.rsplit_once('/')?;
+            (above == parent && whole && name.starts_with(MOUNT_PREFIX))
+                .then_some((id, name, device))
+        })
+        .collect()
+}
+
+/// Flush the volume mounted at `mount`, or hold it for good.
+///
+/// The kernel reports lost writes to one flush only. The next flush succeeds,
+/// also in a new process, so only a file outside the volume can remember it.
+/// The file exists before the flush: a crash during it counts as a failure,
+/// and a disk without room for the file refuses before anything is lost.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn flush_or_hold(
+    mount: &Path,
+    flush: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    not_held(mount)?;
+    let hold = hold_file(mount);
+    File::create_new(&hold)?;
+    if let Err(error) = flush() {
+        tracing::warn!(%error, "could not flush a service volume");
+        return Err(held(mount));
+    }
+    std::fs::remove_file(hold)
+}
+
+/// Refuse a volume with lost writes until an operator deletes its hold file.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) fn not_held(mount: &Path) -> io::Result<()> {
+    if hold_file(mount).try_exists()? {
+        return Err(held(mount));
+    }
+    Ok(())
+}
+
+fn held(mount: &Path) -> io::Error {
+    io::Error::other(format!(
+        "the last writes to this volume may be lost, so it stays mounted at {}. Free space on \
+         the disk and copy what you still need from there. To release the volume without those \
+         writes, delete {}",
+        mount.display(),
+        hold_file(mount).display(),
+    ))
+}
+
+fn hold_file(mount: &Path) -> PathBuf {
+    mount.with_extension("unflushed")
+}
+
 pub(super) fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -87,6 +158,33 @@ mod tests {
     fn write_header(disk: &File, uuid: Uuid) -> io::Result<()> {
         disk.write_all_at(&[0x53, 0xef], 1024 + 0x38)?;
         disk.write_all_at(uuid.as_bytes(), 1024 + 0x68)
+    }
+
+    #[test]
+    fn a_failed_flush_holds_the_volume_until_an_operator_accepts_the_loss() {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().join("service-volume-a1");
+        flush_or_hold(&mount, || Ok(())).unwrap();
+        not_held(&mount).unwrap();
+
+        let error = flush_or_hold(&mount, || Err(Errno::IO.into())).unwrap_err();
+        // The next flush would succeed, so it must not be tried.
+        let again = flush_or_hold(&mount, || panic!("flushed a held volume")).unwrap_err();
+        assert_eq!(error.to_string(), again.to_string());
+        assert!(not_held(&mount).is_err());
+        not_held(&root.path().join("service-volume-b2")).unwrap();
+
+        // The message names the one step that accepts the loss.
+        let message = again.to_string();
+        std::fs::remove_file(message.rsplit_once("delete ").unwrap().1).unwrap();
+        flush_or_hold(&mount, || Ok(())).unwrap();
+    }
+
+    #[test]
+    fn a_volume_without_room_for_its_hold_is_not_flushed() {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().join("missing/service-volume-a1");
+        assert!(flush_or_hold(&mount, || panic!("nothing would remember a failure")).is_err());
     }
 
     #[test]
@@ -140,6 +238,18 @@ mod tests {
         disk.set_len(1 << 20).unwrap();
         write_header(&disk, uuid).unwrap();
         assert!(prepare_ext4(&disk, uuid, || panic!("unmarked disk contains data")).is_err());
+    }
+
+    #[test]
+    fn only_whole_volume_mounts_right_under_the_root_are_found() {
+        let info = "\
+14 1 0:12 / /srv/mounts rw - ext4 /dev/test rw
+20 14 7:3 / /srv/mounts/service-volume-a1 rw - ext4 /dev/loop3 rw
+21 14 7:4 / /srv/mounts/cache rw - ext4 /dev/loop4 rw
+22 14 7:5 /data /srv/mounts/service-volume-b2 rw - ext4 /dev/loop5 rw
+23 20 7:6 / /srv/mounts/service-volume-a1/service-volume-c3 rw - ext4 /dev/loop6 rw
+";
+        assert_eq!(volume_mounts(info, 14), [(20, "service-volume-a1", "7:3")]);
     }
 
     #[test]
