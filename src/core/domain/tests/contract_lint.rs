@@ -46,9 +46,8 @@ fn actors() -> Vec<Actor> {
             "organisation_owner",
             session(Some(OrganisationRole::Owner), None),
         ),
-        ("project_owner", session(member, Some(ProjectRole::Owner))),
+        ("project_admin", session(member, Some(ProjectRole::Admin))),
         ("member", session(member, Some(ProjectRole::Member))),
-        ("viewer", session(member, Some(ProjectRole::Viewer))),
         ("foreign_organisation_owner", session(None, None)),
         (
             "project_key",
@@ -337,6 +336,7 @@ fn contract_lint() {
                     || matches!(
                         id,
                         "manageVm"
+                            | "manageVolume"
                             | "manageService"
                             | "manageRoute"
                             | "verifyHostname"
@@ -456,7 +456,7 @@ fn project_use_requires_member_or_owner() {
     for actor in actors() {
         assert_eq!(
             authorise(actor.principal, Action::UseProject, Visibility::Visible).is_ok(),
-            matches!(actor.name, "project_owner" | "member"),
+            matches!(actor.name, "project_admin" | "member"),
             "{}",
             actor.name
         );
@@ -672,6 +672,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::ProjectRoleChange(_) => unreachable!("role changes have no watch frame"),
             Resource::ProjectKey(value) => (
                 "ProjectKey",
                 object(

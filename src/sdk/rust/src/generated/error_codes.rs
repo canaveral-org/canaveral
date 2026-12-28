@@ -174,6 +174,8 @@ pub enum ErrorCode {
     InvalidRequest,
     /// `io`
     Io,
+    /// `last_admin`
+    LastAdmin,
     /// `last_control_node`
     LastControlNode,
     /// `last_owner`
@@ -411,6 +413,7 @@ impl ErrorCode {
         Self::InvalidPath,
         Self::InvalidRequest,
         Self::Io,
+        Self::LastAdmin,
         Self::LastControlNode,
         Self::LastOwner,
         Self::LeaseKeyAlreadyIssued,
@@ -572,6 +575,7 @@ impl ErrorCode {
             Self::InvalidPath => "invalid_path",
             Self::InvalidRequest => "invalid_request",
             Self::Io => "io",
+            Self::LastAdmin => "last_admin",
             Self::LastControlNode => "last_control_node",
             Self::LastOwner => "last_owner",
             Self::LeaseKeyAlreadyIssued => "lease_key_already_issued",
@@ -736,6 +740,7 @@ impl From<&str> for ErrorCode {
             "invalid_path" => Self::InvalidPath,
             "invalid_request" => Self::InvalidRequest,
             "io" => Self::Io,
+            "last_admin" => Self::LastAdmin,
             "last_control_node" => Self::LastControlNode,
             "last_owner" => Self::LastOwner,
             "lease_key_already_issued" => Self::LeaseKeyAlreadyIssued,

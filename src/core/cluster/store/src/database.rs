@@ -1400,6 +1400,7 @@ fn migrate(
             // Format 57 gates managed database declarations and bindings.
             // Format 58 gates the rule that only project owners build.
             // Format 59 gates service volume destinations.
+            // Format 60 gates the project admin rule and role history.
             // Format 65 gates volume names, managers and usage.
             // None of them changes the SQLite tables.
             56..=65 => {
