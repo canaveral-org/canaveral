@@ -2820,6 +2820,14 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for the variable of a secret before schema 89.
+            if !rules.secret_variables()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.secrets)
+                        .any(|secret| secret.environment_variable.is_some()))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Before schema 66, so was a route's HTTP redirect choice.
             if !rules.route_redirects()
                 && matches!(
