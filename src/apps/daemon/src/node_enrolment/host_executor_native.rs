@@ -490,11 +490,50 @@ async fn enrolled_container_reopens_its_managed_volume_after_an_executor_restart
     run(Case::VolumeAfterRestart).await;
 }
 
+#[tokio::test]
+#[ignore = "requires the prepared Linux host executor fixture and a private mount root"]
+async fn enrolled_container_ends_by_itself_when_its_service_is_stopped() {
+    run(Case::VolumeAfterStop).await;
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Case {
     Renewal,
     VolumeAfterExit,
     VolumeAfterRestart,
+    VolumeAfterStop,
+}
+
+/// Stops or starts a service, as an edit of that one setting.
+async fn set_stopped(store: &impl Store, operator: Actor, object: Object, stopped: bool) {
+    let read = Query {
+        actor: operator,
+        at: now(),
+        kind: QueryKind::Get(Subject::Object(object)),
+    };
+    let View::Resource(Resource::Permanent(row)) = store.read(read).await.unwrap().unwrap().value
+    else {
+        panic!("the service is gone")
+    };
+    let command = CommandV2 {
+        actor: operator,
+        at: now(),
+        operation: Some(Operation {
+            id: Uuid::new_v4(),
+            fingerprint: Fingerprint::of(format!("stopped {stopped}").as_bytes()),
+        }),
+        if_match: Some(row.version),
+        mutation: Mutation::EditPermanent {
+            object,
+            patch: serde_json::json!({"workload":{"config":{"stopped":stopped}}}),
+            manager: PermanentManager::Direct,
+        },
+    };
+    let result = store.propose(Command::V2(command)).await.unwrap();
+    assert!(
+        matches!(result, Outcome::V1(Applied::Resource(_))),
+        "{result:?}"
+    );
 }
 
 /// The one volume the fixture's executor has mounted.
@@ -804,10 +843,10 @@ async fn run(case: Case) {
                             secrets: vec![],
                             command: managed.then(|| vec!["/hello".into()]),
                             args: managed.then(|| {
-                                vec![if case == Case::VolumeAfterRestart {
-                                    "persist-hold"
-                                } else {
-                                    "persist"
+                                vec![match case {
+                                    Case::VolumeAfterRestart => "persist-hold",
+                                    Case::VolumeAfterStop => "persist-term",
+                                    _ => "persist",
                                 }
                                 .into()]
                             }),
@@ -946,12 +985,18 @@ async fn run(case: Case) {
         } else {
             (Some(start()), None)
         };
-        // The restart kills the first run, so no exit of its own is reported.
-        let exits: &[u32] = if case == Case::VolumeAfterRestart {
-            &[0]
-        } else {
+        // A restart kills the first run, and a stopped service asks it to end,
+        // so no exit of its own is reported.
+        let exits: &[u32] = if case == Case::VolumeAfterExit {
             &[42, 0]
+        } else {
+            &[0]
         };
+        // The stop, then the start, of the one case that has them.
+        let mut asks = vec![false, true];
+        if case != Case::VolumeAfterStop {
+            asks.clear();
+        }
         let mut exited = Vec::new();
         let mut writers = std::collections::BTreeSet::new();
         let mut copy_id = None;
@@ -1074,6 +1119,18 @@ async fn run(case: Case) {
                     .step(&fixture.store, true, Some(&imports), None)
                     .await
                     .unwrap();
+                let due = match asks.as_slice() {
+                    [_, _] => {
+                        mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
+                    }
+                    [_] => mounted_volume(&root).is_none(),
+                    _ => false,
+                };
+                if due {
+                    let stopped = asks.pop().unwrap();
+                    println!("asking for a service with stopped = {stopped}");
+                    set_stopped(&*fixture.store, fixture.operator, object, stopped).await;
+                }
                 // Before allocation only control can observe the empty slot.
                 let view = fixture
                     .store

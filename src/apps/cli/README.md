@@ -74,6 +74,7 @@ an SSH port forward.
 | `usage` | What machines and services really use |
 | `environment`, `queue`, `placement` | Ephemeral environments |
 | `permanent`, `service`, `ingress` | VMs, services and routes (preview) |
+| `stack` | A whole app from one file (preview) |
 | `database`, `volume` | Storage (preview) |
 | `mcp` | [MCP server](src/mcp/README.md) |
 
@@ -123,3 +124,6 @@ viewers may already have lost the rights it lists.
 On exit 8, repeat the same command with `--operation-id <id>` from the message
 within 24 hours. It is applied at most once. Setup, login and logout cannot be
 repeated this way. Read the current state instead, for example with `whoami`.
+`stack apply` takes no operation ID. Run the same command again to continue.
+It asks before it removes or stops something. Without a terminal, look at
+`stack plan` first and add `--yes`.
