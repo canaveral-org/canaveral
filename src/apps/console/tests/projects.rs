@@ -196,6 +196,9 @@ async fn a_card_says_that_its_project_could_not_be_read(cx: &mut TestAppContext)
     for expected in [&unread, "Open project Example Docs, Nothing in it yet"] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    let aloud = common::said_aloud(cx, window);
+    let once = "Could not read what is in 1 project";
+    assert!(aloud.iter().any(|said| said == once), "{aloud:?}");
     // The project itself opens all the same.
     fixture.answer_project();
     fixture.answer_empty_projects();
