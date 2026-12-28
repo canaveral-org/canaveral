@@ -630,6 +630,39 @@ async fn the_map_rests_while_another_screen_is_open(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+async fn a_machine_that_was_out_of_sight_does_not_show_old_numbers(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    fixture.answer_cluster(2);
+    let (window, shell) = on_map(cx, &fixture).await;
+    let machine = Route::Node(machine_id(1).parse().unwrap());
+    let answer = || fixture.answer_machine(2, &machine_id(1));
+    answer();
+    click(cx, window, format!("open-{}", machine_id(1)));
+    let used = "Processor 44% in use, 13% reserved. Memory ";
+    assert_spoken(&spoken(cx, window), &[used]);
+
+    visit(cx, window, &shell, Route::Connection);
+    for _ in 0..4 {
+        fixture.answer_cluster(2);
+        answer();
+        cx.executor().advance_clock(Duration::from_secs(15));
+        settle(cx);
+    }
+    // One step, so that no answer can land before the first frame.
+    let tree = cx
+        .update_window(window, |_, window, cx| {
+            shell.update(cx, |shell, cx| shell.go_to(machine, window, cx));
+            window.render_frame(cx);
+            window.debug_a11y_tree_json().unwrap()
+        })
+        .unwrap();
+    assert_spoken(&tree, &[r#""role": "Complementary""#]);
+    assert!(!tree.contains("% in use"), "{tree}");
+    settle(cx);
+    assert_spoken(&spoken(cx, window), &[used]);
+}
+
+#[gpui_kit::test]
 async fn coming_back_to_the_map_does_not_hurry_a_read_that_failed(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture

@@ -8209,6 +8209,16 @@ coverage:
           - session::a_change_with_an_unknown_outcome_is_sent_again_as_itself
           - session::dropping_a_task_aborts_its_request
   - capabilities:
+      - feature:console-local-service-port
+    checks:
+      - job: core/console
+        tests:
+          - local_ports::an_open_port_reaches_the_service_until_it_is_closed
+          - local_ports::a_port_says_why_it_waits_and_why_it_closed
+          - local_ports::ports_close_when_the_person_signs_out
+          - local_ports::ports_close_with_the_sign_in_that_opened_them
+          - local_ports::a_port_that_hears_of_the_end_of_the_session_ends_it
+  - capabilities:
       - feature:console-error-wording
     checks:
       - job: core/console
@@ -8365,6 +8375,7 @@ coverage:
           - cluster_map::a_machine_says_how_much_of_it_each_app_takes
           - cluster_map::without_access_to_its_use_an_app_has_only_what_it_reserves
           - cluster_map::a_failed_read_of_what_apps_use_can_be_repeated
+          - cluster_map::a_machine_that_was_out_of_sight_does_not_show_old_numbers
           - canaveral_console::model::fills::tests::each_app_is_a_part_of_the_machine_and_the_biggest_is_first
           - canaveral_console::model::fills::tests::what_is_not_measured_is_not_made_up
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
