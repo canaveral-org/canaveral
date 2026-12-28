@@ -19,6 +19,8 @@ use crate::model::palette::{Appearance, Palette, Rgb};
 
 /// Below this zoom a block shows only its name and state, larger.
 const OVERVIEW: f32 = 0.55;
+/// Below this zoom a state has a shape of its own, because its word is small.
+const SHAPES: f32 = 0.75;
 /// Below this zoom a name would be too small to read.
 pub(super) const NAMELESS: f32 = 0.3;
 
@@ -812,7 +814,7 @@ impl Pen<'_> {
                 width: side,
                 height: side,
             });
-            let inside = if *tone == Tone::Active {
+            let inside = if matches!(tone, Tone::Active | Tone::Warning) {
                 color
             } else {
                 self.colors.card
@@ -887,7 +889,7 @@ impl Pen<'_> {
                         window.paint_quad(fill(whole, color).corner_radii(px(radius)));
                     });
             }
-            _ if self.camera.zoom >= OVERVIEW => self.circle(at, radius, color, 0., color),
+            _ if self.camera.zoom >= SHAPES => self.circle(at, radius, color, 0., color),
             Tone::Warning | Tone::Danger => {
                 let mut path = PathBuilder::fill();
                 let place = |x: f32, y: f32| {

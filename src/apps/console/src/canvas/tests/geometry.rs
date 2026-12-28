@@ -2,7 +2,7 @@ use gpui_kit::point;
 
 use super::super::{
     geometry::{runs, snap, Camera, End, Guide, Rect, Route},
-    Side,
+    BlockRow, Side,
 };
 
 const BLOCK: Rect = Rect {
@@ -89,6 +89,12 @@ fn a_value_that_was_not_measured_leaves_a_gap() {
     let parts: Vec<_> = runs(&values).collect();
     assert_eq!(parts, [(1, &[1., 2.][..]), (5, &[0.][..])]);
     assert_eq!(runs(&[f32::NAN; 3]).count(), 0);
+
+    // Its text is only shaped again when something changed.
+    let chart = |values: &[f32]| BlockRow::Chart(values.to_vec());
+    assert_eq!(chart(&values), chart(&values));
+    assert_ne!(chart(&values), chart(&[f32::NAN; 7]));
+    assert_ne!(chart(&values), chart(&values[..6]));
 }
 
 #[test]

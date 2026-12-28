@@ -229,6 +229,7 @@ impl CanvasView {
             }
             _ => None,
         };
+        let hovered_port = self.hovered_port.map(|tip| self.scene.endpoint(tip));
         let before: Vec<_> = self.scene.nodes.iter().map(|node| node.id).collect();
         self.scene = Scene::new(&self.canvas, std::mem::take(&mut self.scene));
         let shown = |id: BlockId| self.scene.node(id).is_some();
@@ -249,9 +250,10 @@ impl CanvasView {
         self.selected_line = self
             .selected_line
             .filter(|&id| self.scene.lines.iter().any(|line| line.id == id));
-        self.hovered = None;
-        self.hovered_port = None;
-        self.port_refusal = None;
+        // The pointer may rest on a block while its data changes.
+        self.hovered = self.hovered.filter(|&id| self.scene.node(id).is_some());
+        self.hovered_port = hovered_port.and_then(|port| self.scene.tip(&port));
+        self.port_refusal = self.hovered_port.and_then(|tip| self.refusal_from(tip));
 
         let stopped = match &self.gesture {
             Gesture::Connect(connect) => match self.scene.tip(&connect.start) {
@@ -479,6 +481,12 @@ impl CanvasView {
             Ok(moved) => cx.emit(CanvasEvent::Moved(moved)),
             Err(refusal) => self.refuse(refusal),
         }
+    }
+
+    /// Why no line may start at this port.
+    pub(super) fn refusal_from(&self, port: Tip) -> Option<Refusal> {
+        let block = self.scene.nodes[port.node].id;
+        self.canvas.action(block, Action::ConnectFrom).err()
     }
 
     /// Starts a line at a port, or says why not.

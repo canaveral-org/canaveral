@@ -33,7 +33,7 @@ use super::{
     geometry::{Place, Rect, GRID},
     scene::Tip,
     view::{CanvasEvent, CanvasView, Drag, Gesture},
-    Action, BlockId, ConnectionState, Refusal,
+    BlockId, ConnectionState, Refusal,
 };
 
 /// How far a pressed pointer moves before it is a drag.
@@ -258,10 +258,7 @@ impl CanvasView {
             return;
         }
         if port != self.hovered_port {
-            self.port_refusal = port.and_then(|tip| {
-                let block = self.scene.nodes[tip.node].id;
-                self.canvas.action(block, Action::ConnectFrom).err()
-            });
+            self.port_refusal = port.and_then(|tip| self.refusal_from(tip));
         }
         self.hovered_port = port;
         self.hovered = block;

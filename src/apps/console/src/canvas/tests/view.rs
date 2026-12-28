@@ -761,6 +761,11 @@ fn a_port_without_a_line_shows_when_its_block_is_in_use(cx: &mut TestAppContext)
         window.simulate_mouse_move(stage.on(COUNTER, 60., 30., cx), cx);
         let both = drawn(window, cx) - rest;
         assert!(both > 0);
+        stage.refresh(cx);
+        assert_eq!(drawn(window, cx), rest + both, "new data hides nothing");
+        window.simulate_mouse_move(stage.on(COUNTER, 240., 28., cx), cx);
+        stage.refresh(cx);
+        assert!(stage.view.read(cx).hovered_port.is_some());
         window.simulate_mouse_move(stage.on(COUNTER, 300., 150., cx), cx);
         assert_eq!(drawn(window, cx), rest);
 

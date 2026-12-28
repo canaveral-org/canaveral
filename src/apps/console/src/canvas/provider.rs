@@ -80,7 +80,8 @@ pub struct BlockVisual {
     /// Shown below the detail, in this order.
     pub rows: Vec<BlockRow>,
     pub state: Option<BlockState>,
-    /// How each running copy does, as squares beside the state. More than
+    /// How each copy does, as squares beside the state. One that is active
+    /// or has a warning runs, and is filled; the others are open. More than
     /// [`Self::MOST_COPIES`] are not drawn, so the state should count them.
     pub copies: Vec<Tone>,
     /// Not real yet: the block gets a dashed edge.
@@ -91,7 +92,7 @@ impl BlockVisual {
     pub const MOST_COPIES: usize = 8;
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum BlockRow {
     Text {
         name: String,
@@ -106,6 +107,30 @@ pub enum BlockRow {
     /// Recent values, oldest first. The highest and lowest set the scale. A
     /// value that is not a number was not measured and leaves a gap.
     Chart(Vec<f32>),
+}
+
+/// A gap in a chart equals a gap, so a block that did not change is equal.
+impl PartialEq for BlockRow {
+    fn eq(&self, other: &Self) -> bool {
+        let same = |a: &f32, b: &f32| a.to_bits() == b.to_bits();
+        match (self, other) {
+            (Self::Text { name: a, value: b }, Self::Text { name: c, value: d }) => {
+                (a, b) == (c, d)
+            }
+            (
+                Self::Meter { name, value, share },
+                Self::Meter {
+                    name: other_name,
+                    value: other_value,
+                    share: other_share,
+                },
+            ) => (name, value) == (other_name, other_value) && same(share, other_share),
+            (Self::Chart(a), Self::Chart(b)) => {
+                a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+            }
+            _ => false,
+        }
+    }
 }
 
 /// The live state, in words and with a mark.
