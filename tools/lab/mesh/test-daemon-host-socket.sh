@@ -53,7 +53,7 @@ wait_for() {
 
 chmod 0755 "$scratch"
 control_dir="$scratch/a" member_dir="$scratch/b"
-mkdir -p "$control_dir/runtime" "$control_dir/adapter" "$member_dir/runtime" "$member_dir/adapter"
+mkdir -p "$control_dir/runtime" "$control_dir/adapter" "$member_dir/runtime"
 mkdir "$scratch/pins-a"
 mount -t bpf -o mode=0700 bpf "$scratch/pins-a"
 printf 'Daemon mesh fixture operator password\n' >"$scratch/password"
@@ -117,7 +117,7 @@ prepare_link() {
 
 # Enters only the host's network, so that what it mounts stays after it ends.
 member_network() {
-  nsenter --net="/run/netns/$host_b" -- "$daemon" --output json host-network "$1" --namespace "/run/netns/$mesh_b" \
+  nsenter --net="/run/netns/${from:-$host_b}" -- "$daemon" --output json host-network "$1" --namespace "/run/netns/$mesh_b" \
     --runtime-dir "$scratch/network-b" --state-dir "$member_dir" --daemon-account "$account_name"
 }
 no_member_network() {
@@ -252,12 +252,59 @@ kill -0 "$worker_pid"
 grep -q mesh_link_replaced "$scratch/member-worker.log"
 echo 'ASSERT DAEMON_MESH_HOST_SOCKET_REPLACED_LINK'
 
-# A worker that dies cannot drop what waits for a handshake. Root does.
-kill -KILL "$worker_pid"
-wait "$worker_pid" 2>/dev/null || true
-(($(sockets "$host_b") > 0))
-[[ $(member_network close | jq .closed) == true ]]
-(($(sockets "$host_b") == 0))
-start_member_worker
+# A killed worker cannot drop a packet that waits for a handshake, and the
+# packet would leave after the grant has ended. What systemd runs after the
+# worker takes the link down. Count data packets where they arrive.
+ip netns exec "$host_a" nft -f - <<'EOF'
+table inet late {
+  counter data { }
+  chain input {
+    type filter hook input priority 0
+    udp dport 51820 @th,64,8 4 udp length > 40 counter name data
+  }
+}
+EOF
+data_packets() {
+  ip netns exec "$host_a" nft -j list counter inet late data | jq '.nftables[] | .counter? // empty | .packets'
+}
+replaced_links() {
+  grep -c mesh_link_replaced "$scratch/member-worker.log"
+}
+opened_anew() {
+  (($(replaced_links) > replaced)) && member_status | jq -e '.mesh.gate == "open"' >/dev/null
+}
+late_packets() {
+  wait_for 60 traffic
+  replaced=$(replaced_links)
+  ip netns exec "$host_b" nft 'table inet cable { chain output { type filter hook output priority 0; udp dport 51820 drop; }; }'
+  # A new link has no session, so WireGuard holds the packet.
+  ip -n "$mesh_b" link del cnvwg0
+  member_network prepare >/dev/null
+  wait_for 30 opened_anew
+  if ping_peer "$mesh_b" "$a_overlay"; then
+    return 1
+  fi
+  kill -KILL "$worker_pid"
+  wait "$worker_pid" 2>/dev/null || true
+  "$@"
+  kill -STOP "$control_pid"
+  sleep 25 # longer than any grant
+  before=$(data_packets)
+  ip netns exec "$host_b" nft delete table inet cable
+  sleep 12 # WireGuard tries a handshake every five seconds.
+  late=$(($(data_packets) - before))
+  kill -CONT "$control_pid"
+  start_member_worker
+}
+after_worker() {
+  (($(sockets "$host_b") > 0))
+  # systemd runs this inside the mesh namespace.
+  [[ $(from=$mesh_b member_network close | jq .closed) == true ]]
+  (($(sockets "$host_b") == 0))
+}
+late_packets true
+((late > 0))
+late_packets after_worker
+((late == 0))
 wait_for 60 traffic
 echo 'ASSERT DAEMON_MESH_HOST_NETWORK_CLOSED'

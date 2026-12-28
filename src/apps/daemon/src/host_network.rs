@@ -6,6 +6,9 @@ use crate::Failure;
 use clap::{Args, ValueEnum};
 use std::path::PathBuf;
 
+const NAMESPACE: &str = "/run/netns/canaveral";
+const LISTEN_PORT: u16 = 51820;
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Action {
     /// Say what this machine lacks, and change nothing.
@@ -23,7 +26,7 @@ enum Action {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) struct HostNetwork {
     action: Action,
-    #[arg(long, default_value = "/run/netns/canaveral")]
+    #[arg(long, default_value = NAMESPACE)]
     namespace: PathBuf,
     /// Directory for the mesh worker's BPF file system.
     #[arg(long, default_value = "/run/canaveral-network")]
@@ -35,7 +38,7 @@ pub(crate) struct HostNetwork {
     daemon_account: String,
     #[arg(long, default_value = "cnvwg0")]
     interface: String,
-    #[arg(long, default_value_t = 51820)]
+    #[arg(long, default_value_t = LISTEN_PORT)]
     listen_port: u16,
 }
 
@@ -86,13 +89,13 @@ impl HostNetwork {
         };
         match self.action {
             Action::Check => {
-                self.check(mark.is_some())?;
+                check(self.listen_port, mark.is_some())?;
                 Ok(serde_json::json!({"ready": true}))
             }
             Action::Prepare => {
                 let (account, owner) = owner()?;
                 if !there {
-                    self.check(false)?;
+                    check(self.listen_port, false)?;
                 }
                 let created = prepare_namespace(&self.namespace).map_err(failed)?;
                 bpf::mount(&pins, &account).map_err(failed)?;
@@ -119,34 +122,46 @@ impl HostNetwork {
             }
         }
     }
+}
 
-    /// Every reason this machine cannot carry project networks, at once.
-    /// Once `linked`, this host's own link holds the port.
-    fn check(&self, linked: bool) -> Result<(), Failure> {
-        let mut problems = canaveral_mesh::linux::missing_kernel_features()
-            .map_err(|error| Failure::Startup(format!("host network: {error}")))?;
-        let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
-        problems.extend(overlapping_networks(&routes).into_iter().map(|(name, network)| {
-            let pool = canaveral_network::PROJECT_ROUTING_POOL;
-            format!(
-                "This machine's network {network} on {name} overlaps {}/{}, which Canaveral gives to projects.",
-                pool.base, pool.prefix
-            )
-        }));
-        if let Some(error) = free_port(self.listen_port).err().filter(|_| !linked) {
-            problems.push(format!(
-                "UDP port {} is not free for the mesh: {error}. Stop what uses it.",
-                self.listen_port
-            ));
-        }
-        if problems.is_empty() {
-            Ok(())
-        } else {
-            Err(Failure::Startup(format!(
-                "this machine cannot carry project networks:\n{}",
-                problems.join("\n")
-            )))
-        }
+/// Refuse a machine that cannot carry project networks. One that has the
+/// network already can.
+#[cfg(feature = "installer")]
+pub(crate) fn suitable() -> Result<(), Failure> {
+    #[cfg(target_os = "linux")]
+    if !std::path::Path::new(NAMESPACE).exists() {
+        check(LISTEN_PORT, false)?;
+    }
+    Ok(())
+}
+
+/// Every reason this machine cannot carry project networks, at once.
+/// Once `linked`, this host's own link holds the port.
+#[cfg(target_os = "linux")]
+fn check(port: u16, linked: bool) -> Result<(), Failure> {
+    let mut problems = canaveral_mesh::linux::missing_kernel_features()
+        .map_err(|error| Failure::Startup(format!("host network: {error}")))?;
+    let routes = std::fs::read_to_string("/proc/net/route").unwrap_or_default();
+    problems.extend(overlapping_networks(&routes).into_iter().map(|(name, network)| {
+        let pool = canaveral_network::PROJECT_ROUTING_POOL;
+        format!(
+            "This machine's network {network} on {name} overlaps {}/{}, which Canaveral gives to projects.",
+            pool.base, pool.prefix
+        )
+    }));
+    if let Some(error) = free_port(port).err().filter(|_| !linked) {
+        problems.push(format!(
+            "UDP port {} is not free for the mesh: {error}. Stop what uses it.",
+            port
+        ));
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(Failure::Startup(format!(
+            "this machine cannot carry project networks:\n{}",
+            problems.join("\n")
+        )))
     }
 }
 

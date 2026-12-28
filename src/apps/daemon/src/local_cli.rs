@@ -175,9 +175,15 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             .map(Some)
         }
         #[cfg(feature = "installer")]
-        Operation::Installer(command) => command
-            .run()
-            .map_err(|error| Failure::Startup(error.to_string())),
+        Operation::Installer(command) => {
+            // Say what this machine lacks before anything changes.
+            if command.manages_mesh() {
+                crate::host_network::suitable()?;
+            }
+            command
+                .run()
+                .map_err(|error| Failure::Startup(error.to_string()))
+        }
         Operation::Serve(serve) => {
             Box::pin(serve.run(args.output)).await?;
             Ok(None)

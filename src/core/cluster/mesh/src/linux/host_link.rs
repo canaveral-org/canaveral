@@ -62,31 +62,31 @@ pub fn remove_host_link(namespace: &Path, interface: &str, owner: &str) -> io::R
 }
 
 /// The owner's mark on `interface` in the namespace, empty on a link without
-/// one, or `None` without a link.
+/// one, or `None` without a link. The caller may be in that namespace.
 pub fn host_link_mark(namespace: &Path, interface: &str) -> io::Result<Option<String>> {
-    inside(&open_namespace(namespace)?, || {
+    inside(&any_namespace(namespace)?.into(), || {
         Ok(netlink::link(interface)?.map(|link| link.owner))
     })
 }
 
 /// Take the owner's link down, which also drops what waits in it for a
 /// handshake. The next mesh worker brings it up. Returns whether it was there.
+/// The caller may be in that namespace, as what systemd runs after the worker is.
 pub fn close_host_link(namespace: &Path, interface: &str, owner: &str) -> io::Result<bool> {
-    inside(&open_namespace(namespace)?, || match wire::owned_wireguard(
-        netlink::link(interface)?,
-        interface,
-        owner,
-    )? {
-        Some(index) => {
-            netlink::route()?.command(
-                wire::NEW_LINK,
-                0,
-                &wire::link_request(index, Some(false)),
-            )?;
-            Ok(true)
-        }
-        None => Ok(false),
-    })
+    inside(
+        &any_namespace(namespace)?.into(),
+        || match wire::owned_wireguard(netlink::link(interface)?, interface, owner)? {
+            Some(index) => {
+                netlink::route()?.command(
+                    wire::NEW_LINK,
+                    0,
+                    &wire::link_request(index, Some(false)),
+                )?;
+                Ok(true)
+            }
+            None => Ok(false),
+        },
+    )
 }
 
 /// The index of the link the host prepared in the calling thread's namespace.
@@ -142,20 +142,26 @@ fn mark(interface: &str, owner: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-/// Open a network namespace other than the caller's own.
-pub(super) fn open_namespace(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn any_namespace(path: &Path) -> io::Result<File> {
     let file = context(
         File::open(path),
         format_args!("open mesh network namespace {}", path.display()),
     )?;
     // SAFETY: NS_GET_NSTYPE takes no argument and only reads the descriptor.
     let kind = unsafe { libc::ioctl(file.as_raw_fd(), libc::NS_GET_NSTYPE) };
-    if kind != libc::CLONE_NEWNET {
-        return Err(io::Error::new(
+    if kind == libc::CLONE_NEWNET {
+        Ok(file)
+    } else {
+        Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} is not a network namespace", path.display()),
-        ));
+        ))
     }
+}
+
+/// Open a network namespace other than the caller's own.
+pub(super) fn open_namespace(path: &Path) -> io::Result<OwnedFd> {
+    let file = any_namespace(path)?;
     let (own, other) = (
         std::fs::metadata("/proc/thread-self/ns/net")?,
         file.metadata()?,

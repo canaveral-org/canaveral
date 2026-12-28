@@ -221,12 +221,10 @@ impl MemberState {
 
     /// The node enrolled in `directory`, as the files of `account` say it.
     #[cfg(target_os = "linux")]
-    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<SubjectId, Failure> {
-        let state = Self::read_from(directory, account)?;
-        let (subject, _) = state
-            .ok_or_else(|| local("node is not enrolled"))?
-            .local_identity()?;
-        Ok(subject)
+    pub(super) fn subject_of(directory: &Path, account: u32) -> Result<Option<SubjectId>, Failure> {
+        Self::read_from(directory, account)?
+            .map(|state| Ok(state.local_identity()?.0))
+            .transpose()
     }
 
     pub(crate) fn vm_placement(directory: &Path) -> Result<serde_json::Value, Failure> {

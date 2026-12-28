@@ -6622,10 +6622,19 @@ coverage:
       - installer-cli:install --mode
       - installer-cli:install --network-config
       - installer-cli:install --stage
+      - installer-cli:install --managed-mesh
     checks:
       - job: core/foundation
         tests:
           - canaverald-bin::install_cli::tests::install_dispatches_the_staged_role_and_network
+  - capabilities:
+      - feature:installer-managed-mesh
+    checks:
+      - job: core/installer
+        tests:
+          - canaveral_install::tests::a_managed_mesh_follows_the_service_and_outlives_its_upgrades
+          - canaveral_install::tests::a_managed_mesh_needs_linux_and_other_nodes
+          - canaveral_install::tests::joining_services_stage_and_recover_at_each_journal_boundary
   - capabilities:
       - installer-phase:AwaitJoin
       - installer-change:Staged

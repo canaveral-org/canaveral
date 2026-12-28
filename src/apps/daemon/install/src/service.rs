@@ -1,6 +1,6 @@
 use crate::{
     host::{command, output_text},
-    layout::{LABEL, LAUNCH_TARGET},
+    layout::{LABEL, LAUNCH_TARGET, NETWORK_UNIT},
     Deployment, Error, Host, InstallMode, Kind, Layout, Platform, Result,
 };
 use serde::Deserialize;
@@ -120,10 +120,12 @@ fn inspect_inner(
             }
             Ok(Service {
                 loaded: true,
+                // The network unit stays active without a process.
                 running: field("ActiveState") == Some("active")
-                    && field("MainPID")
-                        .and_then(|pid| pid.parse::<u32>().ok())
-                        .is_some_and(|pid| pid > 0),
+                    && (layout.service == NETWORK_UNIT
+                        || field("MainPID")
+                            .and_then(|pid| pid.parse::<u32>().ok())
+                            .is_some_and(|pid| pid > 0)),
                 enabled,
             })
         }
@@ -239,6 +241,10 @@ pub(crate) fn start(host: &impl Host, layout: Layout) -> Result<()> {
             }
             if !service.running {
                 command(host, SYSTEMCTL, &["start", layout.service])?;
+            } else if layout.service == NETWORK_UNIT {
+                // A new release may set up more. Stopping it would take the
+                // network from running containers.
+                command(host, SYSTEMCTL, &["reload", layout.service])?;
             }
         }
         Platform::MacOs => {

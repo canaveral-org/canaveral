@@ -26,6 +26,12 @@ pub const ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral
 pub(crate) const SUPERVISOR_UNIT: &str = "canaveral-supervisor.service";
 pub(crate) const SUPERVISOR_ENABLED: &str =
     "/etc/systemd/system/multi-user.target.wants/canaveral-supervisor.service";
+pub(crate) const NETWORK_UNIT: &str = "canaveral-network.service";
+const NETWORK_ENABLED: &str =
+    "/etc/systemd/system/multi-user.target.wants/canaveral-network.service";
+const MESH_UNIT: &str = "canaveral-mesh.service";
+const MESH_ENABLED: &str = "/etc/systemd/system/multi-user.target.wants/canaveral-mesh.service";
+pub(crate) const MESH_SOCKET: &str = "/run/canaveral-mesh/mesh.sock";
 pub const LABEL: &str = "com.canaveral.core";
 pub const LAUNCH_TARGET: &str = "system/com.canaveral.core";
 pub const BIND: &str = "127.0.0.1:8080";
@@ -88,11 +94,71 @@ impl Layout {
     }
 
     pub(crate) fn enablement(self) -> &'static str {
-        if self.service == SUPERVISOR_UNIT {
-            SUPERVISOR_ENABLED
-        } else {
-            ENABLED
+        match self.service {
+            SUPERVISOR_UNIT => SUPERVISOR_ENABLED,
+            NETWORK_UNIT => NETWORK_ENABLED,
+            MESH_UNIT => MESH_ENABLED,
+            _ => ENABLED,
         }
+    }
+
+    /// The units of a managed mesh with their definitions, in the order they
+    /// start. Root sets the network up for each boot. The worker inside it
+    /// has the daemon's account and may only configure that network.
+    pub(crate) fn mesh_units(self) -> [(Self, String); 2] {
+        let network = format!(
+            "{} host-network %s --state-dir {} --daemon-account {}",
+            self.binary, self.state, self.account
+        );
+        let network = |action| network.replace("%s", action);
+        [
+            (
+                Self {
+                    definition: "/etc/systemd/system/canaveral-network.service",
+                    service: NETWORK_UNIT,
+                    ..self
+                },
+                format!(
+                    "[Unit]\nDescription=Canaveral mesh and project network\nWants=network-online.target\n\
+                     After=network-online.target\nStartLimitIntervalSec=0\n\n\
+                     [Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}\nExecReload={}\nExecStop={}\n\
+                     Restart=on-failure\nRestartSec=5s\nUMask=0022\nLimitCORE=0\n\
+                     RuntimeDirectory=canaveral-network\nRuntimeDirectoryMode=0755\n\n\
+                     [Install]\nWantedBy=multi-user.target\n",
+                    network("prepare"),
+                    network("prepare"),
+                    network("remove"),
+                ),
+            ),
+            (
+                Self {
+                    definition: "/etc/systemd/system/canaveral-mesh.service",
+                    service: MESH_UNIT,
+                    ..self
+                },
+                format!(
+                    "[Unit]\nDescription=Canaveral mesh\nRequires={NETWORK_UNIT}\nAfter={NETWORK_UNIT}\n\
+                     StartLimitIntervalSec=0\n\n\
+                     [Service]\nType=exec\nUser={}\nNetworkNamespacePath=/run/netns/canaveral\n\
+                     ExecStart={} mesh-worker --host-socket --socket {MESH_SOCKET} \
+                     --bpffs /run/canaveral-network/bpf --adapter-runtime {}/mesh-adapter\n\
+                     ExecStopPost=+{}\nRestart=always\nRestartSec=2s\nUMask=0077\n\
+                     RuntimeDirectory=canaveral-mesh\nRuntimeDirectoryMode=0700\n\
+                     AmbientCapabilities=CAP_NET_ADMIN CAP_BPF\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF\n\
+                     NoNewPrivileges=yes\nProtectSystem=strict\nReadWritePaths={} /run/canaveral-network/bpf\n\
+                     ProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\n\
+                     ProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\n\
+                     RestrictNamespaces=yes\nLimitCORE=0\n\
+                     RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n\n\
+                     [Install]\nWantedBy=multi-user.target\n",
+                    self.account,
+                    self.binary,
+                    self.state,
+                    network("close"),
+                    self.state,
+                ),
+            ),
+        ]
     }
 
     pub(crate) fn supervisor_definition(self) -> String {

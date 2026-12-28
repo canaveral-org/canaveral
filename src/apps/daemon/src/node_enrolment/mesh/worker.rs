@@ -330,6 +330,10 @@ mod native {
             listen: SocketAddr::new(Ipv6Addr::UNSPECIFIED.into(), listen_port),
         };
         let clock = LinuxClock::open().map_err(|error| io_error("read continuous clock", error))?;
+        if matches!(worker.adapter_runtime.try_exists(), Ok(false)) {
+            private_file::private_state_dir(&worker.adapter_runtime)
+                .map_err(|error| io_error("create adapter directory", error))?;
+        }
         let adapter = LinuxAdapter::open(LinuxConfig {
             scope,
             node: subject.node_id,
