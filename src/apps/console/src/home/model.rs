@@ -1,6 +1,8 @@
 //! What Home says about everything that runs, made from what the map of the
 //! cluster reads.
 
+use std::collections::HashSet;
+
 use canaveral_sdk::types::Id;
 
 use super::text;
@@ -54,8 +56,10 @@ pub fn concerns(map: &ClusterMap, work: &Work) -> Vec<Concern> {
             concern.id,
         )
     });
-    // A list that changes while it is read can have the same thing twice.
-    found.dedup_by_key(|concern| concern.id);
+    // A list that changes while it is read can have the same thing twice, and
+    // two of these reads can know something of the same virtual machine.
+    let mut known = HashSet::new();
+    found.retain(|concern| known.insert(concern.id));
     found
 }
 
@@ -84,6 +88,7 @@ fn machines(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
 fn blocks(work: &Work) -> Map {
     Map::new(Answers {
         services: &work.services,
+        vms: &work.vms,
         volumes: &work.volumes,
         routes: &work.routes,
         hostnames: Some(&work.hostnames),
@@ -91,7 +96,7 @@ fn blocks(work: &Work) -> Map {
     })
 }
 
-/// The services, volumes and addresses that need a look.
+/// The services, virtual machines, volumes and addresses that need a look.
 fn things(work: &Work) -> Vec<Concern> {
     let blocks = blocks(work).blocks;
     let services = work.services.iter();
@@ -102,6 +107,11 @@ fn things(work: &Work) -> Vec<Concern> {
             place.organisation_id,
             place.project_id,
         )
+    });
+    let vms = work.vms.iter();
+    let vms = vms.map(|it| {
+        let place = &it.project;
+        (Thing::Vm(it.id), place.organisation_id, place.project_id)
     });
     let volumes = work.volumes.iter();
     let volumes = volumes.map(|it| {
@@ -117,12 +127,13 @@ fn things(work: &Work) -> Vec<Concern> {
         let place = &it.project;
         (Thing::Route(it.id), place.organisation_id, place.project_id)
     });
-    let all = services.chain(volumes).chain(routes);
+    let all = services.chain(vms).chain(volumes).chain(routes);
     all.filter_map(|(thing, organisation, project)| {
         let block = blocks.get(&thing)?;
         let state = block.state.as_ref().filter(|it| needs_a_look(it.tone))?;
         let (kind, id, opens) = match thing {
             Thing::Service(id) => (Kind::Service, id, Route::Service(organisation, project, id)),
+            Thing::Vm(id) => (Kind::Vm, id, Route::Vm(organisation, project, id)),
             Thing::Route(id) => (
                 Kind::Address,
                 id,
@@ -148,7 +159,8 @@ fn things(work: &Work) -> Vec<Concern> {
     .collect()
 }
 
-/// The map knows how a virtual machine does, and why one waits.
+/// The map also knows whether the machine that a virtual machine is on answers,
+/// and why one waits.
 fn vms(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
     let placed = map.machines.iter().flat_map(|machine| &machine.tiles);
     let placed = placed

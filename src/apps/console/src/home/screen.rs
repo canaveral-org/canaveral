@@ -167,7 +167,7 @@ impl HomeScreen {
                     .child(
                         div()
                             .min_w_0()
-                            .text_size(px(24.))
+                            .text_size(kit::points(24.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(says),
                     ),
@@ -251,7 +251,7 @@ impl HomeScreen {
         // Two beside each other at least, or they go below the rings.
         let machines = div()
             .flex_grow(1.)
-            .flex_basis(px(420.))
+            .flex_basis(kit::points(420.))
             .min_w_0()
             .child(kit::columns(machines.collect(), 188., 280.));
         let inside = div()
@@ -366,7 +366,7 @@ fn machine(machine: &Machine, cx: &App) -> impl IntoElement {
         .gap_3()
         .w_full()
         // As high as a ring.
-        .min_h(px(54.))
+        .min_h(kit::points(54.))
         .child(
             div()
                 .flex_none()

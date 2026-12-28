@@ -314,6 +314,11 @@ async fn a_last_project_that_is_gone_is_a_start_at_all_projects(cx: &mut TestApp
         let gone = FakeResponse::problem(404, "not_found");
         fixture.api.reply(operation, gone);
     }
+    // A list that is gone could also mean an older installation. It is not one.
+    let contract = common::contract(common::known(""));
+    fixture
+        .api
+        .reply("getOpenApi", FakeResponse::new(200, contract));
     fixture.answer_home();
     let (window, shell) = launch(cx, fixture.connection()).await;
     settle(cx);

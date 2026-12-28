@@ -12,6 +12,7 @@ use canaveral_console::{
         Action, BlockColor, BlockId, BlockKind, BlockPosition, BlockVisual, Canvas, CanvasView,
         Direction, Endpoint, GroupId, Port, PortType, Provider, Refusal, Registry, Rgb, Side, Zoom,
     },
+    kit,
     model::{route::Route, text},
     shell::Shell,
     window_options,
@@ -87,7 +88,8 @@ fn walk_screens(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity
     let mut problems = Vec::new();
     for route in every_screen() {
         visit(cx, window, shell, route);
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{}: {it}", route.title())));
     }
     report(problems);
@@ -113,6 +115,32 @@ fn the_walk_visits_every_screen_of_the_navigation() {
 #[gpui_kit::test]
 async fn every_screen_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
+    walk_screens(cx, window, &shell);
+}
+
+/// Nothing may end up out of reach or out of sight when the text is twice as
+/// large, not even in the smallest window.
+fn largest_text(cx: &mut TestAppContext) {
+    let largest = *kit::text_size::STEPS.last().unwrap();
+    assert_eq!(largest, 200);
+    cx.update(|cx| kit::text_size::set(largest, cx));
+    settle(cx);
+}
+
+#[gpui_kit::test]
+async fn every_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_screens(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_signed_out_screen_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_out();
+    let (window, shell) = open(cx, fixture.connection()).await;
+    settle(cx);
+    smallest(cx, window);
+    largest_text(cx);
     walk_screens(cx, window, &shell);
 }
 
@@ -165,10 +193,22 @@ const NOT_PRESSED_ID: &str = "confirm-remove";
 #[gpui_kit::test]
 async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (_fixture, window, shell) = signed_in(cx).await;
+    walk_dialogs(cx, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn every_dialog_and_menu_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_dialogs(cx, window, &shell);
+}
+
+/// Opens each dialog and menu of each screen and walks it.
+fn walk_dialogs(cx: &mut TestAppContext, window: AnyWindowHandle, shell: &Entity<Shell>) {
     let mut problems = Vec::new();
     let (mut dialogs, mut menus, mut on_choices) = (0, 0, 0);
     for route in every_screen() {
-        visit(cx, window, &shell, route);
+        visit(cx, window, shell, route);
         let at_first = walk::buttons(&Tree::read(cx, window));
         let mut waiting = VecDeque::from(at_first.clone());
         let mut known: HashSet<_> = waiting.iter().map(|it| it.element.clone()).collect();
@@ -182,7 +222,7 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
             }
             let place = format!("{}, {}", route.title(), button.name);
             if cx.update(|cx| shell.read(cx).route()) != route {
-                visit(cx, window, &shell, route);
+                visit(cx, window, shell, route);
             }
             let opener = shown_by.get(&button.element);
             if let Some(opener) = opener.filter(|_| !is_there(cx, window, &button)) {
@@ -270,14 +310,35 @@ async fn every_dialog_and_menu_works_and_closes_with_only_a_keyboard(cx: &mut Te
     assert!(menus > 5, "only {menus} menus were opened");
 }
 
-/// The form shows most of itself once an image is looked up.
 #[gpui_kit::test]
 async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppContext) {
     let (fixture, window, shell) = signed_in(cx).await;
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+#[gpui_kit::test]
+async fn the_form_of_a_new_service_works_with_the_largest_text(cx: &mut TestAppContext) {
+    let (fixture, window, shell) = signed_in(cx).await;
+    largest_text(cx);
+    walk_new_service(cx, &fixture, window, &shell);
+}
+
+/// The form shows most of itself once an image is looked up.
+fn walk_new_service(
+    cx: &mut TestAppContext,
+    fixture: &Fixture,
+    window: AnyWindowHandle,
+    shell: &Entity<Shell>,
+) {
     let found = FakeResponse::new(200, nginx());
     fixture.api.reply("lookupImage", found);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
-    visit(cx, window, &shell, Route::NewService(lab, project));
+    visit(cx, window, shell, Route::NewService(lab, project));
+    report(fill_in(cx, window));
+}
+
+/// Walks the form with each of its parts open, and answers what is wrong.
+fn fill_in(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<String> {
     let tree = Tree::read(cx, window);
     let image = tree.nodes.iter().find(|node| node.role == "TextInput");
     let image = image.expect("a field for the image");
@@ -315,13 +376,66 @@ async fn the_form_of_a_new_service_works_with_only_a_keyboard(cx: &mut TestAppCo
     }
     let found = walk::problems(cx, window);
     problems.extend(found.iter().map(|it| format!("with variables: {it}")));
-    report(problems);
+    problems.extend(walk::too_low(cx, window));
+    problems
+}
+
+/// The same form in a panel, opened from the canvas.
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_form_on_canvas(100, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_form_on_the_canvas_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_form_on_canvas(200, cx).await;
+}
+
+async fn walk_form_on_canvas(text: u16, cx: &mut TestAppContext) {
+    let (fixture, window, _shell) = canvas_of_shop(text, cx).await;
+    let found = FakeResponse::new(200, nginx());
+    fixture.api.reply("lookupImage", found);
+    let buttons = walk::buttons(&Tree::read(cx, window));
+    let add = buttons.iter().find(|it| it.element.contains("add-service"));
+    assert!(walk::go_to(cx, window, add.expect("a service is added")));
+    press(cx, window, &["enter"]);
+    report(fill_in(cx, window));
+
+    press(cx, window, &["escape"]);
+    let tree = Tree::read(cx, window);
+    let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
+    let canvas = canvas.expect("the canvas is back").clone();
+    assert!(on_canvas(cx, window, &canvas), "the focus is elsewhere");
 }
 
 /// Tab leads to the canvas as a whole. The keys within it are its own, so this
 /// uses what the walk of the screen leaves alone.
 #[gpui_kit::test]
 async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppContext) {
+    walk_canvas(100, cx).await;
+}
+
+/// The first size at which the bars leave little room for the rest.
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_larger_text(cx: &mut TestAppContext) {
+    walk_canvas(125, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_canvas_of_a_project_works_with_the_largest_text(cx: &mut TestAppContext) {
+    walk_canvas(200, cx).await;
+}
+
+/// Opens the canvas of a small project in the smallest window.
+async fn canvas_of_shop(
+    text: u16,
+    cx: &mut TestAppContext,
+) -> (Fixture, AnyWindowHandle, Entity<Shell>) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     // An address, the service behind it and the volume of that service.
@@ -335,9 +449,15 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     smallest(cx, window);
+    cx.update(|cx| kit::text_size::set(text, cx));
+    settle(cx);
     let (lab, project) = (LAB.parse().unwrap(), PROJECT.parse().unwrap());
     visit(cx, window, &shell, Route::ProjectCanvas(lab, project));
+    (fixture, window, shell)
+}
 
+async fn walk_canvas(text: u16, cx: &mut TestAppContext) {
+    let (_fixture, window, shell) = canvas_of_shop(text, cx).await;
     let mut problems = Vec::new();
     let tree = Tree::read(cx, window);
     let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
@@ -367,7 +487,8 @@ async fn the_canvas_of_a_project_works_with_only_a_keyboard(cx: &mut TestAppCont
         if !on_canvas(cx, window, &canvas) {
             problems.push(format!("{block}: selecting it takes the focus away"));
         }
-        let found = walk::problems(cx, window);
+        let mut found = walk::problems(cx, window);
+        found.extend(walk::too_low(cx, window));
         problems.extend(found.iter().map(|it| format!("{block}: {it}")));
         assert!(walk::go_to(cx, window, &canvas), "{block}: no way back");
         press(cx, window, &["m"]);

@@ -281,7 +281,7 @@ pub(super) enum Member {
 /// Says what someone can do in the project from now on, given the member that
 /// the API answered with.
 pub(super) fn role_note(member: &Value) -> Option<String> {
-    let name = member["displayName"].as_str().unwrap_or("This person");
+    let name = render::safe(member["displayName"].as_str().unwrap_or("This person"));
     let (role, allows) = match member["role"].as_str()? {
         "admin" => ("an admin", "They can build in it, read its logs, and manage its people, secrets and keys, including who may publish addresses."),
         "member" => ("a member", "They can use its apps, borrow environments and see what runs in it. They cannot build in it, read its logs, or manage its people and keys. Project keys keep working until someone deletes them."),

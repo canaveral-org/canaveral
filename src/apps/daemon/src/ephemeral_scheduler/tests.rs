@@ -8,7 +8,7 @@ use canaveral_domain::{
     },
     Collection, DiskInventory, EphemeralAdmission, EphemeralImage, EphemeralKind, EphemeralLease,
     EphemeralRequest, EphemeralSpec, HostPlatform, HostRole, ImageSource, MemoryStore, NodeBudgets,
-    NodeRoles, NodeTenancy, Object, Resources, Store, Subject, WorkloadKind,
+    NodeRoles, NodeTenancy, Object, Resources, Store, Subject, WorkloadKind, SIMULATOR_RESOURCES,
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 use std::sync::{
@@ -31,6 +31,8 @@ const IMAGE: &str = "fixture:1";
 struct Fixture<S = MemoryStore> {
     store: S,
     actor: NodeActor,
+    /// What one request asks for.
+    slot: Resources,
     gate: Result<(), ErrorCode>,
     offers: Vec<EphemeralOffer>,
     before_commit: Mutex<Option<Command>>,
@@ -54,6 +56,8 @@ impl<S: Store> Control for Fixture<S> {
     fn offers(&self) -> Vec<EphemeralOffer> {
         self.offers.clone()
     }
+
+    fn admitted(&self, _: Uuid) {}
 
     async fn commit(&self, command: Command) -> StorageResult<Outcome> {
         let Command::V2(body) = &command;
@@ -89,6 +93,7 @@ impl<S: Store> Fixture<S> {
         Self {
             store,
             actor: NODE,
+            slot: SLOT,
             gate: Ok(()),
             offers: Vec::new(),
             before_commit: Mutex::default(),
@@ -98,16 +103,20 @@ impl<S: Store> Fixture<S> {
     }
 
     async fn seed(store: S, slots: u64, platform: HostPlatform) -> Self {
-        let fixture = Self::with_store(store);
+        let mut fixture = Self::with_store(store);
+        if platform == HostPlatform::Macos {
+            fixture.slot = SIMULATOR_RESOURCES;
+        }
+        let slot = fixture.slot;
         for mut entry in first_release_journal().into_iter().take(3) {
             let Command::V2(body) = &mut entry.command;
             if let Mutation::Initialise { inventory, .. } = &mut body.mutation {
                 inventory.platform = platform;
                 inventory.logical_cpus = 16;
-                inventory.memory_bytes = SLOT.memory_bytes * 16;
+                inventory.memory_bytes = slot.memory_bytes * 16;
                 inventory.disk = Some(DiskInventory {
-                    total_bytes: SLOT.disk_bytes * 16,
-                    available_bytes: SLOT.disk_bytes * 16,
+                    total_bytes: slot.disk_bytes * 16,
+                    available_bytes: slot.disk_bytes * 16,
                 });
             }
             assert!(matches!(
@@ -129,9 +138,9 @@ impl<S: Store> Fixture<S> {
                     }),
                     budgets: Some(NodeBudgets {
                         ephemeral: Resources {
-                            cpu_millicores: SLOT.cpu_millicores * slots,
-                            memory_bytes: SLOT.memory_bytes * slots,
-                            disk_bytes: SLOT.disk_bytes * slots,
+                            cpu_millicores: slot.cpu_millicores * slots,
+                            memory_bytes: slot.memory_bytes * slots,
+                            disk_bytes: slot.disk_bytes * slots,
                             gpu_memory_bytes: 0,
                         },
                         ..Default::default()
@@ -214,7 +223,7 @@ impl<S: Store> Fixture<S> {
                         image_source: ImageSource::Installation,
                         architecture: "aarch64".into(),
                         workload_kind,
-                        resources: SLOT,
+                        resources: self.slot,
                         duration_seconds: 10,
                         access: Default::default(),
                         priority: 1,
@@ -281,12 +290,13 @@ impl<S: Store> Fixture<S> {
                 node: NODE,
                 kind: spec.kind,
                 workload_kind: spec.workload_kind,
-                largest: SLOT,
+                access: Default::default(),
+                largest: self.slot,
                 images: Default::default(),
             });
         }
         self.offers[0].images.insert(EphemeralImage {
-            project: target.project,
+            project: Some(target.project),
             name: spec.image,
             architecture: spec.architecture,
         });
@@ -809,10 +819,10 @@ async fn only_an_offer_of_the_current_node_that_is_large_enough_counts() {
         .images
         .iter()
         .map(|image| EphemeralImage {
-            project: ProjectScope {
+            project: Some(ProjectScope {
                 project_id: Uuid::from_u128(999),
-                ..image.project
-            },
+                ..target.project
+            }),
             ..image.clone()
         })
         .collect();
@@ -838,6 +848,7 @@ fn an_offer_counts_until_it_is_withdrawn_or_old() {
         node: NODE,
         kind: EphemeralKind::LinuxSandbox,
         workload_kind: WorkloadKind::General,
+        access: Default::default(),
         largest: SLOT,
         images: Default::default(),
     };

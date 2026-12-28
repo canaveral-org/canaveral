@@ -34,7 +34,7 @@ pub fn timeline(
         .role(Role::Image)
         .aria_label(name)
         .w_full()
-        .h(px(56.))
+        .h(super::points(56.))
         .child(
             canvas(
                 |_, _, _| (),
@@ -60,8 +60,8 @@ pub fn limit_mark(cx: &App) -> impl IntoElement {
     };
     div()
         .flex_none()
-        .w(px(18.))
-        .h(px(8.))
+        .w(super::points(18.))
+        .h(super::points(8.))
         .child(canvas(|_, _, _| (), mark).size_full())
 }
 

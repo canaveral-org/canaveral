@@ -37,7 +37,7 @@ pub fn gauge(
     div()
         .relative()
         .flex_none()
-        .size(px(size))
+        .size(super::points(size))
         .child(layer(band))
         .child(ring(used, size, color, cx))
         .child(layer(mark))

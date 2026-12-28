@@ -183,6 +183,8 @@ pub struct Machine {
     pub control: bool,
     pub cpus: u64,
     pub memory_bytes: u64,
+    /// When it was last heard from.
+    pub reported_at: u64,
     pub condition: Condition,
     /// Whether its budget for permanent work holds anything, so that new apps
     /// can come here.
@@ -408,6 +410,7 @@ fn machine(
         control: node.cluster.roles.control,
         cpus: inventory.logical_cpus,
         memory_bytes: inventory.memory_bytes,
+        reported_at: inventory.reported_at,
         condition,
         takes_apps,
         only_control,
