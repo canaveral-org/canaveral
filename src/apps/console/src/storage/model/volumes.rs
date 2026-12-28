@@ -99,6 +99,8 @@ mod tests {
             id: NODE.parse().unwrap(),
             name: name.into(),
             leaving: false,
+            stopped: false,
+            ports: None,
             volumes: vec![UsedVolume {
                 id: volume.parse().unwrap(),
                 folder: Some("/var/lib/uploads".into()),

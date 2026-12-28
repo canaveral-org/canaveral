@@ -994,6 +994,113 @@ fn no_line_starts_at_a_block_that_does_not_offer_it(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_line_starts_only_at_a_port_that_its_provider_accepts(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let start = |window: &mut Window, cx: &mut App| {
+            keys(&["escape"], window, cx);
+            stage
+                .view
+                .update(cx, |view, cx| view.select(Some(COUNTER), cx));
+            keys(&["c"], window, cx);
+            let view = stage.view.read(cx);
+            match &view.gesture {
+                Gesture::Connect(connect) => Ok(view.scene.endpoint(connect.from).port),
+                _ => Err(stage.notice(cx).expect("it says why")),
+            }
+        };
+        assert_eq!(start(window, cx).as_deref(), Ok(counter::OUTPUT));
+
+        // The first port only has lines that are made elsewhere.
+        let elsewhere = Some(Err(Refusal::new("Made elsewhere.")));
+        let first = Some((counter::OUTPUT, elsewhere.clone()));
+        stage.counter.port_override.replace(first);
+        stage.refresh(cx);
+        assert_eq!(start(window, cx).as_deref(), Ok(counter::OTHER_OUTPUT));
+        // Another C finds no other port, and stays there.
+        keys(&["c"], window, cx);
+        let view = stage.view.read(cx);
+        let Gesture::Connect(connect) = &view.gesture else {
+            panic!("the line is still drawn");
+        };
+        let from = view.scene.endpoint(connect.from);
+        assert_eq!(from.port, counter::OTHER_OUTPUT);
+        keys(&["escape", "escape"], window, cx);
+        let port = stage.on(COUNTER, 240., 28., cx);
+        press(port - point(px(4.), px(0.)), Modifiers::none(), window, cx);
+        assert!(matches!(stage.view.read(cx).gesture, Gesture::Press { .. }));
+        release(port, window, cx);
+
+        // Without any port the reason is there, or else it says so itself.
+        stage.counter.port_override.take();
+        stage.counter.rule_override.replace(Some(elsewhere));
+        stage.refresh(cx);
+        assert_eq!(start(window, cx).as_deref(), Err(&"Made elsewhere.".into()));
+        stage.counter.rule_override.replace(Some(None));
+        stage.refresh(cx);
+        let words = "No line can start at this block.";
+        assert_eq!(start(window, cx).as_deref(), Err(&words.into()));
+    });
+}
+
+#[gpui_kit::test]
+fn no_line_starts_at_a_full_port(cx: &mut TestAppContext) {
+    stage(cx, |stage, window, cx| {
+        let full = "This port has reached its connection limit.";
+        let from = |cx: &App| {
+            let view = stage.view.read(cx);
+            match &view.gesture {
+                Gesture::Connect(connect) => Some(view.scene.endpoint(connect.from).port),
+                _ => None,
+            }
+        };
+        stage
+            .view
+            .update(cx, |view, cx| view.select(Some(READOUT), cx));
+        keys(&["c"], window, cx);
+        assert_eq!(from(cx).as_deref(), Some(readout::INPUT));
+
+        // The port gets its only line while another one is drawn from it.
+        stage.view.update(cx, |view, cx| {
+            view.update(cx, |canvas| {
+                let start = endpoint(COUNTER, counter::OUTPUT);
+                let end = endpoint(READOUT, readout::INPUT);
+                canvas.observe_connection(start, end).unwrap();
+            });
+        });
+        assert_eq!(from(cx), None);
+        assert_eq!(stage.notice(cx).as_deref(), Some(full));
+
+        for _ in 0..2 {
+            keys(&["c"], window, cx);
+            assert_eq!(from(cx).as_deref(), Some(readout::MULTIPLE_INPUT));
+        }
+        keys(&["escape"], window, cx);
+
+        // The pointer says why at once.
+        let at = stage.on(READOUT, 0., 28., cx);
+        glide(at - point(px(60.), px(0.)), at, window, cx);
+        assert_eq!(stage.hint(cx).as_deref(), Some(full));
+        press(at, Modifiers::none(), window, cx);
+        assert_eq!(from(cx), None);
+        assert_eq!(stage.hint(cx).as_deref(), Some(full));
+        release(at, window, cx);
+
+        // The menu has it for as long as one port is free.
+        let line = |cx: &App| {
+            let mut entries = stage.menu(cx).into_iter();
+            entries.find(|entry| entry.starts_with("Draw a line"))
+        };
+        keys(&["m"], window, cx);
+        assert_eq!(line(cx).as_deref(), Some("Draw a line"));
+        let elsewhere = Some(Err(Refusal::new("Made elsewhere.")));
+        let other = Some((readout::MULTIPLE_INPUT, elsewhere));
+        stage.readout.port_override.replace(other);
+        stage.refresh(cx);
+        assert_eq!(line(cx), Some(format!("Draw a line: {full}")));
+    });
+}
+
+#[gpui_kit::test]
 fn copies_are_drawn_one_by_one_until_there_are_too_many(cx: &mut TestAppContext) {
     stage(cx, |stage, window, cx| {
         stage.readout.warning.set(true);

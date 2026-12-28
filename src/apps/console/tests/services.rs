@@ -5,6 +5,7 @@ mod common;
 use std::time::Duration;
 
 use canaveral_console::{
+    bridge,
     model::{
         errors,
         live::LiveState,
@@ -74,13 +75,14 @@ fn expect(tree: &str, texts: &[&str]) {
     }
 }
 
-/// The project has no routes and nothing measures its services, however often
-/// a screen reads them.
+/// The project has no routes and no volumes, and nothing measures its services,
+/// however often a screen reads them.
 fn no_routes(fixture: &Fixture) {
     for _ in 0..3 {
         fixture.api.reply("getServiceMetrics", ok(common::no_use()));
         let none = json!({ "items": [], "nextCursor": null, "watchCursor": "r" });
-        fixture.api.reply("listRoutes", ok(none));
+        fixture.api.reply("listRoutes", ok(none.clone()));
+        fixture.api.reply("listVolumes", ok(none));
     }
 }
 
@@ -894,6 +896,81 @@ async fn a_service_that_cannot_be_read_after_a_change_is_not_shown_as_before(
     assert!(!tree.contains("healthy"), "{tree}");
     let screen = screen(cx, &shell);
     cx.update(|cx| assert!(screen.read(cx).shown(cx).is_none()));
+}
+
+/// Clicks `id` and waits until the service was asked for `reads` times and only one
+/// answer is still to come: the last of them, which the test holds back.
+fn click_held(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: &'static str,
+    (fixture, reads): (&Fixture, usize),
+) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(id, cx);
+    })
+    .unwrap();
+    for _ in 0..5_000 {
+        cx.run_until_parked();
+        // A change that was just sent is an answer to come too.
+        let asked = sent(fixture, "getService").len();
+        if asked == reads && cx.update(|cx| bridge::pending(cx)) == 1 {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    panic!("the service is not read again, or other answers are still to come");
+}
+
+#[gpui_kit::test]
+async fn a_service_stays_on_screen_when_it_is_read_again_twice(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_service(cx, &fixture, vec![ok(healthy())]).await;
+    // With the keyboard, which leaves the focus on the button.
+    let buttons = walk::buttons(&walk::Tree::read(cx, window));
+    let stop = buttons.iter().find(|button| button.name == words::STOP);
+    assert!(walk::go_to(cx, window, stop.expect("it can be stopped")));
+    press(cx, window, &["enter"]);
+    // Another version is there meanwhile, so the service is read again. That
+    // answer takes long, and the change is sent again before it comes.
+    let conflict = FakeResponse::problem(412, "version_conflict");
+    fixture.api.reply("editService", conflict);
+    let first = fixture.api.reply_later("getService");
+    answer_list(&fixture);
+    click_held(cx, window, "submit", (&fixture, 2));
+    assert!(dialog_open(cx, window));
+
+    let mut stopping = healthy();
+    stopping["spec"]["workload"]["config"]["stopped"] = json!(true);
+    fixture.api.reply("editService", ok(stopping.clone()));
+    let second = fixture.api.reply_later("getService");
+    answer_list(&fixture);
+    click_held(cx, window, "submit", (&fixture, 3));
+    drop(first);
+    assert!(!dialog_open(cx, window));
+    assert_eq!(sent(&fixture, "editService").len(), 2);
+    assert_eq!(focused(cx, window), words::STOP);
+    let tree = spoken(cx, window);
+    expect(&tree, &["1 of 1 copy healthy", words::STOP]);
+    assert!(!tree.contains(panel::READING_AGAIN), "{tree}");
+
+    // Only a read that takes long is worth a word.
+    cx.executor().advance_clock(Duration::from_millis(500));
+    cx.run_until_parked();
+    let tree = spoken(cx, window);
+    expect(&tree, &["1 of 1 copy healthy", panel::READING_AGAIN]);
+    // Nothing is changed on what is no longer known to be so.
+    click_held(cx, window, "stop-or-start", (&fixture, 3));
+    assert!(!dialog_open(cx, window));
+
+    second.send(ok(stopping));
+    settle(cx);
+    let tree = spoken(cx, window);
+    expect(&tree, &[words::START]);
+    assert!(!tree.contains(panel::READING_AGAIN), "{tree}");
+    click(cx, window, "stop-or-start");
+    assert!(dialog_open(cx, window));
 }
 
 #[gpui_kit::test]

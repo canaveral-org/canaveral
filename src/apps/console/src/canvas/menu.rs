@@ -127,7 +127,16 @@ impl CanvasView {
             let answer = self.canvas.offered(id, action)?;
             Some(Entry::new(label, Choice::Do(action), answer))
         };
-        let line = offered(Action::ConnectFrom, "Draw a line").filter(|_| !node.dots.is_empty());
+        let line = offered(Action::ConnectFrom, "Draw a line").and_then(|entry| {
+            let starts = node.dots.iter().filter(|dot| dot.starts);
+            let mut answers = starts.map(|dot| self.canvas.may_start(dot.block, &dot.port));
+            let answer = match answers.next() {
+                Some(Err(_)) if answers.any(|answer| answer.is_ok()) => Ok(()),
+                Some(first) => first,
+                None => Err(self.refusal_to_start(node)?),
+            };
+            Some(Entry { answer, ..entry })
+        });
         let collapse = |group| {
             let mut groups = self.canvas.groups();
             let label = groups.find_map(|(id, label, _)| (id == group).then_some(label));
