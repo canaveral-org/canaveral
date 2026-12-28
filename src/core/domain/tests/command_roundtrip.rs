@@ -227,6 +227,9 @@ fn samples() -> Golden {
         (
             Actor::Internal,
             Mutation::SetCertificateClock { time_of_day: 12 },
+        ),
+        (
+            Actor::Internal,
             Mutation::CheckHostnameWrappingKey {
                 check: HostnameWrappingKeyCheck::Present([9; 32]),
             },

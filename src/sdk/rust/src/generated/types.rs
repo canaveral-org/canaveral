@@ -3208,6 +3208,7 @@ string_enum! {
         WrongAnswer => "wrong_answer",
         AuthorityLimited => "authority_limited",
         OrderLimitReached => "order_limit_reached",
+        ControlClockWrong => "control_clock_wrong",
     }
 }
 
