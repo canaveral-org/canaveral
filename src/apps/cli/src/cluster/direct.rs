@@ -118,6 +118,8 @@ fn open_with(
         // Never used: the key of the operator is the sign-in.
         store: SessionStore::new(PathBuf::new()),
         operation_id,
+        context: None,
+        led: Default::default(),
         person: false,
         direct: true,
     })

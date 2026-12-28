@@ -38,6 +38,20 @@ export const rustRuns = [
     ],
   },
   {
+    job: 'core/microvm-native',
+    command: 'bash tools/ci/microvm-fixture.sh',
+    inventoryCommand: 'cargo test -p canaverald --test durable --locked',
+    targets: ['durable'],
+    platformJob: true,
+    explicitIgnored: [
+      'microvm_host::a_worker_runs_queued_microvms_and_leaves_nothing_behind',
+      'microvm_host::a_worker_ends_what_it_can_never_start_and_stops_after_a_new_join',
+      'microvm_host::a_node_without_kvm_never_gets_a_microvm',
+      'microvm_host::a_person_runs_one_command_in_a_microvm',
+      'microvm_host::an_agent_edits_files_and_runs_commands_in_its_microvm',
+    ],
+  },
+  {
     job: 'core/apple-helper',
     command: 'cargo test -p canaveral-vm --features testing --lib --test apple_native --locked',
     targets: ['canaveral_vm', 'apple_native'],

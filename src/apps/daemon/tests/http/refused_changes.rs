@@ -53,8 +53,16 @@ async fn a_refused_change_never_reaches_the_log() {
         },
     )
     .await;
-    // A lease key is only issued while the clock runs. It ticks past the count.
+    // A lease key is only issued while the clock runs. It ticks past the count,
+    // and the server must see it move after its own first look at it.
     let server = capability_routes::keep_clock(server, Arc::clone(&f.s)).await;
+    let installation = "/installation";
+    let seen = server
+        .send(Method::GET, installation, f.auth("operator"), None, None)
+        .await;
+    seen.assert_status(200);
+    capability_routes::advance_clock(&*f.s).await;
+    store.take();
     let mut written = Vec::new();
     let mut accepted_or_failed = Vec::new();
     let mut refused = 0;
@@ -93,9 +101,19 @@ async fn a_refused_change_never_reaches_the_log() {
                 case.body = Some(body);
             }
             let method = Method::from_bytes(method.to_ascii_uppercase().as_bytes()).unwrap();
-            let reply = server
-                .send(method, &case.path, f.auth(actor), case.body, Some(1))
-                .await;
+            let send = || {
+                let (auth, body) = (f.auth(actor), case.body.clone());
+                server.send(method.clone(), &case.path, auth, body, Some(1))
+            };
+            let mut reply = send().await;
+            // The clock runs once the server has seen it advance.
+            for _ in 0..100 {
+                if name != "issueLeaseKey" || reply.status != 503 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                reply = send().await;
+            }
             if !matches!(reply.status, 401 | 403 | 404) {
                 accepted_or_failed.push(format!("{name} answered {actor} with {}", reply.status));
             }

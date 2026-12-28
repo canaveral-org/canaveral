@@ -20,6 +20,7 @@ supports MCP revisions `2026-07-28` and `2025-11-25`.
 ```
 
 Set `CANAVERAL_MCP_PROJECT_KEY` to a key with `ephemeral:use` on the project.
+`canaveral key --organisation ID --project ID create NAME --ephemeral-use` makes one.
 Supply it through your agent's secret settings. Keep it out of prompts and
 command arguments. `CANAVERAL_MCP_ORGANISATION` and `CANAVERAL_MCP_PROJECT`
 can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
@@ -29,6 +30,7 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Area | Tools |
 | --- | --- |
 | Environments | `environment_request`, `environment_status`, `environment_wait`, `environment_renew`, `environment_release`, `environment_cancel`, `environment_list` |
+| Simulators | `simulator_list`, `simulator_borrow` |
 | Discovery | `capabilities_list` |
 | Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |

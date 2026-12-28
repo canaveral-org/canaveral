@@ -69,6 +69,14 @@ crate::operations::options! {
         /// Request bounded host-local output and select which tail to prefer for each replica. Omit this parameter to skip the host read. Setting it also requires read_service_output.
         output: Option<GetServiceOutput> => "output",
     }
+    /// The query parameters of [`CanaveralClient::get_service_logs`](crate::CanaveralClient::get_service_logs).
+    #[derive(Default)]
+    GetServiceLogsOptions {
+        /// Read only this replica.
+        replica: Option<u16> => "replica",
+        /// The cursor of the previous response, omitted for the first read.
+        cursor: Option<String> => "cursor",
+    }
     /// The query parameters of [`CanaveralClient::get_service_metrics`](crate::CanaveralClient::get_service_metrics).
     #[derive(Default)]
     GetServiceMetricsOptions {

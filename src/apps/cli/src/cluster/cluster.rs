@@ -1,6 +1,6 @@
 use super::{
     render::{self, Cell, Listing, Tone},
-    Api, Failure,
+    Api, Failure, Start, NO_START,
 };
 use crate::local;
 use canaveral_sdk::{
@@ -57,8 +57,9 @@ pub(super) enum Node {
     RestartService {
         node_id: Uuid,
         service: String,
-        /// The startId that `node services` showed. Without it, the present
-        /// start of the service is looked up first.
+        /// The startId that `node services` showed, or none for a service
+        /// that has no startId. Without this option, the present start of the
+        /// service is looked up first.
         #[arg(long)]
         start_id: Option<String>,
     },
@@ -198,7 +199,7 @@ async fn restart_service(
 ) -> Result<Value, Failure> {
     let client = &api.client;
     let start_id = match start_id {
-        Some(id) => Some(id),
+        Some(id) => Some(id).filter(|id| id != NO_START),
         None if api.operation_id.is_some() => {
             return Err(local(
                 "--operation-id repeats an earlier request, so it needs the --start-id of that request too. Nothing was sent",
@@ -218,15 +219,57 @@ async fn restart_service(
         }
     };
     let mut body = json!({ "service": service });
-    if let Some(id) = start_id {
+    if let Some(id) = &start_id {
         body["startId"] = json!(id);
     }
-    let receipt = api
-        .send(client.restart_node_service(node, Body::raw(body)))
-        .await?;
+    let call = client.restart_node_service(node, Body::raw(body));
+    once(api, call, Start::Service(start_id)).await
+}
+
+/// Sends a machine something that must not happen twice. `start` is the one
+/// that the request names.
+async fn once<T: 'static>(
+    api: &Api,
+    call: canaveral_sdk::Call<T>,
+    start: Start,
+) -> Result<Value, Failure> {
+    // Chosen here, because a repeat needs it also when the machine is silent.
+    let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
+    let receipt = match api.send(call.operation_id(id)).await {
+        Ok(receipt) => receipt,
+        Err(Failure::Uncertain {
+            operation_id,
+            status,
+            refusal,
+            named,
+            led,
+            ..
+        }) => {
+            return Err(Failure::Uncertain {
+                operation_id,
+                start: Some(start),
+                status,
+                refusal,
+                named,
+                led,
+            })
+        }
+        Err(failure) => return Err(failure),
+    };
     match receipt["outcome"].as_str() {
         Some("accepted") => Ok(receipt),
-        _ => Err(Failure::Machine(receipt)),
+        Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
+            Err(Failure::Machine(receipt))
+        }
+        // The machine may do it, or may have done it.
+        _ => Err(Failure::Uncertain {
+            operation_id: Some(id),
+            start: Some(start),
+            status: None,
+            refusal: None,
+            named: None,
+            led: Default::default(),
+        }),
     }
 }
 
@@ -246,13 +289,25 @@ async fn report(api: &Api, node: Uuid, path: &Path) -> Result<Value, Failure> {
         Ok(value) => value,
         Err(failure) => json!({ "problem": failure.json() }),
     };
-    let report = json!({
-        "node": match api.direct {
-            // Only the cluster knows it.
-            true => Value::Null,
-            false => part(api.send(client.get_node(node)).await),
+    // Without an answer to the first question, there is nothing to report. Only
+    // the cluster knows the node, so the machine itself is asked for its state.
+    let system = api.send(client.get_node_system(node));
+    let first = match api.direct {
+        true => match system.await {
+            Err(Failure::Network) => Err(Failure::Network),
+            system => Ok((Value::Null, part(system))),
         },
-        "system": part(api.send(client.get_node_system(node)).await),
+        false => match api.send(client.get_node(node)).await {
+            Ok(machine) => Ok((machine, part(system.await))),
+            Err(failure) => Err(failure),
+        },
+    };
+    let (machine, system) = first.inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })?;
+    let report = json!({
+        "node": machine,
+        "system": system,
         "services": part(api.send(client.list_node_services(node)).await),
         "hardware": part(api.send(client.get_node_hardware(node)).await),
         "log": part(api.send(client.read_node_log(node, ReadNodeLogOptions {
@@ -315,38 +370,7 @@ impl Machine {
             Ask::Settings(rest) => client.set_node_update_settings(node, Body::raw(body(rest))),
             Ask::GoBack(rest) => client.go_back_node_system(node, Body::raw(body(rest))),
         };
-        // Chosen here, because a repeat needs it also when the machine is silent.
-        let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
-        let receipt = api
-            .send(call.operation_id(id))
-            .await
-            .map_err(|failure| match failure {
-                Failure::Uncertain {
-                    operation_id,
-                    status,
-                    refusal,
-                    ..
-                } => Failure::Uncertain {
-                    operation_id,
-                    boot_id: Some(boot_id),
-                    status,
-                    refusal,
-                },
-                failure => failure,
-            })?;
-        match receipt["outcome"].as_str() {
-            Some("accepted") => Ok(receipt),
-            Some("changed" | "unsupported" | "busy" | "refused" | "undelivered") => {
-                Err(Failure::Machine(receipt))
-            }
-            // The machine may do it, or may have done it.
-            _ => Err(Failure::Uncertain {
-                operation_id: Some(id),
-                boot_id: Some(boot_id),
-                status: None,
-                refusal: None,
-            }),
-        }
+        once(api, call, Start::Machine(boot_id)).await
     }
 }
 
@@ -427,7 +451,7 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
-static NODES: Listing = Listing {
+pub(super) static NODES: Listing = Listing {
     columns: &[
         ("NAME", |node| Cell::of(&node["name"])),
         ("STATE", state),
@@ -944,10 +968,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_unsure_service_restart_says_how_to_repeat_it() {
+        let fake = FakeApi::new();
+        let directory = tempfile::tempdir().unwrap();
+        let mut api = fake_api(&fake, directory.path());
+        let restart = |service: &str, start_id: Option<&str>| Node::RestartService {
+            node_id: NODE,
+            service: service.into(),
+            start_id: start_id.map(Into::into),
+        };
+        // Control does not answer, or the machine does not.
+        for silent in [
+            FakeResponse::problem(503, "unavailable"),
+            receipt("unknown"),
+        ] {
+            for (service, start) in [("a.service", Some("aa")), ("b.service", None)] {
+                let services = json!({
+                    "nodeId": NODE, "outcome": "answered",
+                    "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
+                });
+                fake.reply("listNodeServices", FakeResponse::new(200, services));
+                fake.reply("restartNodeService", silent.clone());
+                api.operation_id = None;
+                let failure = restart(service, None).run(&api).await.unwrap_err();
+                let sent = fake.requests().pop().unwrap();
+                let id = sent.operation_id.unwrap();
+                assert_eq!(failure.exit_code(), 8);
+                assert_eq!(failure.json()["code"], "outcome_unknown");
+                assert_eq!(failure.json()["startId"], json!(start));
+                let start = start.unwrap_or("none");
+                let options = format!("--operation-id {id} --start-id {start}:");
+                assert!(failure.to_string().contains(&options), "{failure}");
+
+                // What it says to do sends the same request, and looks up nothing.
+                let before = fake.requests().len();
+                fake.reply("restartNodeService", receipt("changed"));
+                api.operation_id = Some(id);
+                let again = restart(service, Some(start)).run(&api).await;
+                assert_eq!(again.unwrap_err().exit_code(), 5);
+                assert_eq!(fake.requests().len(), before + 1);
+                let last = fake.requests().pop().unwrap();
+                assert_eq!((last.body, last.operation_id), (sent.body, Some(id)));
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn a_report_holds_what_could_be_read_and_replaces_no_file() {
         let fake = FakeApi::new();
         let directory = tempfile::tempdir().unwrap();
-        let api = fake_api(&fake, directory.path());
+        let mut api = fake_api(&fake, directory.path());
         let file = directory.path().join("report.json");
         let answers = |fake: &FakeApi| {
             fake.reply("getNode", FakeResponse::new(200, json!({"id": NODE})));
@@ -983,6 +1053,25 @@ mod tests {
         let before = fake.requests().len();
         assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 2);
         assert_eq!(fake.requests().len(), before);
+
+        // A report about no machine is none.
+        std::fs::remove_file(&file).unwrap();
+        fake.reply("getNode", FakeResponse::problem(404, "not_found"));
+        assert_eq!(report().run(&api).await.unwrap_err().exit_code(), 4);
+        assert!(!file.exists());
+
+        // The machine itself does not know its node in the cluster.
+        api.direct = true;
+        answers(&fake);
+        let before = fake.requests().len();
+        report().run(&api).await.unwrap();
+        assert_eq!(fake.requests().len(), before + 4);
+        let read: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(read["node"].is_null() && read["system"]["problem"].is_object());
+        std::fs::remove_file(&file).unwrap();
+        fake.disconnect("getNodeSystem");
+        assert!(report().run(&api).await.is_err());
+        assert!(!file.exists());
     }
 
     #[tokio::test]

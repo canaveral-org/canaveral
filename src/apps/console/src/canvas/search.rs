@@ -5,18 +5,23 @@ use std::collections::HashSet;
 
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, rgb, svg, Context, InteractiveElement as _, IntoElement,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    ParentElement as _, Role, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, TestSupportExt as _, Window,
 };
 
 use super::{
     geometry::Camera,
+    outline::told_apart,
     paint::OVERVIEW,
     scene::{count, Item},
     view::{surface, CanvasView, Gesture},
     BlockView, GroupId, Refusal, Zoom,
 };
 use crate::{
-    kit::search::{SearchField, SearchKey},
+    kit::{
+        self,
+        search::{SearchField, SearchKey},
+    },
     model::palette::{Appearance, Palette},
 };
 
@@ -33,6 +38,8 @@ pub(super) struct Search {
     /// What stands for the blocks that match.
     standing: HashSet<Item>,
     marked: usize,
+    /// Keeps the marked one in sight where not all of them fit.
+    scroll: ScrollHandle,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +106,7 @@ impl CanvasView {
                 found: Vec::new(),
                 standing: HashSet::new(),
                 marked: 0,
+                scroll: ScrollHandle::new(),
             });
         }
         if let Some(search) = &self.search {
@@ -193,6 +201,7 @@ impl CanvasView {
                 .collect();
             (search.asked, search.stale) = (asked, false);
             (search.found, search.marked) = (found, marked);
+            search.scroll.scroll_to_item(marked);
         }
         if typed {
             self.say(words);
@@ -229,7 +238,9 @@ impl CanvasView {
             SearchKey::Previous => listed - 1,
         };
         search.marked = (search.marked + step) % listed;
-        let words = search.found[search.marked].words();
+        search.scroll.scroll_to_item(search.marked);
+        let mut names = told_apart(search.found.iter().map(Found::words).collect());
+        let words = names.swap_remove(search.marked);
         self.say(words);
         cx.notify();
     }
@@ -264,18 +275,24 @@ impl CanvasView {
     ) -> Option<impl IntoElement> {
         let search = self.search.as_ref()?;
         let palette = Palette::of(appearance);
-        let rows = search.found.iter().take(MOST).enumerate();
-        let rows = rows.map(|(index, found)| {
+        let listed = search.found.len().min(MOST);
+        let names = told_apart(search.found.iter().map(Found::words).collect());
+        let rows = search.found.iter().zip(names).take(MOST).enumerate();
+        let rows = rows.map(|(index, (found, name))| {
             let marked = index == search.marked;
             div()
                 .id(("found", index))
+                .test_support()
                 .role(Role::ListBoxOption)
-                .aria_label(found.words())
+                .aria_label(name)
                 .aria_selected(marked)
+                .aria_position_in_set(index + 1)
+                .aria_size_of_set(listed)
                 .flex()
                 .items_center()
                 .gap_2()
-                .h(px(32.))
+                .flex_none()
+                .h(kit::points(32.))
                 .px_2()
                 .rounded_md()
                 .when(marked, |row| row.bg(rgb(palette.selected.0)))
@@ -289,7 +306,7 @@ impl CanvasView {
                 )
                 .child(
                     div()
-                        .max_w(px(200.))
+                        .max_w(kit::points(200.))
                         .truncate()
                         .child(SharedString::from(found.label.clone())),
                 )
@@ -317,11 +334,15 @@ impl CanvasView {
             .aria_label("Blocks that match")
             .flex()
             .flex_col()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&search.scroll)
             .children(rows);
         let panel = surface(palette, appearance)
             .relative()
-            .w(px(380.))
+            .w(kit::points(380.))
             .max_w_full()
+            .max_h(px((self.viewport().y - 32.).max(0.)))
             .p_1p5()
             .gap_1()
             // Nothing below it gets the pointer.

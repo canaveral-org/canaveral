@@ -9,29 +9,27 @@ use gpui_kit::{
 };
 
 use super::{hue, paint};
-
-/// Above this part the ring has the colour of a warning.
-pub const HIGH: f32 = 0.8;
+use crate::model::look::{percent, ALMOST_FULL};
 
 /// A ring `size` points wide. Without a `part` it is empty and has a dash
 /// inside: nothing is known, which is not the same as zero. A ring under 40
 /// points has no room for its number. The words beside it say what it is.
 pub fn ring(part: Option<f32>, size: f32, color: Hsla, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let track = theme.foreground.opacity(0.09);
+    let track = paint::track(cx);
     let color = match part {
-        Some(part) if part >= HIGH => hue::full(cx),
+        Some(part) if part >= ALMOST_FULL => hue::full(cx),
         _ => color,
     };
     let text: SharedString = match part {
-        Some(part) => format!("{:.0}%", part * 100.).into(),
+        Some(part) => percent(part).into(),
         None => "–".into(),
     };
     let known = part.is_some();
     div()
         .relative()
         .flex_none()
-        .size(px(size))
+        .size(super::points(size))
         .flex()
         .items_center()
         .justify_center()
@@ -48,7 +46,7 @@ pub fn ring(part: Option<f32>, size: f32, color: Hsla, cx: &App) -> impl IntoEle
         .when(size >= 40., |this| {
             this.child(
                 div()
-                    .text_size(px(size * 0.225))
+                    .text_size(super::points(size * 0.225))
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(!known, |this| this.text_color(theme.muted_foreground))
                     .child(text),
