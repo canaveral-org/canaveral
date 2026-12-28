@@ -76,7 +76,8 @@ async fn read(store: &SqliteStore, kind: QueryKind) -> Result<View, ErrorCode> {
 
 impl PlacementReconciler {
     /// Settle a withdrawn slot when the node of its permit was removed and the
-    /// lease has ended. Any other slot keeps waiting for its host.
+    /// lease has ended. Any other slot keeps waiting for its host. Returns `None`
+    /// for an extra copy that is settled and only has to be forgotten.
     pub(super) async fn settle_lost(
         &mut self,
         store: &SqliteStore,
@@ -85,20 +86,20 @@ impl PlacementReconciler {
         object: Object,
         replica: u16,
         now: PlacementTime,
-    ) -> Result<Visit, ErrorCode> {
+    ) -> Result<Option<Visit>, ErrorCode> {
         let View::LostPermit(lost) = read(store, QueryKind::LostPermit { object, replica }).await?
         else {
             return Err(ErrorCode::Internal);
         };
         let Some(lost) = lost else {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         };
         if !self.lost.lease_ended(lost.permit.node, now) {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         }
         let control = Actor::Node(self.controller);
         let steps = match plan_lost(view, &lost, replica) {
-            LostAction::Wait => return Ok(Visit::Done),
+            LostAction::Wait => return Ok(Some(Visit::Done)),
             LostAction::Release { node } => {
                 let View::CapacityLedger(ledger) =
                     read(store, QueryKind::CapacityLedger { node }).await?
@@ -124,6 +125,7 @@ impl PlacementReconciler {
                 };
                 [Some((control, fence)), retire, Some((control, release))]
             }
+            LostAction::Forget => return Ok(None),
             LostAction::FinishScaleDown => {
                 let finish = Mutation::FinishServiceScaleDown { object, replica };
                 [Some((control, finish)), None, None]
@@ -135,14 +137,14 @@ impl PlacementReconciler {
         };
         for (actor, mutation) in steps.into_iter().flatten() {
             if !commit(store, actor, mutation).await? {
-                return Ok(Visit::Done);
+                return Ok(Some(Visit::Done));
             }
         }
         if let Some(signal) = signal {
             signal.notify();
         }
         if view.reservation.is_none() {
-            return Ok(Visit::Done);
+            return Ok(Some(Visit::Done));
         }
         tracing::info!(
             condition = LOST_REPLICA_SETTLED,
@@ -151,7 +153,7 @@ impl PlacementReconciler {
             node = %lost.permit.node.node_id,
             "settled a withdrawn replica of a removed node after its lease ended"
         );
-        Ok(Visit::CleanedUp)
+        Ok(Some(Visit::CleanedUp))
     }
 }
 

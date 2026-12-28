@@ -897,10 +897,14 @@ impl PlacementReconciler {
                 VisitAction::Done => return Ok(Visit::Done),
                 VisitAction::AwaitReport => {
                     let now = self.placement_time()?;
-                    return self
+                    let settled = self
                         .settle_lost(store, signal, &view, object, replica, now)
                         .await
-                        .map_err(Failure::Api);
+                        .map_err(Failure::Api)?;
+                    if let Some(visit) = settled {
+                        return Ok(visit);
+                    }
+                    RemotePlacement::Release { object, replica }
                 }
                 VisitAction::CleanupOffer {
                     permit,

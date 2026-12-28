@@ -246,6 +246,8 @@ pub enum LostAction {
     /// Commit that the permit can run nothing any more, then give the slot's
     /// room on `node` back.
     Release { node: NodeActor },
+    /// Forget an extra copy, which has given its room back.
+    Forget,
     /// End the highest slot of a service that was scaled down or stopped.
     FinishScaleDown,
     /// Remove the deleted service.
@@ -273,7 +275,9 @@ pub fn plan_lost(
             node: reservation.node,
         };
     }
-    if view.retiring_replica == Some(replica) {
+    if view.standin {
+        LostAction::Forget
+    } else if view.retiring_replica == Some(replica) {
         LostAction::FinishScaleDown
     } else if view.state == PermanentState::Deleting && replica + 1 == view.replicas {
         LostAction::ConfirmRemoval

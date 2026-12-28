@@ -1774,8 +1774,12 @@ pub(in crate::apply) fn prepare(
                 return Err(ErrorCode::PermanentReportStale.into());
             }
             // Unassign can accept committed stop evidence with a permit
-            // still present. Remote release waits for the run cleanup too.
-            if permanent::report_permit(reader, object, replica)?.is_some() {
+            // still present. Remote release waits for the run cleanup too, but
+            // no host cleans up an extra copy whose node was removed.
+            let lost = moved.standin
+                && reservation.is_none()
+                && permanent::lost_permit(reader, object, replica)?.is_some();
+            if !lost && permanent::report_permit(reader, object, replica)?.is_some() {
                 return Err(ErrorCode::PermanentBusy.into());
             }
             if let Some(reservation) = reservation {

@@ -414,6 +414,14 @@ pub(super) fn forget_standin(
     {
         return Err(ErrorCode::PermanentBusy.into());
     }
+    if let Some(permit) = report_permit(reader, object, slot)? {
+        storage::ensure_detached(reader, permit)?;
+        plan.put(
+            RecordKey::PermanentExecutionFence(permit.id),
+            Record::Pruned,
+        );
+        plan.put(RecordKey::PermanentPermit(object, slot), Record::Pruned);
+    }
     plan.stage(container::stage_progress(object, slot, None));
     put_restart(&mut plan, object, slot, None);
     put_restart_streak(&mut plan, object, slot);

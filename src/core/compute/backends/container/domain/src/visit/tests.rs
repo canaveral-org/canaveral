@@ -1,4 +1,5 @@
 use super::*;
+use crate::MAX_SERVICE_REPLICAS;
 use canaveral_domain_cluster::{PermanentHold, PermanentProtection, PermanentWork, Resources};
 use canaveral_domain_foundation::{Collection, ErrorCode, Object, PermanentKind, ProjectScope};
 use uuid::Uuid;
@@ -343,4 +344,23 @@ fn a_lost_permit_waits_while_it_is_wanted_replaced_or_attached() {
     assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
     view.permit = None;
     assert_eq!(plan_lost(&view, &lost(), 0), LostAction::Wait);
+}
+
+#[test]
+fn a_lost_permit_of_an_extra_copy_is_forgotten_after_its_room_is_back() {
+    let mut view = view();
+    view.standin = true;
+    view.permit = Some(permit(3));
+    view.reservation = Some(reservation(3));
+    let slot = MAX_SERVICE_REPLICAS - 1;
+    // The service still needs this copy.
+    assert_eq!(plan_lost(&view, &lost(), slot), LostAction::Wait);
+    view.withdrawn = true;
+    assert_eq!(plan_visit(&view, None, slot), VisitAction::AwaitReport);
+    assert_eq!(
+        plan_lost(&view, &lost(), slot),
+        LostAction::Release { node: HOST }
+    );
+    view.reservation = None;
+    assert_eq!(plan_lost(&view, &lost(), slot), LostAction::Forget);
 }

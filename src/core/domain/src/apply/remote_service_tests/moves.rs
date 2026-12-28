@@ -168,6 +168,10 @@ impl Cluster {
                     continue;
                 }
                 VisitAction::Done => return false,
+                VisitAction::AwaitReport => {
+                    lost_node::settle(&mut self.tx, object, replica);
+                    return false;
+                }
                 VisitAction::CleanupOffer { permit, .. } => RemotePlacement::Offer {
                     object,
                     replica,
@@ -892,4 +896,85 @@ fn a_service_with_a_volume_leaves_last_and_waits_for_its_host() {
     cluster.drain(SECOND, false);
     cluster.settle(1);
     assert_eq!(steps(&cluster.tx, owner, service), [placed(SECOND)]);
+}
+
+/// The machine of an extra copy is removed for good at any moment of a move.
+/// Nothing there reports again, and still the drain ends, the service can stop
+/// or go, and no record of the copy is left.
+#[test]
+fn an_extra_copy_on_a_removed_machine_holds_up_nothing() {
+    let mut lost = 0;
+    for passes in 1..12 {
+        for change in ["none", "stop", "delete"] {
+            let when = format!("{change} after {passes} passes");
+            let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+            let service = cluster.service();
+            let from = cluster.serving(service)[0].1;
+            cluster.drain(from, true);
+            for _ in 0..passes {
+                cluster.control();
+                cluster.hosts();
+            }
+            let on = |cluster: &Cluster, slot| {
+                permanent::report_permit(&cluster.tx, service, slot)
+                    .unwrap()
+                    .map(|permit| permit.node)
+            };
+            let Some(gone) = on(&cluster, MAX_SERVICE_REPLICAS - 1) else {
+                continue;
+            };
+            if on(&cluster, 0) == Some(gone) {
+                continue;
+            }
+            lost += 1;
+            lost_node::remove(&mut cluster.tx, gone);
+            cluster.hosts.retain(|host| *host != gone);
+            match change {
+                "stop" => {
+                    let stop = serde_json::json!({"workload":{"config":{"stopped": true}}});
+                    let applied = cluster.edit(stop);
+                    assert!(
+                        matches!(applied, Applied::Resource(_)),
+                        "{when}: {applied:?}"
+                    );
+                }
+                "delete" => {
+                    let version = permanent::row(&cluster.tx, service).ok().unwrap().version;
+                    let delete = Mutation::DeletePermanent { object: service };
+                    let applied = cluster.command(cluster.owner, Some(version), delete);
+                    assert!(
+                        matches!(applied, Applied::Resource(_)),
+                        "{when}: {applied:?}"
+                    );
+                }
+                _ => {}
+            }
+            cluster.settle(0);
+            assert_eq!(cluster.moves(), ServiceMoves::default(), "{when}");
+            assert_eq!(on(&cluster, MAX_SERVICE_REPLICAS - 1), None, "{when}");
+            assert_eq!(cluster.reserved(from), 0, "{when}");
+            match change {
+                "none" => {
+                    let [(0, to)] = cluster.serving(service)[..] else {
+                        panic!("{when}: {:?}", cluster.serving(service));
+                    };
+                    assert!(to != from && to != gone, "{when}");
+                }
+                "stop" => assert!(
+                    permanent::row(&cluster.tx, service)
+                        .ok()
+                        .unwrap()
+                        .conditions
+                        .iter()
+                        .any(|condition| condition.kind == PermanentConditionType::Stopped),
+                    "{when}"
+                ),
+                _ => assert!(permanent::row(&cluster.tx, service).is_err(), "{when}"),
+            }
+        }
+    }
+    assert!(
+        lost > 3,
+        "the machine never held the extra copy alone: {lost}"
+    );
 }
