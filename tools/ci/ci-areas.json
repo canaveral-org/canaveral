@@ -529,12 +529,6 @@
       ],
       "reason": "Sourced by core/container-native. Runs the containerd, ctr and runc release binaries it downloads and checks against the digests pinned in src/core/compute/backends/container/runtime-pins.json, and an isolation probe it compiles from src/core/compute/backends/container/tests/fixtures/isolation.c. It starts no Cargo command; the job step runs cargo test itself."
     },
-    "tools/lab/https/test-linux.sh": {
-      "areas": [
-        "linux-https-wire"
-      ],
-      "reason": "Runs the canaverald and canaveral binaries of its caller, a Go program and Node scripts beside it, tools/lab/mesh/provision-linux.sh, and the containerd and runc releases it checks against src/core/compute/backends/container/runtime-pins.json. It starts no Cargo command; the job step runs cargo test itself."
-    },
     "tools/lab/mesh/provision-linux.sh": {
       "areas": [
         "linux-mesh-wire"
