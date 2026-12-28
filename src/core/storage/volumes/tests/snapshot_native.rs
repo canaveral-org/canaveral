@@ -279,6 +279,25 @@ fn fill_up(path: &Path) {
     let _ = fill.sync_all();
 }
 
+/// A disk with large sectors cannot take the small writes of a volume, and one
+/// that checks sums must not see a page change while it is written.
+#[test]
+#[ignore = "requires the prepared Linux volume fixture"]
+fn a_volume_stays_in_the_page_cache_where_its_disk_needs_that() {
+    for filesystem in ["sectors", "stable"] {
+        let root = fixture(filesystem);
+        let engine = LocalVolumes::open(&root, LIMITS, NO).unwrap();
+        provision(&engine, 1, 1);
+        let volume = Mounted::new(&engine, 2, 1, true);
+        assert!(!volume.direct, "{filesystem}");
+        let file = volume.path.join("data");
+        let mut data = File::create(&file).unwrap();
+        data.write_all(b"kept").unwrap();
+        data.sync_all().unwrap();
+        assert_eq!(std::fs::read(file).unwrap(), b"kept", "{filesystem}");
+    }
+}
+
 #[test]
 #[ignore = "requires the prepared Linux volume fixture"]
 fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
