@@ -341,7 +341,9 @@ impl<'a, H: Host> Installer<'a, H> {
     }
 
     pub fn recorded_runtime(&self) -> Result<Option<Runtime>> {
-        Ok(self.load()?.and_then(|manifest| manifest.deployment.runtime))
+        Ok(self
+            .load()?
+            .and_then(|manifest| manifest.deployment.runtime))
     }
 
     pub fn install(&self, version: &str) -> Result<InstallReport> {

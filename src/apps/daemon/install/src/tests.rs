@@ -3539,7 +3539,10 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     };
     let executor = "canaveral-executor.service";
     assert!(brings("containerd", executor));
-    assert!(brings("network", &format!("canaveral-mesh.service {executor}")));
+    assert!(brings(
+        "network",
+        &format!("canaveral-mesh.service {executor}")
+    ));
 
     // A new release brings its own runtime, so containerd starts again.
     host.state.borrow_mut().commands.clear();
