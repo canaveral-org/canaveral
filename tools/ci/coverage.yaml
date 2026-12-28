@@ -15531,6 +15531,18 @@ coverage:
         tests:
           - containerd_native::pinned_containerd_replica_lifecycle
   - capabilities:
+      - feature:container-internet-sockets-are-tcp-or-udp
+      - feature:container-ownership-across-the-socket-profile-upgrade
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::oci::tests::oci_limits_and_syscalls_are_deny_by_default
+          - canaveral_container::oci::tests::the_previous_profile_keeps_its_exact_bytes
+      - job: core/container-native
+        tests:
+          - canaveral_container::native::containers_of_the_previous_release_stay_owned_after_an_upgrade
+          - containerd_native::pinned_containerd_replica_lifecycle
+  - capabilities:
       - feature:container-seccomp-enosys-default
     checks:
       - job: core/container
