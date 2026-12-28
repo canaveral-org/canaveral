@@ -33,6 +33,7 @@ const nativeSuites = {
   'core/host-executor-native': { packages: ['conntrack', 'nftables'], arm: true },
   'core/linux-https-wire': { packages: ['conntrack', 'nftables'], arm: true },
   'core/linux-mesh-wire': { packages: ['tcpdump', 'wireguard-tools', 'xxd'], arm: true },
+  'core/restore-linux': { packages: ['conntrack', 'jq', 'nftables'] },
   'core/container-native': { packages: [], arm: true },
   'core/project-network-native': { packages: ['conntrack', 'iputils-arping', 'iputils-ping', 'nftables', 'tcpdump'], arm: true },
   // Its other half needs an ARM64 machine with KVM.

@@ -175,6 +175,19 @@ for i in "${hosts[@]}"; do
   operator set-addresses "$id" --address "$(address "$i")"
   operator set-shared-web-listeners "$id" --address "$(address "$i")" --port 80 --port 443
 done
+# A worker takes containers once its mesh is open and control has seen that,
+# which control renews every few seconds. All three share the app from the start.
+on_host() { # INDEX COMMAND...: a command among the mounts of that machine
+  local i=$1
+  shift
+  nsenter --target "$(pgrep -P "${machines[i]}" | head -n1)" --mount -- "$@"
+}
+gate_open() {
+  on_host "$1" "$daemon" --output json status --local --state-dir "$scratch/host$1/state" --runtime-dir "$scratch/host$1/run/runtime" |
+    jq -e '.daemonRunning and .mesh.gate == "open"' >/dev/null
+}
+for i in "${hosts[@]}"; do wait_for "the mesh gate of host $i" 90 gate_open "$i"; done
+sleep 5
 say three_workers_joined
 
 # ---- an app from a stack file --------------------------------------------------------
@@ -244,11 +257,10 @@ running() {
   local i
   for i in "${hosts[@]}"; do
     [[ -n ${machines[i]:-} ]] || continue
-    nsenter --target "$(pgrep -P "${machines[i]}" | head -n1)" --mount -- "$tools/bin/ctr" \
-      --address "$scratch/host$i/run/containerd/containerd.sock" namespaces list -q |
+    on_host "$i" "$tools/bin/ctr" --address "$scratch/host$i/run/containerd/containerd.sock" namespaces list -q |
       while read -r space; do
-        nsenter --target "$(pgrep -P "${machines[i]}" | head -n1)" --mount -- "$tools/bin/ctr" \
-          --address "$scratch/host$i/run/containerd/containerd.sock" --namespace "$space" tasks list -q | sed "s/^/host$i /"
+        on_host "$i" "$tools/bin/ctr" --address "$scratch/host$i/run/containerd/containerd.sock" \
+          --namespace "$space" tasks list -q | sed "s/^/host$i /"
       done
   done
 }
@@ -265,21 +277,32 @@ sleep 15
 report calm "$calm"
 jq -e 'length == 4 and all(.[]; .failed == 0)' <<<"$seen" >/dev/null || fail 'visits failed before a machine was lost'
 
+# A visitor who tries the next address keeps getting pages, and so does one of
+# each address that has power all the time.
+others_answer() { # INDEX of the machine without power
+  jq -e --arg lost "$(address "$1")" '
+    all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null
+}
+ready_copies() { { copies "$web"; copies "$backend"; } | jq -s '[.[][] | select(.state == "ready")] | length'; }
 lose() { # INDEX NAME
-  local since back
+  local since dark back held
+  running >"$scratch/running"
+  held=$(grep -c "^host$1 " "$scratch/running") || fail "host $1 runs no copy to lose"
   since=$(milliseconds)
   power_cut "$1"
   machines[$1]=''
+  dark=$(milliseconds)
   # Longer than the lease of a container and the margin after it.
   sleep "${CNV_LOSS_SECONDS:-130}"
   report "$2 lost" "$since"
-  # A visitor who tries the next address keeps getting pages, and so does one
-  # of each address that is left. The lost address answers nobody.
-  jq -e --arg lost "$(address "$1")" '
-    (.[$lost] | .failed == .requests) and
-    all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null ||
-    fail "the app stopped answering without host $1"
+  others_answer "$1" || fail "the app stopped answering without host $1"
+  # The lost address answers nobody from the moment its machine is dark.
+  visit report "$addresses" "$scratch/visits" "$dark" "$(milliseconds)" |
+    jq -e --arg lost "$(address "$1")" '.[$lost] | .failed == .requests' >/dev/null ||
+    fail "the address of host $1 still answered"
   printf '{"phase":"%s lost","web":%s,"api":%s}\n' "$2" "$(copies "$web")" "$(copies "$backend")"
+  # A copy without power is not ready, and the other ones are.
+  [[ $(ready_copies) == $((5 - held)) ]] || fail "not $((5 - held)) ready copies without host $1"
   back=$(milliseconds)
   return_power "$1"
   wait_for "host $1 to serve again" 240 every_address
@@ -288,6 +311,7 @@ lose() { # INDEX NAME
   wait_for "the hostname on host $1" 60 all_serve
   printf '{"phase":"%s back","seconds":%s}\n' "$2" "$((($(milliseconds) - back) / 1000))"
   report "$2 back" "$back"
+  others_answer "$1" || fail "the app stopped answering while host $1 came back"
   running >"$scratch/running"
   [[ $(wc -l <"$scratch/running") == 5 ]] || fail "not five containers: $(cat "$scratch/running")"
   kill -0 "$visitors" 2>/dev/null || fail 'the visitors stopped'
