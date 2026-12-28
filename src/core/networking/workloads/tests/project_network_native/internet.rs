@@ -1047,6 +1047,29 @@ pub(super) fn run() {
     iptables(&["-P", "FORWARD", "ACCEPT"]);
     assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
     assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    // Someone flushes everything while a VPN takes over: before the link
+    // noticed it, and afterwards together with the routing rules.
+    for noticed in [false, true] {
+        ip(&["route", "replace", "default", "dev", "vpn0"]);
+        if noticed {
+            assert_eq!(
+                path.open(&resolvers, &denied).unwrap(),
+                Internet::Closed(InternetBlock::UnsupportedLink)
+            );
+            for priority in ["1", "2", "3"] {
+                ip(&["rule", "del", "priority", priority, "iif", "cvl-wan-host"]);
+            }
+        }
+        super::nft(&[
+            "flush ruleset; add table inet left; add chain inet left out { type filter hook postrouting priority 300; policy accept; }; add rule inet left out iifname cvl-wan-host oifname vpn0 counter",
+        ]);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "through a VPN");
+        assert_eq!(counted(None, "left", "out", "vpn0"), 0, "after a flush");
+        default_route("192.168.7.1", CARD);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [""; 0], "without rules");
+        assert_eq!(path.open(&resolvers, &denied).unwrap(), Internet::Open);
+        assert_eq!(reached(Some(&ask), &[PUBLIC]), [PUBLIC]);
+    }
     println!("native packet proof: another firewall is reported, and a reload of the machine's rules is repaired");
 
     // Closing affects only the workload that asked.
@@ -1071,6 +1094,7 @@ pub(super) fn run() {
     let leftovers = String::from_utf8(super::nft(&["list", "ruleset"]).stdout).unwrap()
         + &project_rules()
         + &String::from_utf8(ip(&["-n", mesh.0, "rule", "show"]).stdout).unwrap()
+        + &String::from_utf8(ip(&["rule", "show"]).stdout).unwrap()
         + &String::from_utf8(ip(&["link", "show"]).stdout).unwrap();
     assert!(
         !leftovers.contains("cvl_internet")

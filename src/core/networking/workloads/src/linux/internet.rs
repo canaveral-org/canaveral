@@ -6,7 +6,7 @@
 use super::*;
 use crate::internet_rules::{
     docker_exceptions, firewall_blocks, host_table, mesh_table, way, Handoff, InternetBlock,
-    Iptables, Way, HOST_LINK, LINK, TABLE,
+    Iptables, Way, CHECKED, HOST_LINK, LINK, TABLE,
 };
 use serde_json::Value;
 
@@ -191,13 +191,12 @@ impl InternetPath {
                 let routes = self.tools.ip.run(&crate::range::ROUTE_LIST, None)?;
                 let handoff = Handoff::free(&routes)?;
                 // Both sides drop everything before the link exists.
-                self.install_mesh(denied, resolvers)?;
+                self.install_mesh(denied, None)?;
                 self.install_host(handoff, None, denied, false)?;
                 self.create_link(handoff)?;
                 handoff
             }
         };
-        self.install_mesh(denied, resolvers)?;
         // Without this the kernel answers no route question for the link.
         write_setting(&forwarding(HOST_LINK), "1")?;
         let answers: Vec<_> = resolvers
@@ -210,6 +209,7 @@ impl InternetPath {
                     .run(
                         &[
                             "-j", "-4", "route", "get", &resolver, "from", &from, "iif", HOST_LINK,
+                            "mark", CHECKED,
                         ],
                         None,
                     )
@@ -224,6 +224,7 @@ impl InternetPath {
         };
         let way = decided.as_ref().ok();
         if way.is_none() {
+            self.install_mesh(denied, None)?;
             self.docker(None)?;
         }
         // A card that forwarded before, or that someone else made forward
@@ -246,6 +247,7 @@ impl InternetPath {
                 }
             }
             write_setting(&forwarding(&way.name), "1")?;
+            self.install_mesh(denied, Some(resolvers))?;
         }
         Ok(match decided {
             Ok(_) => Internet::Open,
@@ -317,7 +319,11 @@ impl InternetPath {
                     && link.ifalias.as_deref() == Some(&self.owner)
             })
         };
-        if !self.owned(links)? || !ready(links, HOST_LINK) || !ready(&self.mesh_links()?, LINK) {
+        if !self.owned(links)?
+            || !ready(links, HOST_LINK)
+            || !ready(&self.mesh_links()?, LINK)
+            || !self.host_routes_match()?
+        {
             return Ok(None);
         }
         let Some(handoff) = self.host_handoff()? else {
@@ -334,6 +340,29 @@ impl InternetPath {
     fn host_handoff(&self) -> Result<Option<Handoff>, Error> {
         let show = ["-j", "-4", "addr", "show", "dev", HOST_LINK];
         Ok(only_address(&self.tools.ip.run(&show, None)?)?.and_then(Handoff::of_host))
+    }
+
+    /// The host's routing rules about packets from the link.
+    fn host_routing(&self) -> Result<Vec<Value>, Error> {
+        let rules: Vec<Value> = parse(&self.tools.ip.run(&["-j", "-4", "rule", "show"], None)?)?;
+        Ok(rules
+            .into_iter()
+            .filter(|rule| rule["iif"] == HOST_LINK)
+            .collect())
+    }
+
+    fn host_routes_match(&self) -> Result<bool, Error> {
+        Ok(
+            matches!(self.host_routing()?.as_slice(), [checked, refused, routed]
+            if checked["priority"] == 1
+                && checked["fwmark"] == CHECKED
+                && checked["goto"] == 3
+                && refused["priority"] == 2
+                && refused["action"] == "unreachable"
+                && refused.get("fwmark").is_none()
+                && routed["priority"] == 3
+                && routed.get("nop").is_some()),
+        )
     }
 
     fn mesh_routes_match(&self, handoff: Handoff) -> Result<bool, Error> {
@@ -375,6 +404,15 @@ impl InternetPath {
                 .ip
                 .run(&["link", "delete", "dev", HOST_LINK], None)?;
         }
+        for rule in self.host_routing()? {
+            let priority = rule["priority"].to_string();
+            self.tools.ip.run(
+                &[
+                    "-4", "rule", "delete", "priority", &priority, "iif", HOST_LINK,
+                ],
+                None,
+            )?;
+        }
         for _ in self.mesh_rules()? {
             self.mesh_ip(&["-4", "rule", "delete", "table", ROUTES])?;
         }
@@ -388,6 +426,15 @@ impl InternetPath {
         let (host, inside) = (handoff.host().to_string(), handoff.inside().to_string());
         let namespace = self.mesh.namespace.proc_path();
         let run = |args: &[&str]| self.tools.ip.run(args, None);
+        // Before every other rule: a checked packet goes on to the machine's
+        // own ones, any other packet from the link goes nowhere.
+        for rule in [
+            &["3", "iif", HOST_LINK, "nop"][..],
+            &["2", "iif", HOST_LINK, "unreachable"],
+            &["1", "iif", HOST_LINK, "fwmark", CHECKED, "goto", "3"],
+        ] {
+            run(&[&["-4", "rule", "add", "priority"], rule].concat())?;
+        }
         run(&[
             "link", "add", "name", HOST_LINK, "address", &self.mac, "type", "veth", "peer", "name",
             LINK, "netns", &namespace,
@@ -451,7 +498,11 @@ impl InternetPath {
         Ok(())
     }
 
-    fn install_mesh(&mut self, denied: &[Ipv4Addr], resolvers: &[Ipv4Addr]) -> Result<(), Error> {
+    fn install_mesh(
+        &mut self,
+        denied: &[Ipv4Addr],
+        resolvers: Option<&[Ipv4Addr]>,
+    ) -> Result<(), Error> {
         let rules = mesh_table(&self.owner, denied, resolvers);
         let previous = self.mesh_rules.take();
         let run = |args: &[&str], input: Option<&[u8]>| self.mesh_run(&self.tools.nft, args, input);

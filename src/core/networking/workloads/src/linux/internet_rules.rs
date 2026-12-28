@@ -24,6 +24,10 @@ const WORKLOAD_CONNECTIONS: usize = 1024;
 const NODE_CONNECTIONS: usize = 8192;
 /// Workloads that are counted. One that no longer fits gets no connection.
 const COUNTED_WORKLOADS: usize = 4096;
+/// Set on a packet from the link that the host's table checked. The host's
+/// routing rules refuse any other one, so nothing leaves once that table is
+/// gone. The bit is free in the marks of Docker, Kubernetes and Tailscale.
+pub(crate) const CHECKED: &str = "0x2a";
 /// Marks the exceptions in Docker's chain.
 const MARK: &str = "canaveral-internet";
 
@@ -199,6 +203,7 @@ pub(crate) fn host_table(
     denied.extend(way.map(|way| way.gateway));
     let set = denied_set(&denied);
     let (mut open, mut guarded, mut nat) = (String::new(), String::new(), String::new());
+    let mut checked = String::new();
     if let Some(Way { index, gateway, .. }) = way {
         open = format!(
             "    iifname \"{HOST_LINK}\" ip daddr @denied counter drop
@@ -206,6 +211,7 @@ pub(crate) fn host_table(
     iifname \"{HOST_LINK}\" oif {index} rt ip nexthop {gateway} counter accept
     iif {index} oifname \"{HOST_LINK}\" ct state established,related counter accept\n"
         );
+        checked = format!("    meta mark set {CHECKED}\n");
         if guard {
             guarded = format!("    meta nfproto ipv4 iif {index} oif != {index} counter drop\n");
         }
@@ -225,7 +231,7 @@ pub(crate) fn host_table(
     ip saddr != {inside} counter drop
     fib daddr type != unicast counter drop
     ip daddr @denied counter drop
-  }}
+{checked}  }}
   chain host_input {{
     type filter hook input priority raw; policy accept;
     iifname \"{HOST_LINK}\" counter drop
@@ -257,10 +263,21 @@ pub(crate) fn host_table(
 /// addresses are denied here, not in the project tables, so a change of node
 /// addresses never touches a project that did not ask for the internet. The
 /// namespace itself sends only queries to the public resolvers.
-pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr], resolvers: &[Ipv4Addr]) -> String {
+///
+/// Without `resolvers` the link is closed. This side then refuses everything
+/// by itself: the host's side is gone when someone flushes the host's rules.
+pub(crate) fn mesh_table(
+    owner: &str,
+    denied: &[Ipv4Addr],
+    resolvers: Option<&[Ipv4Addr]>,
+) -> String {
     let set = denied_set(denied);
+    let closed = match resolvers {
+        Some(_) => String::new(),
+        None => format!("    oifname \"{LINK}\" counter drop\n"),
+    };
     let (mut asked, mut answered) = (String::new(), String::new());
-    for resolver in resolvers {
+    for resolver in resolvers.unwrap_or_default() {
         asked += &format!("    oifname \"{LINK}\" ip daddr {resolver} meta l4proto {{ udp, tcp }} th dport 53 counter accept\n");
         answered += &format!("    iifname \"{LINK}\" ip saddr {resolver} meta l4proto {{ udp, tcp }} th sport 53 ct state established counter accept\n");
     }
@@ -270,7 +287,7 @@ pub(crate) fn mesh_table(owner: &str, denied: &[Ipv4Addr], resolvers: &[Ipv4Addr
 {set}  set workloads {{ type ipv4_addr; size {COUNTED_WORKLOADS}; flags dynamic; }}
   chain forward {{
     type filter hook forward priority -105; policy accept;
-    oifname \"{LINK}\" iifname != \"cb*\" counter drop
+{closed}    oifname \"{LINK}\" iifname != \"cb*\" counter drop
     oifname \"{LINK}\" meta nfproto != ipv4 counter drop
     oifname \"{LINK}\" ip daddr @denied counter drop
     oifname \"{LINK}\" ct state new add @workloads {{ ip saddr ct count over {WORKLOAD_CONNECTIONS} }} counter drop
@@ -532,6 +549,7 @@ mod tests {
         let forward = closed.split("chain forward {").nth(1).unwrap();
         let forward = forward.split("\n  }").next().unwrap();
         assert!(!forward.contains("accept\n") && !closed.contains("masquerade"));
+        assert!(!closed.contains("meta mark"));
         let open = host_table("owner", handoff, Some(&decided()), &[], true);
         assert!(open.contains(concat!(
             "    iifname \"cvl-wan-host\" ip daddr @denied counter drop\n",
@@ -547,11 +565,12 @@ mod tests {
         // Before connection tracking and any address translation.
         assert!(open.contains("type filter hook prerouting priority raw;"));
         assert!(open.contains("fib daddr type != unicast counter drop"));
+        assert!(open.contains("ip daddr @denied counter drop\n    meta mark set 0x2a\n  }"));
     }
 
     #[test]
     fn the_mesh_side_opens_the_link_only_for_project_bridges() {
-        let table = mesh_table("owner", &[Ipv4Addr::new(203, 0, 113, 7)], &[]);
+        let table = mesh_table("owner", &[Ipv4Addr::new(203, 0, 113, 7)], Some(&[]));
         assert!(table.contains(", 203.0.113.7 }; }"));
         assert!(table.contains(concat!(
             "    type filter hook forward priority -105; policy accept;\n",
@@ -568,13 +587,16 @@ mod tests {
         ] {
             assert!(table.contains(own), "{own}");
         }
-        let table = mesh_table("owner", &[], &[Ipv4Addr::new(203, 0, 113, 53)]);
+        let table = mesh_table("owner", &[], Some(&[Ipv4Addr::new(203, 0, 113, 53)]));
         for own in [
             "accept;\n    iifname \"cvl-wan\" ip saddr 203.0.113.53 meta l4proto { udp, tcp } th sport 53 ct state established counter accept\n    iifname \"cvl-wan\" counter drop\n  }",
             "accept;\n    oifname \"cvl-wan\" ip daddr 203.0.113.53 meta l4proto { udp, tcp } th dport 53 counter accept\n    oifname \"cvl-wan\" counter drop\n  }",
         ] {
             assert!(table.contains(own), "{own}");
         }
+        assert!(mesh_table("owner", &[], None).contains(
+            "hook forward priority -105; policy accept;\n    oifname \"cvl-wan\" counter drop\n"
+        ));
     }
 
     #[test]
