@@ -7650,7 +7650,7 @@ pub struct ShownApps {
     #[serde(rename = "admins")]
     pub admins: Vec<String>,
     #[serde(rename = "clock")]
-    pub clock: ShownAppsClock,
+    pub clock: Timestamp,
     #[serde(rename = "items")]
     pub items: Vec<ShownApp>,
     #[serde(rename = "manages")]
@@ -7664,16 +7664,6 @@ impl Fits for ShownApps {
             && self.clock.fits()
             && self.items.fits()
             && self.manages.fits()
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct ShownAppsClock {
-}
-
-impl Fits for ShownAppsClock {
-    fn fits(&self) -> bool {
-        true
     }
 }
 
@@ -9198,7 +9188,6 @@ pub fn round_trip(
         "SharedWebListeners" => again::<SharedWebListeners>(value),
         "ShownApp" => again::<ShownApp>(value),
         "ShownApps" => again::<ShownApps>(value),
-        "ShownAppsClock" => again::<ShownAppsClock>(value),
         "TargetCapabilities" => again::<TargetCapabilities>(value),
         "TargetCapabilitiesAdvertisement" => again::<TargetCapabilitiesAdvertisement>(value),
         "TargetCapabilitiesAdvertisementLimits" => again::<TargetCapabilitiesAdvertisementLimits>(value),

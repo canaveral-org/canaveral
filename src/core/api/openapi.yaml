@@ -6684,6 +6684,7 @@ components:
       type: object
     ShownApps:
       additionalProperties: false
+      description: The apps of a project. clock is the installation clock at the time of the answer. Compare since and reportedAt of an app with it.
       properties:
         admins:
           description: The names of the project's admins.
@@ -6691,9 +6692,7 @@ components:
             type: string
           type: array
         clock:
-          allOf:
-          - $ref: '#/components/schemas/Timestamp'
-          description: The installation clock that since and reportedAt are measured with.
+          $ref: '#/components/schemas/Timestamp'
         items:
           items:
             $ref: '#/components/schemas/ShownApp'

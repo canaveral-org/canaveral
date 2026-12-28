@@ -11574,7 +11574,7 @@ impl Validate for ShownApp {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ShownApps {
     pub admins: Vec<String>,
-    pub clock: ShownAppsClock,
+    pub clock: Timestamp,
     pub items: Vec<ShownApp>,
     pub manages: bool,
 }
@@ -11586,17 +11586,6 @@ impl Validate for ShownApps {
         validate::field(&self.items, "items", &[Check::MaxItems(50)])?;
         self.items.validate().map_err(|e| e.within("items"))?;
         self.manages.validate().map_err(|e| e.within("manages"))?;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ShownAppsClock {
-}
-
-impl Validate for ShownAppsClock {
-    fn validate(&self) -> Result<(), Invalid> {
         Ok(())
     }
 }

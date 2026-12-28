@@ -532,6 +532,9 @@ components:
         reportedBy: {type: string, description: Who told the admins. Only for an admin.}
     ShownApps:
       type: object
+      description: >-
+        The apps of a project. clock is the installation clock at the time of the answer.
+        Compare since and reportedAt of an app with it.
       additionalProperties: false
       required: [items, manages, admins, clock]
       properties:
@@ -543,9 +546,7 @@ components:
           type: array
           description: The names of the project's admins.
           items: {type: string}
-        clock:
-          allOf: [{$ref: '#/components/schemas/Timestamp'}]
-          description: The installation clock that since and reportedAt are measured with.
+        clock: {$ref: '#/components/schemas/Timestamp'}
     CapabilityOperation:
       type: string
       enum: [files.list, files.stat, files.read, files.write, files.upload, files.download, files.delete, files.mkdir, terminal.open, terminal.attach, terminal.resize, terminal.write, terminal.reconnect, terminal.close, commands.run, commands.inspect, commands.cancel, display.open, display.frames, display.close, input.pointer, input.keys, input.text, input.gestures, accessibility.tree, accessibility.query, accessibility.act, apps.install, apps.launch, apps.terminate, apps.list, network.tunnel, network.forward, lifecycle.start, lifecycle.stop, lifecycle.restart, lifecycle.snapshot, lifecycle.restore]
