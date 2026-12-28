@@ -358,6 +358,7 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Container);
+            n.cluster.roles.host.remove(&HostRole::Vm);
         },
         |n: &mut Node| {
             n.cluster.roles.host.remove(&HostRole::Volume);
@@ -397,6 +398,10 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
 }
 
+#[path = "remote_service_tests/databases.rs"]
+mod databases;
+#[path = "remote_service_tests/vm.rs"]
+mod vm;
 #[path = "remote_service_tests/volume_cleanup.rs"]
 mod volume_cleanup;
 
@@ -424,14 +429,7 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
     let service = object(project, PermanentKind::Service, 1_402);
     let volume = volume_object(project, id(1_403));
     let bytes = 4096 * destinations.len() as u64;
-    let mut node = fixture_node(&tx, SECOND);
-    node.cluster.roles.host.insert(HostRole::Volume);
-    node.cluster.budgets.volume_bytes = bytes;
-    node.inventory.disk = Some(DiskInventory {
-        total_bytes: bytes * 2,
-        available_bytes: bytes * 2,
-    });
-    put_node(&mut tx, node);
+    give_volume_room(&mut tx, bytes);
 
     let PermanentConfig::Service(spec) = &mut desired.workload else {
         unreachable!()
@@ -466,6 +464,18 @@ fn service_with_destinations(destinations: &[Option<&str>]) -> ServiceWithVolume
         service,
         volume,
     }
+}
+
+/// SECOND may keep volumes of up to `bytes` together.
+fn give_volume_room(tx: &mut MemoryTransaction, bytes: u64) {
+    let mut node = fixture_node(tx, SECOND);
+    node.cluster.roles.host.insert(HostRole::Volume);
+    node.cluster.budgets.volume_bytes = bytes;
+    node.inventory.disk = Some(DiskInventory {
+        total_bytes: bytes * 2,
+        available_bytes: bytes * 2,
+    });
+    put_node(tx, node);
 }
 
 fn provision_service_volume(
@@ -1109,6 +1119,45 @@ fn a_retiring_replica_counts_until_its_release() {
     assert_eq!(chosen(&tx, object, 0), Some(SECOND));
 }
 
+/// The lease that a host's executor asks for `work`.
+fn container_admission(work: PermanentWork, launch: Fingerprint) -> LeaseAdmission {
+    let position = LeasePosition {
+        term: 1,
+        index: 20,
+        leader: CONTROL.node_id,
+    };
+    LeaseAdmission {
+        binding: LeaseBinding::Container { work, launch },
+        execution: ProtectedExecution {
+            installation_id: id(90),
+            workload_id: permanent_assignment(work.object, work.replica),
+            node: work.node(),
+            generation: work.generation(),
+            execution_generation: id(33),
+            epoch: LEASE_EPOCH,
+            boot_origin: id(34),
+            supervisor_origin: 1,
+        },
+        permit_id: work.permit.id,
+        admission: position,
+        required_revocation: 0,
+        roster: position,
+        voter_keys_digest: [8; 32],
+    }
+}
+
+fn checked_admission(
+    tx: &MemoryTransaction,
+    admission: &LeaseAdmission,
+) -> Result<(), LeaseRefusal> {
+    crate::cluster_records::protected::check_admission(
+        tx,
+        admission,
+        &crate::apply::execution::Bindings,
+    )
+    .unwrap()
+}
+
 #[test]
 fn container_lease_binds_accepted_work_without_vm_fallback() {
     let (mut tx, object, _, _) = fixture_with_service();
@@ -1127,37 +1176,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
     let offered = dispatch(&tx, HOST, None).0.unwrap();
     let work = offered.work;
     let launch = container_launch_digest(&offered.spec, &offered.images);
-    let position = LeasePosition {
-        term: 1,
-        index: 20,
-        leader: CONTROL.node_id,
-    };
-    let admission = LeaseAdmission {
-        binding: LeaseBinding::Container { work, launch },
-        execution: ProtectedExecution {
-            installation_id: id(90),
-            workload_id: permanent_assignment(work.object, work.replica),
-            node: work.node(),
-            generation: work.generation(),
-            execution_generation: id(33),
-            epoch: LEASE_EPOCH,
-            boot_origin: id(34),
-            supervisor_origin: 1,
-        },
-        permit_id: work.permit.id,
-        admission: position,
-        required_revocation: 0,
-        roster: position,
-        voter_keys_digest: [8; 32],
-    };
-    let check = |tx: &MemoryTransaction, admission: &LeaseAdmission| {
-        crate::cluster_records::protected::check_admission(
-            tx,
-            admission,
-            &crate::apply::execution::Bindings,
-        )
-        .unwrap()
-    };
+    let admission = container_admission(work, launch);
+    let check = checked_admission;
     assert_eq!(check(&tx, &admission), Err(LeaseRefusal::NotAdmitted));
     assert_eq!(
         remote(
@@ -1357,12 +1377,8 @@ fn container_lease_binds_accepted_work_without_vm_fallback() {
         Record::ExecutionRevision(work.permit.id),
     )
     .unwrap();
-    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(vec![id]));
-    tx.put(
-        RecordKey::PermanentDrain(HOST),
-        Record::ExecutionRevision(0),
-    )
-    .unwrap();
+    // A drain alone stops no service.
+    assert_eq!(floor(&tx, HOST), View::ContainerFenceFloor(Vec::new()));
 
     let old = permanent::row(&tx, object).ok().unwrap();
     let mut newer = old.clone();
@@ -5146,6 +5162,8 @@ fn activation_range_is_checked_before_the_node_is_looked_up() {
 #[path = "remote_service_tests/lane_failures.rs"]
 mod lane_failures;
 
+#[path = "remote_service_tests/moves.rs"]
+mod moves;
 #[path = "remote_service_tests/work_queue.rs"]
 mod work_queue;
 

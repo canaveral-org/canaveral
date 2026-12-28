@@ -56,6 +56,9 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -65,6 +68,9 @@ fn actors() -> Vec<Actor> {
                 project_read: true,
                 ephemeral_use: true,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: true,
             },
         ),
         (
@@ -74,6 +80,9 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
             },
         ),
         (
@@ -83,6 +92,33 @@ fn actors() -> Vec<Actor> {
                 project_read: false,
                 ephemeral_use: false,
                 permanent_write: true,
+                secret_use: false,
+                secret_write: false,
+                client_connect: false,
+            },
+        ),
+        (
+            "secret_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: true,
+                client_connect: false,
+            },
+        ),
+        (
+            "client_key",
+            Principal::ProjectKey {
+                in_project: true,
+                project_read: false,
+                ephemeral_use: false,
+                permanent_write: false,
+                secret_use: false,
+                secret_write: false,
+                client_connect: true,
             },
         ),
         ("unauthenticated", Principal::Anonymous),
@@ -133,8 +169,9 @@ fn string_set(value: &Value) -> BTreeSet<&str> {
 
 /// Codes only internal protocols return. `node_not_active`, `node_fenced`
 /// and `no_role` are placement refusals too, but public routes also return
-/// them (`setNodePlacement` refuses a fenced or non-VM node), so they stay in
-/// the public `Problem409`.
+/// them (`setNodePlacement` refuses a fenced node and one with no host role),
+/// so they stay in the public `Problem409`. So does `no_eligible_node`:
+/// `createDatabase` places the server.
 fn internal_problem(code: ErrorCode) -> Option<&'static str> {
     match code {
         ErrorCode::UntrustedCertificateIssuer => Some("EnrolmentProblem"),
@@ -144,7 +181,6 @@ fn internal_problem(code: ErrorCode) -> Option<&'static str> {
         | ErrorCode::PlatformMismatch
         | ErrorCode::MacosGuestLimit
         | ErrorCode::PreemptionRequired
-        | ErrorCode::NoEligibleNode
         | ErrorCode::NodeAffinityMismatch
         | ErrorCode::NodeExcluded
         | ErrorCode::NodeDraining
@@ -341,6 +377,7 @@ fn contract_lint() {
                             | "rollBackService"
                             | "verifyHostname"
                             | "setNodePlacement"
+                            | "setDatabaseRunning"
                     ),
                 "{id}"
             );
@@ -734,6 +771,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
             ),
+            Resource::Secret(value) => (
+                "SecretResource",
+                Subject::Object(canaveral_domain::secret_object(value.project, value.id)),
+            ),
             Resource::Volume(value) => (
                 "VolumeResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
@@ -810,6 +851,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "VmResource",
             "DatabaseResource",
             "ModelResource",
+            "SecretResource",
             "VolumeResource",
             "ServiceResource",
             "RouteResource",
@@ -969,6 +1011,20 @@ fn placement_block_reasons_and_steps_match_contract() {
         serde_json::json!({"replica":32,"remotePlacement":{"state":"pending"}}),
     ] {
         assert!(!conforms(&root, schema, &wrong), "{wrong}");
+    }
+}
+
+/// A new action must also raise the number of actions that a key may have.
+#[test]
+fn a_key_may_have_every_action_of_the_contract() {
+    let root: Value = serde_yaml_ng::from_str(CONTRACT).unwrap();
+    let schemas = &root["components"]["schemas"];
+    let every = &schemas["KeyAction"]["enum"];
+    let one_too_many = [every.as_array().unwrap().clone(), vec![every[0].clone()]].concat();
+    for owner in ["ProjectKey", "ProjectKeyPut"] {
+        let actions = &schemas[owner]["properties"]["actions"];
+        assert!(conforms(&root, actions, every), "{owner}: {every}");
+        assert!(!conforms(&root, actions, &one_too_many.clone().into()));
     }
 }
 

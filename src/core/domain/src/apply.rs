@@ -9,7 +9,7 @@ use uuid::Uuid;
 pub(crate) mod compose;
 pub(crate) mod compute;
 mod container;
-use storage::database;
+use storage::{database, secrets};
 mod endpoint_projection;
 mod environment;
 pub(crate) use environment::memory_assignment_ids;
@@ -140,6 +140,12 @@ pub enum RecordKey {
     PermanentRuns(Object),
     DatabaseName(ProjectScope, String),
     DatabaseService(Object),
+    /// The sealed value, apart from the resource that anybody can list.
+    SecretValue(Object),
+    SecretName(ProjectScope, String),
+    /// How many secrets the project keeps. Absent for none.
+    SecretCount(ProjectScope),
+    SecretsKey,
     // Storage's volume keys are sealed: only Storage builds their payloads.
     VolumeCopy(storage::keys::VolumeCopyKey),
     VolumeCopyIdentity(storage::keys::CopyIdentityKey),
@@ -153,6 +159,7 @@ pub enum RecordKey {
     ServiceReplicaSpan(Object),
     ServiceHealth(Version),
     ServiceRestartStreak(Object, u16),
+    ServiceMoves(Object),
     PermanentProtection(Object),
     PermanentExecutionFence(Version),
     AssignmentRevision(Uuid),
@@ -365,6 +372,15 @@ fn is_zero(value: &u64) -> bool {
 pub enum Record {
     DatabaseName(Uuid),
     DatabaseServiceCount(u64),
+    /// The revision it was sealed for, beside it: whoever delivers a value
+    /// reads both in one snapshot.
+    SecretValue {
+        revision: Version,
+        sealed: SealedSecret,
+    },
+    SecretName(Uuid),
+    SecretCount(u64),
+    SecretsKey(SecretsKeyId),
     HostnameLimits(HostnameLimits),
     SharedWebListeners(NodeActor, SharedWebListeners),
     HostnameClaim(Box<HostnameClaim>),
@@ -424,6 +440,7 @@ pub enum Record {
         generation: Version,
         count: u32,
     },
+    ServiceMoves(ServiceMoves),
     PermanentWork(PermanentWork),
     PermanentCleanupRun {
         run: PermanentRun,
@@ -656,6 +673,7 @@ impl CollectionAccess for Collection {
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::Databases { .. } => route(OperationId::GetDatabase),
+            Self::Secrets { .. } => route(OperationId::GetSecret),
             Self::LiveVolumes { .. }
             | Self::VolumeReferences { .. }
             | Self::VolumeEngineFloors { .. } => return Action::Internal,
@@ -689,6 +707,7 @@ impl CollectionAccess for Collection {
     fn list_action(self) -> Action {
         match self {
             Self::Databases { .. } => route(OperationId::ListDatabases),
+            Self::Secrets { .. } => route(OperationId::ListSecrets),
             Self::Permanent { .. } => return Action::ReadPermanent,
             Self::Volumes { .. } => return Action::ReadVolume,
             Self::LiveVolumes { .. }
@@ -845,6 +864,7 @@ pub enum CommandRules {
     OwnersBuild,
     /// An owner edit that recognizes service volume destinations.
     ServiceEdit,
+    /// Project admins build, and role changes are recorded.
     AdminsBuild,
     /// Also recognizes registry images and environment variables in an edit.
     ServiceInputs,
@@ -852,6 +872,14 @@ pub enum CommandRules {
     ServiceStop,
     /// Also recognizes a route's HTTP redirect choice in an edit.
     RouteRedirects,
+    /// Also recognizes ports open to clients in an edit.
+    ServiceClients,
+    /// Also checks the secrets a service names.
+    ServiceSecrets,
+    /// Also recognizes a stopped VM and its SSH keys in an edit.
+    VmSettings,
+    /// A drain also accepts hosts with services, and moves them.
+    HostDrain,
     /// Also keeps the earlier settings of a service.
     ServiceHistory,
 }
@@ -867,6 +895,10 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
             | Self::ServiceHistory => true,
         }
     }
@@ -877,6 +909,10 @@ impl CommandRules {
             Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
             | Self::ServiceHistory => true,
         }
     }
@@ -888,8 +924,41 @@ impl CommandRules {
             | Self::ServiceEdit
             | Self::AdminsBuild
             | Self::ServiceInputs => false,
-            Self::ServiceStop | Self::RouteRedirects | Self::ServiceHistory => true,
+            Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceHistory => true,
         }
+    }
+
+    fn service_client_ports(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects => false,
+            Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceHistory => true,
+        }
+    }
+
+    /// Whether a drain accepts a host that runs more than VMs.
+    fn drains_services(self) -> bool {
+        matches!(self, Self::HostDrain | Self::ServiceHistory)
+    }
+
+    /// Whether an edit keeps the settings that it replaces.
+    fn service_history(self) -> bool {
+        self == Self::ServiceHistory
     }
 
     fn route_redirects(self) -> bool {
@@ -900,11 +969,16 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop => false,
-            Self::RouteRedirects | Self::ServiceHistory => true,
+            Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
+            | Self::ServiceHistory => true,
         }
     }
 
-    fn service_history(self) -> bool {
+    fn service_secrets(self) -> bool {
         match self {
             Self::MembersBuild
             | Self::OwnersBuild
@@ -912,8 +986,26 @@ impl CommandRules {
             | Self::AdminsBuild
             | Self::ServiceInputs
             | Self::ServiceStop
-            | Self::RouteRedirects => false,
-            Self::ServiceHistory => true,
+            | Self::RouteRedirects
+            | Self::ServiceClients => false,
+            Self::ServiceSecrets | Self::VmSettings | Self::HostDrain | Self::ServiceHistory => {
+                true
+            }
+        }
+    }
+
+    fn vm_settings(self) -> bool {
+        match self {
+            Self::MembersBuild
+            | Self::OwnersBuild
+            | Self::ServiceEdit
+            | Self::AdminsBuild
+            | Self::ServiceInputs
+            | Self::ServiceStop
+            | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets => false,
+            Self::VmSettings | Self::HostDrain | Self::ServiceHistory => true,
         }
     }
 
@@ -925,9 +1017,25 @@ impl CommandRules {
             | Self::ServiceInputs
             | Self::ServiceStop
             | Self::RouteRedirects
+            | Self::ServiceClients
+            | Self::ServiceSecrets
+            | Self::VmSettings
+            | Self::HostDrain
             | Self::ServiceHistory => ProjectRules::AdminsBuild,
         }
     }
+}
+
+/// Whether the copy in `replica` may stay where it is: the service wants it
+/// and has not told it to leave its host.
+pub(crate) fn keeps_copy(
+    reader: &dyn Reader,
+    object: Object,
+    value: &PermanentResource,
+    replica: u16,
+) -> StorageResult<bool> {
+    Ok(container::moves::wanted(reader, object, value, replica)?
+        && !container::moves::slot(reader, object, value, replica)?.withdrawn)
 }
 
 pub fn apply(tx: &mut impl Transaction, command: Command) -> StorageResult<Outcome> {
@@ -1423,6 +1531,12 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 )
                 .map_err(projection_failure)?;
             }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
+            }
             View::Resource(value)
         }
         QueryKind::Get(Subject::Account(_)) => return Err(ErrorCode::NotFound.into()),
@@ -1512,6 +1626,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
             replica,
             time,
         )?,
+        QueryKind::ServiceMove { object, time } => {
+            container::placement::next_move(reader, &environment::Holds, identity, object, time)?
+        }
         QueryKind::RemoteDispatch {
             after,
             ref enrolment_key,
@@ -1631,6 +1748,8 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                         _ => value.visited_slots(),
                     },
                     retiring,
+                    standins: container::moves::standin_slots(reader, object)?,
+                    moving: container::moves::moving(reader, object, &value)?,
                 });
                 next_after = Some(index.id);
             }
@@ -1699,6 +1818,9 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 },
             )?
         }
+        QueryKind::ClientTarget { object, port } => View::ClientTarget(
+            endpoint_projection::client_target(reader, identity, object, &port)?,
+        ),
         QueryKind::ServiceEndpoints {
             object,
             consumer,
@@ -1747,6 +1869,10 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                 return Err(ErrorCode::Forbidden.into());
             }
             View::Clock(at)
+        }
+        QueryKind::SecretsKey => {
+            check(reader, identity, Action::Internal, Target::Public)?;
+            View::SecretsKey(secrets::key(reader)?)
         }
         QueryKind::EphemeralCeiling { organisation_id } => {
             check(
@@ -2037,6 +2163,7 @@ fn list(
         | Collection::VolumeEngineFloors { .. }
         | Collection::PermanentReconcile
         | Collection::HostnameReconcile
+        | Collection::Secrets { .. }
         | Collection::PermanentRuns { .. } => None,
         Collection::Volumes { project }
         | Collection::Databases { project }
@@ -2046,6 +2173,18 @@ fn list(
     }
     .map(|scope| check_watch(reader, identity, scope).map(|grant| (scope, grant)))
     .transpose()?;
+    // A key that only manages secrets may list them, but not watch the project.
+    let watch = match (collection, watch) {
+        (Collection::Secrets { project }, None) => {
+            let scope = WatchScope::Project { project };
+            match check_watch(reader, identity, scope) {
+                Ok(grant) => Some((scope, grant)),
+                Err(Failure::Rejected(_)) => None,
+                Err(error) => return Err(error),
+            }
+        }
+        (_, watch) => watch,
+    };
     let mut items = Vec::new();
     let mut last = None;
     let scan_collection = match collection {
@@ -2094,6 +2233,12 @@ fn list(
             project_member_name(reader, &mut value).map_err(projection_failure)?;
             if let Resource::Permanent(permanent) = &mut value {
                 permanent::strip_retired_conditions(permanent);
+            }
+            if let Resource::Database(database) = &mut value {
+                database.status = Some(
+                    compose::database::status(reader, object, database)
+                        .map_err(projection_failure)?,
+                );
             }
             if let Resource::JoinToken(token) = &mut value {
                 if token.state == JoinTokenState::Available && at >= token.expires_at {

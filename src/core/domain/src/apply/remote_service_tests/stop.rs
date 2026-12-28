@@ -4,7 +4,11 @@
 use super::*;
 use crate::container::{plan_visit, VisitAction, VisitPlacement};
 
-fn execution(tx: &MemoryTransaction, object: Object, replica: u16) -> PermanentExecution {
+pub(super) fn execution(
+    tx: &MemoryTransaction,
+    object: Object,
+    replica: u16,
+) -> PermanentExecution {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(CONTROL),
@@ -159,7 +163,7 @@ pub(super) fn work(tx: &MemoryTransaction, object: Object, replica: u16) -> Perm
 }
 
 /// Whether the node that holds `work` may run it.
-fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
+pub(super) fn runnable(tx: &MemoryTransaction, work: PermanentWork) -> bool {
     let View::PermanentExecution(view) = read_as(
         tx,
         Actor::Node(work.node()),
@@ -209,21 +213,21 @@ pub(super) fn running() -> (MemoryTransaction, Object, Actor, [PermanentWork; 3]
     (tx, object, owner, works)
 }
 
-fn held(tx: &MemoryTransaction, object: Object) -> u32 {
+pub(super) fn held(tx: &MemoryTransaction, object: Object) -> u32 {
     let project = object.collection.project().unwrap();
     permanent::usage(tx, EphemeralScope::Project { project })
         .unwrap()
         .count
 }
 
-fn only(value: &PermanentResource) -> &PermanentCondition {
+pub(super) fn only(value: &PermanentResource) -> &PermanentCondition {
     let [condition] = value.conditions.as_slice() else {
         panic!("one condition: {:?}", value.conditions);
     };
     condition
 }
 
-fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
+pub(super) fn tick(tx: &mut MemoryTransaction, seconds: u64) -> Timestamp {
     let later = maintenance::clock(tx).unwrap().at + seconds;
     maintenance::advance(tx, later).unwrap();
     later

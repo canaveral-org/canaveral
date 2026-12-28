@@ -4416,6 +4416,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceStop,
         ),
         (
+            serde_json::json!({"service_clients": {"command": bare}}),
+            None,
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"service_clients": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceClients,
+        ),
+        (
             serde_json::json!({"route_redirects": {"command": bare}}),
             None,
             CommandRules::RouteRedirects,
@@ -4424,6 +4434,26 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             serde_json::json!({"route_redirects": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
             CommandRules::RouteRedirects,
+        ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
+        ),
+        (
+            serde_json::json!({"vm_settings": {"command": bare}}),
+            None,
+            CommandRules::VmSettings,
+        ),
+        (
+            serde_json::json!({"host_drain": {"command": bare}}),
+            None,
+            CommandRules::HostDrain,
+        ),
+        (
+            serde_json::json!({"host_drain": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::HostDrain,
         ),
         (
             serde_json::json!({"service_history": {"command": bare}}),
@@ -4468,6 +4498,10 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
+        serde_json::json!({"vm_settings": {"command": bare, "later": true}}),
+        serde_json::json!({"host_drain": {"command": bare, "later": true}}),
         serde_json::json!({"service_history": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());

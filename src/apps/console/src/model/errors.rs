@@ -1422,6 +1422,26 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "The key that protects certificates is not available.",
             ASK_OPERATOR,
         ),
+        SecretQuota => w(
+            "The project has as many secrets as it may.",
+            "Delete one that no service uses.",
+        ),
+        SecretInUse => w(
+            "A service still uses this secret.",
+            "Remove it from the service first.",
+        ),
+        SecretUnresolved => w(
+            "The service names a secret that this project does not have.",
+            "Choose a secret of this project.",
+        ),
+        SecretsSingleControl => w(
+            "Secrets need a cluster with one control node for now.",
+            ASK_OPERATOR,
+        ),
+        SecretsKeyUnavailable => w(
+            "This control node does not have the key that protects secrets.",
+            ASK_OPERATOR,
+        ),
         SharedWebListenerRequired => w(
             "The node needs a shared web listener for this.",
             "Reserve a shared web listener on the node first.",
@@ -1429,6 +1449,28 @@ fn known(code: &ErrorCode) -> Option<Wording> {
         SharedWebListenerInUse => w(
             "Hostnames still use this shared web listener.",
             "Move or remove them first.",
+        ),
+        // Connecting to a service from this computer.
+        ClientPortClosed => w(
+            "This port is not open to computers outside the cluster.",
+            "Ask an admin of the project to open it in the service's ports.",
+        ),
+        ClientNoHealthyCopy => w(
+            "No copy of the service is ready.",
+            "Look at the service to see why, or try again when it runs.",
+        ),
+        ClientHostUnreachable => w(
+            "The machine that runs the service did not answer.",
+            TRY_AGAIN,
+        ),
+        ClientCopyLost => w("The connection to the service was lost.", TRY_AGAIN),
+        ClientConnectionRefused => w(
+            "The service did not accept the connection.",
+            "Check that it listens on this port.",
+        ),
+        ClientConnectionLimit => w(
+            "Too many connections to services are open.",
+            "Close some, then try again.",
         ),
         _ => return None,
     })

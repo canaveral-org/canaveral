@@ -44,6 +44,18 @@ pub enum ErrorCode {
     CapabilityUnsupported,
     /// `certificate_change_forbidden`
     CertificateChangeForbidden,
+    /// `client_connection_limit`
+    ClientConnectionLimit,
+    /// `client_connection_refused`
+    ClientConnectionRefused,
+    /// `client_copy_lost`
+    ClientCopyLost,
+    /// `client_host_unreachable`
+    ClientHostUnreachable,
+    /// `client_no_healthy_copy`
+    ClientNoHealthyCopy,
+    /// `client_port_closed`
+    ClientPortClosed,
     /// `conflict`
     Conflict,
     /// `control_checkpoint_required`
@@ -292,6 +304,16 @@ pub enum ErrorCode {
     ReservationLimitExceeded,
     /// `role_has_reservations`
     RoleHasReservations,
+    /// `secret_in_use`
+    SecretInUse,
+    /// `secret_quota`
+    SecretQuota,
+    /// `secret_unresolved`
+    SecretUnresolved,
+    /// `secrets_key_unavailable`
+    SecretsKeyUnavailable,
+    /// `secrets_single_control`
+    SecretsSingleControl,
     /// `service_clock_unavailable`
     ServiceClockUnavailable,
     /// `service_version_not_kept`
@@ -366,6 +388,12 @@ impl ErrorCode {
         Self::CapabilityUnavailable,
         Self::CapabilityUnsupported,
         Self::CertificateChangeForbidden,
+        Self::ClientConnectionLimit,
+        Self::ClientConnectionRefused,
+        Self::ClientCopyLost,
+        Self::ClientHostUnreachable,
+        Self::ClientNoHealthyCopy,
+        Self::ClientPortClosed,
         Self::Conflict,
         Self::ControlCheckpointRequired,
         Self::ControlLeaderAddressUnavailable,
@@ -490,6 +518,11 @@ impl ErrorCode {
         Self::RequestTimeout,
         Self::ReservationLimitExceeded,
         Self::RoleHasReservations,
+        Self::SecretInUse,
+        Self::SecretQuota,
+        Self::SecretUnresolved,
+        Self::SecretsKeyUnavailable,
+        Self::SecretsSingleControl,
         Self::ServiceClockUnavailable,
         Self::ServiceVersionNotKept,
         Self::ServiceVersionVolumeMissing,
@@ -537,6 +570,12 @@ impl ErrorCode {
             Self::CapabilityUnavailable => "capability_unavailable",
             Self::CapabilityUnsupported => "capability_unsupported",
             Self::CertificateChangeForbidden => "certificate_change_forbidden",
+            Self::ClientConnectionLimit => "client_connection_limit",
+            Self::ClientConnectionRefused => "client_connection_refused",
+            Self::ClientCopyLost => "client_copy_lost",
+            Self::ClientHostUnreachable => "client_host_unreachable",
+            Self::ClientNoHealthyCopy => "client_no_healthy_copy",
+            Self::ClientPortClosed => "client_port_closed",
             Self::Conflict => "conflict",
             Self::ControlCheckpointRequired => "control_checkpoint_required",
             Self::ControlLeaderAddressUnavailable => "control_leader_address_unavailable",
@@ -661,6 +700,11 @@ impl ErrorCode {
             Self::RequestTimeout => "request_timeout",
             Self::ReservationLimitExceeded => "reservation_limit_exceeded",
             Self::RoleHasReservations => "role_has_reservations",
+            Self::SecretInUse => "secret_in_use",
+            Self::SecretQuota => "secret_quota",
+            Self::SecretUnresolved => "secret_unresolved",
+            Self::SecretsKeyUnavailable => "secrets_key_unavailable",
+            Self::SecretsSingleControl => "secrets_single_control",
             Self::ServiceClockUnavailable => "service_clock_unavailable",
             Self::ServiceVersionNotKept => "service_version_not_kept",
             Self::ServiceVersionVolumeMissing => "service_version_volume_missing",
@@ -711,6 +755,12 @@ impl From<&str> for ErrorCode {
             "capability_unavailable" => Self::CapabilityUnavailable,
             "capability_unsupported" => Self::CapabilityUnsupported,
             "certificate_change_forbidden" => Self::CertificateChangeForbidden,
+            "client_connection_limit" => Self::ClientConnectionLimit,
+            "client_connection_refused" => Self::ClientConnectionRefused,
+            "client_copy_lost" => Self::ClientCopyLost,
+            "client_host_unreachable" => Self::ClientHostUnreachable,
+            "client_no_healthy_copy" => Self::ClientNoHealthyCopy,
+            "client_port_closed" => Self::ClientPortClosed,
             "conflict" => Self::Conflict,
             "control_checkpoint_required" => Self::ControlCheckpointRequired,
             "control_leader_address_unavailable" => Self::ControlLeaderAddressUnavailable,
@@ -835,6 +885,11 @@ impl From<&str> for ErrorCode {
             "request_timeout" => Self::RequestTimeout,
             "reservation_limit_exceeded" => Self::ReservationLimitExceeded,
             "role_has_reservations" => Self::RoleHasReservations,
+            "secret_in_use" => Self::SecretInUse,
+            "secret_quota" => Self::SecretQuota,
+            "secret_unresolved" => Self::SecretUnresolved,
+            "secrets_key_unavailable" => Self::SecretsKeyUnavailable,
+            "secrets_single_control" => Self::SecretsSingleControl,
             "service_clock_unavailable" => Self::ServiceClockUnavailable,
             "service_version_not_kept" => Self::ServiceVersionNotKept,
             "service_version_volume_missing" => Self::ServiceVersionVolumeMissing,
