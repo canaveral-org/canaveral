@@ -336,7 +336,6 @@ impl ProjectCanvas {
 
     /// What the canvas shows: all that is in the project, and the service that
     /// is being made.
-
     fn map(&self) -> Map {
         let Some((things, _)) = &self.known else {
             return Map::default();
