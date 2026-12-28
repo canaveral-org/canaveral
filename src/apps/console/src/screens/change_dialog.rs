@@ -610,6 +610,20 @@ impl Render for ChangeDialog {
     }
 }
 
+/// Puts the focus of the dialog just opened on Cancel, for one that follows
+/// another without being asked for. Enter pressed twice in the first would
+/// otherwise send the second, which nobody has read yet.
+pub fn start_at_cancel(
+    dialog: &Option<WeakEntity<ChangeDialog>>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {
+        let cancel = dialog.read(cx).cancel.clone();
+        window.focus(&cancel, cx);
+    }
+}
+
 /// Says in the note of the dialog just opened what it is about.
 pub fn about(dialog: &Option<WeakEntity<ChangeDialog>>, name: String, cx: &mut App) {
     if let Some(dialog) = dialog.as_ref().and_then(WeakEntity::upgrade) {

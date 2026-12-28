@@ -818,8 +818,13 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
     // Beside an open panel there may be no room for a large card either.
     let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
-    let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
-    let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
+    // Large text makes a card and a gap a part of a pixel wide, and the window
+    // rounds each of them. Without some room for that the last card of a row
+    // would go to the next one.
+    const SPARE: f32 = 1.;
+    let columns = (((room + GAP) / (least + GAP + SPARE)).floor() as usize).max(1);
+    let spare = if columns > 1 { SPARE } else { 0. };
+    let card = ((room - GAP * (columns - 1) as f32) / columns as f32 - spare).min(most);
     Layout {
         columns,
         card: card.floor(),
@@ -1422,6 +1427,8 @@ pub(crate) mod tests {
                         cards + aside <= width,
                         "{width}, {machines}: {columns} of {card}"
                     );
+                    let spare = width - cards - aside;
+                    assert!(columns == 1 || spare >= columns as f32, "{width}: {spare}");
                     assert!(card >= if dense { 184. } else { 296. }, "{width}: {card}");
                     assert!(waiting || !beside);
                 }
