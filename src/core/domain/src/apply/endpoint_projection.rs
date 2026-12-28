@@ -83,6 +83,64 @@ impl<R: Reader> EndpointGrants for ComposedEndpoints<'_, R> {
     }
 }
 
+/// What the caller may reach on `port` of the service `object` from outside
+/// the cluster. The caller needs the right to connect in the service's
+/// project, and the port must say that it is open to clients.
+pub(super) fn client_target(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+    port: &str,
+) -> Decision<ClientTarget> {
+    if !matches!(
+        object.collection,
+        Collection::Permanent {
+            resource_kind: PermanentKind::Service,
+            ..
+        }
+    ) {
+        return Err(ErrorCode::NotFound.into());
+    }
+    check(
+        reader,
+        identity,
+        Action::ConnectClient,
+        Target::Object(object),
+    )?;
+    let principal = match identity {
+        Identity::Person { account, .. } => ClientPrincipal::Account(account),
+        Identity::Key { object, .. } => ClientPrincipal::ProjectKey(object.id),
+        _ => return Err(ErrorCode::NotFound.into()),
+    };
+    let Some(Resource::Permanent(service)) = object_resource(reader, object)? else {
+        return Err(ErrorCode::NotFound.into());
+    };
+    let PermanentConfig::Service(spec) = &service.spec.workload else {
+        return Err(StoreError::Corrupt.into());
+    };
+    if service.state != PermanentState::Desired {
+        return Err(ErrorCode::NotFound.into());
+    }
+    let port = spec
+        .containers
+        .iter()
+        .flat_map(|container| &container.ports)
+        .find(|declared| declared.name == port && declared.open_to_clients())
+        .ok_or(ErrorCode::ClientPortClosed)?
+        .port;
+    let clock = maintenance::clock(reader)?.at;
+    let copies = readiness::ready_set(reader, object, &service, clock)?
+        .into_iter()
+        .filter(|ready| ready.host_eligible)
+        .map(|ready| ready.work)
+        .collect();
+    Ok(ClientTarget {
+        principal,
+        port,
+        copies,
+    })
+}
+
 /// The project whose endpoints the execution `consumer` may read, with the
 /// refusals in their order: a caller that is not a node is
 /// `Unauthenticated`; a node reading through another host's execution is

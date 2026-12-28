@@ -964,7 +964,11 @@ fn fresh_report(
     clock: &impl ContinuousClock,
 ) -> Option<StatusReport> {
     let report = load_from::<StatusReport>(&runtime.join(STATUS_FILE), daemon).ok()??;
+    // The daemon may be hostile. No report outlives its refresh, whatever
+    // bound it names.
+    let (_, until) = report.fresh_until?;
     (ahead(clock, report.fresh_until)
+        && until <= clock.now().checked_add(REPORT_FRESHNESS)?
         && state
             .canonicalize()
             .is_ok_and(|state| report.state_directory == state))
