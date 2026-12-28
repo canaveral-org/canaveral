@@ -5,24 +5,31 @@ mod render;
 use std::{env, error::Error, process::ExitCode};
 
 use canaveral_console::model::{palette::Appearance, route::Route};
-use render::{render, FakeService, FakeSession, Snapshot};
+use render::{render, FakeService, FakeSession, Snapshot, Step};
 
 const USAGE: &str = "\
 Usage: cargo run --example snapshot -- <file.png> [options]
 
   --route <name>         The screen, such as nodes or virtual-machines, or
-                         organisation, project, service, vm, request or route
-                         for one of the fake API's
+                         placement, organisation, project, service, vm, request
+                         or route for one of the fake API's, or node:ID,
+                         project:ID/ID and so on for a real one
                          [connection]
   --appearance <name>    light or dark [light]
   --session <name>       signed-out, signed-in, connecting, expired or
-                         unreachable, from a fake API [signed-out]
+                         unreachable, from a fake API, or saved for the
+                         sign-in that the application would use [signed-out]
   --service <name>       How the service does: mixed, healthy, starting, broken
                          or waiting [mixed]
   --panel <service>      Draw only the panel of the service, in that state
   --size <w>x<h>         The size of the content, in points [1280x800]
   --scale <number>       Pixels for each point [1]
-  --keys <key,key>       Keys to press first, such as tab,down";
+
+Before the screen is drawn, in the order given:
+  --keys <key,key>       Press keys, such as tab,down
+  --click <name>         Click the control with this name
+  --type <text>          Type into the field with the focus, or @file for
+                         what that file holds";
 
 fn main() -> ExitCode {
     match run(env::args().skip(1)) {
@@ -44,7 +51,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
         panel: false,
         size: (1280, 800),
         scale: 1.,
-        keys: Vec::new(),
+        steps: Vec::new(),
     };
     while let Some(argument) = arguments.next() {
         if !argument.starts_with("--") {
@@ -76,6 +83,7 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                     "connecting" => FakeSession::Connecting,
                     "expired" => FakeSession::Expired,
                     "unreachable" => FakeSession::Unreachable,
+                    "saved" => FakeSession::Saved,
                     _ => return Err(unknown().into()),
                 }
             }
@@ -101,7 +109,11 @@ fn run(mut arguments: impl Iterator<Item = String>) -> Result<(), Box<dyn Error>
                 );
             }
             "--scale" => snapshot.scale = value.parse().map_err(|_| unknown())?,
-            "--keys" => snapshot.keys = value.split(',').map(Into::into).collect(),
+            "--keys" => snapshot
+                .steps
+                .extend(value.split(',').map(|key| Step::Press(key.into()))),
+            "--click" => snapshot.steps.push(Step::Click(value)),
+            "--type" => snapshot.steps.push(Step::Type(value)),
             _ => return Err(format!("{argument} is not an option.").into()),
         }
     }

@@ -171,7 +171,8 @@ verify_links() {
   for link in mesh-lan mesh-wan; do owned_link "$link" bridge -n "$namespace" || fail "foreign or missing $link"; done
   for link in g-in g-out uplink; do owned_link "$link" veth -n "$namespace" || fail "foreign or missing $link"; done
   # A routed host executor adds its project bridges (cb) and their host
-  # ports (cv) here, each named by the hash in its own network label.
+  # ports (cv) here, each named by the hash in its own network label, and one
+  # internet link for the services that ask for it.
   ip -n "$namespace" -j -d link show |
     jq -e --arg owner "$owner" '
       def project_label: (.ifalias // "") | test("^canaveral-network:[0-9a-f-]{36}:[0-9a-f]{64}(:|$)");
@@ -179,8 +180,10 @@ verify_links() {
         ((.ifalias | split(":"))[2][:12] as $hash | .ifname == ("cb" + $hash));
       def project_port: .linkinfo.info_kind == "veth" and project_label and
         (.ifname | test("^cv[0-9a-f]{12}$")) and ((.master // "") | test("^cb[0-9a-f]{12}$"));
+      def internet_link: .ifname == "cvl-wan" and .linkinfo.info_kind == "veth" and
+        ((.ifalias // "") | test("^canaveral-internet:[0-9a-f-]{36}$"));
       all(.[]; . as $link |
-      $link.ifname == "lo" or ($link | project_bridge) or ($link | project_port) or ($link.ifalias == $owner and
+      $link.ifname == "lo" or ($link | internet_link) or ($link | project_bridge) or ($link | project_port) or ($link.ifalias == $owner and
         (["mesh-lan", "mesh-wan", "g-in", "g-out", "uplink", "cnvwg0"] | index($link.ifname) != null) and
         ($link.ifname != "cnvwg0" or $link.linkinfo.info_kind == "wireguard")))' >/dev/null ||
     fail 'namespace contains an unowned interface'

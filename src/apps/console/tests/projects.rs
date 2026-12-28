@@ -4,7 +4,7 @@
 mod common;
 
 use canaveral_console::{
-    model::{errors, live::LiveState, route::Route, text::projects as words},
+    model::{errors, live::LiveState, route::Route, text, text::projects as words},
     screens::{change_dialog::Stage, project::ProjectScreen},
     shell::Shell,
 };
@@ -103,10 +103,7 @@ async fn an_organisation_is_chosen_and_its_projects_are_listed(cx: &mut TestAppC
     assert!(request(&fixture, "listProjects").path.contains(LAB));
     let tree = spoken(cx, window);
     for expected in [
-        r#""role": "RadioGroup""#,
-        r#""label": "Organisation""#,
-        r#""label": "Example Lab""#,
-        r#""label": "Example Works""#,
+        r#""label": "Organisation, Example Lab""#,
         "Example Website, Created 15 December 2025",
         "Example Docs, Created 16 December 2025",
         "Open project Example Website",
@@ -121,12 +118,13 @@ async fn an_organisation_is_chosen_and_its_projects_are_listed(cx: &mut TestAppC
         "listProjects",
         FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
     );
-    click(cx, window, format!("organisation-{WORKS}"));
+    common::choose(cx, window, "organisation-choice", "Example Works");
     settle(cx);
     assert!(request(&fixture, "listProjects").path.contains(WORKS));
     let projects = cx.update(|cx| {
         let screen = shell.read(cx).screens().projects().unwrap().read(cx);
-        screen.projects().unwrap().read(cx).state().clone()
+        let choice = screen.choice().read(cx);
+        choice.projects().unwrap().read(cx).state().clone()
     });
     assert_eq!(projects, LiveState::Empty);
     let tree = spoken(cx, window);
@@ -148,7 +146,10 @@ async fn without_organisations_there_is_nothing_to_choose(cx: &mut TestAppContex
     let (window, shell) = open(cx, fixture.connection()).await;
     settle(cx);
     visit(cx, window, &shell, Route::Projects);
-    assert!(spoken(cx, window).contains(words::NO_ORGANISATION));
+    let tree = spoken(cx, window);
+    for paragraph in text::permanent::NO_ORGANISATION {
+        assert!(tree.contains(paragraph), "{tree}");
+    }
     assert_eq!(count(&fixture, "listProjects"), 0);
 }
 
@@ -462,19 +463,94 @@ async fn the_organisation_is_chosen_from_the_keyboard(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     fixture.answer_me();
     let (window, _) = on_projects(cx, &fixture).await;
-    // The choice is one Tab stop, which Tab enters on the organisation chosen.
+    // The choice is one Tab stop, which names the organisation chosen.
+    let chosen = "Organisation, Example Lab";
     for _ in 0..12 {
-        if common::focused(cx, window) == "Example Lab" {
+        if common::focused(cx, window) == chosen {
             break;
         }
         common::press(cx, window, &["tab"]);
     }
-    assert_eq!(common::focused(cx, window), "Example Lab");
+    assert_eq!(common::focused(cx, window), chosen);
     fixture.api.reply(
         "listProjects",
         FakeResponse::new(200, json!({ "items": [], "nextCursor": null })),
     );
-    common::press(cx, window, &["down"]);
-    assert_eq!(common::focused(cx, window), "Example Works");
+    common::press(cx, window, &["enter"]);
+    common::press(cx, window, &["down", "down", "enter"]);
+    assert_eq!(common::focused(cx, window), "Organisation, Example Works");
     assert!(request(&fixture, "listProjects").path.contains(WORKS));
+}
+
+#[gpui_kit::test]
+async fn only_organisations_of_ones_own_are_offered(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    // An operator lists every organisation, but reads the projects of the
+    // organisations they belong to only: here the second.
+    let mut operator = common::operator();
+    operator["memberships"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|membership| membership["organisationId"] == WORKS);
+    fixture.api.reply("getMe", FakeResponse::new(200, operator));
+    fixture.api.reply(
+        "listOrganisations",
+        FakeResponse::new(200, common::organisations()),
+    );
+    let (window, _) = on_projects(cx, &fixture).await;
+    assert_eq!(count(&fixture, "listProjects"), 1);
+    assert!(request(&fixture, "listProjects").path.contains(WORKS));
+    let tree = spoken(cx, window);
+    assert!(tree.contains("Organisation, Example Works"), "{tree}");
+    click(cx, window, "organisation-choice");
+    assert!(!spoken(cx, window).contains("Example Lab"));
+}
+
+#[gpui_kit::test]
+async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppContext) {
+    const DOCS: &str = "9b000000-0000-4000-8000-000000000002";
+    let fixture = Fixture::signed_in();
+    fixture.answer_me();
+    let (window, shell) = on_projects(cx, &fixture).await;
+    fixture.answer_project();
+    click(cx, window, format!("open-{DOCS}"));
+    let empty = json!({ "items": [], "nextCursor": null, "watchCursor": "v" });
+    for (route, operation) in [
+        (Route::VirtualMachines, "listVms"),
+        (Route::Routes, "listRoutes"),
+    ] {
+        fixture
+            .api
+            .reply(operation, FakeResponse::new(200, empty.clone()));
+        fixture
+            .api
+            .reply("listHostnameClaims", FakeResponse::new(200, empty.clone()));
+        visit(cx, window, &shell, route);
+        assert!(request(&fixture, operation).path.contains(DOCS));
+        assert!(spoken(cx, window).contains("Project, Example Docs"));
+    }
+    // One choice, so the projects are not read again for each screen.
+    assert_eq!(count(&fixture, "listProjects"), 1);
+
+    // Another choice lasts only until the project is opened again. Both
+    // screens follow it each time.
+    for _ in 0..2 {
+        for operation in [
+            "listVms",
+            "listRoutes",
+            "listHostnameClaims",
+            "listServices",
+        ] {
+            fixture
+                .api
+                .reply(operation, FakeResponse::new(200, empty.clone()));
+        }
+    }
+    visit(cx, window, &shell, Route::VirtualMachines);
+    common::choose(cx, window, "project-choice", "Example Website");
+    assert!(spoken(cx, window).contains("Project, Example Website"));
+    visit(cx, window, &shell, Route::Projects);
+    click(cx, window, format!("open-{DOCS}"));
+    visit(cx, window, &shell, Route::VirtualMachines);
+    assert!(spoken(cx, window).contains("Project, Example Docs"));
 }

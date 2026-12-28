@@ -10,6 +10,7 @@ pub mod model;
 pub mod screens;
 pub mod service_panel;
 pub mod shell;
+pub mod update;
 
 use gpui_kit::{px, size, App, TitlebarOptions, WindowOptions};
 
