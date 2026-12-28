@@ -64,6 +64,9 @@ pub struct Named {
 pub struct Context {
     /// The installation that the IDs belong to.
     origin: String,
+    /// The account that chose it. Another one starts without a choice.
+    #[serde(default)]
+    account: Option<Uuid>,
     pub organisation: Named,
     pub project: Option<Named>,
 }
@@ -78,21 +81,25 @@ impl Api {
 #[derive(Clone)]
 pub struct ContextFile {
     path: PathBuf,
+    /// The account that the profile is signed in to.
+    account: Option<Uuid>,
 }
 
 impl ContextFile {
     pub fn new(profiles: &ProfileStore, name: &ProfileName) -> Self {
         Self {
             path: profiles.root().join(name.as_str()).join("context.json"),
+            account: profiles.get(name).ok().flatten().and_then(|it| it.account),
         }
     }
 
-    /// The context for this installation, if there is a readable one.
+    /// What this account chose on this installation, if that is readable.
     fn load(&self, origin: &ApiOrigin) -> Option<Context> {
         let text = std::fs::read(&self.path).ok()?;
         serde_json::from_slice::<Context>(&text)
             .ok()
             .filter(|context| context.origin == origin.to_string())
+            .filter(|context| context.account == self.account)
     }
 
     fn save(&self, context: &Context) -> Result<(), Failure> {
@@ -147,11 +154,10 @@ impl Use {
             return Ok(json!({"organisation": null, "project": null}));
         }
         let Some(organisation) = self.organisation else {
-            let context = file.load(api.client.origin());
-            return Ok(json!({
-                "organisation": context.as_ref().map(|context| &context.organisation),
-                "project": context.as_ref().and_then(|context| context.project.as_ref()),
-            }));
+            let Some(context) = file.load(api.client.origin()) else {
+                return Ok(json!({"organisation": null, "project": null}));
+            };
+            return current(api, context).await;
         };
         let organisation = find_organisation(api, &organisation).await?;
         let project = match &self.project {
@@ -160,11 +166,41 @@ impl Use {
         };
         let context = Context {
             origin: api.client.origin().to_string(),
+            account: file.account,
             organisation,
             project,
         };
         file.save(&context)?;
         Ok(json!({"organisation": context.organisation, "project": context.project}))
+    }
+}
+
+/// The choice with the names of today. A command goes where the IDs lead, so
+/// after a rename the old name would point at the wrong thing.
+async fn current(api: &Api, context: Context) -> Result<Value, Failure> {
+    let organisation = context.organisation.id;
+    let read = api.send(api.client.get_organisation(organisation)).await;
+    let organisation = named_now(read, "organisation")?;
+    let project = match context.project {
+        Some(project) => {
+            let read = api.client.get_project(context.organisation.id, project.id);
+            Some(named_now(api.send(read).await, "project")?)
+        }
+        None => None,
+    };
+    Ok(json!({"organisation": organisation, "project": project}))
+}
+
+fn named_now(read: Result<Value, Failure>, what: &str) -> Result<Named, Failure> {
+    match read {
+        Ok(value) => serde_json::from_value(value).map_err(|_| Failure::Network),
+        Err(Failure::Api(refusal)) if matches!(refusal.status, 403 | 404) => {
+            Err(Failure::Guide(format!(
+                "the chosen {what} is gone, or you can't see it any more. Choose again with: \
+                 canaveral use ORGANISATION PROJECT"
+            )))
+        }
+        Err(failure) => Err(failure),
     }
 }
 
@@ -360,6 +396,7 @@ mod tests {
         let mut api = super::super::fake_api(&fake, directory.path());
         let file = ContextFile {
             path: directory.path().join("context.json"),
+            account: Some(id(5)),
         };
         api.context = Some(file.clone());
 
@@ -396,6 +433,29 @@ mod tests {
         assert!(failure.to_string().contains("--project"), "{failure}");
         let elsewhere = ApiOrigin::new("https://canaveral.example".parse().unwrap()).unwrap();
         assert!(file.load(&elsewhere).is_none());
+
+        // Nor by another account that signs in to the same profile.
+        let another = ContextFile {
+            account: Some(id(6)),
+            ..file.clone()
+        };
+        assert!(another.load(api.client.origin()).is_none());
+
+        // `use` tells the names of today, because the IDs decide.
+        let show = || Use {
+            organisation: None,
+            project: None,
+            clear: false,
+        };
+        let item = |number, name| FakeResponse::new(200, json!({"id": id(number), "name": name}));
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", item(11, "Shop-old"));
+        let shown = show().run(&api).await.unwrap();
+        assert_eq!(shown["project"]["name"], "Shop-old");
+        fake.reply("getOrganisation", item(1, "Acme"));
+        fake.reply("getProject", FakeResponse::problem(404, "not_found"));
+        let failure = show().run(&api).await.unwrap_err();
+        assert!(failure.to_string().contains("the chosen project is gone"));
 
         // IDs work as before, without a request.
         let asked = fake.requests().len();
