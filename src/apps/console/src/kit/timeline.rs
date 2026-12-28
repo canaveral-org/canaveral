@@ -29,6 +29,7 @@ pub fn timeline(
     // The line that matters is painted last, over the others.
     lines.sort_by_key(|line| line.first);
     let quiet = cx.theme().muted_foreground;
+    let pale = super::system::contrast(cx).line(0.4);
     div()
         .id(id)
         .role(Role::Image)
@@ -39,11 +40,16 @@ pub fn timeline(
             canvas(
                 |_, _, _| (),
                 move |bounds, (), window, _| {
-                    across(bounds, 0., quiet.opacity(0.4), &[], window);
+                    across(bounds, 0., quiet.opacity(pale), &[], window);
                     if let Some(limit) = limit {
                         across(bounds, limit, quiet, &LIMIT, window);
                     }
                     for line in &lines {
+                        let color = if line.first {
+                            color
+                        } else {
+                            color.opacity(pale)
+                        };
                         paint(bounds, line, color, window);
                     }
                 },
@@ -122,11 +128,6 @@ fn paint(bounds: Bounds<Pixels>, line: &Line, color: Hsla, window: &mut Window) 
         }
     }
     if let Ok(stroke) = stroke.build() {
-        let color = if line.first {
-            color
-        } else {
-            color.opacity(0.4)
-        };
         window.paint_path(stroke, color);
     }
 }
