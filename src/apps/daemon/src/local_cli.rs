@@ -177,7 +177,8 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
         #[cfg(feature = "installer")]
         Operation::Installer(command) => {
             // Say what this machine lacks before anything changes.
-            if command.manages_mesh() {
+            // The installer itself refuses anybody but root.
+            if command.manages_mesh() && rustix::process::geteuid().is_root() {
                 crate::host_network::suitable()?;
             }
             command

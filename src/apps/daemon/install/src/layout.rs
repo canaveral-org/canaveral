@@ -105,6 +105,9 @@ impl Layout {
     /// The units of a managed mesh with their definitions, in the order they
     /// start. Root sets the network up for each boot. The worker inside it
     /// has the daemon's account and may only configure that network.
+    ///
+    /// The network wants the worker: a network that only comes up at its second
+    /// attempt has already cancelled the first start of the worker.
     pub(crate) fn mesh_units(self) -> [(Self, String); 2] {
         let network = format!(
             "{} host-network %s --state-dir {} --daemon-account {}",
@@ -119,7 +122,7 @@ impl Layout {
                     ..self
                 },
                 format!(
-                    "[Unit]\nDescription=Canaveral mesh and project network\nWants=network-online.target\n\
+                    "[Unit]\nDescription=Canaveral mesh and project network\nWants=network-online.target {MESH_UNIT}\n\
                      After=network-online.target\nStartLimitIntervalSec=0\n\n\
                      [Service]\nType=oneshot\nRemainAfterExit=yes\nExecStart={}\nExecReload={}\nExecStop={}\n\
                      Restart=on-failure\nRestartSec=5s\nUMask=0022\nLimitCORE=0\n\
@@ -147,7 +150,7 @@ impl Layout {
                      AmbientCapabilities=CAP_NET_ADMIN CAP_BPF\nCapabilityBoundingSet=CAP_NET_ADMIN CAP_BPF\n\
                      NoNewPrivileges=yes\nProtectSystem=strict\nReadWritePaths={} /run/canaveral-network/bpf\n\
                      ProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\n\
-                     ProtectKernelModules=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\n\
+                     ProtectKernelModules=yes\nProtectControlGroups=yes\nInaccessiblePaths=/sys/fs/cgroup\nRestrictSUIDSGID=yes\n\
                      RestrictNamespaces=yes\nLimitCORE=0\n\
                      RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK\n\n\
                      [Install]\nWantedBy=multi-user.target\n",
