@@ -3,10 +3,19 @@
 //! here. Everything else uses GPUI, which the Kit re-exports, and this module.
 
 mod bars;
+pub mod card;
 mod cards;
 mod charts;
+mod colors;
+pub mod hue;
 mod look;
+pub mod machine;
+pub mod mark;
+pub mod meter;
+mod paint;
+pub mod ring;
 pub mod theme;
+pub mod tile;
 
 use std::rc::Rc;
 
@@ -35,6 +44,8 @@ pub use cards::{card, card_head, cards, empty, side_panel, technical};
 pub use charts::{chip, copies, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
+
+pub use colors::colors;
 
 /// Prepares the component library and its theme.
 pub fn init(cx: &mut App) {
