@@ -498,7 +498,7 @@ impl ProjectCanvas {
         match error {
             Error::UncertainMutation(_) => self.adding.lose(service, false, cx),
             // After a lost answer the ID is only taken when that one made it.
-            _ if before && error.code() == Some(ErrorCode::AlreadyExists) => {
+            _ if before && error.code() == Some(&ErrorCode::AlreadyExists) => {
                 self.adding.lose(service, true, cx);
             }
             _ => {
