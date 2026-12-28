@@ -489,11 +489,6 @@ fn filter_bridges(host: Option<&Guest>, on: bool) {
 /// Docker filters bridged packets in the host's namespace. Only the setting
 /// where the project bridges live counts.
 fn verify_bridge_filter_scope(host: &Guest) {
-    let loaded = std::process::Command::new("modprobe")
-        .arg("br_netfilter")
-        .status()
-        .unwrap();
-    assert!(loaded.success());
     filter_bridges(None, true);
     filter_bridges(Some(host), false);
     routed_engine(host, None).unwrap();
@@ -845,6 +840,13 @@ pub(super) fn attach(
 }
 
 pub(super) fn run() {
+    // Before the hosts, because it also starts to filter in every namespace
+    // that is there when it loads.
+    let loaded = std::process::Command::new("modprobe")
+        .arg("br_netfilter")
+        .status()
+        .unwrap();
+    assert!(loaded.success());
     let first = host(FIRST);
     let second = host(SECOND);
     ip(&["link", "add", TRANSIT, "type", "bridge"]);
