@@ -541,6 +541,9 @@ mod tests {
     use super::*;
     use crate::service_secrets::files::KeyFiles;
 
+    /// What the receiver believes, against what was sealed.
+    type Change = dyn Fn(&mut Route, &mut Vec<u8>);
+
     fn peer(node: u128, incarnation: u64) -> PeerIdentity {
         PeerIdentity {
             installation_id: Uuid::from_u128(1),
@@ -553,8 +556,7 @@ mod tests {
     #[test]
     fn a_key_opens_only_for_the_node_it_was_sealed_for() {
         let key = Zeroizing::new([7; KEY_LEN]);
-        // `change` is what the receiver believes, against what was sealed.
-        let opened = |change: &dyn Fn(&mut Route, &mut Vec<u8>)| {
+        let opened = |change: &Change| {
             let (giving, giver_public) = fresh().unwrap();
             let (receiving, receiver_public) = fresh().unwrap();
             let route = || Route {
@@ -572,7 +574,7 @@ mod tests {
             believed.open(receiving, &sealed)
         };
         assert_eq!(opened(&|_, _| {}).as_deref(), Some(&*key));
-        let changes: [&dyn Fn(&mut Route, &mut Vec<u8>); 8] = [
+        let changes: [&Change; 8] = [
             &|route, _| route.giver = peer(3, 1),
             &|route, _| route.giver = peer(1, 2),
             &|route, _| route.receiver = peer(3, 1),
