@@ -110,7 +110,9 @@ impl ServicePanel {
         cx: &App,
     ) -> AnyElement {
         let (tone, state, squares) = list_words::standing_with(service, copies.to_vec());
+        let late = self.service.read(cx).late(cx);
         let more = match services::rest(service) {
+            _ if late => Some(words::READING_AGAIN.into()),
             _ if service.state == PermanentState::Deleting => {
                 Some(format!("{} left", list_words::count(copies.len())))
             }
@@ -141,6 +143,10 @@ impl ServicePanel {
                     .text_size(kit::points(12.))
                     .text_color(colors(cx).quiet)
             }))
+            .child(kit::announcement(
+                "late-said",
+                if late { words::READING_AGAIN } else { "" },
+            ))
             .when(squares.len() > 1, |this| {
                 this.child(kit::copies("squares", name, &squares, Kind::Service, cx))
             })
