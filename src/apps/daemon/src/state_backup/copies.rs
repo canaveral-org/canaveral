@@ -4,7 +4,10 @@
 //! keeps it next to its state. The files are encrypted for the owner's
 //! recovery key, so the machine that holds one cannot read it.
 
-use super::{list, name, partial, prune, publish, remove_unfinished, sealed, DIRECTORY, FETCHED};
+use super::{
+    free, list, name, partial, prune, publish, refuse_without_room, remove_unfinished, sealed,
+    DIRECTORY, FETCHED,
+};
 use crate::{local_cli::Failure, private_file};
 use canaveral_domain::ErrorCode;
 use canaveral_store::Identity;
@@ -160,7 +163,10 @@ async fn fetch(
         }
         let mut file = match out.take() {
             Some(file) => file,
-            None => partial(directory, FETCHED)?,
+            None => {
+                refuse_without_room(part.size, free(directory)?).map_err(io::Error::other)?;
+                partial(directory, FETCHED)?
+            }
         };
         file.write_all(&bytes)?;
         if written < part.size {
