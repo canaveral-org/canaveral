@@ -14,7 +14,10 @@ use common::{
     walk::{self, Tree},
     Fixture, LAB, PROJECT,
 };
-use gpui_kit::{AnyWindowHandle, Decorations, Entity, TestAppContext, Tiling, VisualTestContext};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, Decorations, Entity, TestAppContext, Tiling,
+    VisualTestContext,
+};
 
 /// The window as GNOME shows it on Wayland, where the application draws the
 /// title bar on every platform.
