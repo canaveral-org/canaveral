@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use canaveral_sdk::types::{
     HostnameCertificateStatusState, HostnameState, HostnameStatus, HostnameVerificationResult, Id,
     IngressStatus, IngressStatusReason, IngressStatusState, Node, PermanentManager, PermanentState,
-    ServiceResource, VolumeCondition, VolumeResource,
+    ServiceImage, ServiceResource, VolumeCondition, VolumeResource,
 };
 
 use super::map::Thing;
@@ -31,10 +31,12 @@ pub const VOLUME_GONE: &str = "Its volume no longer exists";
 pub const SERVICE_GONE: &str = "Its service no longer exists";
 /// Why a change is off while the connection is lost.
 pub const STALE: &str = "Canaveral cannot be reached, so nothing can change now.";
-/// Why a change is off that the canvas cannot make yet.
-pub const NOT_HERE: &str = "This cannot be changed on the canvas yet. Open it to change it.";
-/// The same for what does not open.
-pub const NOT_YET: &str = "This cannot be changed on the canvas yet.";
+/// Why a line stays that leads from an address.
+pub const LINE_OF_ADDRESS: &str =
+    "An address always leads somewhere. Open the address to send it somewhere else.";
+/// Why a line stays that leads from a service to a volume.
+pub const LINE_OF_SERVICE: &str =
+    "The volume is part of the service, which cannot be changed on the canvas yet.";
 
 pub fn port_gone(service: &str, port: &str) -> String {
     format!("{service} has no port {port}")
@@ -69,6 +71,24 @@ pub fn nodes(ids: &BTreeSet<Id>, known: &[Node]) -> Option<String> {
         }
         (_, others) => Some(format!("{} machines", others + 1)),
     }
+}
+
+/// The image that a service runs, such as "nginx:1.29", with how many `others`
+/// run beside it. An imported image has only an ID, which would say nothing.
+pub fn image(image: &ServiceImage, others: usize) -> Option<String> {
+    let ServiceImage::RegistryImageRef(image) = image else {
+        return None;
+    };
+    let name = image.repository.rsplit('/').next()?;
+    let tag = image.tag.iter().map(|tag| format!(":{tag}"));
+    let more = (others > 0).then(|| format!(" and {others} more"));
+    Some(
+        [name.to_owned()]
+            .into_iter()
+            .chain(tag)
+            .chain(more)
+            .collect(),
+    )
 }
 
 /// A volume of this size, such as "Volume, 20 GB".
@@ -205,9 +225,14 @@ fn condition(condition: &VolumeCondition) -> (u8, BlockState) {
 
 const NOT_PUBLISHED: &str = "Not published";
 
+/// Nothing is wrong with an address when someone stopped what is behind it.
+fn service_stopped() -> BlockState {
+    state(Tone::Idle, "Its service is stopped")
+}
+
 /// Whether a TCP address takes traffic, or what it waits for. One without a
-/// status was never published.
-pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
+/// status was never published. `stopped` says that someone stopped its service.
+pub fn port_state(status: Option<&IngressStatus>, stopped: bool) -> BlockState {
     use IngressStatusReason::*;
     let Some(status) = status else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -228,6 +253,7 @@ pub fn port_state(status: Option<&IngressStatus>) -> BlockState {
         ListenerPending | ConnectionSharePending => (Tone::Busy, "Being opened"),
         WithdrawalPending => (Tone::Busy, "Being closed"),
         BackendUnresolved => (Tone::Warning, "Its service is not found yet"),
+        NoReadyReplica if stopped => return service_stopped(),
         NoReadyReplica => (Tone::Warning, "No healthy copy to send to"),
         NodeUnavailable => (Tone::Warning, "Its machine does not answer"),
         NodeBindingWithdrawn | BindAddressRevoked | DelegationRevoked => {
@@ -264,8 +290,9 @@ pub const KNOWN: &str = "Known of it";
 pub const JOINED: &str = "Joined to";
 pub const OPEN: &str = "Open";
 pub const SHOW: &str = "Show";
-/// Whether a hostname takes traffic, or what it waits for.
-pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
+/// Whether a hostname takes traffic, or what it waits for. `stopped` says that
+/// someone stopped its service.
+pub fn hostname_state(claim: Option<&HostnameStatus>, stopped: bool) -> BlockState {
     use HostnameCertificateStatusState::*;
     let Some(claim) = claim else {
         return state(Tone::Idle, NOT_PUBLISHED);
@@ -307,12 +334,14 @@ pub fn hostname_state(claim: Option<&HostnameStatus>) -> BlockState {
             Tone::Warning,
             format!("{ready} of {all} machines take its traffic"),
         ),
+        _ if stopped => service_stopped(),
         _ => state(Tone::Active, "Published"),
     }
 }
 
 /// Why a volume does not open.
-pub const VOLUME_NOT_OPENED: &str = "A volume has no screen of its own. Select it to see more.";
+pub const VOLUME_NOT_OPENED: &str =
+    "A volume has no screen of its own. What is known of it is beside the canvas.";
 
 pub fn open(label: &str) -> String {
     format!("Open {label}")

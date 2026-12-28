@@ -42,6 +42,7 @@ fn main() {
             size: (800, 600),
             scale,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
         })
@@ -72,6 +73,7 @@ fn main() {
             size: (1300, 860),
             scale: 1.,
             machines: None,
+            projects: None,
             steps: Vec::new(),
             blocks: 12,
         })
@@ -101,6 +103,7 @@ fn main() {
             size: (1000, 700),
             scale: 1.,
             machines: None,
+            projects: None,
             steps,
             blocks: 12,
         })
