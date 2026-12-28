@@ -33,14 +33,15 @@ sudo -n bash tools/build/microvm-image/build.sh "$fixture/image" \
 cargo build -p canaveral-cli --locked
 cargo test -p canaverald --test microvm_native --test durable --locked --no-run
 test_binary() {
-  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null |
-    node -e '
-      const lines = require("node:fs").readFileSync(0, "utf8").trim().split("\n").map(line => JSON.parse(line));
-      const target = lines.find(line => line.reason === "compiler-artifact" &&
-        line.target.name === process.argv[1] && line.executable);
-      if (!target) process.exit(1);
-      console.log(target.executable);
-    ' "$1"
+  # Through a file: Node can crash while it reads a pipe that Cargo still writes to.
+  cargo test -p canaverald --test "$1" --locked --no-run --message-format=json 2>/dev/null > "$work/messages.json"
+  node -e '
+    const lines = require("node:fs").readFileSync(process.argv[2], "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const target = lines.find(line => line.reason === "compiler-artifact" &&
+      line.target.name === process.argv[1] && line.executable);
+    if (!target) process.exit(1);
+    console.log(target.executable);
+  ' "$1" "$work/messages.json"
 }
 runner=$(test_binary microvm_native)
 worker=$(test_binary durable)
