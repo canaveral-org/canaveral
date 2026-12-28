@@ -15919,6 +15919,20 @@ coverage:
         tests:
           - canaveral_container::runtime::tests::unreleased_proof_requires_prepared_inventory_and_containment
   - capabilities:
+      - container-operation:Runtime.request_exit
+      - feature:host-executor-clean-end-on-request
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::runtime::tests::an_exit_request_reaches_only_running_members_that_act_on_it
+          - canaveral_container::stop_task::tests::only_a_first_process_that_catches_or_awaits_term_acts_on_it
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::liveness::tests::a_clean_end_is_bounded_by_its_time_and_by_the_lease
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
+  - capabilities:
       - container-operation:Runtime.fence_execution
       - container-operation:Runtime.observe_current
       - feature:host-executor-enrolled-linux-start-and-lease-loss
