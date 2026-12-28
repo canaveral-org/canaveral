@@ -416,12 +416,12 @@ pub(super) fn acknowledge_activation(
     plan: &mut Plan,
     reader: &impl Reader,
     host: &Node,
-    container_eligible: bool,
+    host_eligible: bool,
     project: ProjectScope,
     node: NodeActor,
     generation: Version,
 ) -> Decision<()> {
-    if !container_eligible && !network::may_activate_slice(reader, host, project, generation)? {
+    if !host_eligible && !network::may_activate_slice(reader, host, project, generation)? {
         return Err(ErrorCode::PermanentReportAuthority.into());
     }
     activate(plan, reader, project, node, generation)

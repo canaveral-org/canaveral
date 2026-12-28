@@ -4072,6 +4072,7 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_host_that_runs_only_vms_joins_the_network_of_its_project
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_that_ended_by_itself_starts_again_beside_its_disk
           - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::vm::a_linux_vm_turned_off_gives_back_its_room_and_keeps_its_disk
   - capabilities:

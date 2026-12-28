@@ -140,6 +140,47 @@ fn a_linux_vm_waits_for_the_host_with_its_disk_and_runs_there() {
 }
 
 #[test]
+fn a_host_that_runs_only_vms_joins_the_network_of_its_project() {
+    let (mut f, _) = running_vm();
+    let project = f.service.collection.project().unwrap();
+    let mut node = fixture_node(&f.tx, SECOND);
+    node.cluster.roles.host.remove(&HostRole::Container);
+    put_node(&mut f.tx, node);
+    let slice = committed_project_network(&f.tx, project)
+        .unwrap()
+        .unwrap()
+        .slices()
+        .find(|slice| slice.node == SECOND)
+        .unwrap();
+    let action = RemotePlacement::ActivateNetwork {
+        project,
+        node: SECOND,
+        generation: slice.generation,
+        range_base: "10.161.0.0".parse().unwrap(),
+        range_prefix: 24,
+    };
+    // An entry logged before this schema keeps its refusal.
+    let old = Command::V2(CommandV2 {
+        actor: Actor::Internal,
+        at: 0,
+        operation: None,
+        if_match: None,
+        mutation: Mutation::RemotePlacement {
+            controller: CONTROL,
+            time: SAMPLE,
+            action: Box::new(action.clone()),
+        },
+    });
+    let Outcome::V1(outcome) =
+        apply_under(&mut f.tx.clone(), old, CommandRules::ServiceStop).unwrap();
+    assert_eq!(
+        outcome,
+        Applied::Rejected(ErrorCode::PermanentReportAuthority)
+    );
+    assert_eq!(remote(&mut f.tx, CONTROL, action), Applied::Empty);
+}
+
+#[test]
 fn a_linux_vm_that_ended_by_itself_starts_again_beside_its_disk() {
     let (mut f, first) = running_vm();
     let vm = f.service;

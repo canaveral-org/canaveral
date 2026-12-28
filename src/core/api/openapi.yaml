@@ -5043,7 +5043,7 @@ components:
           minItems: 0
           type: array
         sshKeys:
-          description: Public keys in OpenSSH form that may sign in to a Linux guest. A change applies when the machine starts again.
+          description: Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. A change of any setting restarts a running machine.
           items:
             maxLength: 2048
             minLength: 1
