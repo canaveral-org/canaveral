@@ -436,8 +436,12 @@ impl Case<'_> {
             .until("a new VM answers over SSH", 600, || seen.guest())
             .await;
         assert_eq!(guest.say("hostname"), "lasting");
-        // The server finds the VM by its name.
-        let found = guest.peer_finds("lasting").expect("the name is known");
+        // The server finds the VM by its name, once the host has reported it.
+        let found = self
+            .until("the VM has a name in its project", 120, || {
+                guest.peer_finds("lasting")
+            })
+            .await;
         assert_eq!(
             found.split_whitespace().next(),
             Some(guest.address.as_str())
