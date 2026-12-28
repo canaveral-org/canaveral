@@ -5944,8 +5944,8 @@ async fn the_cli_gives_a_service_internet_access_and_takes_it_away() {
     let server = f.serve().await;
     let directory = tempfile::tempdir().unwrap();
     let session = directory.path().join("session");
-    let token = f.auth("project_admin").0;
-    let token = token.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    let auth = f.auth("project_admin");
+    let token = auth.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
     private_test_file(
         &session,
         &json!({"token": token, "origin": server.base}).to_string(),

@@ -3168,6 +3168,7 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
                 environment: None,
             }],
             stopped: false,
+            internet_access: false,
         }),
     };
     let create_service = Mutation::CreatePermanent {
