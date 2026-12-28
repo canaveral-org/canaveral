@@ -12313,10 +12313,14 @@ coverage:
       - api:getNodeSystem
       - api:restartNode
       - api:updateNodeSystem
+      - api:setNodeUpdateSettings
+      - api:goBackNodeSystem
       - feature:node-system-boundary
       - cli:node system
       - cli:node restart
       - cli:node update-system
+      - cli:node update-settings
+      - cli:node go-back
     checks:
       - job: core/foundation
         tests:
@@ -12331,11 +12335,14 @@ coverage:
           - canaverald::node_system::hub::tests::a_collected_request_without_an_answer_may_have_happened
           - canaverald::node_system::hub::tests::a_machine_without_a_current_report_is_not_asked
           - canaverald::node_system::hub::tests::a_new_report_keeps_the_waiting_requests
+          - canaverald::node_system::hub::tests::a_machine_is_only_asked_what_it_knows
           - canaverald::node_system::boundary::tests::only_one_whole_line_from_the_list_is_a_request
           - canaverald::node_system::boundary::tests::a_status_holds_what_the_system_wrote_about_itself
           - canaverald::node_system::boundary::tests::a_restart_happens_once_and_only_for_this_start
           - canaverald::node_system::boundary::tests::a_unit_that_does_not_start_is_refused_and_can_be_asked_again
           - canaverald::node_system::boundary::tests::a_system_without_an_updater_refuses_an_update
+          - canaverald::node_system::boundary::tests::new_settings_replace_the_old_ones_and_nothing_else
+          - canaverald::node_system::boundary::tests::going_back_names_the_version_that_was_seen
           - canaverald-bin::node_enrolment::system::tests::a_request_reaches_the_machine_and_its_answer_the_caller
           - canaverald-bin::node_enrolment::system::tests::control_refuses_a_report_that_does_not_fit_the_contract
           - canaverald-bin::node_enrolment::system::tests::a_control_node_serves_its_own_machine
@@ -12345,6 +12352,7 @@ coverage:
           - canaveral-bin::cli::cluster::tests::a_restart_names_the_start_that_was_seen_and_fails_unless_accepted
           - canaveral-bin::cli::cluster::tests::a_machine_without_a_current_report_is_not_restarted_by_guess
           - canaveral-bin::cli::cluster::tests::a_repeated_restart_names_the_start_of_the_first_one
+          - canaveral-bin::cli::cluster::tests::update_settings_and_the_way_back_send_only_what_was_chosen
   - capabilities:
       - api:getNodeUsage
       - query:NodeUsage
