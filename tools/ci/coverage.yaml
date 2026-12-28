@@ -2173,13 +2173,13 @@ coverage:
         tests:
           - contract_lint::contract_lint
           - command_roundtrip::command_roundtrip
-          - canaveral_domain::apply::identity::operator_tests::only_operators_invite_see_and_remove_operators
-          - canaveral_domain::apply::identity::operator_tests::an_operator_invitation_works_once
-          - canaveral_domain::apply::identity::operator_tests::a_signed_in_person_accepts_an_operator_invitation
-          - canaveral_domain::apply::identity::operator_tests::an_expired_or_cancelled_operator_invitation_is_refused
-          - canaveral_domain::apply::identity::operator_tests::the_last_operator_stays
-          - canaveral_domain::apply::identity::operator_tests::a_password_change_ends_every_other_session
-          - canaveral_domain::apply::identity::operator_tests::a_password_change_is_relayed_by_a_control_voter_only
+          - canaveral_domain::apply::identity::tests::operator_tests::only_operators_invite_see_and_remove_operators
+          - canaveral_domain::apply::identity::tests::operator_tests::an_operator_invitation_works_once
+          - canaveral_domain::apply::identity::tests::operator_tests::a_signed_in_person_accepts_an_operator_invitation
+          - canaveral_domain::apply::identity::tests::operator_tests::an_expired_or_cancelled_operator_invitation_is_refused
+          - canaveral_domain::apply::identity::tests::operator_tests::the_last_operator_stays
+          - canaveral_domain::apply::identity::tests::operator_tests::a_password_change_ends_every_other_session
+          - canaveral_domain::apply::identity::tests::operator_tests::a_password_change_is_relayed_by_a_control_voter_only
           - canaveral_store::tests::operators::operator_accounts_survive_a_restart_and_a_snapshot
           - canaveral_store::tests::operators::an_earlier_sign_in_replays_to_the_same_row
   - capabilities:
@@ -2372,7 +2372,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::cli_edits_and_reads_resources
-          - canaveral-bin::cli::resources::tests::member_role_options_keep_scope_and_compatible_spellings
+          - canaveral-bin::cli::resources::tests::member_role_options_depend_on_scope
           - exchanges::project_admin_and_member_commands_send_public_wire_roles
           - exchanges::member_history_reads_role_changes_and_passes_paging_options
   - capabilities:
@@ -18713,7 +18713,7 @@ coverage:
         tests:
           - contract_lint::contract_lint
           - command_roundtrip::command_roundtrip
-          - canaveral_domain_identity::permissions::policy::tests::only_the_secret_actions_reach_secrets
+          - canaveral_domain_identity::policy::tests::only_the_secret_actions_reach_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::only_admins_and_secret_keys_manage_or_see_secrets
           - canaveral_domain::apply::cluster_tests::secret_tests::a_replace_stores_only_a_value_sealed_for_the_next_revision
           - canaveral_domain::apply::cluster_tests::secret_tests::names_are_unique_and_a_deleted_secret_leaves_no_value

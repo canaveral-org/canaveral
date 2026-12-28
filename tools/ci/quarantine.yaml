@@ -52,6 +52,10 @@ extended:
   - test: canaveral_store::recovery::tests::publish::peer_exchange_lab::lab_pair_worker
     job: core/foundation-store
     reason: Runs a coordinated phase on one of two disposable Linux voters with a cold store copy
+  - test: canaverald-bin::node_enrolment::executor::socket::tests::only_the_daemons_account_gets_through
+    job: core/foundation
+    platform: Linux
+    reason: Needs root to act as several accounts; core/host-executor-native runs it
   - test: durable::durable_request_latency
     job: core/foundation
     reason: Local release-mode measurement against SQLite
