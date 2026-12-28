@@ -5129,6 +5129,7 @@ fn a_host_may_forget_a_service_permit_only_once_control_is_done_with_it() {
         object,
         generation: 1,
         images: Some(images()),
+        failure: None,
     };
     remote(&mut tx, CONTROL, resolve);
     let (before, open) = settled(&tx, HOST);
@@ -5214,6 +5215,7 @@ fn a_host_with_too_many_open_permits_is_told_nothing() {
         object,
         generation: 1,
         images: Some(images()),
+        failure: None,
     };
     remote(&mut tx, CONTROL, resolve);
     assert_eq!(place_replica(&mut tx, object, 0), HOST);
