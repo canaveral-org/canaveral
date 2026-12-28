@@ -652,7 +652,7 @@ fn a_renewal_cut_short_by_the_end_of_its_container_can_be_cleaned_up() {
             detach(&mut driver, 5, handle),
             Outcome::Refused(Refusal::Held)
         );
-        run(&mut driver, 4, Command::Recover);
+        driver.settle(id.project, &floors).unwrap();
         assert!(driver.state.pending.is_empty());
         let restored = engine.0.lock().unwrap().projects[&id].endpoints[0].clone();
         assert_eq!(restored.spec.deadline, Some(now(8_000)));
@@ -660,6 +660,50 @@ fn a_renewal_cut_short_by_the_end_of_its_container_can_be_cleaned_up() {
         assert_eq!(detach(&mut driver, 5, handle), Outcome::Detached);
         attach(&mut driver, 6, spec(id, 13));
     }
+}
+
+/// A clean-up in one project must not hold the renewals of its neighbour, which
+/// has a container of its own that ended and waits for its clean-up.
+#[test]
+fn settling_one_project_leaves_the_renewals_of_another_alone() {
+    let floors = AuthorityFloors::empty();
+    let dir = directory();
+    let engine = Fake::default();
+    let range = Range {
+        project_prefix: 28,
+        ..RANGE
+    };
+    let path = dir.path().canonicalize().unwrap();
+    let mut driver = ProjectNetworks::open(&path, range, &floors, engine.clone()).unwrap();
+    let timed = |id, number| {
+        let mut spec = spec(id, number);
+        spec.deadline = Some(now(8_000));
+        spec
+    };
+    let (own, other) = (network(1), network(2));
+    run(&mut driver, 1, Command::Ensure(own));
+    run(&mut driver, 2, Command::Ensure(other));
+    let (ended, _) = attach(&mut driver, 3, timed(own, 11));
+    let (running, _) = attach(&mut driver, 4, timed(other, 12));
+    let (gone, _) = attach(&mut driver, 5, timed(other, 13));
+    for handle in [ended, gone] {
+        let mut engine = engine.0.lock().unwrap();
+        engine.vanished.insert(handle.attachment());
+    }
+    let renew = |driver: &mut ProjectNetworks<Fake>, handle, from, to| {
+        driver
+            .renew_deadline(handle, now(from), now(to), &floors)
+            .unwrap()
+    };
+    let held = Outcome::Refused(Refusal::Held);
+    assert_eq!(renew(&mut driver, ended, 8_000, 9_000), held);
+    driver.settle(own.project, &floors).unwrap();
+    assert!(driver.state.pending.is_empty());
+    assert_eq!(detach(&mut driver, 6, ended), Outcome::Detached);
+    assert_eq!(renew(&mut driver, running, 8_000, 9_000), Outcome::Updated);
+    // Recovery of the whole host does hold it.
+    run(&mut driver, 7, Command::Recover);
+    assert_eq!(renew(&mut driver, running, 9_000, 10_000), held);
 }
 
 /// Each attachment renews its deadline every few seconds. An SD card cannot

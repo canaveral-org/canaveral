@@ -2,8 +2,6 @@ use super::*;
 #[cfg(any(target_os = "linux", test))]
 use canaveral_network as network;
 use std::collections::BTreeSet;
-#[cfg(any(target_os = "linux", test))]
-use std::num::NonZeroU64;
 
 pub(super) fn dispatch_refusal(
     active: usize,
@@ -21,20 +19,20 @@ pub(super) fn dispatch_refusal(
 
 /// Run a cleanup in the network journal. One unfinished operation, for example
 /// a deadline renewal that a restart interrupted, holds its whole project, and
-/// the journal repeats that refusal until it is asked to recover. Ask it, and
-/// try the same cleanup once more.
+/// the journal repeats that refusal until it is asked to settle that project.
+/// Ask it, and try the same cleanup once more.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn settle(
-    (operation, command): (NonZeroU64, network::Command),
-    recover: NonZeroU64,
-    mut execute: impl FnMut(NonZeroU64, network::Command) -> Result<network::Outcome, Failure>,
+pub(super) fn retry_held<N>(
+    networks: &mut N,
+    settle: impl FnOnce(&mut N) -> Result<(), Failure>,
+    mut cleanup: impl FnMut(&mut N) -> Result<network::Outcome, Failure>,
 ) -> Result<network::Outcome, Failure> {
-    let outcome = execute(operation, command.clone())?;
+    let outcome = cleanup(networks)?;
     if outcome != network::Outcome::Refused(network::Refusal::Held) {
         return Ok(outcome);
     }
-    execute(recover, network::Command::Recover)?;
-    execute(operation, command)
+    settle(networks)?;
+    cleanup(networks)
 }
 
 // The attachment is generic so the same recovery path can be tested
@@ -261,39 +259,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_held_cleanup_recovers_the_journal_and_tries_once_more() {
-        use network::{Command, Outcome, Refusal};
-        let network = network::Network {
-            project: Uuid::from_u128(1).try_into().unwrap(),
-            generation: NonZeroU64::MIN,
-        };
-        let fence = Command::Fence(network, Uuid::from_u128(2).try_into().unwrap());
-        let [operation, recover] = [8, 9].map(|id| NonZeroU64::new(id).unwrap());
+    fn a_held_cleanup_settles_the_journal_and_tries_once_more() {
+        use network::{Outcome, Refusal};
         let held = Outcome::Refused(Refusal::Held);
-        let run = |answers: &[Outcome]| {
+        let run = |answers: &[Outcome], settled: Result<(), Failure>| {
             let mut answers = answers.iter().cloned();
-            let mut asked = Vec::new();
-            let outcome = settle((operation, fence.clone()), recover, |id, command| {
-                asked.push((id, command));
-                Ok(answers.next().expect("no further attempt"))
-            });
+            let mut steps = Vec::new();
+            let outcome = retry_held(
+                &mut steps,
+                |steps| {
+                    steps.push("settle");
+                    settled
+                },
+                |steps| {
+                    steps.push("clean up");
+                    Ok(answers.next().expect("no further attempt"))
+                },
+            );
             assert_eq!(answers.next(), None);
-            (outcome.unwrap(), asked)
+            (outcome.ok(), steps)
         };
-        let first = (operation, fence.clone());
-        let recovery = (recover, Command::Recover);
         for answer in [Outcome::Fenced, Outcome::Refused(Refusal::Stale)] {
             assert_eq!(
-                run(std::slice::from_ref(&answer)),
-                (answer.clone(), vec![first.clone()])
+                run(std::slice::from_ref(&answer), Ok(())),
+                (Some(answer.clone()), vec!["clean up"])
             );
         }
         for last in [Outcome::Fenced, held.clone()] {
             assert_eq!(
-                run(&[held.clone(), Outcome::Observed(Vec::new()), last.clone()]),
-                (last, vec![first.clone(), recovery.clone(), first.clone()])
+                run(&[held.clone(), last.clone()], Ok(())),
+                (Some(last), vec!["clean up", "settle", "clean up"])
             );
         }
+        let failed = Err(local("host_executor_detach_unconfirmed"));
+        assert_eq!(run(&[held], failed), (None, vec!["clean up", "settle"]));
     }
 
     #[test]

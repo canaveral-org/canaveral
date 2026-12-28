@@ -417,6 +417,13 @@ impl Networks {
             })
     }
 
+    /// Settle what is unfinished in one project, without touching the others.
+    fn settle(&mut self, project: network::ProjectId) -> Result<(), Failure> {
+        self.controller
+            .settle(project, &self.floors)
+            .map_err(engine_unavailable)
+    }
+
     fn attachment_absent(
         &mut self,
         network: network::Network,
@@ -2699,13 +2706,16 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
     fn fence_network(&mut self) -> Result<(), Failure> {
         let mut networks = self.host.networks()?;
         let mut fence = |operation| {
-            recovery::settle(
-                (
-                    operation,
-                    network::Command::Fence(self.network_id, self.assignment),
-                ),
-                self.op(9),
-                |id, command| networks.execute(id, command, None),
+            recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        operation,
+                        network::Command::Fence(self.network_id, self.assignment),
+                        None,
+                    )
+                },
             )
         };
         // An earlier attempt may have been refused while a reboot had taken
@@ -2769,19 +2779,22 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
         };
         if let Some(handle) = attach {
             let mut networks = self.host.networks()?;
-            let detached = recovery::settle(
-                (
-                    self.op(10),
-                    network::Command::Detach(
-                        handle,
-                        network::DetachProof {
-                            retired: handle,
-                            evidence: self.op(4),
-                        },
-                    ),
-                ),
-                self.op(9),
-                |id, command| networks.execute(id, command, None),
+            let detached = recovery::retry_held(
+                &mut *networks,
+                |networks| networks.settle(self.network_id.project),
+                |networks| {
+                    networks.execute(
+                        self.op(10),
+                        network::Command::Detach(
+                            handle,
+                            network::DetachProof {
+                                retired: handle,
+                                evidence: self.op(4),
+                            },
+                        ),
+                        None,
+                    )
+                },
             )?;
             if detached != network::Outcome::Detached {
                 tracing::warn!(
