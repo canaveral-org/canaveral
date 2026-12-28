@@ -44,12 +44,12 @@ async fn home_names_what_needs_a_look_and_leads_there(cx: &mut TestAppContext) {
     let (window, shell) = at_home(cx, &fixture).await;
     let tree = spoken(cx, window);
     for expected in [
-        "things need a look",
-        "5 machines · ",
+        "3 things need a look. 5 machines · 7 services",
         // A machine, an app that keeps stopping and one without room.
         "Maple, Machine, Away for 2 hours",
         "render, Example Website, 0 of 2 healthy. No machine has enough room left",
-        "Open the cluster. Birch. Runs the cluster",
+        "Open the cluster. Processor 42% in use together. ",
+        "Of the 3 of 4 that are measured. Birch. Runs the cluster",
         "Open project Example Website",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");

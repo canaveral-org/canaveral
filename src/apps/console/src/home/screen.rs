@@ -10,8 +10,7 @@ use std::{
 use canaveral_sdk::types::{Id, Node, NodeMetrics};
 use gpui_kit::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
-    Entity, FontWeight, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    Styled as _, Subscription, TestSupportExt as _, Window,
+    Entity, FontWeight, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window,
 };
 
 use super::{
