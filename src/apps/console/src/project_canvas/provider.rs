@@ -73,6 +73,16 @@ struct Known {
     stale: Cell<bool>,
 }
 
+/// How a service looks on the canvas.
+pub fn service_kind() -> BlockKind {
+    BlockKind {
+        name: SERVICE,
+        icon: "icons/frame.svg",
+        color: color(0x2b5fb0, 0x7fb0f5),
+        ports: SERVICE_PORTS,
+    }
+}
+
 struct Things(Rc<Known>);
 
 impl Provider for Things {
@@ -122,22 +132,19 @@ impl ProjectBlocks {
     pub fn canvas() -> (Self, Canvas) {
         let known = Rc::new(Known::default());
         let mut registry = Registry::default();
-        let (neutral, blue, purple) = (
-            color(0x57534d, 0xd6d2cb),
-            color(0x2b5fb0, 0x7fb0f5),
-            color(0x7447b8, 0xc29bf2),
-        );
-        for (name, icon, color, ports) in [
-            (ROUTE, "icons/globe.svg", neutral, ROUTE_PORTS),
-            (SERVICE, "icons/frame.svg", blue, SERVICE_PORTS),
-            (VOLUME, "icons/hard-drive.svg", purple, VOLUME_PORTS),
-        ] {
-            let kind = BlockKind {
-                name,
-                icon,
-                color,
-                ports,
-            };
+        let route = BlockKind {
+            name: ROUTE,
+            icon: "icons/globe.svg",
+            color: color(0x57534d, 0xd6d2cb),
+            ports: ROUTE_PORTS,
+        };
+        let volume = BlockKind {
+            name: VOLUME,
+            icon: "icons/hard-drive.svg",
+            color: color(0x7447b8, 0xc29bf2),
+            ports: VOLUME_PORTS,
+        };
+        for kind in [route, service_kind(), volume] {
             registry
                 .register(kind, Things(known.clone()))
                 .expect("each kind has its own name");

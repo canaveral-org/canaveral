@@ -216,9 +216,26 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture
                 .api
                 .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
-            fixture
-                .api
-                .reply("lookupImage", FakeResponse::new(200, fixture::nginx()));
+            if matches!(snapshot.route, Route::NewService(..)) {
+                // One machine of each kind that the image is for.
+                let mut nodes = fixture::nodes();
+                nodes["items"][0]["inventory"]["architecture"] = "x86_64".into();
+                let nodes = FakeResponse::new(200, nodes);
+                fixture.api.reply("listNodes", nodes);
+            }
+            // The healthy one is an image with nothing in its way, and the
+            // broken one is not there.
+            let mut image = fixture::nginx();
+            let version = &mut image["platforms"][0];
+            version["problems"] = serde_json::json!([]);
+            version["ports"] = serde_json::json!([8080]);
+            let ready = serde_json::json!([version.clone()]);
+            let answer = match snapshot.service {
+                FakeService::Healthy => FakeResponse::new(200, fixture::found_image(ready)),
+                FakeService::Broken => FakeResponse::problem(404, "image_not_found"),
+                _ => FakeResponse::new(200, fixture::nginx()),
+            };
+            fixture.api.reply("lookupImage", answer);
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
