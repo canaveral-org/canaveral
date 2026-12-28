@@ -32,8 +32,11 @@ registry=192.31.196.1
 state=$scratch/node runtime=$scratch/node/runtime host=$scratch/host world=$scratch/world
 cgroup=/sys/fs/cgroup/canaveral-https-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d " \n")
 made=()
+# A step inside wait_for can end the test while its messages go to a file.
+exec 3>&2
 cleanup() {
   local result=$? pid left
+  exec 2>&3
   trap - EXIT
   # Go on when a step fails, also when a full disk takes no message.
   set +e
