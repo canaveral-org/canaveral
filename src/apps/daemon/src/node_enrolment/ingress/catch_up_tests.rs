@@ -355,6 +355,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         node: recipient.actor(),
         revision,
         clock,
+        certificate_clock: None,
         grant_deadline: clock + 35,
         limits: IngressLimits::default(),
         preparations: Vec::new(),
@@ -379,6 +380,7 @@ async fn ingress_forwards_only_retained_backends_after_expiry_and_complete_catch
         hostname_challenges: Vec::new(),
         hostname_http: Vec::new(),
         hostname_https: Vec::new(),
+        hostname_upstreams: Vec::new(),
     };
     let snapshot = |nonce, mesh_revision, projection| {
         Ok(Reply {
