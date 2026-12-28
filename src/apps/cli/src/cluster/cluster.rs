@@ -235,8 +235,18 @@ async fn once<T: 'static>(
 ) -> Result<Value, Failure> {
     // Chosen here, because a repeat needs it also when the machine is silent.
     let id = api.operation_id.unwrap_or_else(Uuid::new_v4);
+    let unsure = |start| Failure::Uncertain {
+        operation_id: Some(id),
+        start: Some(start),
+        status: None,
+        refusal: None,
+        named: None,
+        led: Default::default(),
+    };
     let receipt = match api.send(call.operation_id(id)).await {
         Ok(receipt) => receipt,
+        // The connection can end after the machine took the request.
+        Err(Failure::Network) => return Err(unsure(start)),
         Err(Failure::Uncertain {
             operation_id,
             status,
@@ -262,14 +272,7 @@ async fn once<T: 'static>(
             Err(Failure::Machine(receipt))
         }
         // The machine may do it, or may have done it.
-        _ => Err(Failure::Uncertain {
-            operation_id: Some(id),
-            start: Some(start),
-            status: None,
-            refusal: None,
-            named: None,
-            led: Default::default(),
-        }),
+        _ => Err(unsure(start)),
     }
 }
 
@@ -791,13 +794,17 @@ mod tests {
                 boot_id,
             })
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         let mut id = Uuid::nil();
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
-            fake.reply("restartNode", silent);
+            match silent {
+                Some(answer) => fake.reply("restartNode", answer),
+                None => fake.disconnect("restartNode"),
+            }
             let failure = restart(Some(BOOT)).run(&api).await.unwrap_err();
             assert_eq!(failure.exit_code(), 8);
             id = fake.requests().pop().unwrap().operation_id.unwrap();
@@ -935,10 +942,11 @@ mod tests {
             service: service.into(),
             start_id: start_id.map(Into::into),
         };
-        // Control does not answer, or the machine does not.
+        // Control does not answer, the machine does not, or the connection ends.
         for silent in [
-            FakeResponse::problem(503, "unavailable"),
-            receipt("unknown"),
+            Some(FakeResponse::problem(503, "unavailable")),
+            Some(receipt("unknown")),
+            None,
         ] {
             for (service, start) in [("a.service", Some("aa")), ("b.service", None)] {
                 let services = json!({
@@ -946,7 +954,10 @@ mod tests {
                     "services": [{"name": "a.service", "startId": "aa"}, {"name": "b.service"}],
                 });
                 fake.reply("listNodeServices", FakeResponse::new(200, services));
-                fake.reply("restartNodeService", silent.clone());
+                match silent.clone() {
+                    Some(answer) => fake.reply("restartNodeService", answer),
+                    None => fake.disconnect("restartNodeService"),
+                }
                 api.operation_id = None;
                 let failure = restart(service, None).run(&api).await.unwrap_err();
                 let sent = fake.requests().pop().unwrap();
