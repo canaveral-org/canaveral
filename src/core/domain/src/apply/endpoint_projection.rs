@@ -167,7 +167,7 @@ pub(super) fn consumer_project(
     else {
         return Err(ErrorCode::NotFound.into());
     };
-    if !canaveral_domain_container::eligible(
+    if !canaveral_domain_container::serves(
         &mutation::cluster_view::node_at(reader, actor)?,
         project,
     ) {
@@ -385,6 +385,7 @@ mod tests {
                         containers: Vec::new(),
                         replicas: 1,
                         stopped: false,
+                        internet_access: false,
                     }),
                 },
                 version: 1,
