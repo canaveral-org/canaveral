@@ -850,7 +850,7 @@ impl LocalVolumes {
         }
         #[cfg(test)]
         self.root.hook(crate::disk::Hook::BeforeTransferLock);
-        if !lock(&file)? {
+        if !lock(&file)? || snapshot::unfinished(&file)? {
             return Ok(Err(Refusal::Busy));
         }
         Ok(Ok((file, marker, entry.logical)))

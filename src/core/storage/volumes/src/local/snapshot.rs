@@ -15,10 +15,11 @@ use super::{
     MarkerState, Refusal, Root,
 };
 use crate::disk::{
-    full_sync, private, read_attribute, read_attributes, try_exclusive, write_attribute,
+    exclusive, full_sync, marker, private, read_attribute, read_attributes, try_exclusive,
+    write_attribute,
 };
 use rustix::{
-    fs::{self, AtFlags, Mode, OFlags, SeekFrom, XattrFlags},
+    fs::{self, AtFlags, FlockOperation, Mode, OFlags, SeekFrom, XattrFlags},
     io::Errno,
 };
 use serde::{Deserialize, Serialize};
@@ -210,21 +211,45 @@ pub struct Source {
     file: File,
 }
 
+impl Source {
+    /// Filling a new volume locks it and leaves no other trace, so without
+    /// this a snapshot could hold half of what is being put there.
+    fn unlocked(&self) -> Result<()> {
+        if self.attached || exclusive(&self.file)?.is_some() {
+            Ok(())
+        } else {
+            Err(SnapshotError::Refused(Refusal::Busy))
+        }
+    }
+}
+
 /// A new volume that never had a writer, locked until it is filled.
 pub struct Target {
     logical: u64,
     file: File,
 }
 
+impl Drop for Target {
+    fn drop(&mut self) {
+        // A descriptor that a concurrent fork inherited must not keep it.
+        let _ = fs::flock(&self.file, FlockOperation::Unlock);
+    }
+}
+
+/// Kept on a volume that was filled from a snapshot.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Restore {
+pub(crate) struct Restore {
     snapshot: SnapshotId,
     done: bool,
 }
 
-/// The engine refuses a writer while this holds.
+pub(crate) fn restored(file: &File) -> Result<Option<Restore>, Error> {
+    read_attribute(file, RESTORE)
+}
+
+/// The engine refuses a writer and a transfer while this holds.
 pub(super) fn unfinished(file: &File) -> Result<bool, Error> {
-    Ok(read_attribute::<Restore>(file, RESTORE)?.is_some_and(|restore| !restore.done))
+    Ok(restored(file)?.is_some_and(|restore| !restore.done))
 }
 
 /// The copy whose filesystem identity `disk` carries, when that is not the
@@ -286,10 +311,15 @@ impl LocalVolumes {
         if !try_exclusive(&file)? {
             return Err(SnapshotError::Refused(Refusal::Busy));
         }
-        Ok(Target {
+        let target = Target {
             logical: entry.logical,
             file,
-        })
+        };
+        // A writer could have come and gone before the lock.
+        if marker(&target.file)? != Some(entry.marker()) {
+            return Err(SnapshotError::Refused(Refusal::Busy));
+        }
+        Ok(target)
     }
 }
 
@@ -486,6 +516,7 @@ impl Snapshots {
         if source.attached != freeze.is_some() {
             return Err(SnapshotError::Refused(Refusal::NotDetached));
         }
+        self.unchanged(source)?;
         let listed = self.list()?;
         // Leave a name free for the pending directory of a later removal.
         if listed.len() + 1 >= MAX_SNAPSHOTS {
@@ -623,7 +654,10 @@ impl Snapshots {
             let entry = journal.entries[slot];
             !entry.deleted && entry.marker() == source.marker
         });
-        same.then_some(()).ok_or(SnapshotError::Changed)
+        if !same {
+            return Err(SnapshotError::Changed);
+        }
+        source.unlocked()
     }
 
     fn journal(&self) -> Result<Journal> {
@@ -734,7 +768,7 @@ impl Snapshots {
             snapshot: id,
             done: false,
         };
-        match read_attribute::<Restore>(file, RESTORE)? {
+        match restored(file)? {
             Some(old) if old.snapshot != id => return Err(SnapshotError::Conflict),
             Some(old) if old.done => return Ok(snapshot),
             Some(_) => {}

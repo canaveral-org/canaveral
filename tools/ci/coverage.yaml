@@ -12597,6 +12597,11 @@ coverage:
           - snapshot_native::a_busy_ext4_volume_is_copied_with_a_pause
           - snapshot_native::a_busy_volume_is_cloned_where_the_filesystem_can
   - capabilities:
+      - feature:volume-snapshot-and-transfer-exclude-each-other
+    checks:
+      - job: core/storage-local
+        tests: [canaveral_volume::local::snapshot::tests::a_transfer_and_a_restore_never_mix_on_one_volume]
+  - capabilities:
       - snapshot-error:Stopped
       - snapshot-error:Busy
       - feature:volume-snapshot-interruptions

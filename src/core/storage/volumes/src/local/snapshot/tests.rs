@@ -1,7 +1,7 @@
 use super::super::tests::{attach_as, fixture_with, id, req, LIMITS, NO};
 use super::*;
 use crate::local::VolumeId;
-use crate::{Attachment, Exposure, Outcome, Request};
+use crate::{Attachment, Exposure, Outcome, Pass, Request};
 use std::sync::Mutex;
 
 static RUN: AtomicBool = AtomicBool::new(false);
@@ -305,6 +305,57 @@ fn an_interrupted_restore_gets_no_writer_until_it_is_repeated() {
         }
     }
     assert!(finished);
+}
+
+/// A copy to another machine and a snapshot use the same new volumes. None
+/// may take what the other has only half filled.
+#[test]
+fn a_transfer_and_a_restore_never_mix_on_one_volume() {
+    let (_dir, engine, snapshots) = filled();
+    create(&engine, &snapshots, 1).unwrap();
+    made(&engine, 2, other(2), SIZE);
+    let read = |pass| engine.read_copy(other(2), pass, NO).unwrap();
+    let fill = || engine.fill_copy(other(2), Pass::Final, NO).unwrap().err();
+
+    // While a transfer fills the volume.
+    let filling = engine
+        .fill_copy(other(2), Pass::Final, NO)
+        .unwrap()
+        .unwrap();
+    let source = engine.snapshot_source(other(2), NO).unwrap();
+    for result in [
+        restore(&engine, &snapshots, 1).err(),
+        snapshots
+            .create(number(2), &source, 1_000, None, PAUSE, &RUN)
+            .err(),
+        snapshots.unchanged(&source).err(),
+    ] {
+        assert!(
+            matches!(result, Some(SnapshotError::Refused(Refusal::Busy))),
+            "{result:?}"
+        );
+    }
+    drop(filling);
+
+    // A final read that began before the restore did.
+    let early = read(Pass::Final).unwrap();
+    snapshots.cut.set(Some(1));
+    assert!(restore(&engine, &snapshots, 1).is_err());
+    for pass in [Pass::Live, Pass::Final] {
+        assert_eq!(read(pass).err(), Some(Refusal::Busy));
+    }
+    assert_eq!(fill(), Some(Refusal::Busy));
+    snapshots.cut.set(None);
+    restore(&engine, &snapshots, 1).unwrap();
+    // Every block it asks about is one this side does not have.
+    let served = early.serve(io::repeat(1), io::sink(), None, &RUN);
+    assert!(matches!(served, Err(Error::Busy)), "{served:?}");
+
+    // Once restored it is a volume like any other, and never filled again.
+    let served = read(Pass::Final).unwrap();
+    served.serve(io::repeat(1), io::sink(), None, &RUN).unwrap();
+    assert_eq!(fill(), Some(Refusal::Existing));
+    assert!(content(&engine, other(2)) == content(&engine, id(1)));
 }
 
 #[test]
