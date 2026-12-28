@@ -1,15 +1,15 @@
 //! What Home says about everything that runs, made from what the map of the
 //! cluster reads.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use canaveral_sdk::types::{Id, PermanentRouteConfigBackend};
+use canaveral_sdk::types::{Id, Node, NodeMetrics, NodeState, PermanentRouteConfigBackend};
 
 use super::text;
 use crate::{
     model::{
         look::{Kind, Tone},
-        map::{ClusterMap, Gauge, Kind as Of, Machine, Work},
+        map::{self, ClusterMap, Gauge, Kind as Of, Machine, Work},
         route::Route,
         services,
         text::map as map_text,
@@ -186,6 +186,23 @@ fn vms(map: &ClusterMap) -> impl Iterator<Item = Concern> + '_ {
     })
 }
 
+/// The map of the cluster without the machines that were removed. What was last
+/// on one of those is somewhere that nobody knows, instead of gone with it.
+/// There are no `nodes` for someone who may not see them.
+pub fn map(
+    nodes: Option<&[Node]>,
+    metrics: &HashMap<Id, NodeMetrics>,
+    work: &Work,
+    clock: u64,
+) -> ClusterMap {
+    let Some(nodes) = nodes else {
+        return map::without_machines(work);
+    };
+    let removed = |node: &&Node| node.cluster.state == NodeState::Removed;
+    let nodes: Vec<_> = nodes.iter().filter(|it| !removed(it)).cloned().collect();
+    map::map(&nodes, &HashMap::new(), metrics, Some(work), clock)
+}
+
 /// How everything is, in a few words. It is as sure as what was read allows,
 /// and the map of the cluster says the same of what it shows.
 pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, String) {
@@ -207,7 +224,7 @@ pub fn headline(map: &ClusterMap, work: &Work, concerns: &[Concern]) -> (Tone, S
         return (tone, says);
     }
     match addresses(work) {
-        Some(but) => (Tone::Busy, but.into()),
+        Some(but) => (Tone::Busy, text::healthy_but(all, but)),
         None if all => (tone, says),
         None => (tone, text::SEEN_HEALTHY.into()),
     }
@@ -429,9 +446,15 @@ mod tests {
         assert!(concerns.is_empty(), "{concerns:?}");
         // Someone still has to add its DNS record.
         let (says, concerns) = look(&site("http", "pending"));
-        let not_ready = (Tone::Busy, text::ADDRESSES_NOT_READY.into());
+        let healthy = "Healthy, but not every address is ready";
+        let not_ready = (Tone::Busy, healthy.into());
         assert_eq!(says, not_ready);
         assert!(concerns.is_empty(), "{concerns:?}");
+        // It speaks only of what this person sees.
+        let mut hidden = site("http", "pending");
+        hidden.hidden = 1;
+        let seen = "What you can see is healthy, but not every address is ready";
+        assert_eq!(look(&hidden).0, (Tone::Busy, seen.into()));
         // Nobody claimed its hostname, or nobody does any more.
         let mut unclaimed = site("http", "released");
         assert_eq!(look(&unclaimed).0, not_ready);
@@ -446,7 +469,8 @@ mod tests {
         config.listener = serde_json::from_value(json!({ "kind": "tcp", "port": 22 })).unwrap();
         let backend = json!({ "kind": "environment", "requestId": ONE, "port": 22 });
         config.backend = serde_json::from_value(backend).unwrap();
-        let unchecked = (Tone::Busy, text::ADDRESSES_UNCHECKED.into());
+        let unchecked = "Healthy, but not every address could be checked";
+        let unchecked = (Tone::Busy, unchecked.into());
         assert_eq!(look(&on_loan).0, unchecked);
         // Its service does not have the port that it sends to.
         let (says, concerns) = look(&site("gone", "active"));
@@ -460,6 +484,43 @@ mod tests {
             (Some(Kind::Address), "Shop".into())
         );
         assert!(matches!(address.opens, Route::RouteDetail(..)));
+    }
+
+    /// Control may not know yet that a copy went with its machine.
+    #[test]
+    fn what_was_on_a_removed_machine_is_not_forgotten() {
+        let work = site("http", "active");
+        let mut nodes = [node(ONE, "One", 1_100), node(TWO, "Two", 1_100)];
+        let says = |nodes: &[Node]| {
+            let map = map(Some(nodes), &HashMap::new(), &work, 1_100);
+            let concerns = concerns(&map, &work);
+            (map.machines.len(), headline(&map, &work, &concerns).0)
+        };
+        assert_eq!(says(&nodes), (2, Tone::Active));
+        nodes[1].cluster.state = NodeState::Removed;
+        let (machines, tone) = says(&nodes);
+        assert_eq!(machines, 1);
+        assert_ne!(tone, Tone::Active);
+    }
+
+    /// Their machines are not gone: this person only does not see them.
+    #[test]
+    fn someone_who_sees_no_machines_hears_how_their_apps_are() {
+        let says = |work: &Work| {
+            let map = map(None, &HashMap::new(), work, 1_100);
+            headline(&map, work, &concerns(&map, work))
+        };
+        let mut work = site("http", "active");
+        let healthy = "Everything is healthy";
+        assert_eq!(says(&work), (Tone::Active, healthy.into()));
+        work.hidden = 1;
+        let seen = (Tone::Active, text::SEEN_HEALTHY.into());
+        assert_eq!(says(&work), seen);
+        // Nor does it hide what is wrong.
+        let stopping = vec![(0, "stopped", 3)];
+        work.services = vec![api(vec![on(TWO)], stopping, json!([]))];
+        work.routes.clear();
+        assert_eq!(says(&work).0, Tone::Danger);
     }
 
     #[test]

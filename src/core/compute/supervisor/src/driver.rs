@@ -1,7 +1,8 @@
 use crate::renewal::{ConfigurationInput, Heartbeat, RenewalPolicy, VerifiedEnvelope};
 use crate::{
     Admission, AppliedPlacement, Command, Completion, Config, Decision, EmergencyStopResult, Event,
-    Instant, Machine, Outcome, ProtectedLeaseExpired, Record, RecordError, Report, Request, Store,
+    GuardedRun, Instant, Machine, Outcome, ProtectedLeaseExpired, Record, RecordError, Report,
+    Request, Store,
 };
 use canaveral_vm::{
     ContinuousInstant, Driver, DriverError, ErrorCode, InstanceHandle, Observation, ReservedRun,
@@ -200,6 +201,42 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
         timeout: Duration,
         wait_clock: Arc<dyn DriverWaitClock>,
     ) -> Result<Self, Outcome> {
+        Self::recover_run(driver, store, instance, config, timeout, wait_clock, None)
+    }
+
+    /// Recovers like [`Self::recover`], and goes on with `run` when the
+    /// store describes exactly that run. Otherwise it is stopped like every
+    /// other run that recovery finds. The driver has to count on the deadline
+    /// of `run` already.
+    pub fn resume(
+        driver: Arc<D>,
+        store: &'a mut S,
+        instance: InstanceHandle,
+        config: Config,
+        timeout: Duration,
+        run: GuardedRun,
+    ) -> Result<Self, Outcome> {
+        let wait_clock = Arc::new(SystemWaitClock);
+        Self::recover_run(
+            driver,
+            store,
+            instance,
+            config,
+            timeout,
+            wait_clock,
+            Some(run),
+        )
+    }
+
+    fn recover_run(
+        driver: Arc<D>,
+        store: &'a mut S,
+        instance: InstanceHandle,
+        config: Config,
+        timeout: Duration,
+        wait_clock: Arc<dyn DriverWaitClock>,
+        run: Option<GuardedRun>,
+    ) -> Result<Self, Outcome> {
         if instance.id != config.target.workload
             || instance.installation != config.target.installation
         {
@@ -238,9 +275,11 @@ impl<'a, D: Driver + 'static, S: Store> DriverBinding<'a, D, S> {
         if !binding.machine.managed() {
             return Ok(binding);
         }
-        if let Some(record) = binding.machine.startup_record() {
-            if binding.save(&record).is_ok() {
-                binding.machine.startup_committed();
+        if !run.is_some_and(|run| binding.machine.go_on(run)) {
+            if let Some(record) = binding.machine.startup_record() {
+                if binding.save(&record).is_ok() {
+                    binding.machine.startup_committed();
+                }
             }
         }
         match binding.call(timeout, |driver, _| driver.stop_bound()) {

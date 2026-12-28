@@ -76,6 +76,8 @@ pub struct State {
     pub simctl_fails: bool,
     pub vm_stat: String,
     pub memory_pressure: &'static str,
+    /// Of the phone, as Xcode describes it.
+    pub home_button: &'static str,
     pub tree: TreeState,
     pub tree_observed: bool,
     /// The supervisor left its teardown marker, so recovery has to finish it.
@@ -147,6 +149,7 @@ impl World {
                 simctl_fails: false,
                 vm_stat: memory_pages(524_288, 0, 0),
                 memory_pressure: "1",
+                home_button: "2",
                 tree: TreeState::Present,
                 tree_observed: true,
                 tree_pending: true,
@@ -520,6 +523,12 @@ impl CommandRunner for World {
                 assert_eq!(&argv[1..], ["-n", "kern.memorystatus_vm_pressure_level"]);
                 answer(state.memory_pressure)
             }
+            "plutil" => {
+                let file = "/devices/phone.simdevicetype/Contents/Resources/capabilities.plist";
+                let key = "capabilities.HomeButtonType";
+                assert_eq!(&argv[1..], ["-extract", key, "raw", "-o", "-", file]);
+                answer(state.home_button)
+            }
             "idb" => {
                 let set = Path::new(argv[2]).with_file_name("device-set");
                 let device = state.simulators[&set][0].clone();
@@ -629,7 +638,8 @@ fn simctl(state: &mut State, args: &[&str]) -> std::result::Result<CommandOutput
         }
         ["simctl", "list", "devicetypes", "--json"] => {
             return answer(json!({ "devicetypes": [
-                { "identifier": PHONE }, { "identifier": PAD },
+                { "identifier": PHONE, "bundlePath": "/devices/phone.simdevicetype" },
+                { "identifier": PAD },
                 { "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro" },
             ] }).to_string())
         }

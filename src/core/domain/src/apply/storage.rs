@@ -735,8 +735,9 @@ pub(super) fn service_copies(
     Ok(Some(copies))
 }
 
-/// Whether the disk of its node had no room to grow this copy. The data is
-/// there at the size it had, so a service can go on with that.
+/// Whether the growth of this copy waits: for room on the disk of its node, or
+/// for a writer after a restore of the control node. The data is there at the
+/// size it had, so a service can go on with that.
 fn waits_for_room(copy: &VolumeCopy) -> bool {
     copy.no_room
         && copy
@@ -1673,6 +1674,11 @@ pub(super) fn release_lapsed_writer(
         .checked_add(margin)
         .filter(|epoch| *epoch <= MAX_API_INTEGER)
         .ok_or(StoreError::Corrupt)?;
+    // The engine still names the lost writer, so it refuses to grow the copy
+    // before the next one has attached. That one starts at the size it finds.
+    copy.no_room = copy
+        .observed_bytes
+        .is_some_and(|bytes| bytes < copy.reserved_bytes);
     write_floor(&mut plan, object, copy, false);
     bump_floor_revision(&mut plan, reader, copy.node.node_id)?;
     publish(&mut plan, object, row(reader, object)?, Some(copy))?;

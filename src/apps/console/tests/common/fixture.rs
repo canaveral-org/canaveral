@@ -840,13 +840,24 @@ impl Fixture {
     }
 
     /// The projects of Example Lab, and the routes of Example Website with
-    /// the services they send to, once each.
+    /// the services they send to and what they publish, once each.
     pub fn answer_routes(&self) {
         self.answer_projects();
         self.api
             .reply("listRoutes", FakeResponse::new(200, routes()));
         self.api
             .reply("listServices", FakeResponse::new(200, services()));
+        self.answer_published();
+    }
+
+    /// What the cards of the routes of Example Website ask for, once each.
+    pub fn answer_published(&self) {
+        self.api
+            .reply("getHostname", FakeResponse::new(200, hostname()));
+        self.api.reply(
+            "getIngressPublication",
+            FakeResponse::new(200, publication()),
+        );
     }
 
     /// What the Queue screen reads for Example Website, once each, for its
