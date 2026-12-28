@@ -3327,6 +3327,66 @@ async fn database_binding_and_receipts_survive_restart_and_snapshot() {
 }
 
 #[tokio::test]
+async fn a_snapshot_installs_after_a_database_was_deleted() {
+    use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
+    use canaveral_domain::*;
+
+    let directory = tempfile::tempdir().unwrap();
+    let store = create(&directory.path().join("store.db")).await;
+    bootstrap(&store).await;
+    let (_, project, _, _) = seed_ephemeral_queue(&store).await;
+    let object = database_object(project, Uuid::from_u128(714));
+    let create_database = Mutation::CreateDatabase {
+        object,
+        spec: DatabaseSpec {
+            name: "orders".into(),
+            engine: DatabaseEngine::Postgresql,
+            server: None,
+        },
+        launch: None,
+    };
+    let created = store.propose(command(operator(), 7000, None, create_database));
+    assert!(matches!(
+        created.await.unwrap(),
+        Outcome::V1(Applied::Resource(Resource::Database(_)))
+    ));
+    let delete = Mutation::DeleteDatabase { object };
+    let deleted = store.propose(command(operator(), 7001, Some(1), delete));
+    assert_eq!(deleted.await.unwrap(), Applied::Empty.into());
+
+    let mut image = build(&store.database).await.unwrap();
+    let receiver_directory = tempfile::tempdir().unwrap();
+    let receiver = crate::SqliteStore::create_empty_member(
+        receiver_directory.path().join("receiver.db"),
+        StoreMarker {
+            node_id: Uuid::new_v4(),
+            ..store.marker()
+        },
+    )
+    .await
+    .unwrap();
+    install(
+        &receiver.database,
+        image.meta.clone(),
+        copy_snapshot(&mut image.snapshot),
+    )
+    .await
+    .unwrap();
+    let query = Query {
+        actor: operator(),
+        at: 0,
+        kind: QueryKind::Get(Subject::Object(object)),
+    };
+    let read = receiver
+        .database
+        .snapshot(move |rows| read_view(rows, query))
+        .await;
+    assert_eq!(read.unwrap().unwrap_err(), ErrorCode::NotFound);
+    receiver.shutdown().await.unwrap();
+    store.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_sealed_secret_its_key_and_receipt_survive_restart_and_snapshot() {
     use crate::tests::{bootstrap, command, copy_snapshot, create, operator, seed_ephemeral_queue};
     use canaveral_domain::{persistence::Reader as _, *};

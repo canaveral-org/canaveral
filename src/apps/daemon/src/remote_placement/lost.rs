@@ -234,6 +234,7 @@ mod tests {
             workload: PermanentConfig::Service(ServiceSpec {
                 architecture: "aarch64".into(),
                 replicas,
+                engine: None,
                 containers: vec![ServiceContainer {
                     name: "web".into(),
                     image: ImageRef {

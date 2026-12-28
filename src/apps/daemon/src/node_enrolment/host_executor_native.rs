@@ -1414,7 +1414,7 @@ async fn run(case: Case) {
                 })
             },
         };
-        let name = format!("registry.canaveral.test:{}", registry.address.port());
+        let name = format!("registry.canaveral.test:{}", registry_address.port());
         let worker = host.check(&daemon, name).await;
         drop(finish);
         tokio::time::timeout(Duration::from_secs(15), worker)

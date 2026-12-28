@@ -214,6 +214,14 @@ pub fn check_snapshot_row(
                         == crate::database_service_id(crate::database_object(*project, *id))
             })
             && canaveral_domain_foundation::label(&database.spec.name) => {}
+        // A deleted database keeps its ID reserved.
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::Databases { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
         (
             RecordKey::Subject(Subject::Object(Object {
                 collection: Collection::Databases { .. },
