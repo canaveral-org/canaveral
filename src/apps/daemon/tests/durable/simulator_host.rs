@@ -370,6 +370,8 @@ struct Phone {
     agent: Agent,
     scope: Value,
     next: u64,
+    /// A run is expensive, so it goes on after a setting that does not work.
+    wrong: Vec<String>,
 }
 
 impl Phone {
@@ -391,6 +393,7 @@ impl Phone {
             agent,
             scope,
             next: 1,
+            wrong: Vec::new(),
         }
     }
 
@@ -406,16 +409,48 @@ impl Phone {
         self.agent.call(tool, arguments).await
     }
 
-    async fn change(&mut self, tool: &str, fields: Value) -> Value {
+    async fn attempt(&mut self, tool: &str, fields: Value) -> Value {
         let mut arguments = self.scoped(fields);
         arguments["mutation"] = json!(self.next);
         arguments["operationId"] = json!(Uuid::new_v4());
         let began = Instant::now();
-        let value = self.agent.call(tool, arguments).await;
+        let answer = self.agent.ask(tool, arguments).await;
         println!("{tool} took {:.1?}", began.elapsed());
         // A screenshot opens and closes a view.
-        self.next = value["nextMutation"].as_u64().unwrap_or(self.next + 2);
-        value
+        let next = answer["structuredContent"]["value"]["nextMutation"].as_u64();
+        self.next = next.unwrap_or(self.next + 2);
+        answer
+    }
+
+    async fn change(&mut self, tool: &str, fields: Value) -> Value {
+        let answer = self.attempt(tool, fields).await;
+        assert_ne!(answer["isError"], true, "{tool}: {answer}");
+        answer["structuredContent"]["value"].clone()
+    }
+
+    fn check(&mut self, right: bool, what: &str, found: impl std::fmt::Debug) {
+        println!("{what}: {}", if right { "right" } else { "WRONG" });
+        if !right {
+            self.wrong.push(format!("{what}: {found:?}"));
+        }
+    }
+
+    async fn set(&mut self, setting: &str, fields: Value) {
+        let tool = format!("device_{setting}");
+        let answer = self.attempt(&tool, fields.clone()).await;
+        let done = &answer["structuredContent"]["value"]["done"];
+        self.check(*done == true, &format!("{tool} {fields}"), &answer);
+    }
+
+    async fn check_shown(&mut self, name: &str) {
+        let began = Instant::now();
+        let mut found = self.find(name).await;
+        while found.is_none() && began.elapsed() < Duration::from_secs(20) {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            found = self.find(name).await;
+        }
+        let all = self.read("accessibility_tree", json!({"limit": 128})).await;
+        self.check(found.is_some(), name, all.to_string());
     }
 
     async fn find(&mut self, name: &str) -> Option<Value> {
@@ -529,11 +564,142 @@ async fn controls_a_simulator(cluster: &Cluster) {
     phone.change("apps_launch", app).await;
     phone.until("Nobody yet", true).await;
 
+    sets_a_simulator_up(&mut phone, cluster.member.path()).await;
+
     cluster.simulator(&["return", &request]).await;
     let list = phone.scoped(json!({"limit": 5}));
     assert_eq!(phone.agent.ask("apps_list", list).await["isError"], true);
     cluster.until(&request, "destroyed", END).await;
     cluster.assert_nothing_left(&udid).await;
+    assert!(phone.wrong.is_empty(), "{:#?}", phone.wrong);
+}
+
+/// What an app sees of the device's settings is on its screen.
+async fn sets_a_simulator_up(phone: &mut Phone, folder: &Path) {
+    let app = || json!({"app": "studio.example.hello"});
+    let named = |name: &str, value: Value| {
+        let mut fields = app();
+        fields[name] = value;
+        fields
+    };
+    let controls = phone.read("device_controls", json!({})).await;
+    println!("{controls}");
+    let home = controls["buttons"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("home"));
+    let pressed = phone
+        .change("device_press", json!({"button": "home"}))
+        .await;
+    phone.check(
+        pressed["done"] == home,
+        "a home button only where there is one",
+        &pressed,
+    );
+    phone.change("apps_terminate", app()).await;
+
+    phone
+        .set("language", json!({"language": "nl", "region": "NL"}))
+        .await;
+    phone.set("appearance", json!({"value": "dark"})).await;
+    phone
+        .set("location", json!({"latitude": 10.25, "longitude": -20.5}))
+        .await;
+    for permission in ["location", "notifications"] {
+        let mut allowed = named("permission", json!(permission));
+        allowed["allowed"] = json!(true);
+        phone.set("permission", allowed).await;
+    }
+    phone.change("apps_launch", app()).await;
+    for shown in ["Language nl-NL", "Region NL", "Dark", "Place 10.25 -20.50"] {
+        phone.check_shown(shown).await;
+    }
+    phone.set("appearance", json!({"value": "light"})).await;
+    phone.check_shown("Light").await;
+
+    let video = phone.change("display_record_start", json!({})).await;
+    phone
+        .set("rotation", json!({"value": "landscape_left"}))
+        .await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (width, height) = phone.size().await;
+    phone.check(width > height, "the picture is wide", (width, height));
+    phone.press("Greet").await;
+    phone.check_shown("Hello you").await;
+    phone.set("rotation", json!({"value": "portrait"})).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let (width, height) = phone.size().await;
+    phone.check(width < height, "the picture is high", (width, height));
+    let file = folder.join("video.mp4");
+    let stop = json!({"recording": video["recording"], "file": file});
+    let stopped = phone.attempt("display_record_stop", stop).await;
+    let video = std::fs::read(&file).unwrap_or_default();
+    println!("a video of {} bytes", video.len());
+    let whole = video.len() > 10_000 && video[4..8] == *b"ftyp";
+    phone.check(whole, "a recording", &stopped);
+    if let Ok(folder) = std::env::var("CANAVERAL_TEST_PICTURES") {
+        std::fs::write(Path::new(&folder).join("simulator.mp4"), &video).unwrap();
+    }
+
+    let opened = phone
+        .attempt("apps_open", json!({"link": "hello://tower"}))
+        .await;
+    phone.check(opened["isError"] != true, "a link", &opened);
+    phone.check_shown("Opened tower").await;
+    let unknown = phone
+        .attempt("apps_open", json!({"link": "nobody://tower"}))
+        .await;
+    let code = &unknown["structuredContent"]["code"];
+    phone.check(code == "not_found", "a link that no app opens", &unknown);
+    let payload = json!({"aps": {"alert": "Room 7 is free"}}).to_string();
+    let sent = phone
+        .attempt("apps_notify", named("payload", json!(payload)))
+        .await;
+    phone.check(sent["isError"] != true, "a push message", &sent);
+    phone.check_shown("Message Room 7 is free").await;
+
+    let log = phone.read("apps_log", named("limit", json!(100))).await;
+    let greeted = log.to_string().contains("Greeted you");
+    phone.check(greeted, "the log", &log);
+    phone.press("Crash").await;
+    phone.until("Greet", false).await;
+    let began = Instant::now();
+    let crash = loop {
+        let crashes = phone.read("apps_crashes", json!({"limit": 5})).await;
+        let newest = crashes["entries"][0].clone();
+        if !newest.is_null() || began.elapsed() > Duration::from_secs(60) {
+            break newest;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    println!("{crash} after {:.1?}", began.elapsed());
+    phone.check(crash["app"] == app()["app"], "a crash is listed", &crash);
+    if let Some(crash) = crash["crash"].as_str() {
+        let report = phone
+            .read("apps_crash", json!({"crash": crash}))
+            .await
+            .to_string();
+        phone.check(report.contains("As asked"), "why it crashed", &report);
+        let home = std::env::var("HOME").unwrap();
+        phone.check(
+            !report.contains(&home),
+            "nothing about the Mac",
+            "its home folder",
+        );
+    }
+
+    for button in ["volume_up", "volume_down", "siri", "lock"] {
+        phone.set("press", json!({ "button": button })).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        phone.size().await;
+    }
+    phone.change("apps_remove", app()).await;
+    let apps = phone.read("apps_list", json!({"limit": 128})).await;
+    phone.check(
+        !apps.to_string().contains("example"),
+        "the app is gone",
+        &apps,
+    );
 }
 
 async fn lends_a_simulator(cluster: &Cluster) {

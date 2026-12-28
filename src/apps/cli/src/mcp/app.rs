@@ -1,33 +1,17 @@
 //! An app on this computer as the one file that a simulator takes.
 
-use super::client::Problem;
+use super::{client::Problem, files::Source};
 use flate2::{write::GzEncoder, Compression};
-use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::{self, BufWriter, Seek, Write},
+    io::{self, BufWriter},
     path::Path,
 };
 
 pub(super) struct App {
-    pub file: File,
+    pub source: Source,
     /// A name of our own, because the path on this computer is nobody's business.
     pub name: &'static str,
-    pub bytes: u64,
-    pub sha256: String,
-}
-
-struct Hash(Sha256);
-
-impl Write for Hash {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
 }
 
 impl App {
@@ -52,21 +36,13 @@ impl App {
         if !path.is_absolute() {
             return Err(Problem::local("path_not_absolute"));
         }
-        let mut file = if ending == ".app" {
+        let file = if ending == ".app" {
             pack(path).map_err(unusable)?
         } else {
             File::open(path).map_err(unusable)?
         };
-        let mut hash = Hash(Sha256::new());
-        file.rewind().map_err(unusable)?;
-        let bytes = io::copy(&mut file, &mut hash).map_err(unusable)?;
-        file.rewind().map_err(unusable)?;
-        Ok(Self {
-            file,
-            name,
-            bytes,
-            sha256: format!("{:x}", hash.0.finalize()),
-        })
+        let source = Source::measure(file).map_err(unusable)?;
+        Ok(Self { source, name })
     }
 }
 
@@ -86,6 +62,7 @@ fn pack(app: &Path) -> io::Result<File> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use sha2::{Digest, Sha256};
     use std::{io::Read, os::unix::fs::PermissionsExt};
 
     fn refused(path: &Path) -> String {
@@ -104,8 +81,8 @@ mod tests {
 
         let packed = App::open(&app).unwrap();
         assert_eq!(packed.name, "app.tar.gz");
-        assert_eq!(packed.sha256, App::open(&app).unwrap().sha256);
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(packed.file));
+        assert_eq!(packed.source.sha256, App::open(&app).unwrap().source.sha256);
+        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(packed.source.file));
         let mut found: Vec<_> = archive
             .entries()
             .unwrap()
@@ -135,10 +112,10 @@ mod tests {
         let archive = folder.path().join("Hello.ipa");
         std::fs::write(&archive, b"abc").unwrap();
         let mut taken = App::open(&archive).unwrap();
-        assert_eq!((taken.name, taken.bytes), ("app.ipa", 3));
-        assert_eq!(taken.sha256, format!("{:x}", Sha256::digest(b"abc")));
+        assert_eq!((taken.name, taken.source.bytes), ("app.ipa", 3));
+        assert_eq!(taken.source.sha256, format!("{:x}", Sha256::digest(b"abc")));
         let mut bytes = Vec::new();
-        taken.file.read_to_end(&mut bytes).unwrap();
+        taken.source.file.read_to_end(&mut bytes).unwrap();
         assert_eq!(bytes, b"abc");
     }
 
