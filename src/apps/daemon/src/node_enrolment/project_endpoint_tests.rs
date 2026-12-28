@@ -699,13 +699,20 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
 #[tokio::test]
 async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
     let RenewalFixture {
-        directory: _directory,
+        directory,
         store,
         listener,
         authority,
         operator,
         ..
     } = RenewalFixture::start_with(CompactionOptions::default(), None, false).await;
+    let endpoint = listener.local_addr().unwrap();
+    let (stop, server) = serve_renewal_listener(
+        listener,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
     let project = ProjectScope {
         organisation_id: Uuid::from_u128(91),
         project_id: Uuid::from_u128(92),
@@ -714,7 +721,7 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
         &store,
         &authority,
         operator,
-        listener.local_addr().unwrap(),
+        endpoint,
         HostRole::Vm,
         [LINUX_VM_FEATURE.to_owned()].into(),
         project,
@@ -786,4 +793,6 @@ async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
     .await;
     assert_eq!(joined, Applied::Empty);
     assert!(slice().await.routed);
+    stop.send(()).unwrap();
+    server.await.unwrap();
 }

@@ -5725,6 +5725,23 @@ async fn permanent_cli_and_project_watch_use_the_same_resource_versions() {
                 );
             }
         }
+        if kind == PermanentKind::Vm {
+            // A VM waits for a host at once: there is no image to resolve first.
+            let steps = shown.as_object_mut().unwrap().remove("replicaSteps");
+            assert_eq!(
+                steps,
+                Some(json!([{"replica":0,"remotePlacement":
+                    {"state":"blocked","reason":"no_eligible_host"}}]))
+            );
+            let waits = shown["conditions"].as_array_mut().unwrap().pop();
+            assert_eq!(
+                waits,
+                Some(
+                    json!({"type":"placement_blocked","reason":"no_eligible_host",
+                    "message":"Replica 0"})
+                )
+            );
+        }
         assert_eq!(shown, created);
         let stack = id(999).to_string();
         let adopt = call(&["adopt", object, "--version", "1", "--stack", &stack]);
