@@ -640,7 +640,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     use canaveral_capability::{Bytes, Error, Manifest, Operation, Request as Call};
     use canaveral_domain::LeaseTarget;
     use canaverald::capability_lines::{CarriedConnector, CarriedTargets};
-    use canaverald::TargetConnector;
+    use canaverald::{RefusingConnector, TargetConnector};
     use serde_json::{json, Value};
 
     let mac = Mac::new();
@@ -650,7 +650,10 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let id = lease.lease.unwrap().id;
     let host = Mac::open(&mac.world, mac.state.path(), &mac.settings);
     let targets = Arc::new(CarriedTargets::default());
-    let connector = CarriedConnector(Arc::clone(&targets));
+    let connector = CarriedConnector {
+        targets: Arc::clone(&targets),
+        others: Arc::new(RefusingConnector),
+    };
     let target = LeaseTarget {
         scope: LeaseScope {
             project: lease.project,
@@ -672,7 +675,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     let control = host.control(id).unwrap();
     let carrying = tokio::spawn(line::carry(far, control, Arc::clone(&host), id));
 
-    assert!(connector.reaches(target));
+    assert!(connector.reaches(NODE));
     let simulator = targets.provider();
     let channel = Uuid::from_u128(8);
     let ask = async |operation, mutation, arguments: Value| {
@@ -724,7 +727,7 @@ async fn a_borrower_reaches_a_simulator_over_the_line_of_its_mac() {
     // Without its Mac the simulator is out of reach.
     carrying.abort();
     serving.await.unwrap();
-    assert!(!connector.reaches(target));
+    assert!(!connector.reaches(NODE));
     assert_eq!(
         ask(Operation::AppsList, None, list).await,
         Err(ErrorCode::CapabilityUnavailable)

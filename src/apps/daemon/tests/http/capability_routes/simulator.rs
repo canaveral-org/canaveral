@@ -258,7 +258,10 @@ async fn an_agent_controls_the_simulator_that_another_mac_lends_it() {
     reserve(&f, 6200, 6201, 1).await;
     let targets = Arc::new(CarriedTargets::default());
     // The API runs on a node that does not hold the lease.
-    let connector = Arc::new(CarriedConnector(Arc::clone(&targets)));
+    let connector = Arc::new(CarriedConnector {
+        targets: Arc::clone(&targets),
+        others: Arc::new(canaverald::RefusingConnector),
+    });
     let changes = ChangeSignal::default();
     let server = start(f.s.clone(), id(6299), connector, changes).await;
     let mut agent = Peer::new(&server.base, f.project, &f.key);

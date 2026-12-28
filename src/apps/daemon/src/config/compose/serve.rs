@@ -795,6 +795,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
         let lines = Arc::clone(&enrolment.lines);
+        let agents = Arc::clone(&microvms);
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -841,7 +842,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.output = Some(output_relay);
                 diagnostics.clients = Some(client_relay);
                 diagnostics.metrics = Arc::clone(&hub);
-                diagnostics.offers = Arc::clone(&microvms);
+                diagnostics.offers = Arc::clone(&microvms.offers);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
@@ -877,11 +878,15 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 let ports = ApiPorts {
                     store: Arc::clone(&store),
                     diagnostics: Some(diagnostics),
-                    // Borrowed simulators are the only targets yet. Their
-                    // workers connect to this node.
+                    // MicroVMs and simulators on workers are the only targets
+                    // that control reaches. Calls for any other target are
+                    // refused.
                     capabilities: CapabilityPorts::Local {
                         node: bootstrap.node.actor(),
-                        connector: Arc::new(CarriedConnector(lines)),
+                        connector: Arc::new(CarriedConnector {
+                            targets: lines,
+                            others: agents,
+                        }),
                     },
                 };
                 serve_ports(listener, ports, signals.wait())
@@ -993,7 +998,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                     if control && replication.is_some() && ordinary_renewal.enabled() => Err(local("protected VM dispatch activation stopped")),
                 () = node_enrolment::loss_detector::run(&store, loss_timing_profile.as_ref(), ordinary_renewal.enabled(), lab_loss_timing_profile),
                     if control && replication.is_some() => Err(local("protected host detector stopped")),
-                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
+                () = crate::microvm_scheduler::run(&store, bootstrap.node.actor(), replication.is_some(), &microvms.offers, change_signal.as_ref()), if control => Err(local("microVM scheduler stopped")),
                 () = drive_clock(&store, replication.is_some(), change_signal.as_ref()), if control => Err(local("clock driver stopped")),
             };
             let _ = stop_enrolment.send(());
