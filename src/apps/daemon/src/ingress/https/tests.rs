@@ -681,15 +681,30 @@ async fn shared_https_reports_what_each_name_waits_for() {
 }
 
 #[tokio::test]
-async fn shared_https_freshness_stops_accepts_before_lease_closes_live_flows() {
-    let fixture = Fixture::new(true, &[(APP, 5)], 8);
+async fn shared_https_holds_visitors_while_control_is_late_and_closes_with_the_lease() {
+    let mut fixture = Fixture::new(true, &[(APP, 5), (API, 6), (WEB, 7)], 8);
     fixture.apply().await;
     let mut app = fixture.admitted(APP).await;
+    // One visitor connected before the answer became too old, one after it.
+    let mut early = TcpStream::connect(fixture.address()).await.unwrap();
     fixture
         .clock
         .now
         .store(nanos(MAX_SNAPSHOT_AGE), Ordering::Relaxed);
     assert!(!fixture.engine.https_status().await.unwrap().hostnames[APP].listening);
+    early.write_all(&hello(API, true)).await.unwrap();
+    tokio::time::sleep(WATCH_INTERVAL * 3).await;
+    let mut late = fixture.request(&hello(WEB, true)).await;
+    for visitor in [&mut early, &mut late] {
+        let answer = tokio::time::timeout(WATCH_INTERVAL * 3, visitor.read_u8()).await;
+        assert!(answer.is_err(), "admitted or refused too early: {answer:?}");
+    }
+    echo(&mut app).await;
+    fixture.refresh();
+    fixture.apply().await;
+    ready(&mut early).await;
+    ready(&mut late).await;
+    assert_eq!(fixture.binds.lock().unwrap().len(), 1);
     echo(&mut app).await;
 
     fixture

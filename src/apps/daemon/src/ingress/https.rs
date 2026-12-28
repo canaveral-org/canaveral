@@ -203,7 +203,6 @@ type Accepted = (IpAddr, u64, TcpStream);
 type Hello = (
     IpAddr,
     u64,
-    u64,
     TcpStream,
     Result<(String, Vec<u8>), HttpsRefusal>,
 );
@@ -295,6 +294,8 @@ pub(super) struct Front {
     receiver: mpsc::Receiver<Accepted>,
     turns: Turns<Accepted>,
     pending: JoinSet<Hello>,
+    /// A hello that ended just after the last answer became too old.
+    held: Option<Hello>,
     flows: Vec<Flow>,
     unattributed: BTreeMap<HttpsRefusal, u64>,
 }
@@ -325,6 +326,7 @@ impl Front {
             receiver,
             turns: Turns::default(),
             pending: JoinSet::new(),
+            held: None,
             flows: Vec::new(),
             unattributed: BTreeMap::new(),
         }
@@ -332,6 +334,15 @@ impl Front {
 
     pub(super) async fn next(&mut self) -> Event {
         loop {
+            // Nobody is admitted on an answer that is too old. A visitor waits
+            // for the next one, in the socket's queue or here, while the
+            // listener stays open for as long as the lease lasts.
+            if !self.fresh() {
+                return std::future::pending().await;
+            }
+            if let Some(hello) = self.held.take() {
+                return Event::Hello(hello);
+            }
             let room = self.pending.len() < MAX_PENDING;
             if room {
                 if let Some((socket, place)) = self.turns.take() {
@@ -349,9 +360,7 @@ impl Front {
                     }
                 }
                 Some(hello) = self.pending.join_next() => {
-                    if let Ok(hello) = hello {
-                        return Event::Hello(hello);
-                    }
+                    self.held = hello.ok();
                 }
             }
         }
@@ -363,8 +372,12 @@ impl Front {
         Some((now, now < table.fresh_until))
     }
 
-    fn live_listener(&self, address: IpAddr, id: u64) -> bool {
+    fn fresh(&self) -> bool {
         self.current().is_some_and(|(_, fresh)| fresh)
+    }
+
+    fn live_listener(&self, address: IpAddr, id: u64) -> bool {
+        self.fresh()
             && self
                 .listeners
                 .get(&address)
@@ -389,21 +402,16 @@ impl Front {
             count(&mut self.unattributed, reason);
             return;
         }
-        let until = self
-            .table
-            .as_ref()
-            .expect("live listener has a table")
-            .fresh_until;
         self.pending.spawn(async move {
             let _place = place;
             let hello = read_hello(&mut stream).await;
-            (address, id, until, stream, hello)
+            (address, id, stream, hello)
         });
     }
 
     pub(super) fn admit(
         &mut self,
-        (address, id, until, stream, hello): Hello,
+        (address, id, stream, hello): Hello,
         node_budget: usize,
         tcp_projects: &BTreeMap<ProjectScope, usize>,
     ) {
@@ -422,7 +430,7 @@ impl Front {
         let refusal = if !self.live_listener(address, id)
             || !self
                 .current()
-                .is_some_and(|(now, _)| now < grant.flow_until.min(until))
+                .is_some_and(|(now, _)| now < grant.flow_until)
             || !grant.projected.addresses.contains(&address)
         {
             Some(HttpsRefusal::AdmissionUnavailable)
@@ -482,7 +490,7 @@ impl Front {
     }
 
     pub(super) fn connections(&self) -> usize {
-        self.pending.len() + self.flows.len()
+        self.pending.len() + usize::from(self.held.is_some()) + self.flows.len()
     }
 
     pub(super) fn project_connections(&self, project: ProjectScope) -> usize {
@@ -654,7 +662,7 @@ impl Front {
     }
 
     fn addresses(&self) -> BTreeSet<IpAddr> {
-        let Some((now, true)) = self.current() else {
+        let Some((now, _)) = self.current() else {
             return BTreeSet::new();
         };
         self.hosts
@@ -762,6 +770,7 @@ impl Front {
         }
         if self.listeners.is_empty() {
             self.pending.shutdown().await;
+            self.held = None;
         }
         let flows = self.flows.extract_if(.., |flow| {
             flow.task.is_finished()
@@ -788,9 +797,10 @@ impl Front {
         budget: usize,
         tcp_projects: &BTreeMap<ProjectScope, usize>,
     ) {
-        if self.pending.len() + self.flows.len() > budget {
+        if self.connections() > budget {
             self.turns.clear();
             self.pending.shutdown().await;
+            self.held = None;
         }
         let now = self.current().map(|(now, _)| now);
         let mut hosts = BTreeMap::<Object, usize>::new();
