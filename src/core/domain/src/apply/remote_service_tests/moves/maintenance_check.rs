@@ -1,0 +1,228 @@
+//! What the maintenance report says while machines are emptied and restart.
+
+use super::*;
+use canaveral_domain_cluster::{
+    Leaving, MaintenanceBlockReason, NodeMaintenance, NodeSoftware, NotBackReason, RunningProgram,
+};
+
+impl Cluster {
+    /// Every node says at `at` that it runs, and `restarted` that it started
+    /// at that moment.
+    fn hear(&mut self, at: Timestamp, restarted: Option<NodeActor>) {
+        for node in self.hosts.clone().into_iter().chain([CONTROL]) {
+            let mut value = fixture_node(&self.tx, node);
+            value.inventory.reported_at = at;
+            if restarted == Some(node) || value.inventory.features.is_empty() {
+                let program = RunningProgram {
+                    version: "1.2.3".into(),
+                    build: None,
+                    state_format: Some(7),
+                    started_at: if restarted == Some(node) { at } else { 0 },
+                };
+                value
+                    .inventory
+                    .features
+                    .retain(|name| !name.starts_with("daemon_"));
+                value
+                    .inventory
+                    .features
+                    .extend(program.feature_names(NodeSoftware::DAEMON));
+            }
+            put_node(&mut self.tx, value);
+        }
+    }
+
+    fn maintenance(&self, at: Timestamp) -> Vec<NodeMaintenance> {
+        let view = read_view(
+            &self.tx,
+            Query {
+                actor: Actor::Session(verifier(1)),
+                at,
+                kind: QueryKind::NodeMaintenance,
+            },
+        )
+        .unwrap()
+        .unwrap()
+        .value;
+        let View::NodeMaintenance(report) = view else {
+            panic!("not a maintenance report")
+        };
+        report.items
+    }
+
+    pub(super) fn of(&self, at: Timestamp, node: NodeActor) -> NodeMaintenance {
+        self.maintenance(at)
+            .into_iter()
+            .find(|entry| entry.node_id == node.node_id)
+            .unwrap()
+    }
+}
+
+fn reasons(entry: &NodeMaintenance) -> Vec<(MaintenanceBlockReason, Option<Uuid>)> {
+    entry
+        .blockers
+        .iter()
+        .map(|blocker| (blocker.reason, blocker.node_id))
+        .collect()
+}
+
+const NOW: Timestamp = 1_000_000;
+
+#[test]
+fn the_report_follows_a_machine_from_the_drain_until_it_is_back() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+    let service = cluster.service();
+    let [(0, from)] = cluster.serving(service)[..] else {
+        panic!("one copy serves");
+    };
+    cluster.hear(NOW, None);
+    let report = cluster.maintenance(NOW);
+    assert!(report[0].control, "control nodes come first");
+    assert_eq!(report.len(), 4);
+    for entry in &report {
+        assert_eq!(
+            (&entry.not_back[..], &entry.blockers[..]),
+            (&[][..], &[][..])
+        );
+        let program = entry.software.daemon.as_ref().unwrap();
+        assert_eq!(
+            (program.version.as_str(), program.state_format),
+            ("1.2.3", Some(7))
+        );
+    }
+    // The app's only copy is named before anything stops.
+    let before = cluster.of(NOW, from);
+    assert_eq!(before.leaving.len(), 1);
+    let copy = &before.leaving[0];
+    assert_eq!((copy.how, copy.only_copy), (Leaving::Moves, true));
+    assert_eq!(
+        copy.work.id, None,
+        "an operator without a role in the project"
+    );
+
+    cluster.drain(from, true);
+    let draining = cluster.of(NOW, from);
+    assert!(draining.draining && draining.leaving.len() == 1);
+    assert_eq!(reasons(&draining), []);
+    let other = [HOST, SECOND, THIRD]
+        .into_iter()
+        .find(|host| *host != from)
+        .unwrap();
+    assert_eq!(
+        reasons(&cluster.of(NOW, other)),
+        [(
+            MaintenanceBlockReason::OtherNodeDraining,
+            Some(from.node_id)
+        )]
+    );
+    cluster.settle(1);
+    assert_eq!(cluster.of(NOW, from).leaving, [], "it can go down now");
+
+    // It stops, and its silence is noticed. That does not concern itself.
+    let later = NOW + 60;
+    cluster.hear(later, None);
+    let mut silent = fixture_node(&cluster.tx, from);
+    silent.inventory.reported_at = NOW;
+    put_node(&mut cluster.tx, silent);
+    let away = cluster.of(later, from);
+    assert_eq!(away.not_back, [NotBackReason::NoContact]);
+    assert_eq!(reasons(&away), []);
+    assert!(reasons(&cluster.of(later, other))
+        .contains(&(MaintenanceBlockReason::OtherNodeDown, Some(from.node_id))));
+
+    // Right after the start, older reports can still make it look ready.
+    let started = later + 30;
+    cluster.hear(started, Some(from));
+    assert_eq!(
+        cluster.of(started + 19, from).not_back,
+        [NotBackReason::JustStarted]
+    );
+    assert_eq!(cluster.of(started + 20, from).not_back, []);
+    cluster.drain(from, false);
+    cluster.settle(1);
+    assert_eq!(reasons(&cluster.of(started + 20, other)), []);
+}
+
+#[test]
+fn the_report_names_an_app_without_room_and_one_that_is_not_ready() {
+    let mut cluster = Cluster::new(&[HOST, SECOND], 2);
+    cluster.hear(NOW, None);
+    let service = cluster.service();
+    let on = |cluster: &Cluster| {
+        let mut nodes: Vec<_> = cluster
+            .serving(service)
+            .into_iter()
+            .map(|(_, node)| node)
+            .collect();
+        nodes.dedup();
+        nodes
+    };
+    assert_eq!(on(&cluster).len(), 2, "one copy on each host");
+    assert_eq!(reasons(&cluster.of(NOW, HOST)), []);
+    // Each copy takes 32, and the other host is full with its own.
+    cluster.resize(SECOND, 40);
+    let full = cluster.of(NOW, HOST);
+    assert_eq!(reasons(&full), [(MaintenanceBlockReason::NoRoom, None)]);
+    assert!(full.blockers[0].work.is_some());
+    assert!(!full.leaving[0].only_copy);
+    cluster.resize(SECOND, 250);
+    assert_eq!(reasons(&cluster.of(NOW, HOST)), []);
+
+    // The copy on the other host stops answering.
+    let clock = maintenance::clock(&cluster.tx).unwrap().at;
+    crate::testing::advance_fixture_clock(&mut cluster.tx, clock + 60).unwrap();
+    let waiting = cluster.of(NOW, HOST);
+    assert_eq!(
+        reasons(&waiting),
+        [(MaintenanceBlockReason::AppNotReady, Some(SECOND.node_id))]
+    );
+    assert_eq!(waiting.starting.len(), 1, "its own copy went silent too");
+    cluster.settle(0);
+    assert_eq!(reasons(&cluster.of(NOW, HOST)), []);
+}
+
+#[test]
+fn the_report_keeps_a_majority_of_three_control_nodes() {
+    let mut cluster = Cluster::new(&[HOST, SECOND, THIRD], 1);
+    cluster.hear(NOW, None);
+    assert!(
+        cluster.of(NOW, CONTROL).pauses_control,
+        "it is the only one"
+    );
+    for node in [HOST, SECOND] {
+        let mut value = fixture_node(&cluster.tx, node);
+        value.cluster.roles.control = true;
+        put_node(&mut cluster.tx, value);
+    }
+    let healthy = cluster.of(NOW, HOST);
+    assert!(!healthy.pauses_control);
+    assert_eq!(reasons(&healthy), []);
+    let mut ill = fixture_node(&cluster.tx, SECOND);
+    ill.inventory.health = Some(NodeHealth {
+        healthy: false,
+        reported_at: NOW,
+    });
+    put_node(&mut cluster.tx, ill);
+    assert_eq!(
+        reasons(&cluster.of(NOW, HOST)),
+        [
+            (MaintenanceBlockReason::OtherNodeDown, Some(SECOND.node_id)),
+            (MaintenanceBlockReason::ControlMajority, None),
+        ]
+    );
+    // The one that is ill may go down: the two others are a majority.
+    assert_eq!(reasons(&cluster.of(NOW, SECOND)), []);
+    // A worker never counts.
+    assert_eq!(
+        reasons(&cluster.of(NOW, THIRD)),
+        [(MaintenanceBlockReason::OtherNodeDown, Some(SECOND.node_id))]
+    );
+}
+
+#[test]
+fn only_an_operator_reads_the_report() {
+    let cluster = Cluster::new(&[HOST], 1);
+    for actor in [cluster.owner, Actor::Node(HOST)] {
+        assert!(read_as(&cluster.tx, actor, QueryKind::NodeMaintenance).is_err());
+    }
+}

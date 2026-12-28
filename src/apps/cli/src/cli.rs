@@ -46,6 +46,8 @@ mod resources;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "cluster/upgrade.rs"]
+mod upgrade;
 #[path = "access/upgrade_preview.rs"]
 mod upgrade_preview;
 #[path = "cluster/usage.rs"]

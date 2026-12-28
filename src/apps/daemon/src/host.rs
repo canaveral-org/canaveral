@@ -216,7 +216,10 @@ async fn propose_at(
 }
 
 impl NodeIdentity {
-    /// Supervised local host role. The identity can report only its own inventory.
+    /// Reports this control node to the cluster, whether it runs work or not.
+    /// The identity can report only its own inventory. Each report first reads
+    /// at the leader's position, so a recent one also proves that this node
+    /// keeps up with the others.
     pub async fn report(
         self,
         store: &impl Store,
@@ -229,6 +232,7 @@ impl NodeIdentity {
             timer.tick().await;
             let result = async {
                 let inventory = inventory(state_directory, true).await?;
+                local_node(store, self.0.node_id).await?;
                 propose_at(
                     store,
                     Actor::Node(self.0),
@@ -259,7 +263,11 @@ pub async fn inventory(directory: &Path, probes: bool) -> Result<NodeInventory, 
     let path = directory.to_owned();
     tokio::task::spawn_blocking(move || NodeInventory {
         features: probes
-            .then(configured_executor_features)
+            .then(|| {
+                let mut features = configured_executor_features();
+                features.extend(crate::software::feature_names(NodeSoftware::DAEMON));
+                features
+            })
             .unwrap_or_default(),
         ..probe(&path, probes)
     })

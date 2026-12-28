@@ -123,7 +123,7 @@ impl Served {
     /// executor leaves the file, but opens a socket with another time.
     fn publish_features(&self, directory: &Path) -> std::io::Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(&mut file, &SERVICE_FEATURES)?;
+        serde_json::to_writer(&mut file, &features())?;
         let opened = std::fs::symlink_metadata(&self.socket)?.modified()?;
         file.as_file().set_modified(opened)?;
         std::os::unix::fs::fchown(file.as_file(), None, Some(self.daemon.group))?;

@@ -798,12 +798,13 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         }
 
         let inventory = async {
-            if host && first_host.is_none() {
+            // A first host reports through its own enrolment.
+            if first_host.is_none() {
                 bootstrap
                     .node
                     .report(&*store, &state, change_signal.clone())
                     .await;
-                return Err(local("host role stopped"));
+                return Err(local("node report stopped"));
             }
             std::future::pending::<Result<(), Failure>>().await
         };

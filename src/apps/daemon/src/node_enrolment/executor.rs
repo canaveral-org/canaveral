@@ -63,9 +63,19 @@ pub(super) struct Intent {
 pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
     save(
         &queue.join(canaverald::EXECUTOR_FEATURES_FILE),
-        &SERVICE_FEATURES,
+        &features(),
         true,
     )
+}
+
+/// The spec features this executor carries out, and what it runs itself.
+#[cfg(any(target_os = "linux", test))]
+fn features() -> BTreeSet<String> {
+    SERVICE_FEATURES
+        .map(String::from)
+        .into_iter()
+        .chain(canaverald::software::feature_names(NodeSoftware::EXECUTOR))
+        .collect()
 }
 
 #[cfg(any(target_os = "linux", test))]

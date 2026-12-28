@@ -94,6 +94,12 @@ crate::operations::operations! {
     revoke_join_token: REVOKE_JOIN_TOKEN
         (join_token_id) if_match [version]
         -> ();
+    /// Read whether each node can go down now, and whether it is back.
+    ///
+    /// `getNodeMaintenance`: `GET /node-maintenance`
+    get_node_maintenance: GET_NODE_MAINTENANCE
+        ()
+        -> crate::types::NodeMaintenanceReport;
     /// Read the measured use of every machine.
     ///
     /// `listNodeMetrics`: `GET /node-metrics`

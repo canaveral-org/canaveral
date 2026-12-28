@@ -4160,6 +4160,47 @@ string_enum! {
     }
 }
 
+string_enum! {
+    LeavingHow {
+        Moves => "moves",
+        WaitsWithData => "waits_with_data",
+        Stops => "stops",
+        Ends => "ends",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LeavingWork {
+    #[serde(rename = "how")]
+    pub how: LeavingHow,
+    #[serde(rename = "onlyCopy")]
+    pub only_copy: bool,
+    #[serde(rename = "until", default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<LeavingWorkUntil>,
+    #[serde(rename = "work")]
+    pub work: WorkRef,
+}
+
+impl Fits for LeavingWork {
+    fn fits(&self) -> bool {
+        true
+            && self.how.fits()
+            && self.only_copy.fits()
+            && self.until.fits()
+            && self.work.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LeavingWorkUntil {
+}
+
+impl Fits for LeavingWorkUntil {
+    fn fits(&self) -> bool {
+        true
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LifecycleSnapshot {
     #[serde(rename = "name")]
@@ -4183,6 +4224,35 @@ impl Fits for LifecycleSnapshotId {
     fn fits(&self) -> bool {
         true
             && self.snapshot.fits()
+    }
+}
+
+string_enum! {
+    MaintenanceBlockReason {
+        OtherNodeDown => "other_node_down",
+        OtherNodeDraining => "other_node_draining",
+        ControlMajority => "control_majority",
+        AppNotReady => "app_not_ready",
+        NoRoom => "no_room",
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaintenanceBlocker {
+    #[serde(rename = "nodeId", default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<Id>,
+    #[serde(rename = "reason")]
+    pub reason: MaintenanceBlockReason,
+    #[serde(rename = "work", default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<WorkRef>,
+}
+
+impl Fits for MaintenanceBlocker {
+    fn fits(&self) -> bool {
+        true
+            && self.node_id.fits()
+            && self.reason.fits()
+            && self.work.fits()
     }
 }
 
@@ -5070,6 +5140,62 @@ impl Fits for NodeInventoryVirtualisation {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMaintenance {
+    #[serde(rename = "blockers")]
+    pub blockers: Vec<MaintenanceBlocker>,
+    #[serde(rename = "control")]
+    pub control: bool,
+    #[serde(rename = "draining")]
+    pub draining: bool,
+    #[serde(rename = "host")]
+    pub host: bool,
+    #[serde(rename = "leaving")]
+    pub leaving: Vec<LeavingWork>,
+    #[serde(rename = "name")]
+    pub name: Name,
+    #[serde(rename = "nodeId")]
+    pub node_id: Id,
+    #[serde(rename = "notBack")]
+    pub not_back: Vec<NotBackReason>,
+    #[serde(rename = "pausesControl")]
+    pub pauses_control: bool,
+    #[serde(rename = "software")]
+    pub software: NodeSoftware,
+    #[serde(rename = "starting")]
+    pub starting: Vec<WorkRef>,
+}
+
+impl Fits for NodeMaintenance {
+    fn fits(&self) -> bool {
+        true
+            && self.blockers.fits()
+            && self.control.fits()
+            && self.draining.fits()
+            && self.host.fits()
+            && self.leaving.fits()
+            && self.name.fits()
+            && self.node_id.fits()
+            && self.not_back.fits()
+            && self.pauses_control.fits()
+            && self.software.fits()
+            && self.starting.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeMaintenanceReport {
+    #[serde(rename = "items")]
+    pub items: Vec<NodeMaintenance>,
+}
+
+impl Fits for NodeMaintenanceReport {
+    fn fits(&self) -> bool {
+        true
+            && self.items.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NodeMetrics {
     #[serde(rename = "capacity")]
     pub capacity: NodeMetricsCapacity,
@@ -5205,6 +5331,22 @@ impl Fits for NodeRoles {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NodeSoftware {
+    #[serde(rename = "daemon", default, skip_serializing_if = "Option::is_none")]
+    pub daemon: Option<RunningProgram>,
+    #[serde(rename = "executor", default, skip_serializing_if = "Option::is_none")]
+    pub executor: Option<RunningProgram>,
+}
+
+impl Fits for NodeSoftware {
+    fn fits(&self) -> bool {
+        true
+            && self.daemon.fits()
+            && self.executor.fits()
+    }
+}
+
 string_enum! {
     NodeState {
         Joining => "joining",
@@ -5268,6 +5410,15 @@ impl Fits for NodeUsage {
             && self.headroom.fits()
             && self.ledger_revision.fits()
             && self.permanent.fits()
+    }
+}
+
+string_enum! {
+    NotBackReason {
+        Fenced => "fenced",
+        NoContact => "no_contact",
+        Unhealthy => "unhealthy",
+        JustStarted => "just_started",
     }
 }
 
@@ -7126,6 +7277,38 @@ impl Fits for RouteWrite {
         true
             && self.manager.fits()
             && self.spec.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningProgram {
+    #[serde(rename = "build", default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<String>,
+    #[serde(rename = "startedAt")]
+    pub started_at: RunningProgramStartedAt,
+    #[serde(rename = "stateFormat", default, skip_serializing_if = "Option::is_none")]
+    pub state_format: Option<u64>,
+    #[serde(rename = "version")]
+    pub version: String,
+}
+
+impl Fits for RunningProgram {
+    fn fits(&self) -> bool {
+        true
+            && self.build.fits()
+            && self.started_at.fits()
+            && self.state_format.fits()
+            && self.version.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RunningProgramStartedAt {
+}
+
+impl Fits for RunningProgramStartedAt {
+    fn fits(&self) -> bool {
+        true
     }
 }
 
@@ -9148,8 +9331,13 @@ pub fn round_trip(
         "JoinTokenPut" => again::<JoinTokenPut>(value),
         "JoinTokenState" => again::<JoinTokenState>(value),
         "KeyAction" => again::<KeyAction>(value),
+        "LeavingHow" => again::<LeavingHow>(value),
+        "LeavingWork" => again::<LeavingWork>(value),
+        "LeavingWorkUntil" => again::<LeavingWorkUntil>(value),
         "LifecycleSnapshot" => again::<LifecycleSnapshot>(value),
         "LifecycleSnapshotId" => again::<LifecycleSnapshotId>(value),
+        "MaintenanceBlockReason" => again::<MaintenanceBlockReason>(value),
+        "MaintenanceBlocker" => again::<MaintenanceBlocker>(value),
         "Me" => again::<Me>(value),
         "MetricsPoints" => again::<MetricsPoints>(value),
         "MetricsReason" => again::<MetricsReason>(value),
@@ -9201,6 +9389,8 @@ pub fn round_trip(
         "NodeInventoryHealth" => again::<NodeInventoryHealth>(value),
         "NodeInventoryPlatform" => again::<NodeInventoryPlatform>(value),
         "NodeInventoryVirtualisation" => again::<NodeInventoryVirtualisation>(value),
+        "NodeMaintenance" => again::<NodeMaintenance>(value),
+        "NodeMaintenanceReport" => again::<NodeMaintenanceReport>(value),
         "NodeMetrics" => again::<NodeMetrics>(value),
         "NodeMetricsCapacity" => again::<NodeMetricsCapacity>(value),
         "NodeMetricsList" => again::<NodeMetricsList>(value),
@@ -9208,11 +9398,13 @@ pub fn round_trip(
         "NodePatch" => again::<NodePatch>(value),
         "NodePlacementPut" => again::<NodePlacementPut>(value),
         "NodeRoles" => again::<NodeRoles>(value),
+        "NodeSoftware" => again::<NodeSoftware>(value),
         "NodeState" => again::<NodeState>(value),
         "NodeTenancy" => again::<NodeTenancy>(value),
         "NodeTenancyDedicated" => again::<NodeTenancyDedicated>(value),
         "NodeTenancyShared" => again::<NodeTenancyShared>(value),
         "NodeUsage" => again::<NodeUsage>(value),
+        "NotBackReason" => again::<NotBackReason>(value),
         "Operator" => again::<Operator>(value),
         "OperatorPage" => again::<OperatorPage>(value),
         "OperatorPut" => again::<OperatorPut>(value),
@@ -9317,6 +9509,8 @@ pub fn round_trip(
         "RouteSpec" => again::<RouteSpec>(value),
         "RouteSpecWorkload" => again::<RouteSpecWorkload>(value),
         "RouteWrite" => again::<RouteWrite>(value),
+        "RunningProgram" => again::<RunningProgram>(value),
+        "RunningProgramStartedAt" => again::<RunningProgramStartedAt>(value),
         "RunningWork" => again::<RunningWork>(value),
         "RunningWorkUntil" => again::<RunningWorkUntil>(value),
         "SecretName" => again::<SecretName>(value),
