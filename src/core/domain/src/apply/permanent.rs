@@ -2589,6 +2589,9 @@ pub(super) fn prepare_under(
     {
         required(reader, project_object(project))?;
         validate_spec(kind, spec, *manager)?;
+        if rules.service_secrets() {
+            secrets::authorise_references(reader, identity, project, None, spec)?;
+        }
         if matches!(command.mutation, CreateClusterVm { .. }) {
             if !spec.cluster_vm() {
                 return Err(ErrorCode::InvalidRequest.into());
@@ -2733,13 +2736,21 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for an AI model or an HTTP health path before schema 67.
+            // Likewise for an AI model or an HTTP health path before schema 69.
             if !rules.service_models()
                 && matches!(&spec.workload, PermanentConfig::Service(service)
                 if service.containers.iter().any(|member| {
                     member.model.is_some()
                         || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
                 }))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
+            // Likewise for a port open to clients before schema 67.
+            if !rules.service_client_ports()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                    if service.containers.iter().flat_map(|member| &member.ports)
+                        .any(|port| port.clients.is_some()))
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
@@ -2759,6 +2770,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::InvalidRequest.into());
             }
             validate_spec(kind, &spec, *manager)?;
+            if rules.service_secrets() {
+                secrets::authorise_references(reader, identity, project, Some(&value.spec), &spec)?;
+            }
             let cluster_vm = kind == PermanentKind::Vm
                 && protection(reader, object)? == PermanentProtection::FailoverProtected;
             if cluster_vm && !spec.cluster_vm() {
@@ -2776,8 +2790,12 @@ pub(super) fn prepare_under(
                 storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
-                let count_only = value.spec.with_replica_count(next_count)
-                    == spec.with_replica_count(next_count);
+                // Which ports are open to clients changes nothing that runs, so
+                // that keeps the generation and every running copy too.
+                let running = |spec: &PermanentSpec| {
+                    spec.with_replica_count(next_count).without_client_ports()
+                };
+                let count_only = running(&value.spec) == running(&spec);
                 let stop = value.spec.stopped() || spec.stopped();
                 let span = replica_span(reader, object, &value)?;
                 let retiring = span > previous_count;

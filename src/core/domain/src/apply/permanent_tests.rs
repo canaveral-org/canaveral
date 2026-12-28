@@ -3113,10 +3113,12 @@ fn service_limits_and_duplicate_ports_are_pinned() {
     service.containers[0].ports = vec![ServicePort {
         name: "web".into(),
         port: 8080,
+        clients: None,
     }];
     service.containers[1].ports = vec![ServicePort {
         name: "worker".into(),
         port: 8080,
+        clients: None,
     }];
     assert_eq!(value.validate(), Err(ErrorCode::InvalidRequest));
 
@@ -3147,6 +3149,7 @@ fn service_limits_and_duplicate_ports_are_pinned() {
         service.containers[0].ports = vec![ServicePort {
             name: "http".into(),
             port: 8080,
+            clients: None,
         }];
         service.containers[0].health_check = Some(HealthCheck {
             port: "http".into(),
@@ -4963,10 +4966,12 @@ fn service_probe_fixture_with(
         ServicePort {
             name: "tls".into(),
             port: 8443,
+            clients: None,
         },
         ServicePort {
             name: "status".into(),
             port: 8080,
+            clients: None,
         },
     ];
     if let Some(mut other) = check.clone().filter(|_| second_check) {
@@ -4974,6 +4979,7 @@ fn service_probe_fixture_with(
         service.containers[1].ports.push(ServicePort {
             name: other.port.clone(),
             port: 9090,
+            clients: None,
         });
         service.containers[1].health_check = Some(other);
     }

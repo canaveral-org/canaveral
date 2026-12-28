@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_hostname_backends, before_service_inputs, before_service_models as before_gate,
-    before_service_stop, before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION,
-    SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
+    before_client_ports, before_hostname_backends, before_secrets, before_service_inputs,
+    before_service_models as before_gate, before_service_stop, before_volume_destinations, ALPN,
+    RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -140,11 +140,11 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
-/// The same for the HTTP health path that schema 67 added. An AI model has the
+/// The same for the HTTP health path that schema 69 added. An AI model has the
 /// same rule, and naming one needs a model.
 #[tokio::test]
 async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {
-    service_edits_replay("route_redirects", before_gate::SCHEMA_VERSION, |service| {
+    service_edits_replay("service_secrets", before_gate::SCHEMA_VERSION, |service| {
         let container = &mut service.containers[0];
         container.ports = vec![canaveral_domain::ServicePort {
             name: "http".into(),
@@ -160,6 +160,27 @@ async fn service_health_path_edits_replay_the_rule_of_the_original_entry() {
         });
     })
     .await;
+}
+
+/// The same for the ports that schema 67 opens to clients, and closes.
+#[tokio::test]
+async fn client_port_edits_replay_the_rule_of_the_original_entry() {
+    for clients in [true, false] {
+        service_edits_replay(
+            "route_redirects",
+            before_client_ports::SCHEMA_VERSION,
+            |service| {
+                service.containers[0]
+                    .ports
+                    .push(canaveral_domain::ServicePort {
+                        name: "http".into(),
+                        port: 8080,
+                        clients: Some(clients),
+                    });
+            },
+        )
+        .await;
+    }
 }
 
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
@@ -192,7 +213,7 @@ async fn service_edits_replay(
     assert_eq!(service, wanted);
 }
 
-/// The same for the redirect choice that schema 64 added.
+/// The same for the redirect choice that schema 66 added.
 #[tokio::test]
 async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
     use canaveral_domain::{
@@ -212,6 +233,7 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
         .push(canaveral_domain::ServicePort {
             name: "http".into(),
             port: 8080,
+            clients: None,
         });
     let hostname = "app.example.com".to_owned();
     let route = Mutation::CreatePermanent {

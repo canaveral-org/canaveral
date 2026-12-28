@@ -4416,6 +4416,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceStop,
         ),
         (
+            serde_json::json!({"service_clients": {"command": bare}}),
+            None,
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"service_clients": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceClients,
+        ),
+        (
             serde_json::json!({"route_redirects": {"command": bare}}),
             None,
             CommandRules::RouteRedirects,
@@ -4434,6 +4444,11 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             serde_json::json!({"service_models": {"forwarded_by": peer_value, "command": bare}}),
             Some(peer),
             CommandRules::ServiceModels,
+        ),
+        (
+            serde_json::json!({"service_secrets": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceSecrets,
         ),
     ] {
         let decoded: Prepared = serde_json::from_value(encoded.clone()).unwrap();
@@ -4469,6 +4484,8 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
         serde_json::json!({"service_models": {"command": bare, "later": true}}),
+        serde_json::json!({"service_clients": {"command": bare, "later": true}}),
+        serde_json::json!({"service_secrets": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
