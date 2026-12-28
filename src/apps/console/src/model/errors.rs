@@ -109,11 +109,6 @@ pub const NOT_LOADED: Wording = w(
 pub const NAME_MISSING: Wording = w("A name is needed.", "Enter a name.");
 
 /// The first owner of a new organisation is not an account ID.
-pub const FIRST_OWNER_INVALID: Wording = w(
-    "The first owner is not an account ID.",
-    "Enter the account ID of the person who will own the organisation.",
-);
-
 /// A setup credential that an account cannot accept. The API gives a used, an
 /// expired, an unknown credential and one that sets up a new account the same
 /// refusal, and so does the Console.
@@ -1308,7 +1303,6 @@ mod tests {
             NOT_SIGNED_IN,
             NOT_LOADED,
             NAME_MISSING,
-            FIRST_OWNER_INVALID,
             INVITATION_REFUSED,
             CHANGED_MEANWHILE,
             SERVICE_MOVED,

@@ -9,8 +9,8 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, AnyElement, AppContext as _, Context, ElementId, Entity,
+    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -26,6 +26,7 @@ use crate::{
 
 use super::{
     change_dialog::{self, Change, ChangeDialog, FieldSpec},
+    map::{self, MapView},
     secret_dialog::{self, SecretDialog},
     Navigate,
 };
@@ -37,6 +38,7 @@ struct Reads {
     tokens: Entity<Live<Vec<JoinToken>>>,
     material: Entity<Live<JoinMaterial>>,
     control: Entity<Live<ControlSetReport>>,
+    map: Entity<MapView>,
     _observing: [Subscription; 5],
 }
 
@@ -44,6 +46,8 @@ pub struct NodesScreen {
     session: Entity<Session>,
     navigate: Navigate,
     reads: Option<Reads>,
+    /// Whether everything below the map is shown.
+    settings: bool,
     dialog: Option<WeakEntity<ChangeDialog>>,
     secret: Option<WeakEntity<SecretDialog>>,
     _session: Subscription,
@@ -70,6 +74,7 @@ impl NodesScreen {
             session,
             navigate,
             reads: None,
+            settings: false,
             dialog: None,
             secret: None,
             _session: observing,
@@ -98,6 +103,12 @@ impl NodesScreen {
         let tokens = live::join_tokens(cx);
         let material = live::join_material(cx);
         let control = live::control_set(cx);
+        let screen = cx.weak_entity();
+        let add: map::Add = Rc::new(move |window, cx| {
+            let _ = screen.update(cx, |this, cx| this.new_token(window, cx));
+        });
+        let navigate = self.navigate.clone();
+        let map = cx.new(|cx| MapView::new(nodes.clone(), navigate, add, cx));
         self.reads = Some(Reads {
             _observing: [
                 cx.observe(&nodes, |_, _, cx| cx.notify()),
@@ -111,6 +122,7 @@ impl NodesScreen {
             tokens,
             material,
             control,
+            map,
         });
     }
 
@@ -309,59 +321,6 @@ impl NodesScreen {
             clear_on_refusal: false,
         };
         self.open(change, window, cx);
-    }
-
-    fn nodes_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
-        let nodes = reads.nodes.clone();
-        let navigate = self.navigate.clone();
-        let list = kit::live(
-            "nodes-data",
-            reads.nodes.read(cx).state(),
-            kit::LiveText {
-                loading: words::LOADING,
-                empty: vec![words::EMPTY.into()],
-            },
-            move |_, _, cx| nodes.update(cx, |live, cx| live.reload(cx)),
-            |items| {
-                let rows = items
-                    .iter()
-                    .map(|node| {
-                        let navigate = navigate.clone();
-                        let route = Route::Node(node.id);
-                        ListRow {
-                            main: node.name.clone(),
-                            beside: words::row_detail(node),
-                            name: words::row_name(node),
-                            current: false,
-                            actions: vec![kit::action(
-                                ElementId::Name(format!("open-{}", node.id).into()),
-                                words::OPEN,
-                                Some(words::open(&node.name)),
-                                true,
-                                move |_, window, cx| navigate(route, window, cx),
-                            )
-                            .into_any_element()],
-                        }
-                    })
-                    .collect();
-                kit::rows("nodes", words::LIST, rows, cx).into_any_element()
-            },
-            cx,
-        );
-        let navigate = self.navigate.clone();
-        div()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(kit::action(
-                "explain-placement",
-                cluster::EXPLAIN_PLACEMENT,
-                None,
-                true,
-                move |_, window, cx| navigate(Route::Placement, window, cx),
-            ))
-            .child(list)
-            .into_any_element()
     }
 
     fn defaults_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
@@ -600,16 +559,10 @@ impl NodesScreen {
     }
 }
 
-impl Render for NodesScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(me) = self.session.read(cx).state().me() else {
-            return super::signed_out(&self.session, cx);
-        };
-        let operator = me.account.operator;
-        let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
-            return kit::paragraphs("operator-only", words::operator_only(), cx).into_any_element();
-        };
-        let nodes = self.nodes_part(reads, cx);
+impl NodesScreen {
+    /// What an operator sets now and then, and does not look at each time.
+    fn settings_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
+        let navigate = self.navigate.clone();
         let defaults = self.defaults_part(reads, cx);
         let tokens = self.tokens_part(reads, cx);
         let control = self.control_part(reads, cx);
@@ -617,7 +570,13 @@ impl Render for NodesScreen {
             .flex()
             .flex_col()
             .gap_8()
-            .child(kit::section("nodes-section", words::LIST, nodes, cx))
+            .child(kit::action(
+                "explain-placement",
+                cluster::EXPLAIN_PLACEMENT,
+                None,
+                true,
+                move |_, window, cx| navigate(Route::Placement, window, cx),
+            ))
             .child(kit::section(
                 "defaults",
                 words::DEFAULTS_SECTION,
@@ -636,6 +595,41 @@ impl Render for NodesScreen {
                 control,
                 cx,
             ))
+            .into_any_element()
+    }
+}
+
+impl Render for NodesScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(me) = self.session.read(cx).state().me() else {
+            return super::signed_out(&self.session, cx);
+        };
+        let operator = me.account.operator;
+        let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
+            return kit::paragraphs("operator-only", words::operator_only(), cx).into_any_element();
+        };
+        let settings = self.settings.then(|| self.settings_part(reads, cx));
+        let label = if self.settings {
+            cluster::HIDE_SETTINGS
+        } else {
+            cluster::SETTINGS
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_8()
+            .child(reads.map.clone())
+            .child(kit::action(
+                "cluster-settings",
+                label,
+                None,
+                true,
+                cx.listener(|this, _, _, cx| {
+                    this.settings = !this.settings;
+                    cx.notify();
+                }),
+            ))
+            .children(settings)
             .into_any_element()
     }
 }
