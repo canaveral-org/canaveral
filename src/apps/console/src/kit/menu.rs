@@ -7,8 +7,9 @@ use gpui_kit::{
     anchored,
     component::{
         button::{Button, ButtonVariants as _},
+        label::Label,
         menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-        Disableable as _, IconName,
+        ActiveTheme as _, Disableable as _, IconName,
     },
     deferred, div, px, Anchor, App, Context, DismissEvent, ElementId, Entity, FocusHandle,
     Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Role,
@@ -167,6 +168,48 @@ pub fn pick(
     selected: Option<usize>,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    pick_with(
+        Button::new(id).ghost(),
+        id,
+        name,
+        options,
+        selected,
+        on_change,
+    )
+}
+
+/// A [`pick`] of a form, with its name above it like a [`super::Field`].
+pub fn pick_field(
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> impl IntoElement {
+    let button = Button::new(id).outline();
+    div()
+        .id(SharedString::from(format!("{id}-field")))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            Label::new(name)
+                .id("label")
+                .text_sm()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .child(pick_with(button, id, name, options, selected, on_change))
+}
+
+fn pick_with(
+    button: Button,
+    id: &'static str,
+    name: &'static str,
+    options: Vec<Pick>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
     let shown = selected
         .and_then(|selected| options.get(selected))
         .map_or(name.into(), |option| {
@@ -174,8 +217,7 @@ pub fn pick(
         });
     let options: Rc<Vec<_>> = Rc::new(options);
     let on_change = Rc::new(on_change);
-    let menu = Button::new(id)
-        .ghost()
+    let menu = button
         .min_w_0()
         .accessibility_label(format!("{name}, {shown}"))
         // Not `label`, which does not cut off a name that has no room.

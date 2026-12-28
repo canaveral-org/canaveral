@@ -55,7 +55,7 @@ pub use cards::{
 pub use charts::{copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Assets, Symbol};
-pub use menu::{more, pick, Pick};
+pub use menu::{more, pick, pick_field, Pick};
 pub use miniature::{miniature, Picture};
 
 pub use colors::colors;
