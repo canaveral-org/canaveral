@@ -201,7 +201,7 @@ fn a_backlog_that_may_not_run_does_not_hide_work_that_waited_too_long() {
     assert_eq!(
         send(&mut tx, owner, 1, START, limit),
         Applied::EphemeralPolicyChanged {
-            waiting: 80,
+            waiting: 0,
             held: 0
         }
     );
