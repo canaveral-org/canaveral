@@ -51,6 +51,8 @@ const SLOT_VISITS: usize = 3;
 enum Visit {
     /// Handed the old permit back for cleanup; the slot can move on now.
     CleanedUp,
+    /// A machine has room for the slot, if nothing goes before it.
+    HasRoom,
     /// Anything else.
     Done,
 }
@@ -506,12 +508,23 @@ impl PlacementReconciler {
                     }
                 )
             }) {
-                if replicated
-                    && store.leader_command_authority().await.is_ok()
-                    && store.vm_dispatch_enabled().await.unwrap_or(false)
-                {
-                    self.reconcile_cluster_vm(store, signal, item.object)
+                if self.starts_vms(store, replicated).await {
+                    let visit = self
+                        .reconcile_cluster_vm(store, signal, item.object, false)
                         .await?;
+                    if visit == Visit::HasRoom {
+                        self.start_what_goes_first(
+                            store,
+                            replicated,
+                            &mut Some(resolve),
+                            signal,
+                            (item.object, 0),
+                        )
+                        .await?;
+                        self.reconcile_cluster_vm(store, signal, item.object, true)
+                            .await?;
+                    }
+                    return Ok(true);
                 }
             }
             self.current = items.first().and_then(|item| {
@@ -539,15 +552,117 @@ impl PlacementReconciler {
         // SLOT_VISITS visits in a pass.
         let mut resolve = Some(resolve);
         for _ in 0..SLOT_VISITS {
-            if self
-                .visit(store, replicated, &mut resolve, signal, object, replica)
-                .await?
-                != Visit::CleanedUp
-            {
+            let mut visit = self
+                .visit(
+                    store,
+                    replicated,
+                    &mut resolve,
+                    signal,
+                    (object, replica),
+                    false,
+                )
+                .await?;
+            if visit == Visit::HasRoom {
+                self.start_what_goes_first(
+                    store,
+                    replicated,
+                    &mut resolve,
+                    signal,
+                    (object, replica),
+                )
+                .await?;
+                visit = self
+                    .visit(
+                        store,
+                        replicated,
+                        &mut resolve,
+                        signal,
+                        (object, replica),
+                        true,
+                    )
+                    .await?;
+            }
+            if visit != Visit::CleanedUp {
                 break;
             }
         }
         Ok(true)
+    }
+
+    /// Gives room to every copy that goes before `own` and fits, wherever the
+    /// scan is. One that is refused after all keeps nothing from the rest.
+    async fn start_what_goes_first<F: Future<Output = ImageLookup> + Send + 'static>(
+        &mut self,
+        store: &SqliteStore,
+        replicated: bool,
+        resolve: &mut Option<impl FnOnce(ProjectScope, &ServiceSpec) -> Option<F>>,
+        signal: Option<&ChangeSignal>,
+        own: (Object, u16),
+    ) -> Result<(), Failure> {
+        let mut tried = Vec::new();
+        loop {
+            let View::PlacementTurn(first) = self
+                .read(
+                    store,
+                    QueryKind::PlacementTurn {
+                        object: own.0,
+                        replica: own.1,
+                        time: self.placement_time()?,
+                        observed_at: crate::node_enrolment::now(),
+                        tried: tried.clone(),
+                    },
+                )
+                .await?
+            else {
+                return Err(local("unexpected placement turn"));
+            };
+            let Some(first) = first else {
+                return Ok(());
+            };
+            tried.push(first);
+            let vm = matches!(
+                first.0.collection,
+                Collection::Permanent {
+                    resource_kind: PermanentKind::Vm,
+                    ..
+                }
+            );
+            let started = if !vm {
+                let mut visit = Ok(Visit::CleanedUp);
+                for _ in 0..SLOT_VISITS {
+                    if !matches!(visit, Ok(Visit::CleanedUp)) {
+                        break;
+                    }
+                    visit = self
+                        .visit(store, replicated, resolve, signal, first, true)
+                        .await;
+                }
+                visit
+            } else if self.starts_vms(store, replicated).await {
+                self.reconcile_cluster_vm(store, signal, first.0, true)
+                    .await
+            } else {
+                Ok(Visit::Done)
+            };
+            match started {
+                Ok(_) => {}
+                Err(Failure::Api(code)) => {
+                    tracing::debug!(
+                        resource = %first.0.id,
+                        replica = first.1,
+                        code = code.code(),
+                        "what goes first was refused a machine"
+                    );
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    async fn starts_vms(&self, store: &SqliteStore, replicated: bool) -> bool {
+        replicated
+            && store.leader_command_authority().await.is_ok()
+            && store.vm_dispatch_enabled().await.unwrap_or(false)
     }
 
     /// Records which copies wait for room, so what waits longest stays first
@@ -584,7 +699,8 @@ impl PlacementReconciler {
         store: &SqliteStore,
         signal: Option<&ChangeSignal>,
         object: Object,
-    ) -> Result<(), Failure> {
+        first: bool,
+    ) -> Result<Visit, Failure> {
         let replica = 0;
         let View::PermanentExecution(view) = self
             .read(store, QueryKind::PermanentExecution { object, replica })
@@ -593,7 +709,7 @@ impl PlacementReconciler {
             return Err(local("unexpected VM execution state"));
         };
         if view.protection != PermanentProtection::FailoverProtected {
-            return Ok(());
+            return Ok(Visit::Done);
         }
         let generation = view.resource.generation;
         let deleting = view.resource.state == PermanentState::Deleting;
@@ -615,10 +731,11 @@ impl PlacementReconciler {
         {
             return self
                 .release_cluster_vm(store, signal, object, &view, deleting)
-                .await;
+                .await
+                .map(|()| Visit::Done);
         }
         if view.restart_blocked {
-            return Ok(());
+            return Ok(Visit::Done);
         }
         let mutation = match view.reservation {
             Some(reservation) if reservation.generation == generation => {
@@ -627,7 +744,7 @@ impl PlacementReconciler {
                         && permit.generation == generation
                         && permit.reservation_revision == view.reservation_revision
                 }) {
-                    return Ok(());
+                    return Ok(Visit::Done);
                 }
                 Mutation::PermitPermanentReport {
                     object,
@@ -636,7 +753,7 @@ impl PlacementReconciler {
                     node: reservation.node,
                 }
             }
-            Some(_) => return Ok(()),
+            Some(_) => return Ok(Visit::Done),
             None => {
                 let decision = self
                     .read(
@@ -649,6 +766,9 @@ impl PlacementReconciler {
                     )
                     .await?;
                 match decision {
+                    View::PlacementDecision(PlacementDecision::Place { .. }) if !first => {
+                        return Ok(Visit::HasRoom)
+                    }
                     View::PlacementDecision(PlacementDecision::Place {
                         node,
                         expected_revision,
@@ -660,13 +780,15 @@ impl PlacementReconciler {
                         node,
                         expected_revision,
                     },
-                    View::PlacementDecision(PlacementDecision::Blocked { .. }) => return Ok(()),
+                    View::PlacementDecision(PlacementDecision::Blocked { .. }) => {
+                        return Ok(Visit::Done)
+                    }
                     _ => return Err(local("unexpected VM placement decision")),
                 }
             }
         };
         self.submit_cluster_vm(store, signal, mutation).await?;
-        Ok(())
+        Ok(Visit::Done)
     }
 
     async fn release_cluster_vm(
@@ -776,15 +898,15 @@ impl PlacementReconciler {
     }
 
     /// One look at a slot: read its committed state and submit at most one
-    /// placement action.
+    /// placement action. It takes room only when it is `first` in line.
     async fn visit<F: Future<Output = ImageLookup> + Send + 'static>(
         &mut self,
         store: &SqliteStore,
         replicated: bool,
         resolve: &mut Option<impl FnOnce(ProjectScope, &ServiceSpec) -> Option<F>>,
         signal: Option<&ChangeSignal>,
-        object: Object,
-        replica: u16,
+        (object, replica): (Object, u16),
+        first: bool,
     ) -> Result<Visit, Failure> {
         let View::PermanentExecution(view) = self
             .read(store, QueryKind::PermanentExecution { object, replica })
@@ -931,6 +1053,7 @@ impl PlacementReconciler {
                     generation,
                     node,
                 },
+                VisitAction::Reserve { .. } if !first => return Ok(Visit::HasRoom),
                 VisitAction::Reserve {
                     node,
                     ledger_revision,

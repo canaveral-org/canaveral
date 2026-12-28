@@ -129,6 +129,7 @@ pub(in crate::apply) fn read(
         hosts: &hosts,
         known: &known,
         clock: maintenance::clock(reader)?.at,
+        gate: Gate::Committed,
         observed_at,
         project,
     };
@@ -173,6 +174,7 @@ pub(in crate::apply) fn unnoted(
         hosts: &hosts,
         known: &BTreeMap::new(),
         clock: maintenance::clock(reader)?.at,
+        gate: Gate::Committed,
         observed_at,
         project: None,
     };
@@ -326,6 +328,7 @@ struct Judge<'r, R> {
     hosts: &'r [(Node, CapacityLedger)],
     known: &'r BTreeMap<Uuid, Known>,
     clock: Timestamp,
+    gate: Gate,
     observed_at: Timestamp,
     /// The project that reads, or `None` for the operator's view of all.
     project: Option<ProjectScope>,
@@ -502,14 +505,21 @@ fn borrowed_waiting<R: Reader>(
     Ok(())
 }
 
-/// Lists the waiting apps and virtual machines, the highest level first and
-/// on one level the longest waiting first.
-fn permanent_waiting<R: Reader>(
+/// One copy of an app or virtual machine without a machine.
+struct Slot {
+    rank: usize,
+    since: Option<Timestamp>,
+    object: Object,
+    project: ProjectScope,
+    replica: u16,
+}
+
+/// Every copy without a machine, the highest level first and on one level the
+/// longest waiting first.
+fn permanent_line<R: Reader>(
     judge: &Judge<'_, R>,
     ranks: &mut Ranks<'_, R>,
-    sight: &mut Sight<'_, R>,
-    queue: &mut WorkQueue,
-) -> Decision<()> {
+) -> Decision<Vec<Slot>> {
     let since: BTreeMap<_, _> = mutation::levels::waiting(judge.reader)?
         .into_iter()
         .map(|slot| ((slot.object, slot.replica), slot.since))
@@ -518,23 +528,90 @@ fn permanent_waiting<R: Reader>(
     permanent_slots(judge, |value, replica| {
         let object = permanent::resource_object(value);
         let since = since.get(&(object, replica)).copied();
-        line.push((
-            ranks.permanent(value)?,
+        line.push(Slot {
+            rank: ranks.permanent(value)?,
             since,
             object,
-            value.project,
+            project: value.project,
             replica,
-        ));
+        });
         Ok(true)
     })?;
-    line.sort_unstable_by_key(|&(rank, since, object, project, replica)| {
-        let since = since.unwrap_or(Timestamp::MAX);
-        (rank, since, project, object.id, replica)
+    line.sort_unstable_by_key(|slot| {
+        let since = slot.since.unwrap_or(Timestamp::MAX);
+        (slot.rank, since, slot.project, slot.object.id, slot.replica)
     });
+    Ok(line)
+}
+
+/// The first copy in line before `own` that a machine has room for now. The
+/// scheduler starts that one first, so room goes to the highest level and
+/// there to what waited longest. A copy that does not fit anywhere keeps
+/// nothing from the ones behind it: apps have no end, so a machine kept free
+/// for one could stay empty for ever.
+pub(in crate::apply) fn first(
+    reader: &impl Reader,
+    identity: Identity,
+    own: (Object, u16),
+    time: PlacementTime,
+    observed_at: Timestamp,
+    tried: &[(Object, u16)],
+) -> Decision<Option<(Object, u16)>> {
+    scheduler_control(reader, identity)?;
+    let Identity::Node(controller) = identity else {
+        return Err(ErrorCode::Unauthenticated.into());
+    };
+    let hosts = machines(reader)?;
+    let judge = Judge {
+        reader,
+        hosts: &hosts,
+        known: &BTreeMap::new(),
+        clock: maintenance::clock(reader)?.at,
+        gate: Gate::Controller { controller, time },
+        observed_at,
+        project: None,
+    };
+    let mut sight = Sight {
+        reader,
+        identity,
+        projects: BTreeMap::new(),
+    };
+    for slot in permanent_line(&judge, &mut Ranks::new(reader)?)? {
+        let copy = (slot.object, slot.replica);
+        if copy == own {
+            break;
+        }
+        if tried.contains(&copy) {
+            continue;
+        }
+        let stored = permanent::row(reader, slot.object)?;
+        let value = permanent::slot_resource(reader, slot.object, &stored, slot.replica)?;
+        let reason = permanent_reason(&judge, &mut sight, &value, slot.replica)?;
+        if matches!(reason, Some((WaitReason::Turn, _))) {
+            return Ok(Some(copy));
+        }
+    }
+    Ok(None)
+}
+
+/// Lists the waiting apps and virtual machines in the order they get room.
+fn permanent_waiting<R: Reader>(
+    judge: &Judge<'_, R>,
+    ranks: &mut Ranks<'_, R>,
+    sight: &mut Sight<'_, R>,
+    queue: &mut WorkQueue,
+) -> Decision<()> {
     // Only what is shown is explained, so the highest levels never fall off
     // the end of the list.
     let mut shown = 0;
-    for (rank, since, object, _, replica) in line {
+    for slot in permanent_line(judge, ranks)? {
+        let Slot {
+            rank,
+            since,
+            object,
+            replica,
+            ..
+        } = slot;
         let stored = permanent::row(judge.reader, object)?;
         let value = permanent::slot_resource(judge.reader, object, &stored, replica)?;
         let Some((reason, room)) = permanent_reason(judge, sight, &value, replica)? else {
@@ -654,7 +731,7 @@ fn permanent_reason<R: Reader>(
                 permanent_assignment(object, replica),
                 volumes.node,
                 judge.clock,
-                Gate::Committed,
+                judge.gate,
             )?;
             return Ok(request.ok());
         }
