@@ -657,6 +657,25 @@ mod tests {
             signature: STANDARD.encode(key.sign(&Message::signing_bytes(&signed)).unwrap()),
         };
         assert!(grant.verify(claim, subject, issuer, &checkpoint).is_ok());
+        // The executor's own claim binds the grant: one for this launch
+        // starts neither another launch nor the same one in another project.
+        let mut other_project = work;
+        let Collection::Permanent { project, .. } = &mut other_project.object.collection else {
+            unreachable!()
+        };
+        project.project_id = Uuid::from_u128(24);
+        for claim in [
+            Claim {
+                launch: container_launch_digest(&dispatch.spec, &Default::default()),
+                ..claim
+            },
+            Claim {
+                work: other_project,
+                ..claim
+            },
+        ] {
+            assert!(grant.verify(claim, subject, issuer, &checkpoint).is_err());
+        }
         assert!(grant
             .verify(
                 Claim {

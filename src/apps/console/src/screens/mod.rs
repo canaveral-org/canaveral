@@ -20,6 +20,8 @@ pub mod databases;
 pub mod ephemeral;
 #[path = "../cluster/screens/installation.rs"]
 pub mod installation;
+#[path = "../cluster/screens/map.rs"]
+pub mod map;
 #[path = "../cluster/screens/node.rs"]
 pub mod node;
 #[path = "../cluster/screens/nodes.rs"]
@@ -62,7 +64,7 @@ use gpui_kit::{AnyElement, App, AppContext as _, Context, Entity, IntoElement as
 
 use crate::{
     api::Session,
-    kit,
+    kit::{self, MainAction},
     model::{route::Route, text},
 };
 
@@ -390,6 +392,16 @@ impl Screens {
         let service = self.service(organisation, project, id)?.read(cx).service();
         let read = service.read(cx).state().loaded()?;
         Some(read.resource.spec.name.clone())
+    }
+
+    /// The one thing that a screen is most often opened to do, for the bar
+    /// above it. A screen has none when there is nothing to do, or when the
+    /// person may not do it.
+    pub fn main_action(&self, route: Route, cx: &App) -> Option<MainAction> {
+        match route {
+            Route::Projects => ProjectsScreen::main_action(self.projects()?, cx),
+            _ => None,
+        }
     }
 
     pub fn vms(&self) -> Option<&Entity<VmsScreen>> {
