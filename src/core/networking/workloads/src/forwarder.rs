@@ -224,7 +224,7 @@ mod tests {
         let first = fill(11);
         assert_eq!(first.len(), PROJECT_RUNNING);
         assert!(Pending::start(project(11), || unreachable!()).is_err());
-        assert!(Pending::start(project(12), || None).is_ok());
+        drop(Running::start(project(12)).unwrap());
         // More than the host runs at once are not started for anyone.
         let others: Vec<_> = (13..17).map(fill).collect();
         assert!(Pending::start(project(17), || unreachable!()).is_err());
