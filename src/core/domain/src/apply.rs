@@ -1754,12 +1754,7 @@ fn read_snapshot(reader: &impl Reader, query: Query) -> Decision<Versioned<View>
                     permanent_assignment(consumer.object, consumer.replica),
                 ),
                 |assignments, clock| {
-                    endpoint_projection::project_candidates(
-                        reader,
-                        consumer.object.collection,
-                        assignments,
-                        clock,
-                    )
+                    endpoint_projection::project_candidates(reader, project, assignments, clock)
                 },
             )?
         }

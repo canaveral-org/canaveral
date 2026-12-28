@@ -187,13 +187,14 @@ pub(super) fn consumer_project(
 }
 
 /// The ready service replicas and virtual machines behind `assignments` of
-/// `project`'s network, in assignment order. Each assignment must be a reservation of exactly that
-/// node and assignment in `collection`, or the read is `Corrupt`. A replica
-/// that is not ready at `clock`, runs on another node or generation, or
-/// whose host may no longer serve the project is skipped.
+/// `project`'s network, in assignment order. Each assignment must be a
+/// reservation of exactly that node and assignment by one of those two kinds
+/// in `project`, or the read is `Corrupt`. A replica that is not ready at
+/// `clock`, runs on another node or generation, or whose host may no longer
+/// serve the project is skipped.
 pub(super) fn project_candidates(
     reader: &impl Reader,
-    collection: Collection,
+    project: ProjectScope,
     assignments: &[(NodeActor, Uuid)],
     clock: Timestamp,
 ) -> Decision<Vec<EndpointCandidate>> {
@@ -204,8 +205,15 @@ pub(super) fn project_candidates(
         else {
             return Err(StoreError::Corrupt.into());
         };
+        let named = matches!(
+            held.object.collection,
+            Collection::Permanent {
+                resource_kind: PermanentKind::Service | PermanentKind::Vm,
+                project: held,
+            } if held == project
+        );
         if held.node != node
-            || held.object.collection != collection
+            || !named
             || permanent_assignment(held.object, held.replica) != assignment
         {
             return Err(StoreError::Corrupt.into());
@@ -690,26 +698,21 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            project_candidates(&tx, service().collection, &[(HOST, assignment)], 50),
+            project_candidates(&tx, project(), &[(HOST, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
-        // So is a reservation of another collection or replica.
-        let vm = Collection::Permanent {
-            project: project(),
-            resource_kind: PermanentKind::Vm,
+        // So is a reservation in another project.
+        let elsewhere = ProjectScope {
+            project_id: Uuid::from_u128(98),
+            ..project()
         };
         assert!(matches!(
-            project_candidates(&tx, vm, &[(other, assignment)], 50),
+            project_candidates(&tx, elsewhere, &[(other, assignment)], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
         // An assignment without any reservation is corrupt too.
         assert!(matches!(
-            project_candidates(
-                &tx,
-                service().collection,
-                &[(HOST, Uuid::from_u128(99))],
-                50
-            ),
+            project_candidates(&tx, project(), &[(HOST, Uuid::from_u128(99))], 50),
             Err(Failure::Store(StoreError::Corrupt))
         ));
     }
