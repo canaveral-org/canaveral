@@ -14149,6 +14149,7 @@ coverage:
   - capabilities:
       - network-error:InternetNotClosed
       - network-error:InternetNotIsolated
+      - network-error:InternetProbePort
       - feature:internet-link-proves-its-isolation-before-it-opens
       - feature:internet-link-bounds-connections-per-workload-and-node
       - feature:internet-link-only-for-workloads-that-ask

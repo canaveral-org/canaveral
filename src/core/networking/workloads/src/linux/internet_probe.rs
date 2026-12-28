@@ -6,7 +6,7 @@
 use super::*;
 use crate::internet_rules::{HOST_LINK, LINK, PROBE_MARK, PROBE_PORT};
 use serde_json::Value;
-use socket2::{Domain, Protocol, SockRef, Socket, Type};
+use socket2::{Domain, Protocol, Socket, Type};
 use std::io::{self, ErrorKind};
 use std::net::Ipv4Addr;
 
@@ -34,8 +34,8 @@ fn receives(listener: &UdpSocket, wanted: &Nonce) -> io::Result<bool> {
     Ok(packet[..length] == *wanted)
 }
 
-/// Hear a packet that is allowed. Anyone on the network can send to the port
-/// as well, so everything else is skipped.
+/// Hear a packet that is allowed. Other programs of the machine can send to
+/// the port as well, so everything else is skipped.
 fn hears(listener: &UdpSocket, wanted: &Nonce) -> io::Result<()> {
     let end = Instant::now() + SETTLE;
     loop {
@@ -100,15 +100,18 @@ pub(super) fn isolated(
     arrivals: impl Fn() -> Result<Vec<u8>, Error>,
     denied: &[Ipv4Addr],
 ) -> Result<(), Error> {
-    let listener =
-        UdpSocket::bind((Ipv4Addr::UNSPECIFIED, PROBE_PORT)).map_err(Error::InternetProbePort)?;
+    // It never listens to the network, where anyone could fill its queue.
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.bind_device(Some(b"lo"))?;
+    socket
+        .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PROBE_PORT).into())
+        .map_err(Error::InternetProbePort)?;
+    let listener = UdpSocket::from(socket);
     let [allowed, probe]: [Nonce; 2] = std::array::from_fn(|_| *Uuid::new_v4().as_bytes());
     let local = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
     local.send_to(&allowed, (Ipv4Addr::LOCALHOST, PROBE_PORT))?;
     hears(&listener, &allowed)?;
-    // From here on only what arrives on the link counts, and nobody else can
-    // fill the queue.
-    SockRef::from(&listener).bind_device(Some(HOST_LINK.as_bytes()))?;
+    socket2::SockRef::from(&listener).bind_device(Some(HOST_LINK.as_bytes()))?;
     listener.set_nonblocking(true)?;
     heard(&listener, &probe)?;
 
