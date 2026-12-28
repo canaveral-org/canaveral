@@ -59,12 +59,12 @@ pub use canaveral_domain_environment::{
     EphemeralSpec, EphemeralState, ImageSource, LeaseScope, LeaseTarget, NetworkAccess,
 };
 pub use canaveral_domain_identity::{
-    authorise, authorise_under, operator_decision, Account, Action, Actor, CredentialKind,
-    KeyAction, Operator, OperatorState, Organisation, OrganisationMember, OrganisationProjection,
-    OrganisationRole, OrganisationState, OwnerSetup, PasswordHash, Principal, Project, ProjectKey,
-    ProjectMember, ProjectRole, ProjectRules, Session, SetupAudit, SetupGrant, Verifier,
-    Visibility, MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME,
-    OPERATOR_ORGANISATION_FIELDS,
+    authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
+    CredentialKind, KeyAction, Operator, OperatorState, Organisation, OrganisationMember,
+    OrganisationProjection, OrganisationRole, OrganisationState, OwnerSetup, PasswordHash,
+    Principal, Project, ProjectCanvas, ProjectKey, ProjectMember, ProjectRole, ProjectRules,
+    Session, SetupAudit, SetupGrant, Verifier, Visibility, CANVAS_EDGE, MAX_CANVAS_PLACES,
+    MAX_PASSWORD_BYTES, MAX_SESSION_LIFETIME, MAX_SETUP_LIFETIME, OPERATOR_ORGANISATION_FIELDS,
 };
 pub use canaveral_domain_network::{
     canonical_hostname, projected_hostname, replay_canonical_hostname, AcmeEnvironment,
@@ -86,10 +86,11 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, volume_consumer_id, volume_detach_proof_id, volume_engine_id, volume_object,
-    Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    Database, DatabaseEngine, DatabaseSpec, Model, ModelCopy, ModelFile, ModelProgress,
+    ModelRefusal, ModelReport, ModelSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
     VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
     VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
-    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState,
+    VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, MAX_MODEL_FILES, MAX_MODEL_NODES,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,
