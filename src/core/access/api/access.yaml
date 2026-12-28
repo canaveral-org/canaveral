@@ -255,6 +255,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ShownApps'}
+        "400": {$ref: '#/components/responses/Problem400'}
         "401": {$ref: '#/components/responses/Problem401'}
         "403": {$ref: '#/components/responses/Problem403'}
         "404": {$ref: '#/components/responses/Problem404'}

@@ -161,7 +161,7 @@ async fn members_use_shown_apps_and_only_admins_choose_them() {
         ("organisation_owner", ErrorCode::Forbidden),
         ("project_key", ErrorCode::Forbidden),
         ("foreign_organisation_owner", ErrorCode::NotFound),
-        ("other_project_key", ErrorCode::NotFound),
+        ("foreign_project_key", ErrorCode::NotFound),
         ("operator", ErrorCode::NotFound),
         ("unauthenticated", ErrorCode::Unauthenticated),
     ] {
@@ -278,7 +278,7 @@ async fn an_app_opens_a_port_or_public_address_of_its_own_service() {
     server.stop().await;
 }
 
-/// Telling the admins takes one request, and one report stands for an hour.
+/// Telling the admins takes one request, and a second one changes nothing.
 #[tokio::test]
 async fn a_member_tells_the_admins_that_an_app_does_not_work() {
     let f = Fixture::build().await;
@@ -296,17 +296,11 @@ async fn a_member_tells_the_admins_that_an_app_does_not_work() {
     assert_eq!(seen["reportedAt"], at);
     assert_eq!(seen["reportedBy"], "Test account");
 
-    testing::advance_memory_fixture_clock(&f.s, at + APP_REPORT_SECONDS - 1);
+    testing::advance_memory_fixture_clock(&f.s, at + 60);
     tell(f.auth("multi_org_member")).await.assert_status(204);
     assert_eq!(
         apps(&server, &base, member).await["items"][0]["reportedAt"],
         at
-    );
-    testing::advance_memory_fixture_clock(&f.s, at + APP_REPORT_SECONDS);
-    tell(f.auth("multi_org_member")).await.assert_status(204);
-    assert_eq!(
-        apps(&server, &base, member).await["items"][0]["reportedAt"],
-        at + APP_REPORT_SECONDS
     );
 
     server

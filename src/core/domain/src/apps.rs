@@ -133,9 +133,27 @@ pub(crate) struct AppHealth {
     /// A replica of the current version is ready and its host still vouches
     /// for it.
     pub working: bool,
-    /// The current version has already exited, or an admin stopped it.
+    /// The current version has already exited.
     pub failing: bool,
+    /// An admin stopped the service.
+    pub stopped: bool,
     /// When a host last vouched for a replica.
+    pub heard_at: Option<Timestamp>,
+}
+
+/// One committed change of the service behind an app.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AppTurn {
+    pub generation: Version,
+    /// The service got a new version.
+    pub changed: bool,
+    /// An admin started the service again after they had stopped it.
+    pub started: bool,
+    /// An admin has stopped the service.
+    pub stopped: bool,
+    /// A replica of the version is ready.
+    pub ready: bool,
+    /// When a host last vouched for a replica before this change.
     pub heard_at: Option<Timestamp>,
 }
 
@@ -154,6 +172,11 @@ impl AppHistory {
         health: &AppHealth,
         now: Timestamp,
     ) -> (AppState, Option<Timestamp>) {
+        if health.stopped {
+            // Nobody should wait for it.
+            let since = self.stopped_at.unwrap_or(self.changed_at);
+            return (AppState::Broken, Some(since));
+        }
         if health.working {
             return (AppState::Works, None);
         }
@@ -183,22 +206,23 @@ impl AppHistory {
     }
 
     /// Follows one committed change of the service.
-    pub(crate) fn follow(
-        &mut self,
-        generation: Version,
-        changed: bool,
-        ready: bool,
-        heard_at: Option<Timestamp>,
-        now: Timestamp,
-    ) {
-        if changed {
+    pub(crate) fn follow(&mut self, turn: AppTurn, now: Timestamp) {
+        if turn.changed || turn.started {
             self.changed_at = now;
         }
-        if ready {
-            self.worked = generation;
+        if turn.started {
+            // It comes up from nothing, also when its version worked before.
+            self.worked = 0;
             self.stopped_at = None;
-        } else if self.worked == generation && self.stopped_at.is_none() {
-            self.stopped_at = Some(heard_at.unwrap_or(now).min(now));
+        }
+        if turn.stopped {
+            // Its replicas may still be ready while they wind down.
+            self.stopped_at = self.stopped_at.or(Some(now));
+        } else if turn.ready {
+            self.worked = turn.generation;
+            self.stopped_at = None;
+        } else if self.worked == turn.generation && self.stopped_at.is_none() {
+            self.stopped_at = Some(turn.heard_at.unwrap_or(now).min(now));
         }
     }
 }

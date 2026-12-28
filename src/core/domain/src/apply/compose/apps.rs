@@ -5,7 +5,7 @@
 use crate::apply::container::ServiceView;
 use crate::apply::endpoint_projection::ComposedEndpoints;
 use crate::apply::*;
-use crate::apps::AppHealth;
+use crate::apps::{AppHealth, AppTurn};
 use crate::RouteBackend;
 use network::EndpointGrants as _;
 
@@ -44,15 +44,12 @@ fn health(
     value: &PermanentResource,
     now: Timestamp,
 ) -> Decision<AppHealth> {
-    // One that an admin stopped is not on its way to anything.
-    let stopped = value.spec.stopped();
-    let working = !stopped
-        && container::readiness::ready_set(reader, object, value, now)?
-            .iter()
-            .any(|replica| replica.host_eligible);
+    let working = container::readiness::ready_set(reader, object, value, now)?
+        .iter()
+        .any(|replica| replica.host_eligible);
     let view = OwnerView::reader(reader);
     let state = ServiceView::of(object).ok_or(StoreError::Corrupt)?;
-    let mut failing = stopped;
+    let mut failing = false;
     for replica in 0..value.spec.replica_count() {
         let restart = state
             .restart(&view, replica)?
@@ -68,6 +65,7 @@ fn health(
         generation: value.generation,
         working,
         failing,
+        stopped: value.spec.stopped(),
         heard_at: heard_at(reader, object, value)?,
     })
 }
@@ -192,7 +190,7 @@ pub(in crate::apply) fn follow(
                 let ready = value.observed.iter().any(|report| {
                     report.generation == value.generation && report.state == ReplicaState::Ready
                 });
-                Some((value.generation, ready))
+                Some((value.generation, value.spec.stopped(), ready))
             }
             _ => None,
         };
@@ -202,7 +200,7 @@ pub(in crate::apply) fn follow(
         let Some(mut app) = apps::get(&plan.view(reader), project, id)? else {
             continue;
         };
-        let Some((generation, ready)) = after else {
+        let Some((generation, stopped, ready)) = after else {
             plan.stage(apps::stage(project, id, None));
             continue;
         };
@@ -211,13 +209,15 @@ pub(in crate::apply) fn follow(
             return Err(StoreError::Corrupt);
         };
         let history = app.history;
-        app.history.follow(
+        let turn = AppTurn {
             generation,
-            generation != before.generation,
+            changed: generation != before.generation,
+            started: before.spec.stopped() && !stopped,
+            stopped,
             ready,
-            heard_at(reader, object, &before)?,
-            now,
-        );
+            heard_at: heard_at(reader, object, &before)?,
+        };
+        app.history.follow(turn, now);
         if app.history != history {
             plan.stage(apps::stage(project, id, Some(app)));
         }

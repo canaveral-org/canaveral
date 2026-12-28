@@ -6381,10 +6381,12 @@ async fn metrics_keep_machines_for_operators_and_services_for_their_admins() {
         assert_eq!(copies[1]["replica"], 1);
         assert_eq!(copies[1]["reason"], "not_placed");
     }
-    for name in ["member", "viewer"] {
-        get(&path, name).await.code(ErrorCode::Forbidden);
-    }
-    for name in ["foreign_organisation_owner", "foreign_project_key"] {
+    for name in [
+        "member",
+        "viewer",
+        "foreign_organisation_owner",
+        "foreign_project_key",
+    ] {
         let reply = get(&path, name).await;
         assert_ne!(reply.status, 200, "{name}");
         reply.identical_problem(&get(&missing, name).await);
@@ -6720,18 +6722,20 @@ async fn service_image_and_environment_are_checked_shown_and_edited() {
         .send(Method::PUT, &path, owner, Some(json!({"spec":spec})), None)
         .await
         .assert_status(201);
-    // Whoever may read the service reads the values too.
-    for reader in ["project_admin", "viewer"] {
-        let shown = server
-            .send(Method::GET, &path, f.auth(reader), None, None)
-            .await
-            .json();
-        let shown = shown["spec"].pointer(container).unwrap().clone();
-        assert_eq!(
-            (&shown["image"], &shown["environment"]),
-            (&image, &greeting)
-        );
-    }
+    // Whoever may read the service reads the values too, and members may not.
+    let shown = server
+        .send(Method::GET, &path, owner, None, None)
+        .await
+        .json();
+    let shown = shown["spec"].pointer(container).unwrap().clone();
+    assert_eq!(
+        (&shown["image"], &shown["environment"]),
+        (&image, &greeting)
+    );
+    server
+        .send(Method::GET, &path, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::NotFound);
     let mut edited = spec.pointer(container).unwrap().clone();
     edited["image"] = json!({"id": id(990)});
     edited.as_object_mut().unwrap().remove("environment");
@@ -6787,10 +6791,14 @@ async fn database_http_replay_scope_and_binding_versions() {
     assert_eq!(result.headers["etag"], "\"1\"");
     assert_eq!(result.json()["serviceId"], Value::Null);
     let list = server
-        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .send(Method::GET, &base, owner, None, None)
         .await
         .json();
     assert_eq!(list["items"][0], result.json());
+    server
+        .send(Method::GET, &base, f.auth("viewer"), None, None)
+        .await
+        .code(ErrorCode::Forbidden);
     for candidate in [&path, &format!("{base}/{}", id(6062))] {
         server
             .send(
@@ -7290,11 +7298,11 @@ async fn volume_http_replay_watch_and_missing_foreign_match() {
             Some(2),
         )
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     server
         .send(Method::DELETE, &path, viewer, None, Some(2))
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     let replay = server
         .send_id(Method::PATCH, &path, owner, Some(grow), Some(1), grow_id)
         .await;

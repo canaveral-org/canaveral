@@ -18,6 +18,10 @@ impl Shown {
     /// A project with one admin, one member and one service that runs.
     fn new() -> Self {
         let (mut tx, admin, work) = observed_service(None);
+        // Only an enrolled host serves people.
+        let mut host = fixture_node(&tx, HOST);
+        host.cluster.identity.enrolment_public_key = Some("fixture".into());
+        put_node(&mut tx, host);
         let project = work.object.collection.project().unwrap();
         let (member, member_id) = put_person(&mut tx, 21, false);
         put_tenant(
@@ -83,9 +87,12 @@ impl Shown {
         assert!(!matches!(applied, Applied::Rejected(_)), "{applied:?}");
     }
 
-    /// Gives the service a new version.
+    /// Stops the replica and gives the service a new version.
     fn change(&mut self) {
         let object = self.work.object;
+        let sequence = self.sequence + 1;
+        self.sequence += 2;
+        fence_and_unassign(&mut self.tx, self.work, sequence);
         let PermanentConfig::Service(service) = stored(&self.tx, object).spec.workload else {
             unreachable!()
         };
@@ -102,8 +109,7 @@ impl Shown {
             manager: PermanentManager::Direct,
         };
         let before = stored(&self.tx, object);
-        let changed = resource_reply(self.send(self.admin, Some(before.version), edit));
-        assert_eq!(changed.generation, before.generation + 1);
+        resource_reply(self.send(self.admin, Some(before.version), edit));
     }
 
     fn list(&self, actor: Actor) -> ShownApps {
@@ -201,10 +207,17 @@ fn an_app_that_an_admin_stopped_is_broken_until_it_starts_again() {
     f.edit(serde_json::json!({"stopped": true}));
     let stopped = f.now();
     assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
-    f.wait(5_000);
+    f.wait(2);
+    // Its replica still answers while it winds down.
+    f.observe(2, true);
     assert_eq!(f.state(), (AppState::Broken, Some(stopped)));
+
+    let sequence = f.sequence + 1;
+    f.sequence += 2;
+    fence_and_unassign(&mut f.tx, f.work, sequence);
+    f.wait(5_000);
     f.edit(serde_json::json!({"stopped": false}));
-    assert_eq!(f.state(), (AppState::Updating, None));
+    assert_eq!(f.state(), (AppState::Starting, None));
 }
 
 #[test]
@@ -332,14 +345,24 @@ fn a_project_shows_no_more_than_fifty_apps() {
     let service = stored(&f.tx, f.work.object);
     let extra = |number: usize| object(f.project, PermanentKind::Service, 5_000 + number as u128);
     let extras: Vec<_> = (0..MAX_SHOWN_APPS).map(extra).collect();
-    for object in &extras {
+    for (number, object) in extras.iter().enumerate() {
         let mut service = service.clone();
         service.id = object.id;
-        put_resource(
-            &mut f.tx,
-            Subject::Object(*object),
-            Resource::Permanent(Box::new(service)),
-        );
+        service.spec.name = format!("extra-{number}");
+        service.observed.clear();
+        for collection in [
+            object.collection,
+            Collection::PermanentLive {
+                project: f.project,
+                resource_kind: PermanentKind::Service,
+            },
+        ] {
+            put_resource(
+                &mut f.tx,
+                Subject::Object(obj(collection, object.id)),
+                Resource::Permanent(Box::new(service.clone())),
+            );
+        }
         assert_eq!(f.show_as(f.admin, object.id), Applied::Empty);
     }
     let service_id = f.work.object.id;
