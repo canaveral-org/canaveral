@@ -456,7 +456,7 @@ mod tests {
             ),
             (
                 PlacementForm {
-                    memory: "4 GB",
+                    memory: "4 gigs",
                     ..form()
                 },
                 errors::SIZE_INVALID,
