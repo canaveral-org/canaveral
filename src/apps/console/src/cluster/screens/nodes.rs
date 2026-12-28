@@ -9,9 +9,10 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    canvas, div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId,
-    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context,
+    ElementId, Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _,
+    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    WeakEntity, Window,
 };
 
 use crate::{
@@ -21,7 +22,10 @@ use crate::{
         errors,
         forms::{self, BudgetForm},
         route::Route,
-        text::{self, cluster, nodes as words},
+        text::{
+            self, cluster,
+            nodes::{self as words, Names},
+        },
     },
 };
 
@@ -32,6 +36,12 @@ use super::{
     secret_dialog::{self, SecretDialog},
     Navigate,
 };
+
+/// The names of the machines read, for a record that has only their IDs.
+pub(super) fn names(nodes: &Entity<Live<Vec<Node>>>, cx: &App) -> Names {
+    let nodes = nodes.read(cx).state().loaded().into_iter().flatten();
+    nodes.map(|node| (node.id, node.name.clone())).collect()
+}
 
 /// The reads, made once an operator is signed in.
 struct Reads {
@@ -494,6 +504,7 @@ impl NodesScreen {
             cx,
         );
         let tokens = reads.tokens.clone();
+        let names = names(&reads.nodes, cx);
         let list = kit::live(
             "tokens-data",
             reads.tokens.read(cx).state(),
@@ -503,8 +514,8 @@ impl NodesScreen {
             },
             move |_, _, cx| tokens.update(cx, |live, cx| live.reload(cx)),
             |items| {
-                let rows = items
-                    .iter()
+                let rows = cluster::tokens_in_order(items)
+                    .into_iter()
                     .map(|token| {
                         let (id, version) = (token.id, token.version);
                         let actions = if token.state == JoinTokenState::Available {
@@ -523,8 +534,8 @@ impl NodesScreen {
                         };
                         ListRow {
                             main: cluster::token_name(token),
-                            beside: cluster::token_detail(token),
-                            name: cluster::token_row_name(token),
+                            beside: cluster::token_detail(token, &names),
+                            name: cluster::token_row_name(token, &names),
                             current: false,
                             actions,
                         }
@@ -552,6 +563,7 @@ impl NodesScreen {
 
     fn control_part(&self, reads: &Reads, cx: &mut Context<Self>) -> AnyElement {
         let control = reads.control.clone();
+        let names = names(&reads.nodes, cx);
         kit::live(
             "control-data",
             reads.control.read(cx).state(),
@@ -573,7 +585,7 @@ impl NodesScreen {
                     )
                     .into_any_element()
                 };
-                let pending = match cluster::pending(report) {
+                let pending = match cluster::pending(report, &names) {
                     None => div()
                         .flex()
                         .flex_col()
@@ -609,7 +621,7 @@ impl NodesScreen {
                     .awaiting_confirmation
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::awaiting(item);
+                        let (node, detail) = cluster::awaiting(item, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -623,7 +635,7 @@ impl NodesScreen {
                     .progress
                     .iter()
                     .map(|item| {
-                        let (node, detail) = cluster::progress(item);
+                        let (node, detail) = cluster::progress(item, report.current.leader, &names);
                         ListRow {
                             name: format!("{node}, {detail}"),
                             main: node,
@@ -644,7 +656,7 @@ impl NodesScreen {
                     ))
                     .child(kit::fields(
                         "control-fields",
-                        cluster::committed(report),
+                        cluster::committed(report, &names),
                         cx,
                     ))
                     .child(kit::section(

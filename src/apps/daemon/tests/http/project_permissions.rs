@@ -515,12 +515,14 @@ fn project_actions_match_the_role_table() {
         "use_ephemeral",
         "connect_client",
     ];
-    const ADMIN_ONLY: [&str; 12] = [
+    const ADMIN_ONLY: [&str; 14] = [
         "write_permanent",
         "manage_permanent",
         "write_volume",
         "write_database",
         "read_service_output",
+        "read_secret",
+        "write_secret",
         "publish_ingress",
         "read_project_members",
         "manage_project_members",
