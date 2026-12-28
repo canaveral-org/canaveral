@@ -252,7 +252,7 @@ impl Render for EphemeralScreen {
         }
         let lease_of = read.as_ref().and_then(|request| request.lease.as_ref());
         if let Some(wipe) = lease_of.and_then(words::wipe) {
-            details_part = details_part.child(kit::paragraphs("wipe", vec![wipe.into()], cx));
+            details_part = details_part.child(kit::paragraphs("wipe", vec![wipe], cx));
         }
         content = content.child(kit::section(
             "details",
