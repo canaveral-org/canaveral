@@ -15892,6 +15892,23 @@ coverage:
           - canaverald-bin::host_keeper::native::a_lost_keeper_ends_every_replica_and_its_successor_knows_none
           - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor
   - capabilities:
+      - feature:host-executor-containers-outlive-a-restart
+      - container-operation:Runtime.resume_stop_watchdog
+      - container-operation:Runtime.discard_output_left
+    checks:
+      - job: core/container
+        tests:
+          - canaveral_container::native::output::tests::a_later_process_goes_on_reading_a_member
+      - job: core/project-network
+        tests:
+          - canaveral_network::tests::a_later_process_finds_a_live_attachment_with_its_newest_deadline
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::executor::worker::takeover::tests::a_container_goes_on_only_when_every_record_agrees
+      - job: core/host-executor-native
+        tests:
+          - canaverald-bin::node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts
+  - capabilities:
       - container-keeper-call:Open
       - container-keeper-call:Register
       - container-keeper-call:Renew

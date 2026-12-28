@@ -283,9 +283,7 @@ impl Engine for Native {
         group: u64,
         deadline: u64,
     ) -> Result<StopWatchdog, Error> {
-        let group = self
-            .cgroups
-            .running(target.root, target.execution, group)?;
+        let group = self.cgroups.running(target.root, target.execution, group)?;
         StopWatchdog::resume(group, target.root, target.execution, deadline)
     }
 

@@ -522,6 +522,61 @@ mod tests {
             ]));
     }
 
+    /// A writer that goes on without its reader waits at most, and the next
+    /// process reads all that it wrote.
+    #[test]
+    fn a_later_process_goes_on_reading_a_member() {
+        use std::num::NonZeroU64;
+        let temp = tempfile::tempdir().unwrap();
+        let id = uuid::Uuid::from_u128(1).try_into().unwrap();
+        let execution = Execution {
+            organisation: id,
+            workload: id,
+            permit: id,
+            slot: 0,
+            generation: NonZeroU64::MIN,
+            node_incarnation: NonZeroU64::MIN,
+        };
+        let first = Collector::open(temp.path()).unwrap();
+        let [stdout, _] = first.open_member(execution, "web", "web").unwrap();
+        first.open_member(execution, "other", "other").unwrap();
+        let mut writer = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&stdout)
+            .unwrap();
+        // A process that is killed removes nothing.
+        for (_, mut capture) in std::mem::take(&mut *first.tasks.lock().unwrap()) {
+            capture.drain.abort();
+            capture.paths = [PathBuf::new(), PathBuf::new()];
+        }
+        drop(first);
+        writer.write_all(b"while nobody read\n").unwrap();
+
+        let second = Collector::open(temp.path()).unwrap();
+        second.resume_member(execution, "web", "web").unwrap();
+        // One that was started without capture has nothing to read.
+        second.resume_member(execution, "quiet", "quiet").unwrap();
+        second.discard_left();
+        assert!(!temp.path().join("stdio/other.stdout").exists());
+        writer.write_all(b"and after\n").unwrap();
+        let log = second.reader().log(execution).unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let lines = loop {
+            let read = log.read(0, 10_000, true, 0);
+            if read.lines.len() == 2 || std::time::Instant::now() > until {
+                break read;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(lines.dropped);
+        assert!(lines
+            .lines
+            .iter()
+            .map(|line| line.text.as_str())
+            .eq(["while nobody read", "and after"]));
+    }
+
     #[test]
     fn stopped_rings_release_capacity_before_destroy() {
         use std::num::NonZeroU64;

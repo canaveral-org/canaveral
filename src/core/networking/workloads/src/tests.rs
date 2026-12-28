@@ -511,6 +511,58 @@ fn scoped_ready_names_withdraw_at_deadline_and_fence() {
     );
 }
 
+/// A process that takes over a running workload starts from the deadline
+/// that is installed, and finds nothing once that has passed or the
+/// attachment is on its way out.
+#[test]
+fn a_later_process_finds_a_live_attachment_with_its_newest_deadline() {
+    let dir = directory();
+    let engine = Fake::default();
+    let floors = AuthorityFloors::empty();
+    let mut driver = opened(&dir, &engine, &floors);
+    let id = network(1);
+    run(&mut driver, 1, Command::Ensure(id));
+    let mut requested = spec(id, 12);
+    requested.deadline = Some(now(8_000));
+    let (handle, address) = attach(&mut driver, 2, requested.clone());
+    assert_eq!(
+        driver
+            .renew_deadline(handle, now(8_000), now(10_000), &floors)
+            .unwrap(),
+        Outcome::Updated
+    );
+    drop(driver);
+
+    let mut driver = opened(&dir, &engine, &floors);
+    let found = driver
+        .live_attachment(id, handle, &floors)
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.address, address);
+    assert_eq!(found.spec.deadline, Some(now(10_000)));
+    assert_eq!(
+        driver
+            .renew_deadline(handle, now(10_000), now(12_000), &floors)
+            .unwrap(),
+        Outcome::Updated
+    );
+    let other = AttachmentHandle {
+        token: Uuid::new_v4(),
+        ..handle
+    };
+    let mut live = |handle| driver.live_attachment(id, handle, &floors).unwrap();
+    assert_eq!(live(other), None);
+    engine.0.lock().unwrap().tick = Some(12_000);
+    assert_eq!(live(handle), None);
+    engine.0.lock().unwrap().tick = None;
+    assert!(live(handle).is_some());
+    assert_eq!(
+        run(&mut driver, 3, Command::Fence(id, requested.assignment)),
+        Outcome::Fenced
+    );
+    assert_eq!(driver.live_attachment(id, handle, &floors).unwrap(), None);
+}
+
 #[test]
 fn renewal_flushes_intent_and_never_resurrects_an_attachment() {
     use journal::Boundary::*;

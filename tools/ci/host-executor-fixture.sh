@@ -33,7 +33,8 @@ for case_name in \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_exit \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_reopens_its_managed_volume_after_an_executor_restart \
   node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_at_its_deadline_without_an_executor \
-  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_ends_by_itself_when_its_service_is_stopped \
+  node_enrolment::control::renewal_tests::host_executor_native::enrolled_container_goes_on_when_its_executor_restarts
 do
   # Match the fixture's distinct owner even if a later case fails.
   case $case_name in
@@ -45,6 +46,8 @@ do
       namespace=org-00000000000000000000000000000004 ;;
     *::enrolled_container_ends_at_its_deadline_without_an_executor)
       namespace=org-00000000000000000000000000000005 ;;
+    *::enrolled_container_goes_on_when_its_executor_restarts)
+      namespace=org-00000000000000000000000000000006 ;;
   esac
   sudo -n env "CNV_CONTAINER_FIXTURE=$CNV_CONTAINER_FIXTURE" unshare --net -- sh -ec '
     ip link set lo up

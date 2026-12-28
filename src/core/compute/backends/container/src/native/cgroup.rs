@@ -78,9 +78,7 @@ impl CgroupBudget {
             match open(&groups.parent, name) {
                 Ok(Some(group))
                     if keep.get(name).is_some_and(|number| {
-                        group
-                            .metadata()
-                            .is_ok_and(|group| group.ino() == *number)
+                        group.metadata().is_ok_and(|group| group.ino() == *number)
                     }) => {}
                 Ok(Some(group)) => {
                     // Apply both writes even if freeze reports an error.

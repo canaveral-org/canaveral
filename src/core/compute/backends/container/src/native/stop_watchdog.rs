@@ -78,12 +78,7 @@ impl StopWatchdog {
         Ok(())
     }
 
-    fn watch(
-        group: File,
-        root: Uuid,
-        execution: Execution,
-        deadline: u64,
-    ) -> Result<Self, Error> {
+    fn watch(group: File, root: Uuid, execution: Execution, deadline: u64) -> Result<Self, Error> {
         let shared = Arc::new(Shared {
             group,
             root,
