@@ -13884,7 +13884,7 @@ coverage:
     checks:
       - job: core/project-network-native
         tests:
-          - project_network_native::@@
+          - project_network_native::single_node_project_packets
   - capabilities:
       - feature:project-network-project-scoped-recovery-and-fence
     checks:
