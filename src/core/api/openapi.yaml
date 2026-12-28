@@ -309,6 +309,10 @@ components:
                   - shared_web_listener_required
                   - shared_web_listener_in_use
                   - recovery_key_nonce_used
+                  - volume_snapshot_in_progress
+                  - volume_snapshot_in_use
+                  - volume_snapshot_not_ready
+                  - volume_snapshot_unsupported
                 status:
                   const: 409
       description: Operation or resource conflict
@@ -7725,7 +7729,7 @@ components:
           $ref: '#/components/schemas/VolumeBytes'
         snapshotId:
           $ref: '#/components/schemas/Id'
-          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node. The data of a database becomes an ordinary volume, which every service of the project can use.
+          description: Fill the volume from this snapshot. The size must be that of the snapshot, and the volume is placed on its node.
       required:
       - sizeBytes
       - placement
@@ -8072,9 +8076,6 @@ components:
       additionalProperties: false
       description: The volume, with the name it had then. It may no longer exist.
       properties:
-        database:
-          description: It held the data of a database. Restoring it needs the right to change databases, also after the database is gone.
-          type: boolean
         id:
           $ref: '#/components/schemas/Id'
         name:
@@ -8082,7 +8083,6 @@ components:
       required:
       - id
       - name
-      - database
       type: object
     VolumeSnapshotState:
       enum:
@@ -17017,7 +17017,7 @@ paths:
       schema:
         $ref: '#/components/schemas/Id'
     put:
-      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume. The volume of a database also needs the right to change databases.
+      description: Keeps what the volume holds now, on the node of the volume. It does not protect against the loss of that disk. A service that uses the volume goes on, and its writes wait until the volume is still. Until the state is ready the snapshot counts for the full size of the volume.
       operationId: createVolumeSnapshot
       parameters:
       - $ref: '#/components/parameters/OperationId'

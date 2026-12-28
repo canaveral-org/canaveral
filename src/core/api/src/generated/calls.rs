@@ -574,6 +574,61 @@ impl Validate for CreateVolumeParams {
 
 pub type CreateVolumeRequest = VolumeCreate;
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum CreateVolumeSnapshotCreatedBody {
+    VolumeSnapshotResource(VolumeSnapshotResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for CreateVolumeSnapshotCreatedBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<VolumeSnapshotResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeSnapshotResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeSnapshotResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of CreateVolumeSnapshotCreatedBody"))
+    }
+}
+
+impl Validate for CreateVolumeSnapshotCreatedBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::VolumeSnapshotResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateVolumeSnapshotParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for CreateVolumeSnapshotParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type CreateVolumeSnapshotRequest = VolumeSnapshotCreate;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeleteOrganisationMemberParams {
