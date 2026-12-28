@@ -16,7 +16,7 @@ mod foundation_operations;
 #[path = "../networking/operations.rs"]
 mod networking_operations;
 pub(crate) mod options;
-pub mod routes;
+pub(crate) mod routes;
 #[path = "../storage/operations.rs"]
 mod storage_operations;
 pub mod types;

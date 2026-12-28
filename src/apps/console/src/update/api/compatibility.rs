@@ -5,7 +5,7 @@
 
 use std::{collections::BTreeSet, time::Duration};
 
-use canaveral_sdk::{operation, Error, ErrorCode};
+use canaveral_sdk::{CanaveralClient, Error, ErrorCode};
 use gpui_kit::Context;
 use serde_json::Value;
 
@@ -48,16 +48,16 @@ fn operations(contract: &Value) -> BTreeSet<String> {
 /// nothing to show.
 fn reads(route: Route) -> Option<&'static str> {
     let operation = match route.parent() {
-        Route::Installation => operation::GET_INSTALLATION,
-        Route::Organisations => operation::LIST_ORGANISATIONS,
-        Route::Nodes => operation::LIST_NODES,
-        Route::Placement => operation::EXPLAIN_PLACEMENT,
-        Route::Projects => operation::LIST_PROJECTS,
-        Route::Services => operation::LIST_SERVICES,
-        Route::VirtualMachines => operation::LIST_VMS,
-        Route::Queue => operation::LIST_EPHEMERAL,
-        Route::Routes => operation::LIST_ROUTES,
-        Route::Databases => operation::LIST_DATABASES,
+        Route::Installation => CanaveralClient::GET_INSTALLATION,
+        Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
+        Route::Nodes => CanaveralClient::LIST_NODES,
+        Route::Placement => CanaveralClient::EXPLAIN_PLACEMENT,
+        Route::Projects => CanaveralClient::LIST_PROJECTS,
+        Route::Services => CanaveralClient::LIST_SERVICES,
+        Route::VirtualMachines => CanaveralClient::LIST_VMS,
+        Route::Queue => CanaveralClient::LIST_EPHEMERAL,
+        Route::Routes => CanaveralClient::LIST_ROUTES,
+        Route::Databases => CanaveralClient::LIST_DATABASES,
         // The Console's own, and what signing in reads.
         _ => return None,
     };
@@ -71,7 +71,7 @@ fn offered(contract: Result<Value, Error>) -> Option<BTreeSet<String>> {
         // Older than the contract itself: only that much is certain.
         Err(error) if error.status() == Some(404) => canaveral_sdk::routes()
             .map(|route| route.operation_id.to_owned())
-            .filter(|id| id != operation::GET_OPEN_API.operation_id)
+            .filter(|id| id != CanaveralClient::GET_OPEN_API.operation_id)
             .collect(),
         Err(_) => return None,
     };

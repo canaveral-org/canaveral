@@ -219,7 +219,7 @@ fn module<'a>(areas: impl Iterator<Item = &'a String>) -> String {
             "pub(crate) mod error_codes;".to_owned(),
         ),
         ("options".to_owned(), "pub(crate) mod options;".to_owned()),
-        ("routes".to_owned(), "pub mod routes;".to_owned()),
+        ("routes".to_owned(), "pub(crate) mod routes;".to_owned()),
         ("types".to_owned(), "pub mod types;".to_owned()),
     ]);
     let mut modules = Vec::new();
@@ -288,7 +288,7 @@ use crate::operations::Route;
             out,
             "
 /// `{id}`: `{method} {path}`
-pub const {constant}: Route = Route {{
+pub(crate) const {constant}: Route = Route {{
     operation_id: {id:?},
     method: {method:?},
     path: {path:?},
