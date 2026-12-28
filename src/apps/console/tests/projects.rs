@@ -723,6 +723,7 @@ async fn the_other_screens_follow_the_project_that_was_opened(cx: &mut TestAppCo
     visit(cx, window, &shell, Route::VirtualMachines);
     common::choose(cx, window, "project-choice", "Example Website");
     assert!(spoken(cx, window).contains("Project, Example Website"));
+    fixture.answer_empty_projects();
     visit(cx, window, &shell, Route::Projects);
     click(cx, window, format!("open-{DOCS}"));
     visit(cx, window, &shell, Route::VirtualMachines);
