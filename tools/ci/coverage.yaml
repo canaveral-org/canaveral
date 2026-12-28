@@ -8139,6 +8139,10 @@ coverage:
           - cluster_map::a_machine_opens_beside_the_map_and_closes_again
           - cluster_map::a_machine_that_the_map_lacks_has_no_state
           - canaveral_console::model::text::map::tests::a_part_agrees_with_its_ring
+          - cluster_map::a_machine_without_measurements_says_why
+          - cluster_map::a_failed_read_of_the_use_leaves_what_is_reserved
+          - canaveral_console::model::map::tests::a_ring_fills_with_what_is_in_use_now
+          - canaveral_console::model::map::tests::a_machine_that_sends_only_what_it_uses_is_not_called_healthy
           - cluster_map::a_machine_that_only_runs_the_cluster_says_so
           - cluster_map::projects_without_access_are_said_and_not_guessed_at
           - cluster_map::a_failed_read_of_the_work_leaves_the_machines_and_can_be_repeated
