@@ -45,8 +45,6 @@ pub struct Palette {
     pub good: Rgb,
     /// The brand colour, for the one chart series or point that matters most.
     pub accent: Rgb,
-    /// One thing among others, such as a service, on the canvas.
-    pub card: Rgb,
     /// What lies on a card: the ground of an icon, and the empty part of a
     /// meter.
     pub tile: Rgb,
@@ -85,7 +83,6 @@ const LIGHT: Palette = Palette {
     alert_ink: Rgb(0xfff8f6),
     accent: Rgb(0xea4b0b),
     good: Rgb(0x1c6d3c),
-    card: Rgb(0xf0eeea),
     tile: Rgb(0xe3dfda),
     service: Rgb(0x2b5fb0),
     database: Rgb(0xa1440e),
@@ -112,7 +109,6 @@ const DARK: Palette = Palette {
     alert_ink: Rgb(0x1a1918),
     accent: Rgb(0xea4b0b),
     good: Rgb(0x6fcf97),
-    card: Rgb(0x252321),
     tile: Rgb(0x34322f),
     service: Rgb(0x7fb0f5),
     database: Rgb(0xf09a68),
@@ -154,15 +150,13 @@ mod tests {
     fn every_pair_meets_its_contrast_threshold() {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let p = Palette::of(appearance);
-            for surface in [
-                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.card, p.tile,
-            ] {
+            for surface in [p.canvas, p.grouped, p.raised, p.hover, p.selected, p.tile] {
                 for text in [("ink", p.ink), ("quiet", p.quiet)] {
                     assert_contrast(appearance, text, surface, 4.5);
                 }
                 assert_contrast(appearance, ("focus", p.focus), surface, 3.);
             }
-            for surface in [p.canvas, p.grouped, p.raised, p.card] {
+            for surface in [p.canvas, p.grouped, p.raised] {
                 for text in [("warning", p.warning), ("danger", p.danger)] {
                     assert_contrast(appearance, text, surface, 4.5);
                 }
@@ -172,7 +166,7 @@ mod tests {
             }
             // An icon or a mark on any surface it is drawn on. The word beside it
             // has a colour of its own.
-            for surface in [p.canvas, p.grouped, p.card, p.tile] {
+            for surface in [p.canvas, p.grouped, p.raised, p.tile] {
                 for mark in [
                     ("good", p.good),
                     ("warning", p.warning),
@@ -199,8 +193,7 @@ mod tests {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let p = Palette::of(appearance);
             for neutral in [
-                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.ink, p.quiet, p.edge, p.card,
-                p.tile,
+                p.canvas, p.grouped, p.raised, p.hover, p.selected, p.ink, p.quiet, p.edge, p.tile,
             ] {
                 let [r, g, b] = channels(neutral);
                 assert!(r >= g && g >= b && r > b, "{neutral:06x?} is not warm");
@@ -213,16 +206,17 @@ mod tests {
     fn surfaces_step_darker_in_light_and_lighter_in_dark() {
         for appearance in [Appearance::Light, Appearance::Dark] {
             let p = Palette::of(appearance);
-            for steps in [
-                [p.canvas, p.grouped, p.hover, p.selected],
-                [p.canvas, p.grouped, p.card, p.tile],
-            ] {
-                let steps = steps.map(luminance);
-                assert!(match appearance {
-                    Appearance::Light => steps.is_sorted_by(|a, b| a > b),
-                    Appearance::Dark => steps.is_sorted_by(|a, b| a < b),
-                });
-            }
+            let steps = [p.canvas, p.grouped, p.hover, p.selected].map(luminance);
+            assert!(match appearance {
+                Appearance::Light => steps.is_sorted_by(|a, b| a > b),
+                Appearance::Dark => steps.is_sorted_by(|a, b| a < b),
+            });
+            // What lies on a card stands out from it.
+            let (card, tile) = (luminance(p.raised), luminance(p.tile));
+            assert!(match appearance {
+                Appearance::Light => card > tile,
+                Appearance::Dark => card < tile,
+            });
         }
     }
 }

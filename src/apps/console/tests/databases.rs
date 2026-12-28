@@ -1,10 +1,16 @@
-//! The Databases screen: a project's managed databases, a new one, and the
-//! service each is connected to, against a fake API with made-up data.
+//! The Storage screen: a project's managed databases and volumes, a new
+//! database, and the service each is connected to, against a fake API with
+//! made-up data.
 
 mod common;
 
 use canaveral_console::{
-    model::{errors, live::LiveState, route::Route, text::databases as words},
+    model::{
+        errors,
+        live::LiveState,
+        route::Route,
+        text::{databases as words, volumes as volume_words},
+    },
     screens::change_dialog::{ChangeDialog, Stage},
     shell::Shell,
 };
@@ -13,11 +19,12 @@ use canaveral_sdk::{
     ErrorCode,
 };
 use common::{
-    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, LAB,
-    ORDERS, PROJECT, SERVICE, WORKER,
+    click, dialog_open, open, operations, retype, settle, spoken, visit, Fixture, CACHE, INDEX,
+    LAB, ORDERS, PROJECT, SERVICE, UPLOADS, WORKER,
 };
 use gpui_kit::{
-    test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    px, size, test::TestWindowExt as _, AnyWindowHandle, AppContext as _, Entity, TestAppContext,
+    VisualTestContext,
 };
 use serde_json::{json, Value};
 
@@ -89,11 +96,22 @@ fn answer_reload(fixture: &Fixture, databases: Value) {
         .reply("listDatabases", FakeResponse::new(200, databases));
 }
 
+/// The answer to a read of the volumes.
+fn answer_volumes(fixture: &Fixture, volumes: &[Value]) {
+    fixture.api.reply(
+        "listVolumes",
+        FakeResponse::new(
+            200,
+            json!({ "items": volumes, "nextCursor": null, "watchCursor": null }),
+        ),
+    );
+}
+
 #[gpui_kit::test]
 async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
-    for operation in ["listDatabases", "listServices"] {
+    for operation in ["listDatabases", "listVolumes", "listServices"] {
         let list = last(&fixture, operation);
         assert!(
             list.path.contains(LAB) && list.path.contains(PROJECT),
@@ -105,8 +123,6 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
     for expected in [
         "orders, PostgreSQL, Connected to Example API",
         "cache, SQLite, Not connected",
-        words::INTENT,
-        words::INTENT_THEN,
         words::NEW,
         words::REFRESH_NAME,
         "Change service orders",
@@ -124,10 +140,197 @@ async fn the_databases_of_a_project_are_listed_with_their_service_by_name(cx: &m
 }
 
 #[gpui_kit::test]
+async fn the_volumes_of_a_project_show_who_uses_them_and_how_they_do(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    let tree = spoken(cx, window);
+    let unnamed = format!("volume-{}", &INDEX[INDEX.len() - 12..]);
+    for expected in [
+        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API".to_owned(),
+        format!("{unnamed}, volume of 2 GiB, Being made, not used by a service"),
+    ] {
+        assert!(tree.contains(&expected), "lacks {expected}: {tree}");
+    }
+
+    // One that goes says so once it is read again.
+    answer_reload(&fixture, common::databases());
+    let mut going = common::volumes()["items"][0].clone();
+    going["state"] = json!("deleting");
+    answer_volumes(&fixture, &[going]);
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, common::services()));
+    click(cx, window, "refresh-databases");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("volume of 10 GiB, Being removed"), "{tree}");
+    assert!(!tree.contains(&unnamed), "{tree}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.find(format!("volume-{UPLOADS}")).visible());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn the_bar_above_stays_on_one_line_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, Fixture::answer_databases).await;
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let title = window.find("screen-title").bounds();
+        assert!(title.size.height < px(40.), "{title:?}");
+        // The main action is still inside the window.
+        let action = window.find("new-database").bounds();
+        assert!(action.right() <= px(720.), "{action:?}");
+    });
+}
+
+#[gpui_kit::test]
+async fn the_long_name_of_the_only_project_is_cut_off_in_a_small_window(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        let mut only = common::projects()["items"][0].clone();
+        only["name"] = json!("Example ".repeat(12).trim());
+        fixture.api.reply(
+            "listProjects",
+            FakeResponse::new(
+                200,
+                json!({ "items": [only], "nextCursor": null, "watchCursor": null }),
+            ),
+        );
+        answer_reload(fixture, common::databases());
+        fixture.answer_volumes();
+        fixture
+            .api
+            .reply("listServices", FakeResponse::new(200, common::services()));
+    })
+    .await;
+    let mut context = VisualTestContext::from_window(window, cx);
+    context.simulate_resize(size(px(720.), px(480.)));
+    context.update(|window, cx| {
+        window.render_frame(cx);
+        let (title, name) = (
+            window.find("screen-title").bounds(),
+            window.find("project").bounds(),
+        );
+        // It keeps to one line of small text, beside a title that does too.
+        assert!(name.size.height < px(24.), "{name:?}");
+        assert!(name.size.width > px(24.), "{name:?}");
+        assert!(title.size.height < px(40.), "{title:?}");
+        let action = window.find("new-database").bounds();
+        assert!(action.right() <= px(720.), "{action:?}");
+    });
+}
+
+/// Example Website with its databases and volumes, and these services.
+fn answer_services(fixture: &Fixture, services: &[Value]) {
+    fixture.answer_projects();
+    answer_reload(fixture, common::databases());
+    fixture.answer_volumes();
+    fixture.api.reply(
+        "listServices",
+        FakeResponse::new(
+            200,
+            json!({ "items": services, "nextCursor": null, "watchCursor": null }),
+        ),
+    );
+}
+
+#[gpui_kit::test]
+async fn a_service_that_is_being_removed_keeps_its_volume_and_is_not_offered(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let mut leaving = common::services()["items"][0].clone();
+    leaving["state"] = json!("deleting");
+    // One that cannot be read does not hide the rest.
+    let unreadable = json!({ "id": "?", "state": "deleting" });
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        answer_services(
+            fixture,
+            &[
+                leaving,
+                unreadable,
+                common::service(WORKER, "Example Worker"),
+            ],
+        );
+    })
+    .await;
+    let tree = spoken(cx, window);
+    for expected in [
+        "/var/lib/uploads, volume of 10 GiB, In use, used by Example API (being removed)",
+        "orders, PostgreSQL, Connected to Example API (being removed)",
+    ] {
+        assert!(tree.contains(expected), "lacks {expected}: {tree}");
+    }
+    click(cx, window, format!("connect-{CACHE}"));
+    let form = spoken(cx, window);
+    assert!(form.contains("Example Worker"), "{form}");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find(format!("service-{WORKER}")).is_some());
+        assert!(window.try_find(format!("service-{SERVICE}")).is_none());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+async fn a_volume_that_no_service_holds_may_belong_to_a_virtual_machine(cx: &mut TestAppContext) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        answer_services(fixture, &[common::service(WORKER, "Example Worker")]);
+    })
+    .await;
+    let tree = spoken(cx, window);
+    let held = "volume of 10 GiB, Attached, a virtual machine may use it";
+    assert!(tree.contains(held), "{tree}");
+    // The service of this database is not in the list either.
+    assert!(tree.contains("which this project does not list"), "{tree}");
+}
+
+#[gpui_kit::test]
+async fn volumes_show_without_a_database_and_when_the_services_are_refused(
+    cx: &mut TestAppContext,
+) {
+    let fixture = Fixture::signed_in();
+    let (window, _) = on_databases(cx, &fixture, |fixture| {
+        fixture.answer_projects();
+        answer_reload(
+            fixture,
+            json!({ "items": [], "nextCursor": null, "watchCursor": null }),
+        );
+        fixture.answer_volumes();
+        fixture.api.reply(
+            "listServices",
+            FakeResponse::problem(403, "permission_denied"),
+        );
+    })
+    .await;
+    let tree = spoken(cx, window);
+    assert!(tree.contains("volume of 10 GiB, In use"), "{tree}");
+    // Who uses it is not known, so nothing says that nobody does.
+    assert!(!tree.contains(volume_words::UNUSED), "{tree}");
+    assert!(!tree.contains(words::EMPTY), "{tree}");
+    // It says why, and reads them again when asked.
+    let denied = errors::code(&ErrorCode::PermissionDenied);
+    assert!(tree.contains(denied.what.as_ref()), "{tree}");
+    fixture
+        .api
+        .reply("listServices", FakeResponse::new(200, common::services()));
+    click(cx, window, "reload");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("In use, used by Example API"), "{tree}");
+    assert!(!tree.contains(denied.what.as_ref()), "{tree}");
+}
+
+#[gpui_kit::test]
 async fn same_named_services_on_different_pages_include_their_ids(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, |fixture| {
         fixture.answer_projects();
+        fixture.answer_volumes();
         fixture.api.reply(
             "listDatabases",
             FakeResponse::new(
@@ -200,6 +403,7 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     settle(cx);
     fixture.answer_projects();
     let databases = fixture.api.reply_later("listDatabases");
+    answer_volumes(&fixture, &[]);
     fixture.api.reply(
         "listServices",
         FakeResponse::problem(403, "permission_denied"),
@@ -250,8 +454,9 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
         Some(true)
     );
 
-    // Refresh reads both again; the project now has no database, and its
-    // services can be read.
+    // Refresh reads all again; the project now keeps nothing, and its services
+    // can be read.
+    answer_volumes(&fixture, &[]);
     fixture.api.reply(
         "listDatabases",
         FakeResponse::new(
@@ -276,6 +481,7 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     assert!(matches!(state, LiveState::Loaded(ref services) if services.len() == 2));
 
     // A project with only deleting services has no eligible choice.
+    answer_volumes(&fixture, &[]);
     let mut retiring = common::service(WORKER, "Retiring");
     retiring["state"] = json!("deleting");
     fixture
@@ -298,6 +504,7 @@ async fn loading_empty_and_failed_reads_say_so_and_refresh_reads_again(cx: &mut 
     );
 
     // A project without services says so.
+    answer_volumes(&fixture, &[]);
     fixture
         .api
         .reply("listDatabases", FakeResponse::new(200, common::databases()));
@@ -326,6 +533,7 @@ async fn a_failed_read_of_the_databases_is_worded_and_tried_again(cx: &mut TestA
     let fixture = Fixture::signed_in();
     let (window, _) = on_databases(cx, &fixture, |fixture| {
         fixture.answer_projects();
+        fixture.answer_volumes();
         fixture.api.reply(
             "listDatabases",
             FakeResponse::problem(403, "permission_denied"),

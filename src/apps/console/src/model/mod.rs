@@ -27,3 +27,5 @@ pub mod session;
 pub mod specs;
 pub mod text;
 pub mod tone;
+#[path = "../storage/model/volumes.rs"]
+pub mod volumes;

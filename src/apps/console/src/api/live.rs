@@ -27,7 +27,7 @@ use super::{expired, Session};
 use crate::{
     bridge,
     model::{
-        databases::ServiceName,
+        databases::{ServiceName, UsedVolume},
         errors::{self, Wording},
         forms::{Bucket, PlacementQuery},
         live::LiveState,
@@ -568,14 +568,34 @@ decode!(
     VolumeResource
 );
 
-/// A service of a project, by its ID and name only. A service whose spec this
-/// version cannot read in full is still one that a database can be connected
-/// to, so the rest of it is not decoded.
+/// A service of a project, by its ID, its name and its volumes. A service whose
+/// spec this version cannot read in full is still one that a database can be
+/// connected to, so the rest of it is not decoded.
 impl Decode for ServiceName {
     fn decode(value: Value) -> Option<Self> {
         let id = value.get("id")?.as_str()?.parse().ok()?;
         let name = value.get("spec")?.get("name")?.as_str()?.to_owned();
-        Some(Self { id, name })
+        let containers = value.pointer("/spec/workload/config/containers");
+        let containers = containers.and_then(Value::as_array).into_iter().flatten();
+        let volumes = containers
+            .filter_map(|container| container.get("volumes")?.as_array())
+            .flatten()
+            .filter_map(|used| {
+                Some(UsedVolume {
+                    id: used.get("id")?.as_str()?.parse().ok()?,
+                    folder: used
+                        .get("destination")
+                        .and_then(Value::as_str)
+                        .map(Into::into),
+                })
+            })
+            .collect();
+        Some(Self {
+            id,
+            name,
+            leaving: false,
+            volumes,
+        })
     }
 }
 
@@ -1100,8 +1120,8 @@ pub fn reload_databases(organisation: Id, project: Id, cx: &mut App) {
     reload_project_list::<DatabaseResource>(organisation, project, cx);
 }
 
-/// The services of a project, by name, that a database can be connected to:
-/// `listServices`, every page, shared.
+/// The services of a project, by name, with those that are being removed, which
+/// still hold their volumes: `listServices`, every page, shared.
 pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<ServiceName>>> {
     shared_project_list(
         organisation,
@@ -1127,7 +1147,9 @@ pub fn services(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<
                             match item.get("state").and_then(Value::as_str) {
                                 Some("desired") => services
                                     .push(ServiceName::decode(item).ok_or_else(|| invalid(200))?),
-                                Some("deleting") => continue,
+                                // One that cannot be read must not hide the rest.
+                                Some("deleting") => services
+                                    .extend(ServiceName::decode(item).map(ServiceName::leave)),
                                 _ => return Err(invalid(200)),
                             }
                         }

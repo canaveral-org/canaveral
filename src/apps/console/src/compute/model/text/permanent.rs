@@ -12,6 +12,8 @@ use super::nodes;
 
 pub const ORGANISATION: &str = "Organisation";
 pub const PROJECT: &str = "Project";
+/// Why an operator cannot choose an organisation.
+pub const NOT_A_MEMBER: &str = "Only its members see its projects";
 pub const NO_ORGANISATION: [&str; 2] = [
     "You are not a member of any organisation, so there is no project to show.",
     "Ask an owner to invite you, then accept the invitation on the Account screen.",
