@@ -18425,6 +18425,7 @@ coverage:
       - job: core/console
         tests:
           - canaveral_console::project_canvas::tests::a_project_becomes_blocks_with_the_lines_that_exist
+          - canaveral_console::project_canvas::tests::a_secret_has_a_line_from_every_service_that_uses_it
           - canaveral_console::project_canvas::tests::what_is_gone_is_said_and_gets_no_line
           - canaveral_console::project_canvas::tests::an_address_says_whether_it_takes_traffic
           - canaveral_console::project_canvas::tests::a_hostname_does_as_its_claim_says
@@ -18466,6 +18467,10 @@ coverage:
           - project_canvas::a_move_that_was_not_saved_gives_way_to_a_later_one
           - project_canvas::every_admin_sees_the_blocks_where_they_were_put
           - project_canvas::a_cluster_that_keeps_no_places_says_so_after_a_move
+          - project_canvas::secrets::a_secret_says_who_uses_it_and_gets_a_new_value
+          - project_canvas::secrets::only_a_secret_that_no_service_uses_is_deleted
+          - project_canvas::secrets::a_moved_secret_is_not_saved_and_says_so
+          - project_canvas::secrets::the_canvas_works_where_secrets_are_not_shown
           - canaveral_console::project_canvas::places::tests::the_first_move_saves_every_block_and_a_later_one_only_itself
           - canaveral_console::project_canvas::places::tests::nothing_is_saved_before_the_arrangement_of_others_is_known
           - canaveral_console::project_canvas::places::tests::a_first_move_gives_way_where_others_arranged_blocks_meanwhile
