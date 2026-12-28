@@ -265,21 +265,29 @@ sleep 15
 report calm "$calm"
 jq -e 'length == 4 and all(.[]; .failed == 0)' <<<"$seen" >/dev/null || fail 'visits failed before a machine was lost'
 
+# A visitor who tries the next address keeps getting pages, and so does one of
+# each address that has power all the time.
+others_answer() { # INDEX of the machine without power
+  jq -e --arg lost "$(address "$1")" '
+    all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null
+}
 lose() { # INDEX NAME
-  local since back
+  local since dark back
   since=$(milliseconds)
   power_cut "$1"
   machines[$1]=''
+  dark=$(milliseconds)
   # Longer than the lease of a container and the margin after it.
   sleep "${CNV_LOSS_SECONDS:-130}"
   report "$2 lost" "$since"
-  # A visitor who tries the next address keeps getting pages, and so does one
-  # of each address that is left. The lost address answers nobody.
-  jq -e --arg lost "$(address "$1")" '
-    (.[$lost] | .failed == .requests) and
-    all(del(.[$lost])[]; .longestGapMs < 10000 and .failed * 5 < .requests)' <<<"$seen" >/dev/null ||
-    fail "the app stopped answering without host $1"
+  others_answer "$1" || fail "the app stopped answering without host $1"
+  # The lost address answers nobody from the moment its machine is dark.
+  visit report "$addresses" "$scratch/visits" "$dark" "$(milliseconds)" |
+    jq -e --arg lost "$(address "$1")" '.[$lost] | .failed == .requests' >/dev/null ||
+    fail "the address of host $1 still answered"
   printf '{"phase":"%s lost","web":%s,"api":%s}\n' "$2" "$(copies "$web")" "$(copies "$backend")"
+  # Each machine had one copy of web, and a copy without power is not ready.
+  ready "$web" 2 || fail "not two ready copies of web without host $1"
   back=$(milliseconds)
   return_power "$1"
   wait_for "host $1 to serve again" 240 every_address
@@ -288,6 +296,7 @@ lose() { # INDEX NAME
   wait_for "the hostname on host $1" 60 all_serve
   printf '{"phase":"%s back","seconds":%s}\n' "$2" "$((($(milliseconds) - back) / 1000))"
   report "$2 back" "$back"
+  others_answer "$1" || fail "the app stopped answering while host $1 came back"
   running >"$scratch/running"
   [[ $(wc -l <"$scratch/running") == 5 ]] || fail "not five containers: $(cat "$scratch/running")"
   kill -0 "$visitors" 2>/dev/null || fail 'the visitors stopped'
