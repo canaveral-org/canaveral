@@ -225,6 +225,7 @@ fn service_spec(entry: &ServiceEntry) -> ServiceSpec {
                 architecture: entry.architecture.as_str().into(),
                 replicas: entry.copies,
                 containers: vec![container],
+                stopped: None,
             },
         },
     }

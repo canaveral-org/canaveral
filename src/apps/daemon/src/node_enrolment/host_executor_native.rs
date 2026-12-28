@@ -785,6 +785,7 @@ async fn run(case: Case) {
                                 }]
                             }),
                         }],
+                        stopped: false,
                     }),
                 }),
             },
@@ -1430,6 +1431,7 @@ async fn run(case: Case) {
                     ]),
                     environment: None,
                 }],
+                stopped: false,
             }),
         }),
     };
