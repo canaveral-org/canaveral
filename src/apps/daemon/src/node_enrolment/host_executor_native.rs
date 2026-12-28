@@ -305,7 +305,12 @@ impl Drop for FixtureProcess {
 }
 
 fn all_features() -> std::collections::BTreeSet<String> {
-    SERVICE_FEATURES.map(String::from).into()
+    let daemon = [canaverald::CONTROL_CHANGE_FEATURE];
+    SERVICE_FEATURES
+        .iter()
+        .chain(&daemon)
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -663,7 +668,9 @@ async fn run(case: Case) {
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
     let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
+    let changes = ChangeSignal::default();
     let serve = |socket| {
+        let changes = changes.clone();
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
         let clients = Arc::clone(&client_relay);
@@ -692,7 +699,7 @@ async fn run(case: Case) {
                     &control_state,
                     true,
                     600,
-                    None,
+                    Some(changes),
                     receiver,
                 )
                 .await;
@@ -1021,12 +1028,16 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports = crate::remote_placement::ImageResolver::open(
-        (!managed).then_some(catalogue.as_path()),
-        local.path(),
-    )
-    .unwrap();
-    imports.fixture_ca = Some(ca.clone());
+    let resolver = || {
+        let mut images = crate::remote_placement::ImageResolver::open(
+            (!managed).then_some(catalogue.as_path()),
+            local.path(),
+        )
+        .unwrap();
+        images.fixture_ca = Some(ca.clone());
+        images
+    };
+    let imports = resolver();
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
         after: None,
@@ -1124,7 +1135,7 @@ async fn run(case: Case) {
         } else {
             120
         });
-        tokio::time::timeout(bound, async {
+        let passes = async {
             loop {
                 assert!(
                     worker
@@ -1209,10 +1220,6 @@ async fn run(case: Case) {
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
                     .await
                     .is_ok();
-                planner
-                    .step(&fixture.store, true, Some(&imports), None)
-                    .await
-                    .unwrap();
                 let due = match asks.as_slice() {
                     [_, _] => {
                         mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
@@ -1292,6 +1299,16 @@ async fn run(case: Case) {
                     }
                 }
                 tokio::time::sleep(host_member.next_pause(passed)).await;
+            }
+        };
+        // Control keeps its own pace, as it does in the daemon.
+        let images = resolver();
+        let control =
+            crate::remote_placement::run(&fixture.store, controller, true, images, Some(&changes));
+        tokio::time::timeout(bound, async {
+            tokio::select! {
+                () = passes => {}
+                () = control => unreachable!("control stopped placing"),
             }
         })
         .await

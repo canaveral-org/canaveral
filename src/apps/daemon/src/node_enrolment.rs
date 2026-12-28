@@ -44,10 +44,12 @@ mod output;
 pub(crate) mod placement;
 mod promise;
 mod renewal;
+pub(crate) mod simulators;
 #[cfg(any(target_os = "linux", test))]
 pub(crate) mod supervisor;
+pub(crate) mod system;
 pub(crate) use control::replica::{BootstrapReplica, ReplicaTransport, BOOTSTRAP_FILE};
-pub(crate) use control::{listen, loss_detector, run_local_mesh, Listener};
+pub(crate) use control::{listen, loss_detector, reports_from_its_store, run_local_mesh, Listener};
 #[cfg(test)]
 use member::recover_fixture;
 pub(crate) use member::{join, lock_directory, lock_state, run_member, Join, MemberState};
@@ -300,6 +302,9 @@ enum Request {
         /// The machine's own clock, in Unix seconds.
         now: u64,
     },
+    SystemV1 {
+        system: Box<canaverald::node_system::System>,
+    },
     MicroVmV1 {
         poll: microvm::Poll,
     },
@@ -309,6 +314,9 @@ enum Request {
     },
     ModelsV1 {
         request: models::Request,
+    },
+    SimulatorsV1 {
+        poll: simulators::Poll,
     },
 }
 
@@ -329,8 +337,10 @@ impl Request {
             | Self::OutputPollV2 { .. }
             | Self::MicroVmAgentV1 { .. }
             | Self::MicroVmV1 { .. }
+            | Self::SimulatorsV1 { .. }
             | Self::ClientPollV1
             | Self::MetricsV1 { .. }
+            | Self::SystemV1 { .. }
             | Self::ModelsV1 { .. } => Err(crypto_error()),
         }
     }
@@ -421,12 +431,18 @@ enum Reply {
         /// And call again after this long.
         seconds: u64,
     },
+    SystemOfferV1 {
+        request: Option<canaverald::node_system::Request>,
+    },
     MicroVmV1 {
         leases: microvm::Leases,
     },
     MicroVmAgentV1 {},
     ModelsV1 {
         reply: models::Reply,
+    },
+    SimulatorsV1 {
+        leases: microvm::Leases,
     },
 }
 

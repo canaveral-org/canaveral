@@ -58,10 +58,10 @@ pub use canaveral_domain_cluster::{
     MAX_MAINTENANCE_DURATION_NS, MAX_NODE_RESERVATIONS, MESH_ENDPOINT_PREFIX,
 };
 pub use canaveral_domain_environment::{
-    BulkLeaseRefusal, EphemeralAdmission, EphemeralHoldGrant, EphemeralImage, EphemeralKind,
-    EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy, EphemeralPreemption,
-    EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState, ImageSource, LeaseScope,
-    LeaseTarget, NetworkAccess,
+    BulkLeaseRefusal, EphemeralAdmission, EphemeralChoice, EphemeralHoldGrant, EphemeralImage,
+    EphemeralKind, EphemeralLease, EphemeralNotice, EphemeralOffer, EphemeralPolicy,
+    EphemeralPreemption, EphemeralRequest, EphemeralScope, EphemeralSpec, EphemeralState,
+    ImageSource, LeaseScope, LeaseTarget, NetworkAccess, SIMULATOR_RESOURCES,
 };
 pub use canaveral_domain_identity::{
     authorise, authorise_under, operator_decision, Account, Action, Actor, CanvasKind, CanvasPlace,
@@ -105,6 +105,7 @@ pub use cluster_records::{
     ExecutionLossBounds, LossTimingProfile, LossTimingProvenance, MeshDrainBounds,
     ProtectedHostLiveness, ProtectedHostLoss, RelayAuthority,
 };
+pub use container::EXECUTOR_CONTROL_CHANGE_FEATURE;
 pub use container::{
     absolute_guest_path, container_launch_digest, environment_name_valid, environment_value_valid,
     plan_lost, plan_visit, process_arguments_valid, process_items_valid,

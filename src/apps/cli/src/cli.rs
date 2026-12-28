@@ -45,6 +45,8 @@ mod model;
 #[path = "access/operators.rs"]
 mod operators;
 mod output;
+#[path = "cluster/overview.rs"]
+mod overview;
 #[path = "compute/permanent.rs"]
 mod permanent;
 #[path = "cluster/recovery_key.rs"]
@@ -60,6 +62,8 @@ mod run;
 mod secret;
 #[path = "compute/service_image.rs"]
 mod service_image;
+#[path = "compute/simulator.rs"]
+mod simulator;
 #[path = "compute/stack.rs"]
 mod stack;
 #[path = "access/upgrade_preview.rs"]
@@ -219,6 +223,13 @@ enum Operation {
         #[command(subcommand)]
         command: ephemeral::Environment,
     },
+    /// Borrow an iPhone or iPad simulator on a Mac, and give it back.
+    Simulator {
+        #[command(flatten)]
+        place: Place,
+        #[command(subcommand)]
+        command: simulator::Simulator,
+    },
     /// Choose the organisation and project that commands use when none is named.
     #[command(after_help = "Example:\n  canaveral use acme shop")]
     Use(context::Use),
@@ -227,6 +238,11 @@ enum Operation {
         #[command(subcommand)]
         command: link::Cluster,
     },
+    /// Show the machines, every service with its ready copies, and what waits.
+    ///
+    /// In a pipe or with --json it prints the installation, its nodes and the
+    /// daemon's diagnostics.
+    #[command(after_help = "Example:\n  canaveral status")]
     Status,
     /// Preview project role changes from v0.10.0-rc.1 before upgrading.
     ///
@@ -335,12 +351,14 @@ impl Args {
         let listing = match &self.command {
             Operation::Openapi => return View::Document,
             Operation::Use(_) => return View::Sentence(context::sentence),
+            Operation::Status => return View::Text(overview::show),
             Operation::RecoveryKey { command } if command.prints_document() => {
                 return View::Document
             }
             Operation::Node { command } => command.listing(),
             Operation::JoinToken { command } => command.listing(),
             Operation::Environment { command, .. } => command.listing(),
+            Operation::Simulator { command, .. } => command.listing(),
             Operation::Org { command } => command.listing(),
             Operation::Member {
                 project, command, ..
@@ -455,6 +473,8 @@ pub enum Failure {
     /// A daemon from before the role was renamed does not know `admin`.
     AdminRoleRefused(Refusal),
     UpgradePreviewIncomplete(Value),
+    /// A machine did not do what was asked. Holds its receipt.
+    Machine(Value),
     CurrentVersion {
         refusal: Refusal,
         version: u64,
@@ -478,6 +498,8 @@ pub enum Failure {
     Image(String),
     /// The command in a microVM ended with this code. It said the rest itself.
     Command(u8),
+    /// No Mac lends the simulator. Says which ones there are.
+    Simulator(String),
     Network,
     /// The server's certificate was refused, so nothing was sent.
     Certificate(CertificateProblem),
@@ -485,6 +507,9 @@ pub enum Failure {
     /// been applied.
     Uncertain {
         operation_id: Option<Uuid>,
+        /// The start of the machine that the change was for. A repeat must name
+        /// it, or it would be a new change after a restart.
+        boot_id: Option<Uuid>,
         status: Option<u16>,
         refusal: Option<Box<Refusal>>,
         /// What the change was for, when the command gave its name.
@@ -535,12 +560,17 @@ impl Failure {
         match self {
             Self::Command(code) => *code,
             Self::UpgradePreviewIncomplete(_) => 9,
+            Self::Machine(receipt) => match receipt["outcome"].as_str() {
+                Some("undelivered") => 7,
+                _ => 5,
+            },
             Self::UnknownName { .. } => 4,
             Self::Network | Self::Certificate(_) | Self::ControlLeader(_) => 7,
             Self::Local(_)
             | Self::Guide(_)
             | Self::Image(_)
             | Self::SharedName { .. }
+            | Self::Simulator(_)
             | Self::StackFile { .. } => 2,
             Self::StackBlocked | Self::StackNeedsYes | Self::StackStopped { cause: None, .. } => 5,
             Self::StackMissing(_) => 4,
@@ -568,6 +598,9 @@ impl Failure {
             | Self::LastProjectAdmin(refusal)
             | Self::AdminRoleRefused(refusal) => refusal.json(),
             Self::UpgradePreviewIncomplete(report) => report.clone(),
+            Self::Machine(receipt) => json!({
+                "code": "machine_not_changed", "title": self.to_string(), "outcome": receipt["outcome"],
+            }),
             Self::CurrentVersion { refusal, version } => {
                 let mut problem = refusal.json();
                 problem["etag"] = json!(format!("\"{version}\""));
@@ -586,6 +619,7 @@ impl Failure {
             }
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
                 named,
@@ -595,6 +629,9 @@ impl Failure {
                     "code": "outcome_unknown", "title": self.to_string(), "operationId": operation_id,
                     "status": status, "apiCode": refusal.as_ref().map(|refusal| refusal.code.as_str()),
                 });
+                if let Some(id) = boot_id {
+                    problem["bootId"] = json!(id);
+                }
                 if let Some(id) = named {
                     problem["resourceId"] = json!(id);
                 }
@@ -646,6 +683,11 @@ impl fmt::Display for Failure {
                 let pretty = serde_json::to_string_pretty(report).map_err(|_| fmt::Error)?;
                 out.write_str(&pretty)
             }
+            Self::Machine(receipt) => out.write_str(
+                receipt["message"]
+                    .as_str()
+                    .unwrap_or("the machine gave an answer that this version does not know"),
+            ),
             Self::LastProjectAdmin(refusal) => write!(
                 out,
                 "A project needs at least one admin ({}). Make someone else an admin first.",
@@ -676,7 +718,7 @@ impl fmt::Display for Failure {
                 )?;
                 ids.iter().try_for_each(|id| write!(out, " {id}"))
             }
-            Self::Image(message) => out.write_str(message),
+            Self::Image(message) | Self::Simulator(message) => out.write_str(message),
             Self::Command(code) => write!(out, "the command ended with code {code}"),
             Self::StackFile { problems } => {
                 for (index, (_, message)) in problems.iter().enumerate() {
@@ -728,6 +770,7 @@ impl fmt::Display for Failure {
             }),
             Self::Uncertain {
                 operation_id,
+                boot_id,
                 status,
                 refusal,
                 named,
@@ -739,16 +782,20 @@ impl fmt::Display for Failure {
                     (None, None) => out.write_str("Canaveral did not answer")?,
                 }
                 out.write_str(" before it confirmed the change, so the change may have been applied (outcome_unknown). ")?;
-                match (operation_id, named) {
-                    (Some(operation), Some(id)) => write!(
+                match (operation_id, named, boot_id) {
+                    (Some(id), _, Some(boot_id)) => write!(
+                        out,
+                        "Repeat the same command with --operation-id {id} --boot-id {boot_id}: the machine then does it at most once."
+                    ),
+                    (Some(operation), Some(id), None) => write!(
                         out,
                         "Repeat the same command with the ID {id} in place of the name and with --operation-id {operation} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (Some(id), None) => write!(
+                    (Some(id), None, None) => write!(
                         out,
                         "Repeat the same command with --operation-id {id} within 24 hours: Canaveral then applies it at most once and reports the outcome."
                     ),
-                    (None, _) => return out.write_str("Read the current state before you repeat it."),
+                    (None, ..) => return out.write_str("Read the current state before you repeat it."),
                 }?;
                 match (led.organisation, led.project) {
                     (Some(organisation), Some(project)) => write!(
@@ -844,6 +891,7 @@ impl From<Error> for Failure {
                 return Self::Uncertain {
                     // Sign-in, setup and sign-out cannot be repeated with their ID.
                     operation_id: uncertain.operation_id.filter(|_| uncertain.can_retry()),
+                    boot_id: None,
                     status: uncertain.cause.status(),
                     refusal: refusal(&error).map(Box::new),
                     named: None,
@@ -1204,6 +1252,10 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
             api.send(client.get_project_work_queue(scope.organisation, scope.project))
                 .await?
         }
+        Operation::Simulator { place, command } => {
+            let scope = place.resolve(&api).await?;
+            command.run(&api, scope.organisation, scope.project).await?
+        }
         Operation::UpgradePreview { organisation } => {
             upgrade_preview::run(&api, organisation).await?
         }
@@ -1220,6 +1272,7 @@ pub async fn run(args: Args) -> Result<Option<Value>, Failure> {
                 .await?
         }
         Operation::Cluster { .. } => unreachable!(),
+        Operation::Status if api.person => overview::read(&api).await?,
         Operation::Status => {
             let installation = api.send(client.get_installation()).await?;
             let nodes = api.send(client.list_nodes(ListOptions::default())).await?;

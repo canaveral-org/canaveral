@@ -16,6 +16,13 @@ use std::{
 use uuid::Uuid;
 
 const SCAN_INTERVAL: Duration = Duration::from_secs(2);
+/// How long the controller waits after it hears that a replacement can go
+/// on, so changes that come together cost one scan.
+const PROMPT_DELAY: Duration = Duration::from_millis(250);
+/// The prompted scans the controller may do ahead of its ordinary ones: ten
+/// seconds of them. Each ordinary scan gives one back, so however many copies
+/// end or keep ending, it soon scans at most twice as often as at rest.
+const PROMPTED_SCANS: u32 = 40;
 /// A replica's next execution waits out the restart back-off that control
 /// records for an exit it counts. Logged once when this controller first
 /// finds the slot held, and once with the held time when it no longer is.
@@ -227,6 +234,19 @@ async fn propose_command(
     }
 }
 
+/// Whether the controller has a next step to take once `action` is committed.
+/// A report that a copy still runs is not one: those come all the time.
+fn prompts_placement(action: &RemotePlacement) -> bool {
+    match action {
+        RemotePlacement::Reserve { .. } | RemotePlacement::Release { .. } => true,
+        RemotePlacement::Report { progress, .. } => matches!(
+            progress.result,
+            RemoteResult::Exited { .. } | RemoteResult::Absent | RemoteResult::Refused { .. }
+        ),
+        _ => false,
+    }
+}
+
 pub(crate) async fn submit_at(
     store: &SqliteStore,
     replicated: bool,
@@ -235,6 +255,7 @@ pub(crate) async fn submit_at(
     signal: Option<&ChangeSignal>,
     time: PlacementTime,
 ) -> Result<Applied, Failure> {
+    let prompts = prompts_placement(&action);
     let command = Command::V2(CommandV2 {
         actor: Actor::Internal,
         at: 0,
@@ -253,6 +274,9 @@ pub(crate) async fn submit_at(
     }
     if let Some(signal) = signal {
         signal.notify();
+        if prompts {
+            signal.notify_placement();
+        }
     }
     Ok(applied)
 }
@@ -985,6 +1009,43 @@ pub(crate) async fn activate_vm_dispatch(store: &SqliteStore) {
     }
 }
 
+/// When the placement controller scans: every [`SCAN_INTERVAL`], and in
+/// between when a replacement can go on.
+struct ScanTurns {
+    ticks: tokio::time::Interval,
+    prompted: u32,
+}
+
+impl ScanTurns {
+    fn new() -> Self {
+        let mut ticks = tokio::time::interval(SCAN_INTERVAL);
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        Self {
+            ticks,
+            prompted: PROMPTED_SCANS,
+        }
+    }
+
+    async fn next(&mut self, signal: Option<&ChangeSignal>) {
+        let prompt = async {
+            match signal {
+                Some(signal) => signal.placement_notified().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = self.ticks.tick() => {
+                self.prompted = PROMPTED_SCANS.min(self.prompted + 1);
+            }
+            () = prompt, if self.prompted > 0 => {
+                self.prompted -= 1;
+                tokio::time::sleep(PROMPT_DELAY).await;
+            }
+        }
+    }
+}
+
 pub(crate) async fn run(
     store: &SqliteStore,
     controller: NodeActor,
@@ -993,10 +1054,13 @@ pub(crate) async fn run(
     signal: Option<&ChangeSignal>,
 ) {
     let mut reconciler = PlacementReconciler::new(controller);
-    let mut ticks = tokio::time::interval(SCAN_INTERVAL);
-    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut turns = ScanTurns::new();
     loop {
-        ticks.tick().await;
+        turns.next(signal).await;
+        // The other voters cannot place anything.
+        if replicated && store.leader_command_authority().await.is_err() {
+            continue;
+        }
         for _ in 0..64 {
             if !matches!(
                 reconciler
@@ -1012,6 +1076,53 @@ pub(crate) async fn run(
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test(start_paused = true)]
+    async fn a_prompt_brings_the_next_scan_forward_and_rest_keeps_its_pace() {
+        let signal = ChangeSignal::default();
+        let mut turns = ScanTurns::new();
+        let start = tokio::time::Instant::now();
+        // At rest: a change that is no step of a replacement wakes nothing.
+        for scan in 0..5 {
+            signal.notify();
+            turns.next(Some(&signal)).await;
+            assert_eq!(start.elapsed(), SCAN_INTERVAL * scan);
+        }
+        // Copies that end together are one scan, and the ordinary scans keep
+        // their times.
+        for _ in 0..100 {
+            signal.notify_placement();
+        }
+        turns.next(Some(&signal)).await;
+        assert_eq!(start.elapsed(), SCAN_INTERVAL * 4 + PROMPT_DELAY);
+        turns.next(Some(&signal)).await;
+        assert_eq!(start.elapsed(), SCAN_INTERVAL * 5);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn copies_that_keep_ending_do_not_keep_the_controller_scanning() {
+        let signal = ChangeSignal::default();
+        let mut turns = ScanTurns::new();
+        let start = tokio::time::Instant::now();
+        let mut scans = Vec::new();
+        while start.elapsed() < Duration::from_secs(120) {
+            signal.notify_placement();
+            turns.next(Some(&signal)).await;
+            scans.push(start.elapsed());
+        }
+        let within = |from, to| {
+            let (from, to) = (Duration::from_secs(from), Duration::from_secs(to));
+            scans.iter().filter(|at| (from..to).contains(*at)).count()
+        };
+        assert!(within(0, 10) > 30, "{}", within(0, 10));
+        // Once the allowance is spent: one prompted scan for each ordinary one.
+        assert!(within(60, 120) <= 60, "{}", within(60, 120));
+        // A quiet spell gives it back.
+        for _ in 0..PROMPTED_SCANS {
+            turns.next(None).await;
+        }
+        assert_eq!(turns.prompted, PROMPTED_SCANS);
+    }
+
     use super::images::{
         IMAGE_LOOKUP_TIMEOUT, IMAGE_RETRY_CAP, IMAGE_RETRY_INITIAL, MAX_IMAGE_LOOKUPS,
         SETTLED_RETRY_CAP, SETTLED_RETRY_INITIAL,

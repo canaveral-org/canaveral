@@ -322,7 +322,7 @@ impl HostCredential {
         let stream = member::connect(&[self.endpoint], &authorities, Some((&key, &self.issued)))
             .await
             .unwrap_or_else(|_| panic!("the host could not authenticate to Control"));
-        let voter = member::placement_server(
+        let voter = member::placement_voter(
             &stream,
             self.installation,
             &authorities,

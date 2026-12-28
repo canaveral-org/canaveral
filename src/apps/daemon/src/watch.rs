@@ -35,33 +35,52 @@ const READ_LIMIT: Duration = Duration::from_secs(2);
 /// Coalesces committed changes and wakes idle streams. A writer outside the
 /// HTTP adapter must notify after a proposal so its changes can be observed.
 #[derive(Clone, Debug)]
-pub struct ChangeSignal(watch::Sender<()>);
+pub struct ChangeSignal {
+    changes: watch::Sender<()>,
+    placement: Arc<tokio::sync::Notify>,
+}
 
 impl Default for ChangeSignal {
     fn default() -> Self {
-        Self(watch::channel(()).0)
+        Self::from(watch::channel(()).0)
     }
 }
 
 impl ChangeSignal {
     pub fn notify(&self) {
-        self.0.send_replace(());
+        self.changes.send_replace(());
+    }
+
+    /// Tell the placement controller that a replacement can go on: a copy
+    /// ended, or a step it waits for was committed. Several of these before
+    /// it looks are one.
+    pub fn notify_placement(&self) {
+        self.placement.notify_one();
+    }
+
+    /// Wait for [`Self::notify_placement`]. Only the placement controller
+    /// waits here, and one that came while it was busy is not lost.
+    pub async fn placement_notified(&self) {
+        self.placement.notified().await;
     }
 
     /// Subscribe to committed store changes and re-read the relevant snapshot.
     pub fn subscribe(&self) -> watch::Receiver<()> {
-        self.0.subscribe()
+        self.changes.subscribe()
     }
 
     /// The same signal as the sender Access notifies and subscribes to.
     pub fn sender(&self) -> watch::Sender<()> {
-        self.0.clone()
+        self.changes.clone()
     }
 }
 
 impl From<watch::Sender<()>> for ChangeSignal {
     fn from(sender: watch::Sender<()>) -> Self {
-        Self(sender)
+        Self {
+            changes: sender,
+            placement: Arc::default(),
+        }
     }
 }
 
@@ -403,7 +422,7 @@ async fn serve_watch<S: Store>(
                 if at >= expires_at {
                     break;
                 }
-                tokio::time::sleep(Duration::from_secs(expires_at - at)).await;
+                tokio::time::sleep(committed_seconds(expires_at - at)).await;
             }
         } else {
             std::future::pending::<()>().await;

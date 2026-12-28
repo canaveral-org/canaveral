@@ -172,10 +172,17 @@ impl NewServiceScreen {
 
     /// Someone goes to another screen, or closes the panel that this is in. A
     /// service that was made meanwhile does not take them to its screen.
-    pub fn leave(&mut self) {
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
         self.showing = false;
-        let made = self.made.take();
-        self.unseen = self.unseen.or(made);
+        if let Some(made) = self.made.take() {
+            self.unseen = Some(made);
+            cx.notify();
+        }
+    }
+
+    /// Whether the service was asked for, and nobody knows yet what came of it.
+    pub fn is_sending(&self) -> bool {
+        matches!(self.stage, Stage::Sending)
     }
 
     /// The service that was made while nobody saw the form, once.

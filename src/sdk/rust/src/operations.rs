@@ -265,6 +265,9 @@ macro_rules! operations {
         )+
 
         impl $crate::CanaveralClient {$(
+            #[doc = concat!("The route of [`Self::", stringify!($name), "`].")]
+            pub const $route: $crate::Route = $crate::generated::routes::$route;
+
             $(#[$doc])*
             pub fn $name(
                 &self
