@@ -1,8 +1,10 @@
+mod guest;
 mod ingress;
 mod internet;
 mod routed;
 mod upstream;
 
+pub use guest::GuestLink;
 pub use internet::{Internet, InternetPath, InternetTools};
 
 use crate::dns_tcp::Answer;

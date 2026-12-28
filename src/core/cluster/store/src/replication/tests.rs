@@ -4416,6 +4416,16 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
             CommandRules::ServiceStop,
         ),
         (
+            serde_json::json!({"service_clients": {"command": bare}}),
+            None,
+            CommandRules::ServiceClients,
+        ),
+        (
+            serde_json::json!({"service_clients": {"forwarded_by": peer_value, "command": bare}}),
+            Some(peer),
+            CommandRules::ServiceClients,
+        ),
+        (
             serde_json::json!({"route_redirects": {"command": bare}}),
             None,
             CommandRules::RouteRedirects,
@@ -4447,7 +4457,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         (Prepared::proposed(command.clone(), Some(peer)), Some(peer)),
     ] {
         assert!(
-            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::RouteRedirects, .. } if forwarded_by == origin)
+            matches!(new, Prepared::Command { forwarded_by, rules: CommandRules::ServiceClients, .. } if forwarded_by == origin)
         );
     }
     // A rule this version does not know is refused, not read as an earlier one.
@@ -4458,6 +4468,7 @@ fn an_entry_carries_the_project_rule_it_was_proposed_under() {
         serde_json::json!({"service_inputs": {"command": bare, "later": true}}),
         serde_json::json!({"service_stop": {"command": bare, "later": true}}),
         serde_json::json!({"route_redirects": {"command": bare, "later": true}}),
+        serde_json::json!({"service_clients": {"command": bare, "later": true}}),
     ] {
         assert!(serde_json::from_value::<Prepared>(unknown).is_err());
     }
@@ -5721,6 +5732,46 @@ async fn slow_snapshot_install_keeps_channel_live_and_rechecks_removed_peer() {
         REFUSED,
         "seed {seed}: accepted snapshot acknowledgement from removed peer"
     );
+    group.close().await;
+}
+
+/// The leader times how long each other node takes to store a write. One that
+/// takes too long gets no vote until its latest writes are quick again.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_stores_writes_too_slowly_gets_no_vote() {
+    let group = Group::start_config(184, 4, 3, GateMode::Test, true).await;
+    let leader = group.node(0);
+    let learner = group.id(3);
+    let mut version = 1;
+    for (one_way, writes, blocker) in [(80, 12, Some(PromotionBlocker::SlowWrites)), (25, 32, None)]
+    {
+        let one_way = Duration::from_millis(one_way);
+        group.network.set_latency(group.id(0), learner, one_way);
+        group.network.set_latency(learner, group.id(0), one_way);
+        for _ in 0..writes {
+            leader.propose(edit(version)).await.unwrap();
+            version += 1;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let progress = leader.view().await.unwrap().progress[&learner];
+        let took = progress.write_time.unwrap();
+        assert!((2 * one_way..3 * one_way).contains(&took), "{took:?}");
+        assert_eq!(progress.promotion_blocker, blocker);
+    }
+    // Only the leader sends writes.
+    let follower = group.node(1).view().await.unwrap();
+    assert_eq!(follower.progress[&learner].write_time, None);
+
+    // An answer that comes too late counts as the whole wait.
+    let late = Duration::from_millis(crate::raft::RPC_DEADLINE_MS);
+    group.network.set_latency(learner, group.id(0), 2 * late);
+    for _ in 0..12 {
+        leader.propose(edit(version)).await.unwrap();
+        version += 1;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let progress = leader.view().await.unwrap().progress[&learner];
+    assert_eq!(progress.write_time, Some(late));
     group.close().await;
 }
 

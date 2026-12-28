@@ -220,7 +220,7 @@ pub fn arrange(
     let mut rest = Map {
         blocks: map.blocks.clone(),
         lines: map.lines.clone(),
-        facts: BTreeMap::new(),
+        ..Map::default()
     };
     // Each block that gets a place may be what the next one is joined to.
     loop {
