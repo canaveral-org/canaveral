@@ -637,10 +637,12 @@ async fn an_agent_pauses_its_microvm_and_finds_its_files_after_a_restart() {
     agent.call("environment_request", request).await.unwrap();
     let id = id.to_string();
     let ready = cluster.until(&id, "ready").await;
-    // Nothing here writes the disk by itself. The last program saves its work
-    // only when it is asked to end.
+    // Nothing here writes the disk by itself. One program outlives its command
+    // in a session of its own, and saves its work only when it is asked to end.
     let script = "echo kept > notes.txt; \
-        (trap 'echo saved > work.txt; exit' TERM; while :; do sleep 1; done) & \
+        setsid sh -c 'trap \"echo saved > work.txt; exit\" TERM; touch listens; \
+            while :; do sleep 1; done' < /dev/null > /dev/null 2>&1 & \
+        until [ -e listens ]; do sleep 1; done; \
         cat /proc/sys/kernel/random/boot_id";
     let first = agent.shell(&ready, script).await;
     assert_eq!(cluster.engines().len(), 1);
