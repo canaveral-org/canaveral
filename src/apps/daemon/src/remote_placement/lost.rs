@@ -267,6 +267,8 @@ mod tests {
         controller: NodeActor,
         hosts: Vec<NodeActor>,
         service: Object,
+        /// When the hosts last reported, in seconds on the clock of control.
+        reported: u64,
         reconciler: PlacementReconciler,
         /// The running executions and the lease granted to each.
         running: BTreeMap<u16, (PermanentWork, Uuid)>,
@@ -298,6 +300,7 @@ mod tests {
                     },
                     id: Uuid::from_u128(0x5e),
                 },
+                reported: 10,
                 reconciler: PlacementReconciler::new_at(controller, at(10)),
                 running: BTreeMap::new(),
                 _directory: directory,
@@ -316,7 +319,7 @@ mod tests {
                 failure: None,
             };
             cluster.remote(resolve).await.unwrap();
-            cluster.attest().await;
+            cluster.attest(10).await;
             for _ in 0..4 {
                 cluster.pass(10).await;
             }
@@ -407,8 +410,9 @@ mod tests {
             }
         }
 
-        /// Every host is reachable for the next five seconds.
-        async fn attest(&self) {
+        /// Every host is reachable for five seconds from `seconds` on.
+        async fn attest(&mut self, seconds: u64) {
+            self.reported = seconds;
             for &node in &self.hosts {
                 let View::Clock(clock) = self.read(Actor::Internal, QueryKind::Clock).await else {
                     panic!("no clock")
@@ -417,7 +421,7 @@ mod tests {
                     node,
                     identity_revision: self.node(node).await.cluster.identity.revision,
                     expires_at: clock + 5,
-                    observed: at(10),
+                    observed: at(seconds),
                 };
                 self.remote(attest).await.unwrap();
             }
@@ -449,7 +453,7 @@ mod tests {
                 self.controller,
                 action,
                 None,
-                at(10),
+                at(self.reported),
             )
             .await
         }
@@ -726,7 +730,7 @@ mod tests {
                 draining: true,
             };
             cluster.change(cluster.operator, Some(version), drain).await;
-            cluster.attest().await;
+            cluster.attest(20).await;
             for _ in 0..4 {
                 cluster.pass(20).await;
             }
@@ -740,7 +744,7 @@ mod tests {
                 assert_eq!(cluster.execution(EXTRA).await.permit, Some(extra.permit));
                 assert!(cluster.leased(lease).await);
             }
-            cluster.attest().await;
+            cluster.attest(100 + WAIT).await;
             for _ in 0..6 {
                 cluster.pass(100 + WAIT).await;
             }
