@@ -1,6 +1,6 @@
 //! The screens a person can go to.
 
-use canaveral_sdk::types::Id;
+use canaveral_sdk::types::{Id, Me};
 
 /// One screen. A route that shows a single thing carries its identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub const SECTIONS: &[Section] = &[
         routes: &[Route::Connection, Route::Account],
     },
     Section {
-        title: "Cluster",
+        title: "Administration",
         routes: &[Route::Installation, Route::Organisations, Route::Nodes],
     },
     Section {
@@ -83,6 +83,28 @@ impl Route {
         SECTIONS.iter().flat_map(|section| section.routes).copied()
     }
 
+    /// Where a person starts once signed in: with what they run, else with the
+    /// machines they look after. Someone who has neither yet starts at their
+    /// account, which is where they accept an invitation.
+    pub fn home(me: &Me) -> Route {
+        if !me.memberships.is_empty() {
+            Route::Projects
+        } else if me.account.operator {
+            Route::Nodes
+        } else {
+            Route::Account
+        }
+    }
+
+    /// Whether the navigation offers this screen. What only an operator can
+    /// read is left out for someone who is signed in and is not one.
+    pub fn is_offered(self, me: Option<&Me>) -> bool {
+        match self {
+            Route::Installation | Route::Nodes => me.is_none_or(|me| me.account.operator),
+            _ => true,
+        }
+    }
+
     /// The name of the screen, the same wherever it appears.
     pub fn title(self) -> &'static str {
         match self {
@@ -91,7 +113,7 @@ impl Route {
             Route::Installation => "Installation",
             Route::Organisations => "Organisations",
             Route::Organisation(_) => "Organisation",
-            Route::Nodes => "Nodes",
+            Route::Nodes => "Cluster",
             Route::Node(_) => "Node",
             Route::Placement => "Placement",
             Route::Projects => "Projects",
@@ -150,6 +172,40 @@ mod tests {
 
     fn new_service() -> Route {
         Route::NewService(LAB.parse().unwrap(), PROJECT.parse().unwrap())
+    }
+
+    fn me(operator: bool, member: bool) -> Me {
+        let membership = serde_json::json!({
+            "id": THING, "createdAt": 1, "version": 1, "organisationId": LAB,
+            "accountId": THING, "displayName": "Ada Example", "role": "member",
+        });
+        serde_json::from_value(serde_json::json!({
+            "account": { "id": THING, "createdAt": 1, "version": 1,
+                         "displayName": "Ada Example", "operator": operator },
+            "memberships": if member { vec![membership] } else { vec![] },
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_person_starts_with_what_they_have() {
+        assert_eq!(Route::home(&me(false, true)), Route::Projects);
+        assert_eq!(Route::home(&me(true, true)), Route::Projects);
+        assert_eq!(Route::home(&me(true, false)), Route::Nodes);
+        assert_eq!(Route::home(&me(false, false)), Route::Account);
+    }
+
+    #[test]
+    fn only_an_operator_is_offered_what_only_an_operator_can_read() {
+        let hidden = |me: Option<&Me>| -> Vec<Route> {
+            Route::all().filter(|route| !route.is_offered(me)).collect()
+        };
+        assert_eq!(hidden(None), []);
+        assert_eq!(hidden(Some(&me(true, false))), []);
+        assert_eq!(
+            hidden(Some(&me(false, true))),
+            [Route::Installation, Route::Nodes]
+        );
     }
 
     #[test]

@@ -457,7 +457,7 @@ impl SizeMonitor {
                                 #[cfg(test)]
                                 db.size_probe_failures()
                                     .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                eprintln!("Raft snapshot size probe failed; retrying");
+                                tracing::warn!("Raft snapshot size probe failed; retrying");
                                 false
                             }
                         }
@@ -468,7 +468,7 @@ impl SizeMonitor {
                     false
                 };
                 if (ready || sized) && raft.trigger().snapshot().await.is_err() {
-                    eprintln!("Raft snapshot trigger failed; retrying");
+                    tracing::warn!("Raft snapshot trigger failed; retrying");
                 }
             }
         }))

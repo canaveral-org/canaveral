@@ -34,8 +34,8 @@ use crate::{
     },
 };
 
-type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
-type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
+pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
+pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
 
 /// Wait between successful reads, or before the first retry.
 pub(super) const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
@@ -112,7 +112,7 @@ pub struct Live<T> {
 impl<T: Send + 'static> Live<T> {
     /// Reads with `read` whenever someone signs in. `is_empty` says when an
     /// answer has nothing to show.
-    fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(read: Read<T>, is_empty: fn(&T) -> bool, cx: &mut Context<Self>) -> Self {
         let session = Session::global(cx);
         let observing = cx.observe(&session, |this, _, cx| this.session_changed(cx));
         let mut this = Self {

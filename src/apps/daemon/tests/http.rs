@@ -368,6 +368,7 @@ impl Server {
             enrolment_address: None,
             output: None,
             images: Some(Arc::new(FixtureImages::default())),
+            models: Some(model_publisher().await),
             membership: Some(Arc::new(|_, operation, _| {
                 Box::pin(async move {
                     Ok(
@@ -2557,6 +2558,10 @@ async fn tenant_matrix() {
                 if name == "lookupImage" {
                     case.path.push_str("?image=app:1");
                 }
+                if name == "lookUpModel" {
+                    case.path
+                        .push_str(&format!("?repository=example/tiny&revision={MODEL_COMMIT}"));
+                }
                 if policy["action"] == "read_service_output" {
                     case.path.push_str("?output=running");
                 }
@@ -2699,6 +2704,7 @@ async fn tenant_matrix() {
                 if matches!(
                     name,
                     "getInstallationDiagnostics"
+                        | "lookUpModel"
                         | "getNodeUsage"
                         | "getControlSet"
                         | "manageControlMembership"
@@ -6610,6 +6616,115 @@ async fn database_http_replay_scope_and_binding_versions() {
     assert_eq!(changed.json()["serviceId"], Value::Null);
     assert_eq!(changed.json()["version"], 3);
     drop(watch);
+    server.stop().await;
+}
+
+const MODEL_COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
+
+/// A publisher on this machine that offers one model without any file bytes.
+async fn model_publisher() -> canaveral_image_cache::models::hub::Hub {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let router = axum::Router::new().fallback(|uri: axum::http::Uri| async move {
+        let models = "/api/models/example";
+        if uri.path() == format!("{models}/tiny/revision/{MODEL_COMMIT}") {
+            Ok(axum::Json(json!({
+                "sha": MODEL_COMMIT,
+                "gated": "auto",
+                "cardData": {"license": "apache-2.0"},
+                "siblings": [
+                    {"rfilename": "README.md", "size": 10},
+                    {"rfilename": "tiny-q4.gguf", "size": 4096,
+                     "lfs": {"sha256": "ab".repeat(32), "size": 4096}},
+                ],
+            })))
+        } else if uri.path().starts_with(&format!("{models}/busy/")) {
+            Err(axum::http::StatusCode::TOO_MANY_REQUESTS)
+        } else {
+            Err(axum::http::StatusCode::UNAUTHORIZED)
+        }
+    });
+    tokio::spawn(async move { axum::serve(listener, router).await });
+    canaveral_image_cache::models::hub::Hub::loopback(address)
+}
+
+#[tokio::test]
+async fn a_model_is_looked_up_before_anything_is_downloaded() {
+    let f = Fixture::build().await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let token = f.auth("operator").0.as_deref().unwrap();
+    private_test_file(
+        &session,
+        &json!({"token": token.strip_prefix("Bearer ").unwrap(), "origin": server.base})
+            .to_string(),
+    );
+    let shown = cli(
+        &server,
+        &session,
+        &[
+            "model",
+            "look-up",
+            "example/tiny",
+            "--revision",
+            MODEL_COMMIT,
+        ],
+    )
+    .await;
+    assert_eq!(
+        shown,
+        json!({
+            "repository": "example/tiny",
+            "revision": MODEL_COMMIT,
+            "license": "apache-2.0",
+            "needsAccount": true,
+            "files": [
+                {"path": "tiny-q4.gguf", "sizeBytes": 4096, "sha256": "ab".repeat(32)},
+            ],
+        })
+    );
+    for (query, code) in [
+        (
+            format!("repository=example/other&revision={MODEL_COMMIT}"),
+            ErrorCode::ModelNotFound,
+        ),
+        (
+            format!("repository=example/busy&revision={MODEL_COMMIT}"),
+            ErrorCode::ModelPublisherUnavailable,
+        ),
+        (
+            "repository=example/tiny&revision=main".into(),
+            ErrorCode::InvalidRequest,
+        ),
+        (
+            format!("repository=../tiny&revision={MODEL_COMMIT}"),
+            ErrorCode::InvalidRequest,
+        ),
+        ("repository=example/tiny".into(), ErrorCode::InvalidRequest),
+    ] {
+        server
+            .send(
+                Method::GET,
+                &format!("/model-lookup?{query}"),
+                f.auth("operator"),
+                None,
+                None,
+            )
+            .await
+            .code(code);
+    }
+    // Someone else learns nothing, not even that the question was malformed.
+    server
+        .send(
+            Method::GET,
+            "/model-lookup?revision=main",
+            f.auth("organisation_owner"),
+            None,
+            None,
+        )
+        .await
+        .code(ErrorCode::NotFound);
     server.stop().await;
 }
 

@@ -20,6 +20,8 @@ pub mod databases;
 pub mod ephemeral;
 #[path = "../cluster/screens/installation.rs"]
 pub mod installation;
+#[path = "../cluster/screens/map.rs"]
+pub mod map;
 #[path = "../compute/screens/new_service.rs"]
 pub mod new_service;
 #[path = "../cluster/screens/node.rs"]
