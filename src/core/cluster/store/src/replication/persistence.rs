@@ -564,7 +564,7 @@ fn check_append(
     let applied = raft::last_applied(tx)?;
     // Let the prefix apply before checking an entry against it. Even an
     // empty matched append can carry the leader's commit of that prefix.
-    let kept = super::membership_seal::judged(suffix, applied);
+    let kept = super::membership_seal::judged(tx, suffix, applied)?;
     let (suffix, limit) = (&suffix[..kept], limit - suffix.len() + kept);
     let entries = gate_entries(suffix);
     let term = vote.leader_id().term;
