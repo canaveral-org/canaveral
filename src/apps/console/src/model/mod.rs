@@ -8,6 +8,8 @@ pub mod compatibility;
 #[path = "../storage/model/databases.rs"]
 pub mod databases;
 pub mod errors;
+#[path = "../cluster/model/fills.rs"]
+pub mod fills;
 pub mod format;
 pub mod forms;
 pub mod history;

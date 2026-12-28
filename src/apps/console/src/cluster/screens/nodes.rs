@@ -198,8 +198,8 @@ impl NodesScreen {
         let read = node.read(cx).name(cx);
         let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
         let lit = reads.map.downgrade();
-        node.update(cx, |node, _| {
-            node.machine = machine;
+        node.update(cx, |node, cx| {
+            node.show(machine, cx);
             node.point = Some(Rc::new(move |app, on, cx| {
                 let _ = lit.update(cx, |map, cx| map.point(At::Panel, app, on, cx));
             }));
@@ -319,6 +319,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -352,6 +353,7 @@ impl NodesScreen {
             }),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         let screen = cx.entity().downgrade();
         let shown: change_dialog::Done = Box::new(move |window, cx| {
@@ -377,6 +379,7 @@ impl NodesScreen {
             send: Box::new(move |_, cx| api::revoke_join_token(&tokens, id, version, cx)),
             describe: change_dialog::describe,
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
@@ -436,6 +439,7 @@ impl NodesScreen {
                 }
             },
             clear_on_refusal: false,
+            outcome: None,
         };
         self.open(change, window, cx);
     }
