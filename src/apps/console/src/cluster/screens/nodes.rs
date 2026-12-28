@@ -9,8 +9,9 @@ use canaveral_sdk::{
     ErrorCode, Secret,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, AppContext as _, Context, ElementId, Entity,
-    IntoElement, ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    canvas, div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, ElementId,
+    Entity, FocusHandle, InteractiveElement as _, IntoElement, ParentElement as _, Render, Role,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
 use crate::{
@@ -27,6 +28,7 @@ use crate::{
 use super::{
     change_dialog::{self, Change, ChangeDialog, FieldSpec},
     map::{self, MapView},
+    node::NodeScreen,
     secret_dialog::{self, SecretDialog},
     Navigate,
 };
@@ -39,13 +41,17 @@ struct Reads {
     material: Entity<Live<JoinMaterial>>,
     control: Entity<Live<ControlSetReport>>,
     map: Entity<MapView>,
-    _observing: [Subscription; 5],
+    _observing: [Subscription; 6],
 }
 
 pub struct NodesScreen {
     session: Entity<Session>,
     navigate: Navigate,
     reads: Option<Reads>,
+    /// The node in the panel beside the map.
+    open: Option<(Id, Entity<NodeScreen>)>,
+    /// Of the panel, so that the keyboard goes there when it opens.
+    panel: FocusHandle,
     /// Whether everything below the map is shown.
     settings: bool,
     dialog: Option<WeakEntity<ChangeDialog>>,
@@ -74,6 +80,8 @@ impl NodesScreen {
             session,
             navigate,
             reads: None,
+            open: None,
+            panel: cx.focus_handle(),
             settings: false,
             dialog: None,
             secret: None,
@@ -107,8 +115,12 @@ impl NodesScreen {
         let add: map::Add = Rc::new(move |window, cx| {
             let _ = screen.update(cx, |this, cx| this.new_token(window, cx));
         });
-        let navigate = self.navigate.clone();
-        let map = cx.new(|cx| MapView::new(nodes.clone(), navigate, add, cx));
+        let (navigate, panel) = (self.navigate.clone(), self.panel.clone());
+        let open: Navigate = Rc::new(move |route, window, cx| {
+            navigate(route, window, cx);
+            window.focus(&panel, cx);
+        });
+        let map = cx.new(|cx| MapView::new(nodes.clone(), open, add, cx));
         self.reads = Some(Reads {
             _observing: [
                 cx.observe(&nodes, |_, _, cx| cx.notify()),
@@ -116,6 +128,8 @@ impl NodesScreen {
                 cx.observe(&tokens, |_, _, cx| cx.notify()),
                 cx.observe(&material, |_, _, cx| cx.notify()),
                 cx.observe(&control, |_, _, cx| cx.notify()),
+                // The panel shows what the map knows of its machine.
+                cx.observe(&map, |_, _, cx| cx.notify()),
             ],
             nodes,
             defaults,
@@ -124,6 +138,81 @@ impl NodesScreen {
             control,
             map,
         });
+    }
+
+    /// Opens `node` beside the map, or closes what is there. The caller is
+    /// about to draw this screen.
+    pub fn show(&mut self, node: Option<(Id, Entity<NodeScreen>)>) {
+        self.open = node;
+    }
+
+    /// Draws nothing. Back, Forward and a link leave the focus with all of the
+    /// content, where Escape does not reach the panel. So the panel takes it.
+    fn take_focus(&self) -> impl IntoElement {
+        let panel = self.panel.clone();
+        canvas(
+            move |_, window, cx| {
+                // After this frame, which then has the panel in it.
+                window.defer(cx, move |window, cx| {
+                    let around = window
+                        .focused(cx)
+                        .is_some_and(|at| at != panel && at.contains(&panel, window));
+                    if around {
+                        window.focus(&panel, cx);
+                    }
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
+    }
+
+    /// The panel beside the map, while a node is open.
+    fn panel(&self, reads: &Reads, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (id, node) = self.open.clone()?;
+        let machine = reads.map.read(cx).machine(id, cx);
+        // Its own read is the first to know of a new name.
+        let read = node.read(cx).name(cx);
+        let name = read.or_else(|| machine.as_ref().map(|machine| machine.name.clone()));
+        node.update(cx, |node, _| node.machine = machine);
+        let name = SharedString::from(name.unwrap_or_else(|| Route::Node(id).title().into()));
+        let map = reads.map.clone();
+        let navigate = self.navigate.clone();
+        let close = Rc::new(move |window: &mut Window, cx: &mut gpui_kit::App| {
+            navigate(Route::Nodes, window, cx);
+            // Back to where the panel was opened from.
+            if let Some(card) = map.read(cx).card_focus(id) {
+                window.focus(&card, cx);
+            }
+        });
+        let escape = close.clone();
+        Some(
+            // The keyboard starts here, and a screen reader says which machine.
+            div()
+                .id("open-machine")
+                .role(Role::Group)
+                .aria_label(name.clone())
+                .track_focus(&self.panel)
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        escape(window, cx);
+                    }
+                })
+                .relative()
+                .flex_none()
+                .h_full()
+                .child(self.take_focus())
+                .child(kit::side_panel(
+                    "machine",
+                    name,
+                    move |window, cx| close(window, cx),
+                    vec![node.into_any_element()],
+                    cx,
+                ))
+                .into_any_element(),
+        )
     }
 
     pub fn nodes(&self) -> Option<&Entity<Live<Vec<Node>>>> {
@@ -602,19 +691,25 @@ impl NodesScreen {
 impl Render for NodesScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
-            return super::signed_out(&self.session, cx);
+            let text = super::signed_out(&self.session, cx);
+            return div().p_6().child(text).into_any_element();
         };
         let operator = me.account.operator;
         let Some(reads) = self.reads.as_ref().filter(|_| operator) else {
-            return kit::paragraphs("operator-only", words::operator_only(), cx).into_any_element();
+            let text = kit::paragraphs("operator-only", words::operator_only(), cx);
+            return div().p_6().child(text).into_any_element();
         };
+        let selected = self.open.as_ref().map(|(id, _)| *id);
+        reads.map.update(cx, |map, _| map.selected = selected);
+        let panel = self.panel(reads, cx);
         let settings = self.settings.then(|| self.settings_part(reads, cx));
         let label = if self.settings {
             cluster::HIDE_SETTINGS
         } else {
             cluster::SETTINGS
         };
-        div()
+        let map = div()
+            .p(px(if panel.is_some() { 16. } else { 24. }))
             .flex()
             .flex_col()
             .gap_8()
@@ -629,7 +724,20 @@ impl Render for NodesScreen {
                     cx.notify();
                 }),
             ))
-            .children(settings)
+            .children(settings);
+        div()
+            .size_full()
+            .flex()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(kit::scrolling("map-scroll", map)),
+            )
+            .children(panel)
             .into_any_element()
     }
 }
