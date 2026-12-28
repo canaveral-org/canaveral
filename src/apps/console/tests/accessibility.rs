@@ -529,19 +529,31 @@ async fn a_collapsed_group_is_one_block_for_the_keyboard(cx: &mut TestAppContext
     report(problems);
 }
 
-async fn on_a_canvas(
+/// A window with only a canvas, before a screen reader is on.
+async fn open_canvas(
     cx: &mut TestAppContext,
     canvas: Canvas,
-) -> (AnyWindowHandle, Node, Entity<CanvasView>) {
-    let fixture = Fixture::signed_out();
+) -> (AnyWindowHandle, Entity<CanvasView>) {
+    // Only what draws, and the runtime that a key press waits for, with nothing
+    // to do. The whole program would open the stored profile on a thread of
+    // that runtime, which wakes this test at any time.
     let opened = cx.update(|cx| {
-        canaveral_console::init(fixture.connection(), cx);
+        canaveral_console::kit::init(cx);
+        canaveral_console::bridge::init(cx);
         cx.set_reduce_motion(true);
         gpui_kit::open_window(window_options(), cx, |window, cx| {
             cx.new(|cx| CanvasView::new(canvas, window, cx))
         })
     });
-    let (window, view) = opened.await.unwrap();
+    opened.await.unwrap()
+}
+
+/// The same with the focus on the canvas.
+async fn on_a_canvas(
+    cx: &mut TestAppContext,
+    canvas: Canvas,
+) -> (AnyWindowHandle, Node, Entity<CanvasView>) {
+    let (window, view) = open_canvas(cx, canvas).await;
     let tree = Tree::read(cx, window);
     let canvas = tree.nodes.iter().find(|node| node.name == "Canvas");
     let canvas = canvas.expect("a canvas is on screen").clone();
@@ -723,14 +735,7 @@ async fn the_items_of_a_canvas_are_where_the_blocks_are(cx: &mut TestAppContext)
 /// A screen reader that starts later finds the mark where it is.
 #[gpui_kit::test]
 async fn a_screen_reader_can_start_with_a_block_selected(cx: &mut TestAppContext) {
-    let fixture = Fixture::signed_out();
-    let opened = cx.update(|cx| {
-        canaveral_console::init(fixture.connection(), cx);
-        gpui_kit::open_window(window_options(), cx, |window, cx| {
-            cx.new(|cx| CanvasView::new(canvas_with_a_collapsed_group(), window, cx))
-        })
-    });
-    let (window, view) = opened.await.unwrap();
+    let (window, view) = open_canvas(cx, canvas_with_a_collapsed_group()).await;
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| view.select(Some(BlockId(3)), cx));
         window.focus(&view.focus_handle(cx), cx);
