@@ -225,6 +225,28 @@ impl Shop {
         }
         fixture.api.reply("listVolumes", page(&self.volumes));
     }
+
+    /// Answers the reads of the panel of one service, which are its own.
+    pub fn answer_panel(&self, fixture: &Fixture, service: usize) {
+        let service = &self.services[service];
+        let copies = service["observed"].as_array().expect("a list of copies");
+        // One that is not well is read again for what its copies wrote.
+        let well = copies.iter().all(|copy| copy["state"] == "ready");
+        for _ in 0..if well { 1 } else { 2 } {
+            fixture
+                .api
+                .reply("getService", FakeResponse::new(200, service.clone()));
+        }
+        // The services tell whether another one has the same name.
+        for (operation, items) in [
+            ("listServices", &self.services),
+            ("listRoutes", &self.routes),
+            ("listVolumes", &self.volumes),
+        ] {
+            let page = json!({ "items": items, "nextCursor": null, "watchCursor": "c1" });
+            fixture.api.reply(operation, FakeResponse::new(200, page));
+        }
+    }
 }
 
 fn without_details(mut service: Value) -> Value {

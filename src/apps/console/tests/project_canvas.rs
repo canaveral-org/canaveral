@@ -130,34 +130,40 @@ fn choose(
 }
 
 #[gpui_kit::test]
-async fn a_selected_service_says_what_is_known_and_opens(cx: &mut TestAppContext) {
+async fn a_selected_service_has_its_panel_beside_the_canvas(cx: &mut TestAppContext) {
     let fixture = Fixture::signed_in();
     let shop = Shop::new(3);
     let (window, shell, screen) = on_canvas(cx, &fixture, &shop, admin()).await;
+    shop.answer_panel(&fixture, 0);
     let tree = choose(cx, window, &screen, web());
     for text in [
-        "3 of 3 healthy",
-        "Service, on 2 nodes",
-        "Joined to",
-        "Show shop.example.com",
-        "Show /var/uploads",
+        "Copy 1: healthy",
+        "Copy 3: healthy",
+        "https://shop.example.com",
     ] {
         assert!(tree.contains(text), "lacks {text}: {tree}");
     }
+    let reads = common::operations(&fixture).len();
+    spoken(cx, window);
+    settle(cx);
+    assert_eq!(
+        common::operations(&fixture).len(),
+        reads,
+        "the panel is kept"
+    );
 
-    click(cx, window, "close-panel");
+    click(cx, window, "close");
     let tree = spoken(cx, window);
-    assert!(!tree.contains("Joined to"), "{tree}");
+    assert!(!tree.contains("Copy 1: healthy"), "{tree}");
     cx.update(|cx| {
         let view = screen.read(cx).view().unwrap().read(cx);
         assert_eq!(view.selection().count(), 0);
     });
 
+    shop.answer_panel(&fixture, 0);
     choose(cx, window, &screen, web());
-    let service = shop.services[0].clone();
-    let api = &fixture.api;
-    api.reply("getService", FakeResponse::new(200, service));
-    click(cx, window, format!("open-{}", id(0x2c, 1)));
+    shop.answer_panel(&fixture, 0);
+    click(cx, window, "own-screen");
     let route = Route::Service(parsed(LAB), parsed(PROJECT), parsed(&id(0x2c, 1)));
     cx.update(|cx| assert_eq!(shell.read(cx).route(), route));
 }
@@ -250,6 +256,7 @@ async fn a_block_that_was_moved_stays_there_while_the_project_grows(cx: &mut Tes
     let fixture = Fixture::signed_in();
     let (window, _, screen) = on_canvas(cx, &fixture, &Shop::new(12), admin()).await;
     let before = positions(cx, &screen);
+    Shop::new(12).answer_panel(&fixture, 0);
     cx.update_window(window, |_, window, cx| {
         let view = screen.read(cx).view().unwrap().clone();
         window.focus(&view.focus_handle(cx), cx);

@@ -4,13 +4,14 @@
 
 use std::{
     collections::BTreeMap,
+    rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use canaveral_sdk::types::{Id, Node, PermanentRouteConfigListener, Project, ProjectMember};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, AnyElement, App, AppContext as _, Context, ElementId, Entity,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, ElementId,
+    Entity, Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
 };
 
@@ -29,6 +30,7 @@ use crate::{
     kit::{self, ListRow},
     model::{live::LiveState, look::Kind, palette::Appearance, route::Route, text},
     screens::{self, Navigate},
+    service_panel::{self, ServicePanel},
 };
 
 /// The canvas once it has been drawn, and what it knows of the project.
@@ -56,6 +58,8 @@ pub struct ProjectCanvas {
     /// The list was chosen over the canvas.
     list: bool,
     drawn: Option<Drawn>,
+    /// The panel of the service selected, which reads that service by itself.
+    panel: Option<(Id, Entity<ServicePanel>)>,
     /// Where blocks were put. Before the first move there are none, and the
     /// layout decides.
     places: BTreeMap<Thing, BlockPosition>,
@@ -92,6 +96,7 @@ impl ProjectCanvas {
             lost: false,
             list: false,
             drawn: None,
+            panel: None,
             places: BTreeMap::new(),
             navigate,
         };
@@ -146,6 +151,7 @@ impl ProjectCanvas {
             // Someone else may sign in, so nothing of this person stays.
             self.known = None;
             self.drawn = None;
+            self.panel = None;
             self.nodes = None;
             self.admin = None;
             self.places.clear();
@@ -443,9 +449,38 @@ impl ProjectCanvas {
         Some(details::address(address, cx))
     }
 
+    /// The panel of a service. It stays as long as the service is selected,
+    /// with what was opened in it.
+    fn service(&mut self, id: Id, cx: &mut Context<Self>) -> AnyElement {
+        if self.panel.as_ref().is_none_or(|(shown, _)| *shown != id) {
+            let (organisation, project) = self.place;
+            let canvas = cx.weak_entity();
+            let close = move |window: &mut Window, cx: &mut App| Self::close(&canvas, window, cx);
+            let place = (organisation, project, id);
+            let panel = service_panel::open(place, self.navigate.clone(), Rc::new(close), cx);
+            self.panel = Some((id, panel));
+        }
+        let (_, panel) = self.panel.as_ref().expect("just opened");
+        div()
+            .flex_none()
+            .w(px(service_panel::WIDTH))
+            .h_full()
+            .child(panel.clone())
+            .into_any_element()
+    }
+
     /// What is known of the one block selected, beside the canvas.
-    fn details(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let thing = self.selected(cx)?;
+    fn details(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let selected = self.selected(cx);
+        if let Some(Thing::Service(id)) = selected {
+            return Some(self.service(id, cx));
+        }
+        self.panel = None;
+        self.known_details(selected?, cx)
+    }
+
+    /// What the canvas itself knows of an address or a volume.
+    fn known_details(&self, thing: Thing, cx: &mut Context<Self>) -> Option<AnyElement> {
         let map = self.map(cx);
         let shown = map.blocks.get(&thing)?;
         let rows = shown.rows.iter().filter_map(|row| match row {

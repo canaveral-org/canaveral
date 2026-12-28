@@ -55,7 +55,7 @@ pub type Fact = (&'static str, String);
 pub struct Map {
     pub blocks: BTreeMap<Thing, BlockVisual>,
     /// What else is known of an address or a volume, by name. A block has no
-    /// room for it. A service has a screen that reads it by itself.
+    /// room for it. A service has a panel that reads it by itself.
     pub facts: BTreeMap<Thing, Vec<Fact>>,
     pub lines: BTreeSet<Line>,
 }
