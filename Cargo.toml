@@ -24,6 +24,13 @@ uuid = { version = "1", features = ["serde"] }
 [profile.test.package.sha2]
 opt-level = 3
 
+# Sign-in tests hash passwords with the production Argon2id cost.
+[profile.test.package.argon2]
+opt-level = 3
+
+[profile.test.package.blake2]
+opt-level = 3
+
 # Exercise the 100,000-request scheduler benchmark with optimized domain
 # code while keeping the test profile's debug assertions and overflow checks.
 [profile.test.package.canaveral-domain]
