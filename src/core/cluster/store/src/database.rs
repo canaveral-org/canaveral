@@ -321,7 +321,7 @@ impl Database {
                 }
             })?
             .len()
-            == 0
+            <= EMPTY_DATABASE
         {
             return Err(if matches!(mode, OpenMode::Bootstrap(_)) {
                 OpenError::DatabaseExists
@@ -944,13 +944,9 @@ pub(crate) fn quick_check(db: &Connection) -> Result<(), OpenError> {
 /// would need room, which a full disk does not have.
 fn inspect_unopened_format(path: &Path) -> Result<(), OpenError> {
     use std::fmt::Write as _;
-    let has_bytes = |file: &Path| match fs::metadata(file) {
-        Ok(file) => Ok(file.len() > 0),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(_) => Err(unavailable()),
-    };
     // SQLite deletes the log beside an empty database, even when it only reads.
-    let has_log = has_bytes(path)? && has_bytes(&sidecar(path, "-wal"))?;
+    let has_log = fs::metadata(path).map_err(|_| unavailable())?.len() > EMPTY_DATABASE
+        && log_counts(&sidecar(path, "-wal"))?;
     let mut uri = String::from("file:");
     for byte in path.as_os_str().as_encoded_bytes() {
         write!(uri, "%{byte:02X}").expect("writing to a string");
@@ -978,6 +974,45 @@ fn inspect_unopened_format(path: &Path) -> Result<(), OpenError> {
         inspect_format(&inspection, pragma(&inspection, "user_version")?)?;
     }
     Ok(())
+}
+
+/// SQLite takes a file of one byte for an empty database too.
+const EMPTY_DATABASE: u64 = 1;
+
+/// Whether SQLite would use this log. It ignores one without entries, which a
+/// crash leaves when a new log has just begun, and one with a damaged header.
+/// With `readonly_shm` it would instead try for 20 seconds and give up.
+/// The header is described in <https://www.sqlite.org/fileformat2.html#walformat>.
+fn log_counts(path: &Path) -> Result<bool, OpenError> {
+    use std::io::Read as _;
+    let mut log = match fs::File::open(path) {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(unavailable()),
+    };
+    let mut header = [0; 32];
+    if log.metadata().map_err(|_| unavailable())?.len() <= header.len() as u64 {
+        return Ok(false);
+    }
+    log.read_exact(&mut header).map_err(|_| unavailable())?;
+    let mut words = [[0; 4]; 8];
+    for (word, bytes) in words.iter_mut().zip(header.chunks_exact(4)) {
+        word.copy_from_slice(bytes);
+    }
+    let magic = u32::from_be_bytes(words[0]);
+    let read = if magic & 1 == 1 {
+        u32::from_be_bytes
+    } else {
+        u32::from_le_bytes
+    };
+    let (mut first, mut second) = (0_u32, 0_u32);
+    for pair in words[..6].chunks_exact(2) {
+        first = first.wrapping_add(read(pair[0])).wrapping_add(second);
+        second = second.wrapping_add(read(pair[1])).wrapping_add(first);
+    }
+    Ok(magic & !1 == 0x377f_0682
+        && u32::from_be_bytes(words[6]) == first
+        && u32::from_be_bytes(words[7]) == second)
 }
 
 /// SQLite reads a log only beside an index file, though it does not use what is

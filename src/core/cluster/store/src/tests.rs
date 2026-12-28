@@ -829,16 +829,50 @@ async fn store_that_its_log_cannot_repair_is_refused_unchanged() {
 #[tokio::test]
 async fn empty_store_keeps_its_log() {
     let store = Logged::new(false, add_rows).await;
-    store.interrupt(0, &store.log);
-    fs::write(store.path(), b"").unwrap();
-    let files = store.files();
-    assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
-    assert!(files == store.files());
+    let lock = store.directory.path().join("store.db-lock");
+    // SQLite takes a file of one byte for an empty one too.
+    for database in [&b""[..], b"S"] {
+        store.interrupt(0, &store.log);
+        fs::write(store.path(), database).unwrap();
+        fs::write(&lock, b"").unwrap();
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::EmptyDatabase));
+        assert!(files == store.files());
 
-    fs::remove_file(store.directory.path().join("store.db-lock")).unwrap();
-    let files = store.files();
-    assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
-    assert!(files == store.files());
+        fs::remove_file(&lock).unwrap();
+        let files = store.files();
+        assert_eq!(store.open().await, Err(OpenError::OrphanedRecoveryFiles));
+        assert!(files == store.files());
+    }
+}
+
+/// SQLite writes the header of a new log before its first entry.
+#[tokio::test]
+async fn store_opens_beside_a_log_that_sqlite_ignores() {
+    let store = Logged::new(false, add_rows).await;
+    let damaged = |byte: usize| {
+        let mut log = store.log.clone();
+        log[byte] ^= 1;
+        log
+    };
+    for log in [
+        store.log[..31].to_vec(),
+        store.log[..32].to_vec(),
+        store.log[..33].to_vec(),
+        store.log[..32 + 24 + store.page - 1].to_vec(),
+        damaged(0),
+        damaged(3),
+        damaged(16),
+        damaged(31),
+    ] {
+        store.interrupt(store.after.len(), &log);
+        assert_eq!(
+            store.open().await,
+            Ok(store.identity),
+            "{} bytes",
+            log.len()
+        );
+    }
 }
 
 #[tokio::test]
