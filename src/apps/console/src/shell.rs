@@ -418,6 +418,7 @@ impl Shell {
         kit::top_bar(
             vec![back.into_any_element(), forward.into_any_element()],
             self.title(cx),
+            self.screens.place(self.route(), cx),
             self.notice(cx),
             self.screens.tools(self.route(), cx),
             self.screens.main_action(self.route(), cx),
@@ -456,8 +457,9 @@ impl Shell {
                     .flex_1()
                     .min_h_0()
                     .child(match route {
-                        // A canvas reaches the edges and moves by itself.
-                        Route::ProjectCanvas(..) => content,
+                        // A canvas reaches the edges and moves by itself. The
+                        // form keeps its buttons in sight below what moves.
+                        Route::ProjectCanvas(..) | Route::NewService(..) => content,
                         _ => kit::scrolling(
                             SharedString::from(format!("{route:?}")),
                             div().p_6().child(content),
