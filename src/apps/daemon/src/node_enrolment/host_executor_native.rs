@@ -3,7 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
@@ -275,6 +275,10 @@ impl Drop for FixtureProcess {
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
+}
+
+fn all_features() -> std::collections::BTreeSet<String> {
+    SERVICE_FEATURES.map(String::from).into()
 }
 
 fn restart_child(root: &Path, local: &Path) {
@@ -574,6 +578,13 @@ async fn run(case: Case) {
     let queue_path = local.path().join("queue");
     let daemon = local.path().join("daemon");
     private_file::private_state_dir(&daemon).unwrap();
+    // The settings of this case's daemon. The script runs one case at a time.
+    let socket = local.path().join("executor.sock");
+    if managed {
+        std::env::set_var("CANAVERAL_HOST_EXECUTOR_SOCKET", &socket);
+    } else {
+        std::env::set_var("CANAVERAL_HOST_EXECUTOR_QUEUE", &queue_path);
+    }
     let mesh_key = mesh::LocalKey::generate().unwrap();
     let mesh_public_key = STANDARD
         .decode(mesh_key.public_string())
@@ -721,7 +732,21 @@ async fn run(case: Case) {
                         replicas: 1,
                         containers: vec![ServiceContainer {
                             name: "hello".into(),
-                            image: ImageRef { id: image_id },
+                            // The managed service names its image itself, so no
+                            // import file is involved.
+                            image: if managed {
+                                ServiceImage::Registry(RegistryImageRef {
+                                    registry: format!(
+                                        "registry.canaveral.test:{}",
+                                        registry.address.port()
+                                    ),
+                                    repository: "host/fixture".into(),
+                                    digest: server_digest.clone(),
+                                    tag: None,
+                                })
+                            } else {
+                                ImageRef { id: image_id }.into()
+                            },
                             resources,
                             ports: vec![ServicePort {
                                 name: "http".into(),
@@ -755,6 +780,12 @@ async fn run(case: Case) {
                                     "persist"
                                 }
                                 .into()]
+                            }),
+                            environment: managed.then(|| {
+                                vec![EnvironmentVariable {
+                                    name: "FIXTURE_GREETING".into(),
+                                    value: "hello from the service".into(),
+                                }]
                             }),
                         }],
                     }),
@@ -849,8 +880,11 @@ async fn run(case: Case) {
         false,
     )
     .unwrap();
-    let mut imports =
-        crate::remote_placement::ImportCatalogue::open(&catalogue, local.path()).unwrap();
+    let mut imports = crate::remote_placement::ImageResolver::open(
+        (!managed).then_some(catalogue.as_path()),
+        local.path(),
+    )
+    .unwrap();
     imports.fixture_ca = Some(ca.clone());
     let poll = || placement::Request::Poll {
         nonce: Uuid::new_v4(),
@@ -863,13 +897,15 @@ async fn run(case: Case) {
         let mut host_member = placement::Member::open(&daemon, subject).unwrap();
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
-        let socket = local.path().join("executor.sock");
         let executor = executor::socket_fixture(socket.clone());
         let control = Arc::new(executor::FixtureControl::default());
         let finish = FinishWorker(control.clone());
         let same_socket = socket.clone();
+        let mut unreported = true;
+        let start_daemon = daemon.clone();
         let start = move || {
             tokio::task::spawn_blocking(move || {
+                let daemon = start_daemon;
                 executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
             })
         };
@@ -910,6 +946,39 @@ async fn run(case: Case) {
                     worker.as_ref().is_none_or(|worker| !worker.is_finished()),
                     "managed volume worker stopped"
                 );
+                // The service is not placed before the executor says that it
+                // passes variables and pulls an image named by digest.
+                let inventory = canaverald::inventory(&daemon, true).await.unwrap();
+                if unreported && !inventory.features.is_empty() {
+                    unreported = false;
+                    let service = fixture
+                        .store
+                        .read(Query {
+                            actor: Actor::Node(controller),
+                            at: 0,
+                            kind: QueryKind::PermanentExecution { object, replica: 0 },
+                        })
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .value;
+                    assert!(matches!(service,
+                        View::PermanentExecution(view) if view.reservation.is_none()));
+                    assert_eq!(inventory.features, all_features());
+                    propose(
+                        fixture.store.as_ref(),
+                        None,
+                        Actor::Node(subject.actor()),
+                        Mutation::ReportInventory {
+                            node_id: subject.node_id,
+                            incarnation: subject.incarnation,
+                            inventory,
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                }
                 if crashing.is_some()
                     && mounted_volume(&root).is_some_and(|mount| mount.join("marker").exists())
                 {
@@ -1328,6 +1397,8 @@ async fn run(case: Case) {
     .await
     .expect("the server's measured use did not reach control");
 
+    let shared = canaverald::inventory(&daemon, true).await.unwrap();
+    assert_eq!(shared.features, all_features());
     let intent = queue.intent(&dispatch).unwrap().unwrap();
     let namespace_pin = local
         .path()
@@ -1366,7 +1437,7 @@ async fn run(case: Case) {
                 replicas: 1,
                 containers: vec![ServiceContainer {
                     name: "client".into(),
-                    image: ImageRef { id: client_image },
+                    image: ImageRef { id: client_image }.into(),
                     resources,
                     ports: Vec::new(),
                     health_check: None,
@@ -1379,6 +1450,7 @@ async fn run(case: Case) {
                         format!("hello.{}", canaveral_network::PROJECT_ZONE),
                         STEADY_SECONDS.to_string(),
                     ]),
+                    environment: None,
                 }],
             }),
         }),
@@ -1987,6 +2059,43 @@ async fn run(case: Case) {
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
     }
 
+    // The real worker renews the lease of a running workload and replaces no
+    // file on the disk for it. Cleanup of the runs above may still finish.
+    let armed = queue_path
+        .with_extension("live")
+        .join(format!("{server_permit}-armed.json"));
+    let on_disk = || {
+        let mut files = BTreeMap::new();
+        let mut directories = vec![queue_path.clone()];
+        while let Some(directory) = directories.pop() {
+            for entry in std::fs::read_dir(directory).unwrap() {
+                let entry = entry.unwrap();
+                // A file can go between the listing and this look.
+                let Ok(metadata) = entry.metadata() else {
+                    continue;
+                };
+                if metadata.is_dir() {
+                    directories.push(entry.path());
+                } else {
+                    let changed = (metadata.ctime(), metadata.ctime_nsec());
+                    files.insert(entry.path(), (metadata.ino(), changed));
+                }
+            }
+        }
+        files
+    };
+    let mut quiet = false;
+    for _ in 0..5 {
+        let before = (on_disk(), std::fs::read(&armed).unwrap());
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_ne!(std::fs::read(&armed).unwrap(), before.1, "no renewal");
+        quiet = on_disk() == before.0;
+        if quiet {
+            break;
+        }
+    }
+    assert!(quiet, "an unchanged workload keeps writing to the disk");
+
     let cgroup = server_cgroup(&root, project);
     control.park.store(true, Ordering::Release);
     tokio::time::timeout(Duration::from_secs(8), async {
@@ -1997,12 +2106,10 @@ async fn run(case: Case) {
     .await
     .expect("server worker did not park");
     assert!(populated(), "workload was absent before control loss");
-    let cut: serde_json::Value = load(&queue_path.join(format!("{server_permit}-execution.json")))
-        .unwrap()
-        .unwrap();
-    let due = cut["armed_deadline"]["due"].as_u64().unwrap();
+    let renewed: serde_json::Value = load(&armed).unwrap().unwrap();
+    let due = renewed["armed"]["due"].as_u64().unwrap();
     let (boot, observed) = queue.sample().unwrap();
-    assert_eq!(cut["armed_deadline"]["boot"], serde_json::json!(boot));
+    assert_eq!(renewed["armed"]["boot"], serde_json::json!(boot));
     assert!(observed.0 < due, "the running workload had no live lease");
     drop(stop);
     server.await.unwrap();

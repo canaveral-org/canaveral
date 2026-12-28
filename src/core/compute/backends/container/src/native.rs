@@ -275,7 +275,7 @@ impl Engine for Native {
             .filter(|member| !member.volumes.is_empty())
             .map(|member| {
                 let id = target.object(&member.name);
-                let spec = self.member_spec(target, member, &id)?;
+                let spec = self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?;
                 Ok((member.name.clone(), Sha256::digest(spec).into()))
             })
             .collect()
@@ -613,6 +613,44 @@ fn matches_member_spec(
     Ok(actual == render()?)
 }
 
+/// Whether `actual` is the spec this release writes for a member, or the one
+/// the previous release wrote. Without the second, an upgraded host would
+/// read its own earlier containers as foreign and never remove them.
+fn matches_rendered_spec(
+    actual: &[u8],
+    recorded: Option<&[u8; 32]>,
+    cleanup: bool,
+    render: impl Fn(oci::Sockets) -> Result<Vec<u8>, Error>,
+) -> Result<bool, Error> {
+    for sockets in [oci::Sockets::TcpAndUdp, oci::Sockets::AnyProtocol] {
+        if matches_member_spec(actual, recorded, cleanup, || render(sockets))? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+#[test]
+fn containers_of_the_previous_release_stay_owned_after_an_upgrade() {
+    let render = |sockets| {
+        Ok(match sockets {
+            oci::Sockets::TcpAndUdp => b"current".to_vec(),
+            oci::Sockets::AnyProtocol => b"previous".to_vec(),
+        })
+    };
+    for cleanup in [false, true] {
+        for owned in ["current", "previous"] {
+            assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
+        }
+        assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());
+    }
+    // A recorded digest still decides cleanup alone.
+    let recorded: [u8; 32] = Sha256::digest(b"recorded").into();
+    assert!(matches_rendered_spec(b"recorded", Some(&recorded), true, render).unwrap());
+    assert!(!matches_rendered_spec(b"previous", Some(&recorded), true, render).unwrap());
+}
+
 #[cfg(test)]
 #[test]
 fn only_cleanup_may_use_an_exact_recorded_directory_spec() {
@@ -845,11 +883,11 @@ impl Native {
         if !owned {
             return Ok(false);
         }
-        matches_member_spec(
+        matches_rendered_spec(
             &spec.value,
             target.directory_spec_digests.get(&member.name),
             cleanup,
-            || self.member_spec(target, member, id),
+            |sockets| self.member_spec(target, member, id, sockets),
         )
     }
 
@@ -858,6 +896,7 @@ impl Native {
         target: &Target<'_>,
         member: &ContainerSpec,
         id: &str,
+        sockets: oci::Sockets,
     ) -> Result<Vec<u8>, Error> {
         oci::spec(
             member,
@@ -865,6 +904,7 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
+            sockets,
         )
     }
 
@@ -1193,7 +1233,7 @@ impl Native {
                 }),
                 spec: Some(w::Any {
                     type_url: oci::SPEC_TYPE.into(),
-                    value: self.member_spec(target, member, &id)?,
+                    value: self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?,
                 }),
                 snapshotter: SNAPSHOTTER.into(),
                 snapshot_key: id,

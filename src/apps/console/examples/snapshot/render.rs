@@ -6,6 +6,9 @@ use std::{cell::RefCell, rc::Rc, sync::Arc, thread, time::Duration};
 #[path = "../../tests/common/fixture.rs"]
 #[allow(dead_code)]
 mod fixture;
+#[path = "../../tests/common/shop.rs"]
+#[allow(dead_code)]
+mod shop;
 
 #[path = "pieces.rs"]
 mod pieces;
@@ -14,16 +17,19 @@ use canaveral_console::{
     api::Connection,
     bridge, init, kit,
     model::{palette::Appearance, route::Route},
+    screens::Navigate,
+    service_panel::{self, ServicePanel},
     shell::Shell,
     window_options,
 };
 use canaveral_sdk::testing::FakeResponse;
 use fixture::Fixture;
 use gpui_kit::{
-    platform, px, size,
+    div, platform, px, size,
     test::{TestQueryExt as _, TestWindowExt as _},
-    AnyWindowHandle, App, Bounds, Entity, HeadlessAppContext, InputEvent as _, Modifiers,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Result, Window,
+    AnyWindowHandle, App, AppContext as _, Bounds, Context, Entity, Focusable as _,
+    HeadlessAppContext, InputEvent as _, IntoElement, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Render, Result, Styled as _, Window,
     WindowBounds,
 };
 use image::RgbaImage;
@@ -57,11 +63,39 @@ pub enum Step {
     Type(String),
 }
 
+/// How the service of the fake API does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FakeService {
+    /// One copy does well, one starts, one is broken and one has no node.
+    Mixed,
+    Healthy,
+    Starting,
+    Broken,
+    /// No node can take its copies.
+    Waiting,
+}
+
+impl FakeService {
+    /// What `getService` answers, without and with what the copies wrote.
+    fn answers(self) -> [serde_json::Value; 2] {
+        match self {
+            Self::Mixed => [fixture::api_service(), fixture::api_service_output()],
+            Self::Healthy => [fixture::healthy_service(), fixture::healthy_service()],
+            Self::Starting => [fixture::starting_service(), fixture::starting_service()],
+            Self::Broken => [fixture::broken_service(), fixture::broken_service_output()],
+            Self::Waiting => [fixture::stuck_service(), fixture::stuck_service()],
+        }
+    }
+}
+
 /// What to draw.
 pub struct Snapshot {
     pub route: Route,
     pub appearance: Appearance,
     pub session: FakeSession,
+    pub service: FakeService,
+    /// Draw only the panel of the service, as it is beside a canvas.
+    pub panel: bool,
     /// Width and height of the window's content, in points.
     pub size: (u16, u16),
     /// Pixels for each point. A Retina display has 2.
@@ -71,6 +105,8 @@ pub struct Snapshot {
     /// What to do on the screen first, to show the focus or a dialog for
     /// example.
     pub steps: Vec<Step>,
+    /// How many blocks the project has on its canvas.
+    pub blocks: usize,
 }
 
 /// Call this on the main thread, where GPUI expects the code for macOS to run.
@@ -90,6 +126,7 @@ pub fn detail(name: &str) -> Option<Route> {
             ("organisation", &[id]) => Some(Route::Organisation(id)),
             ("node", &[id]) => Some(Route::Node(id)),
             ("project", &[organisation, id]) => Some(Route::Project(organisation, id)),
+            ("canvas", &[organisation, id]) => Some(Route::ProjectCanvas(organisation, id)),
             ("service", &[organisation, project, id]) => {
                 Some(Route::Service(organisation, project, id))
             }
@@ -108,6 +145,7 @@ pub fn detail(name: &str) -> Option<Route> {
     match name {
         "placement" => Some(Route::Placement),
         "organisation" => Some(Route::Organisation(lab)),
+        "canvas" => Some(Route::ProjectCanvas(lab, project)),
         "project" => Some(Route::Project(lab, project)),
         "service" => Some(Route::Service(lab, project, fixture::SERVICE.parse().ok()?)),
         "vm" => Some(Route::Vm(lab, project, fixture::BUILDER.parse().ok()?)),
@@ -149,6 +187,12 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         }
         FakeSession::SignedIn => {
             fixture.answer_operator();
+            if matches!(snapshot.route, Route::ProjectCanvas(..)) {
+                let shop = shop::Shop::new(snapshot.blocks);
+                shop.answer(&fixture);
+                // The arrow to the right selects this service first.
+                shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
+            }
             fixture.api.reply(
                 "getOrganisation",
                 FakeResponse::new(200, fixture::organisation()),
@@ -158,13 +202,14 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_project();
             // The workloads of Example Website, for whichever screen is drawn.
             fixture.answer_services();
+            for answer in snapshot.service.answers() {
+                fixture
+                    .api
+                    .reply("getService", FakeResponse::new(200, answer));
+            }
             fixture
                 .api
-                .reply("getService", FakeResponse::new(200, fixture::api_service()));
-            fixture.api.reply(
-                "getService",
-                FakeResponse::new(200, fixture::api_service_output()),
-            );
+                .reply("listVolumes", FakeResponse::new(200, fixture::volumes()));
             fixture.answer_vms();
             fixture.answer_queue(true);
             fixture.answer_routes();
@@ -204,9 +249,25 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         _ => fixture.connection(),
     };
 
-    let (mut cx, window, shell) = open(connection, snapshot, Shell::build_on_connection)?;
+    let (mut cx, window, drawn) = open(connection, snapshot, Drawn::build)?;
     cx.update_window(window, |_, window, cx| {
-        shell.update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
+        drawn.update(cx, |drawn, cx| {
+            if snapshot.panel {
+                let place = (fixture::LAB, fixture::PROJECT, fixture::SERVICE);
+                let id = |id: &str| id.parse().expect("the fixture has IDs");
+                let place = (id(place.0), id(place.1), id(place.2));
+                let navigate: Navigate = Rc::new(|_, _, _| {});
+                let close: service_panel::Close = Rc::new(|_, _| {});
+                let panel = service_panel::open(place, navigate, close, cx);
+                window.focus(&panel.focus_handle(cx), cx);
+                drawn.panel = Some(panel);
+                cx.notify();
+            } else {
+                drawn
+                    .shell
+                    .update(cx, |shell, cx| shell.go_to(snapshot.route, window, cx));
+            }
+        });
         window.render_frame(cx);
     })?;
     settle(&mut cx);
@@ -220,13 +281,35 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
         settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    if !snapshot.steps.is_empty() {
-        // A dialog that a step opened fades in by the clock of the context.
-        cx.advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
-    }
+    // What moves by the clock of the context, such as a dialog that fades in
+    // or a canvas that glides, comes to rest.
+    cx.advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     cx.capture_screenshot(window)
+}
+
+/// The root of the window: the shell, or a panel alone.
+struct Drawn {
+    shell: Entity<Shell>,
+    panel: Option<Entity<ServicePanel>>,
+}
+
+impl Drawn {
+    fn build(window: &mut Window, cx: &mut App) -> Entity<Self> {
+        let shell = Shell::build_on_connection(window, cx);
+        cx.new(|_| Self { shell, panel: None })
+    }
+}
+
+impl Render for Drawn {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = div().size_full();
+        match &self.panel {
+            Some(panel) => drawn.child(panel.clone()),
+            None => drawn.child(self.shell.clone()),
+        }
+    }
 }
 
 /// Opens a window without a display, in the size and appearance asked for.

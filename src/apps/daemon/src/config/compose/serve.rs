@@ -368,7 +368,7 @@ pub(super) struct Control {
     installation_name: String,
     node_name: String,
     certificate_seconds: u64,
-    imports: Option<crate::remote_placement::ImportCatalogue>,
+    images: crate::remote_placement::ImageResolver,
     listener: Option<BoundListener>,
     change_signal: Option<canaverald::ChangeSignal>,
     monitor: Monitor,
@@ -446,9 +446,7 @@ pub(super) async fn compose(
     if !control {
         return Err(local("a host-only daemon must enrol before starting"));
     }
-    let imports = registry_imports
-        .map(|path| crate::remote_placement::ImportCatalogue::open(&path, &state))
-        .transpose()?;
+    let images = crate::remote_placement::ImageResolver::open(registry_imports.as_deref(), &state)?;
     let listener = if control {
         Some(
             BoundListener::bind(listen)
@@ -496,6 +494,9 @@ pub(super) async fn compose(
     let local_enrolment_address = enrolment.bound_address().and_then(|bound| {
         enrolment_advertise.or_else(|| (!bound.ip().is_unspecified()).then_some(bound))
     });
+    // The configured address, so a listener that has to retry its bind does
+    // not keep control from starting.
+    let mesh = mesh.on_control(enrolment_advertise.or(enrolment_bind))?;
     if ordinary_renewal.enabled() && enrolment.bound_address().is_none() {
         return Err(local("ordinary_renewal_requires_enrolment_listener"));
     }
@@ -589,7 +590,7 @@ pub(super) async fn compose(
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -658,7 +659,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         installation_name,
         node_name,
         certificate_seconds,
-        imports,
+        images,
         listener,
         change_signal,
         monitor,
@@ -760,6 +761,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let output_relay = Arc::clone(&enrolment.output);
         let hub = Arc::clone(&enrolment.metrics);
         let metrics = canaverald::metrics::Local::default();
+        let image_registry = Arc::new(images.clone());
         let transport = node_enrolment::listen(
             enrolment,
             Arc::clone(&store),
@@ -805,6 +807,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.enrolment_address = local_enrolment_address;
                 diagnostics.output = Some(output_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.models = canaveral_image_cache::models::hub::Hub::new()
                     .inspect_err(|_| {
@@ -927,7 +930,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
                 result = inventory => result,
                 _ = replica_transport => Err(local("replication trust refresh stopped")),
-                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), imports, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
+                _ = crate::remote_placement::run(&store, bootstrap.node.actor(), replication.is_some(), images, change_signal.as_ref()), if control => Err(local("remote placement controller stopped")),
                 result = mesh_and_host => result,
                 () = canaverald::acme::run_hostname_orders(&store, acme_directory,
                     || private_file::hostname_wrapping_key(&acme_wrapping_key_file)),
