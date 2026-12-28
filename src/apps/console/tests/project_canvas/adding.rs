@@ -389,7 +389,7 @@ async fn a_planned_service_is_over_once_the_project_has_it(cx: &mut TestAppConte
     let read = (0..5_000).any(|_| {
         thread::sleep(Duration::from_millis(1));
         cx.run_until_parked();
-        !spoken(cx, window).contains("not applied yet.")
+        !spoken(cx, window).contains("The changes are being applied.")
     });
     assert!(read, "the project has it");
     assert_eq!(positions(cx, &screen).len(), 4);
