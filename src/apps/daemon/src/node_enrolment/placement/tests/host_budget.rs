@@ -25,6 +25,8 @@ enum Step {
 
 struct Slot {
     dispatch: RemoteDispatch,
+    /// Its volume has to be released and attached again for each run.
+    volume: bool,
     step: Step,
 }
 
@@ -38,7 +40,7 @@ struct World {
 }
 
 impl World {
-    fn new(containers: u16) -> Self {
+    fn new(containers: u16, volumes: u16) -> Self {
         let slots: Vec<_> = (0..containers)
             .map(|replica| {
                 let mut next = dispatch();
@@ -52,6 +54,7 @@ impl World {
                 });
                 Slot {
                     dispatch: next,
+                    volume: replica < volumes,
                     step: Step::Offered,
                 }
             })
@@ -94,7 +97,11 @@ impl World {
                 self.permits += 1;
                 slot.dispatch.work.permit.id = self.permits;
                 slot.dispatch.progress = None;
-                slot.step = Step::Grant;
+                slot.step = if slot.volume {
+                    Step::Grant
+                } else {
+                    Step::Offered
+                };
             }
         }
     }
@@ -126,7 +133,11 @@ impl World {
                     .unwrap();
                 slot.dispatch.progress = Some(progress);
                 if matches!(progress.result, RemoteResult::Exited { .. }) {
-                    slot.step = Step::Release;
+                    slot.step = if slot.volume {
+                        Step::Release
+                    } else {
+                        Step::Place(Instant::now() + CONTROL_STEP)
+                    };
                 }
                 Reply::Reported {
                     nonce,
@@ -171,8 +182,11 @@ impl Containers {
         tokio::spawn(async move {
             tokio::time::sleep(delay).await;
             if let Some(permit) = permit {
-                for _ in 0..2 {
-                    world.lock().unwrap().send();
+                {
+                    let mut world = world.lock().unwrap();
+                    world.send();
+                    world.send();
+                    world.observed.insert(permit, RemoteResult::Accepted);
                 }
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 let mut world = world.lock().unwrap();
@@ -262,10 +276,14 @@ async fn volumes(world: Arc<Mutex<World>>, hurried: bool) {
 
 /// The most requests in five seconds, and how long until all containers run
 /// again after `ended` of them ended.
-async fn replace(containers: u16, ended: usize, hurried: bool, offset: Duration) -> (usize, f32) {
+async fn replace(
+    (containers, ended, mounted): (u16, usize, u16),
+    hurried: bool,
+    offset: Duration,
+) -> (usize, f32) {
     let directory = tempfile::tempdir().unwrap();
     let subject = subject();
-    let world = Arc::new(Mutex::new(World::new(containers)));
+    let world = Arc::new(Mutex::new(World::new(containers, mounted)));
     let executor = Containers(Arc::clone(&world));
     let mut member = Member::open(directory.path(), subject).unwrap();
     let (probe, mut probes) = mesh::probe_channel();
@@ -327,37 +345,41 @@ async fn replace(containers: u16, ended: usize, hurried: bool, offset: Duration)
 
 #[tokio::test(start_paused = true)]
 async fn all_senders_of_a_busy_host_stay_within_its_limit_while_containers_are_replaced() {
-    for (containers, ended) in [
-        (1, 1),
-        (2, 1),
-        (2, 2),
-        (3, 1),
-        (3, 3),
-        (4, 1),
-        (4, 4),
-        (8, 1),
-        (8, 8),
+    let mut worse = Vec::new();
+    // Containers, how many of them end, and how many have a volume.
+    for case in [
+        (1, 1, 1),
+        (2, 1, 2),
+        (2, 2, 1),
+        (2, 2, 2),
+        (3, 1, 3),
+        (3, 3, 1),
+        (3, 3, 3),
+        (4, 1, 4),
+        (4, 4, 1),
+        (4, 4, 4),
+        (8, 1, 8),
+        (8, 8, 1),
+        (8, 8, 8),
     ] {
         let mut most = [0, 0];
         let mut longest = [0.0_f32, 0.0];
         for offset in 0..12 {
             for hurried in [false, true] {
                 let offset = Duration::from_millis(330) * offset;
-                let (peak, took) = replace(containers, ended, hurried, offset).await;
+                let (peak, took) = replace(case, hurried, offset).await;
                 let side = usize::from(hurried);
                 most[side] = most[side].max(peak);
                 longest[side] = longest[side].max(took);
             }
         }
-        println!("{containers} containers, {ended} ended: requests {most:?}, seconds {longest:?}");
+        println!(
+            "{case:?} containers, ended, with a volume: requests {most:?}, seconds {longest:?}"
+        );
         // A host that was over the limit before does not get further over it.
-        assert!(
-            most[1] <= LIMIT.max(most[0]),
-            "{containers}/{ended}: {most:?}"
-        );
-        assert!(
-            longest[1] <= longest[0],
-            "{containers}/{ended}: {longest:?}"
-        );
+        if most[1] > LIMIT.max(most[0]) || longest[1] > longest[0] {
+            worse.push(case);
+        }
     }
+    assert!(worse.is_empty(), "worse than before: {worse:?}");
 }
