@@ -18,7 +18,9 @@ mod ingress;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
+use member::host_trust::Identity;
 use recovery::{ArmedDeadline, NaturalExit};
+use socket::Served;
 
 /// A launch milestone: `taken` when the worker takes a queued intent (with
 /// how long it was queued), then `authorized`, `images_pulled`,
@@ -241,10 +243,12 @@ struct FenceFloor {
 #[derive(Clone)]
 struct Host {
     state_dir: PathBuf,
+    identity: member::host_trust::Identity,
     queue: Queue,
     runtime: Arc<Mutex<containers::Runtime>>,
     writers: Option<Arc<canaverald::member_volumes::ServiceWriters>>,
     output: Arc<super::output::HostOutput>,
+    usage: containers::UsageReader,
     restart_cutoffs: Arc<containers::ExitCutoffs>,
     restart_contained_at: Option<(Uuid, Instant)>,
     network: Arc<Mutex<Networks>>,
@@ -558,7 +562,14 @@ impl Worker {
     }
 
     fn run_separately(self) -> Result<(), Failure> {
-        let (host, _owner) = self.build_host()?;
+        let served = match (&self.socket, &self.daemon_account) {
+            (Some(socket), Some(account)) => Some(Served::new(socket.clone(), account)?),
+            _ => None,
+        };
+        let (host, _owner) = self.build_host(served.as_ref().map(|served| served.account))?;
+        let _door = served
+            .map(|served| served.open(&host.io, host.queue.clone()))
+            .transpose()?;
         host.run_loop(|| false)
     }
 
@@ -567,15 +578,38 @@ impl Worker {
         state_dir: PathBuf,
         queue: PathBuf,
         config: PathBuf,
+        socket: Option<PathBuf>,
         ca: Vec<u8>,
         control: Arc<FixtureControl>,
     ) -> Result<(), Failure> {
+        // The fixture has one account, so it stands for both sides here.
+        let own = (
+            nix::unistd::geteuid().as_raw(),
+            nix::unistd::getegid().as_raw(),
+        );
+        if socket.is_some() {
+            let _stopped = own_queue(&queue)?;
+            member::host_trust::Pin::accept(&state_dir, own.0)?
+                .store(&queue, &state_dir, own.0, false)?;
+        }
         let (mut host, _owner) = Self {
             state_dir,
             queue,
             config,
+            socket: None,
+            daemon_account: None,
         }
-        .build_host()?;
+        .build_host(socket.as_ref().map(|_| own.0))?;
+        let _door = socket
+            .map(|socket| {
+                Served {
+                    socket,
+                    account: own.0,
+                    group: own.1,
+                }
+                .open(&host.io, host.queue.clone())
+            })
+            .transpose()?;
         host.registry_ca = Some(ca);
         host.fixture_control = Some(control.clone());
         control
@@ -584,9 +618,14 @@ impl Worker {
         host.run_loop(|| control.stop.load(std::sync::atomic::Ordering::Acquire))
     }
 
-    fn build_host(self) -> Result<(Host, File), Failure> {
+    /// `daemon` is the account of a daemon that is not the executor's own.
+    fn build_host(self, daemon: Option<u32>) -> Result<(Host, File), Failure> {
         let settings: Settings =
             load(&self.config)?.ok_or_else(|| local("host_executor_configuration_missing"))?;
+        // The mesh worker's report and guard are still files of one account.
+        if daemon.is_some() && settings.routed_network.is_some() {
+            return Err(local("host_executor_routed_network_needs_shared_account"));
+        }
         let owner = own_queue(&self.queue)?;
         let restart_cutoffs = settings
             .cgroups()
@@ -595,10 +634,17 @@ impl Worker {
         let restart_contained_at =
             BootClock::open().and_then(|clock| clock.sample_non_decreasing());
 
-        let (subject, _) = member::MemberState::read(&self.state_dir)?
-            .ok_or_else(|| local("host_executor_enrolment_missing"))?
-            .local_identity()?;
+        let state = self.state_dir.clone();
+        let identity = match daemon {
+            Some(account) => Identity::pinned(state, account, &self.queue),
+            None => Identity::Shared { state },
+        };
+        let (subject, _) = identity.member()?.local_identity()?;
         let queue = Queue::open(self.queue, subject)?;
+        // A daemon with an account of its own reads them beside the socket.
+        if daemon.is_none() {
+            super::publish_features(&queue.root)?;
+        }
         let mut network_floors = network_floors();
         if let Some(record) = load::<FenceFloor>(&queue.root.join("fence-floor.json"))? {
             if record.subject != subject || record.fenced.len() > fence_floor::MAX_FENCED {
@@ -652,8 +698,9 @@ impl Worker {
             None => network::Linux::new(network_config),
         }
         .map_err(|_| local("host_executor_network_engine_unavailable"))?;
-        let network = network::ProjectNetworks::open(
+        let network = network::ProjectNetworks::open_with_live(
             &settings.network_root,
+            queue.live_network().as_deref(),
             settings.range,
             &network_floors,
             engine,
@@ -676,12 +723,14 @@ impl Worker {
         })?;
         let host = Host {
             state_dir: self.state_dir,
+            identity,
             queue,
             writers: settings
                 .volume_mount
                 .as_ref()
                 .map(|mount| mount.open(subject.actor(), settings.volume_root.as_deref()))
                 .transpose()?,
+            usage: runtime.usage_reader(settings.cgroup_parent.clone()),
             settings: Arc::new(settings),
             io: Arc::new(threads::io_runtime().map_err(engine_unavailable)?),
             runtime: Arc::new(Mutex::new(runtime)),
@@ -718,9 +767,10 @@ struct Reaper {
     namespace: NamespaceRetirement,
 }
 
-struct OutputPoll(tokio::task::JoinHandle<()>);
+/// A background task that ends with the loop that started it.
+struct Background(tokio::task::JoinHandle<()>);
 
-impl Drop for OutputPoll {
+impl Drop for Background {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -739,23 +789,29 @@ impl Host {
         )?;
         let mut prefixes = routed::prefix_refresh(self)?;
         let output = Arc::clone(&self.output);
-        let state_dir = self.state_dir.clone();
+        let identity = self.identity.clone();
         let subject = self.queue.subject;
-        let _poll = OutputPoll(self.io.spawn(async move {
+        let _metrics = Background(self.io.spawn(super::usage::run(
+            self.identity.clone(),
+            subject,
+            self.usage.clone(),
+            Arc::clone(&self.output),
+        )));
+        let _poll = Background(self.io.spawn(async move {
             let mut sweep = super::output::Sweep::default();
             loop {
                 let retained =
                     sweep.retained(tokio::time::Instant::now(), || output.retained_slots());
-                let result = tokio::time::timeout(
-                    DEADLINE,
+                let result = tokio::time::timeout(DEADLINE, async {
                     member::poll_output(
-                        &state_dir,
+                        &identity.member()?,
                         subject,
                         retained,
                         |read| output.read(read),
                         |expired| output.expire(expired),
-                    ),
-                )
+                    )
+                    .await
+                })
                 .await;
                 let delay = if matches!(result, Ok(Ok(()))) {
                     Duration::from_millis(250)
@@ -1125,8 +1181,7 @@ impl Host {
     }
 
     fn member(&self) -> Result<member::MemberState, Failure> {
-        member::MemberState::read(&self.state_dir)?
-            .ok_or_else(|| local("host_executor_enrolment_missing"))
+        self.identity.member()
     }
 
     fn read_fence_floor(&self, executions: Vec<Uuid>) -> Result<Vec<Uuid>, Failure> {
@@ -1293,6 +1348,9 @@ impl Host {
         let private = self.queue.root.join(intent.generation.to_string());
         let exit_path = private.join("natural-exit.json");
         if recovering {
+            if let Some(armed) = self.queue.renewed_deadline(&intent) {
+                cut.armed_deadline = armed;
+            }
             if cut.may_have_started
                 && !cut.done
                 && cut.recover_exits(&exit_path, self.restart_contained_at, || {
@@ -1356,7 +1414,14 @@ impl Host {
 
             private_file::private_state_dir(&private).map_err(engine_unavailable)?;
             let owner = SupervisorToken::issue();
-            let mut store = ss::FileStore::new(private.join("authority"));
+            // A full /run must not stop a healthy workload, so the record
+            // continues on the disk when it cannot be written in memory.
+            let mut store = match self.queue.live_execution(intent.generation) {
+                Ok(memory) => {
+                    ss::FileStore::new(memory.join("authority")).with_fallback(private.clone())
+                }
+                Err(_) => ss::FileStore::new(private.join("authority")),
+            };
             let first = ss::FirstPlacement::from_verified_new_placement(
                 ss::AppliedPlacement { target, placement },
                 owner,
@@ -1996,7 +2061,7 @@ impl Host {
                         });
                     if cut.armed_deadline != armed_deadline {
                         cut.armed_deadline = armed_deadline;
-                        save(cut_file, cut, true)?;
+                        self.queue.save_renewed_deadline(intent, armed_deadline)?;
                     }
                     // Dispatch checks inventory before applying a grant.
                     // A workload can exit while the reply is in flight.
@@ -2146,6 +2211,11 @@ impl Host {
                         .dispatch
                         .images
                         .get(&image)
+                        .filter(|pin| {
+                            service.containers.iter().all(|member| {
+                                member.image.key() != image || member.image.is_pinned_by(pin)
+                            })
+                        })
                         .ok_or_else(|| local("host_executor_committed_image_missing"))?;
                     pulled.insert(
                         image,
@@ -2212,7 +2282,7 @@ impl Host {
             return Ok(());
         };
         match liveness::started_until(observed_at, now, lease_due, cutoff, blocking) {
-            Some(until) => self.write_receipt(intent, boot, until, RemoteResult::Started),
+            Some(until) => self.queue.save_started(intent, boot, until),
             None => Ok(()),
         }
     }

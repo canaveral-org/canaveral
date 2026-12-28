@@ -1,10 +1,7 @@
 #![forbid(unsafe_code)]
 // `println!` and `eprintln!` panic once nobody reads the stream any more, which
 // would end the daemon or a task in it.
-#![cfg_attr(
-    not(any(test, feature = "test-bootstrap-crash")),
-    deny(clippy::print_stdout, clippy::print_stderr)
-)]
+#![cfg_attr(not(test), deny(clippy::print_stdout, clippy::print_stderr))]
 #![doc = include_str!("../README.md")]
 
 mod database;
@@ -485,7 +482,10 @@ impl SqliteStore {
             if matches!(mode, OpenMode::Bootstrap(_))
                 && std::env::var_os("CANAVERAL_TEST_PARK_BOOTSTRAP").is_some()
             {
-                eprintln!("test fixture parked after durable store identity");
+                #[allow(clippy::print_stderr, reason = "The test waits for this line")]
+                {
+                    eprintln!("test fixture parked after durable store identity");
+                }
                 std::future::pending::<()>().await;
             }
             // A recovery-epoch learner still waiting for its first snapshot
@@ -900,6 +900,15 @@ impl Store for SqliteStore {
             && !self.ephemeral_clock_available().await?
         {
             return Ok(Err(ErrorCode::ServiceClockUnavailable));
+        }
+        // The lookup before a proposal names the same remedy as the proposal.
+        if let (Some(lane), QueryKind::Replay(command)) = (&self.replication, &query.kind) {
+            use replication::ProposalRoute;
+            let command = Command::V2(command.as_ref().clone());
+            let route = replication::timeout(lane, lane.proposal_route(&command)).await?;
+            if matches!(route, ProposalRoute::VoterRequired) {
+                return Ok(Err(ErrorCode::VoterRequired));
+            }
         }
         self.barrier().await?;
         self.database

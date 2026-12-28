@@ -2443,8 +2443,16 @@ async fn obsolete_alpn_is_refused_as_a_version_mismatch() {
         b"canaveral-store/30",
         crate::format::before_gate::ALPN,
         crate::format::before_gate::VM_DISPATCH_ALPN,
+        crate::format::before_service_stop::ALPN,
+        crate::format::before_service_stop::VM_DISPATCH_ALPN,
+        crate::format::before_admins_build::ALPN,
+        crate::format::before_admins_build::VM_DISPATCH_ALPN,
         crate::format::before_volume_destinations::ALPN,
         crate::format::before_volume_destinations::VM_DISPATCH_ALPN,
+        crate::format::before_service_inputs::ALPN,
+        crate::format::before_service_inputs::VM_DISPATCH_ALPN,
+        crate::format::before_operator_accounts::ALPN,
+        crate::format::before_operator_accounts::VM_DISPATCH_ALPN,
     ] {
         let (leaf, key) = certificate(&fixture.issuer, fixture.identities[1]);
         let mut old =

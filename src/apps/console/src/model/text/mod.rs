@@ -18,6 +18,8 @@ pub mod installation;
 pub mod map;
 #[path = "../../access/model/text/members.rs"]
 pub mod members;
+#[path = "../../compute/model/text/new_service.rs"]
+pub mod new_service;
 #[path = "../../cluster/model/text/nodes.rs"]
 pub mod nodes;
 #[path = "../../access/model/text/organisations.rs"]
@@ -45,6 +47,8 @@ use super::{
 };
 
 pub const APP_NAME: &str = "Canaveral Console";
+pub const NO_DESKTOP: &str =
+    "Canaveral Console could not reach a desktop to open its window on. Start it from a desktop session.";
 pub const NAVIGATION: &str = "Screens";
 pub const BACK: &str = "Back";
 pub const FORWARD: &str = "Forward";
@@ -78,6 +82,12 @@ pub const ADDRESS: &str = "Address";
 pub const CA_CERTIFICATE_FILE: &str = "Certificate authority file (https only)";
 pub const ADD_PROFILE: &str = "Add a profile";
 pub const SAVE_PROFILE: &str = "Save profile";
+pub const CLOSE: &str = "Close";
+pub const TECHNICAL: &str = "Technical details";
+pub const TECHNICAL_OPEN: &str = "Hide technical details";
+pub const TECHNICAL_CLOSED: &str = "Show technical details";
+/// Said for a number that is not known, which is not the same as nothing.
+pub const NO_READING: &str = "No reading";
 pub const CANCEL: &str = "Cancel";
 pub const REMOVE: &str = "Remove";
 pub const USE: &str = "Use";
@@ -256,6 +266,11 @@ pub fn remove_profile(name: &str) -> String {
     format!("Remove profile {name}")
 }
 
+/// The second button, which does it. The first one is still beside it.
+pub fn remove_profile_now(name: &str) -> String {
+    format!("Remove profile {name} now")
+}
+
 /// The question before a profile is removed, one paragraph each.
 pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
     let mut text = vec![format!("Remove the profile {}?", row.name)];
@@ -269,6 +284,17 @@ pub fn confirm_removal(row: &ProfileRow) -> Vec<String> {
 
 pub fn wording_paragraphs(wording: &Wording) -> Vec<String> {
     vec![wording.what.to_string(), wording.then.to_string()]
+}
+
+/// Why the application has no window, from GPUI's error, and what to do.
+pub fn no_window(error: &str) -> &'static str {
+    // GPUI has no kind of error for this, only these texts.
+    if error.contains("No GPU adapter") || error.contains("Failed to create surface") {
+        "Canaveral Console found no graphics driver that works. On Ubuntu or Debian, install the \
+         package mesa-vulkan-drivers or the driver of your graphics card, and start it again."
+    } else {
+        "Canaveral Console could not open its window."
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +326,18 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_graphics_driver_is_named() {
+        for error in [
+            "No GPU adapters found",
+            "No GPU adapter found that can configure the display surface",
+            "Failed to create surface: Failed to create surface for any enabled backend: {}",
+        ] {
+            assert!(no_window(error).contains("graphics driver"));
+        }
+        assert!(!no_window("Too many windows").contains("graphics driver"));
+    }
+
+    #[test]
     fn a_signed_out_person_learns_how_to_sign_in() {
         let text = connection(
             &Session::SignedOut(SignedOut::NotSignedIn),
@@ -320,6 +358,7 @@ mod tests {
                 version: 4,
             },
             memberships: Vec::new(),
+            password_change: None,
         })
     }
 

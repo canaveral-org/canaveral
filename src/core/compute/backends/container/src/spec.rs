@@ -56,6 +56,14 @@ impl Execution {
             self.permit.0
         )
     }
+    /// The name of the replica's cgroup under the delegated parent.
+    #[cfg(any(target_os = "linux", test))]
+    pub(crate) fn group(self, root: uuid::Uuid) -> String {
+        let mut hash = Sha256::new();
+        hash.update(root.as_bytes());
+        hash.update(self.owner());
+        format!("r-{:x}", hash.finalize())
+    }
     /// The engine object name of `member`: its container ID, snapshot key,
     /// task ID and member cgroup.
     pub(crate) fn object(self, prefix: ObjectPrefix, member: &MemberName) -> String {
@@ -281,24 +289,18 @@ pub struct ReplicaSpec {
 #[cfg(any(target_os = "linux", test))]
 use canaveral_domain::absolute_guest_path;
 
-fn env_key(key: &str) -> bool {
-    !key.is_empty()
-        && key.len() <= 128
-        && key.bytes().enumerate().all(|(index, ch)| {
-            ch.is_ascii_alphabetic() || ch == b'_' || (index > 0 && ch.is_ascii_digit())
-        })
-}
-
 /// The control API checks declared commands with this same rule.
 pub(crate) fn command_valid(command: &[String]) -> bool {
     canaveral_domain::process_arguments_valid(command)
 }
 
+/// An image's variables and a service's own, each within the service bound.
 pub(crate) fn environment_valid(environment: &BTreeMap<String, String>) -> bool {
-    environment.len() <= 64
-        && environment
-            .iter()
-            .all(|(key, value)| env_key(key) && value.len() <= 4096 && !value.contains('\0'))
+    environment.len() <= 2 * canaveral_domain::MAX_ENVIRONMENT_VARIABLES
+        && environment.iter().all(|(name, value)| {
+            canaveral_domain::environment_name_valid(name)
+                && canaveral_domain::environment_value_valid(value)
+        })
 }
 
 #[cfg(any(target_os = "linux", test))]

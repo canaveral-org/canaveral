@@ -13,7 +13,8 @@ use canaveral_sdk::{
         EphemeralRequest, GrantCandidate, HostnameStatus, Id, IngressStatus, Installation,
         InstallationDiagnostics, JoinMaterial, JoinToken, Node, NodeDefaults, NodeUsage,
         Organisation, OrganisationListItem, OrganisationMember, PlacementExplanation, Project,
-        ProjectKey, ProjectMember, RouteResource, ServiceResource, SetupAudit, VmResource,
+        ProjectKey, ProjectMember, ProjectRoleChange, RouteResource, ServiceResource, SetupAudit,
+        VmResource, VolumeResource,
     },
     Call, CanaveralClient, Error, ErrorCode, ExplainPlacementBucket, ExplainPlacementOptions,
     GetServiceOptions, GetServiceOutput, InvalidResponseError, ListGrantCandidatesOptions,
@@ -32,6 +33,11 @@ use crate::{
         live::LiveState,
     },
 };
+
+#[path = "../project_canvas/api/read.rs"]
+mod project_canvas;
+
+pub use project_canvas::{project_things, ProjectThings};
 
 pub(super) type Answer<T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send>>;
 pub(super) type Read<T> = Arc<dyn Fn(&CanaveralClient) -> Answer<T> + Send + Sync>;
@@ -100,6 +106,8 @@ pub struct Live<T> {
     /// The words for a failed read.
     describe: fn(&Error) -> Wording,
     state: LiveState<T>,
+    /// See [`Live::refused`].
+    refused: bool,
     /// The sign-in that the state belongs to. See [`Session::epoch`].
     epoch: Option<u64>,
     /// The pending read or the wait before the next one.
@@ -126,6 +134,7 @@ impl<T: Send + 'static> Live<T> {
             is_empty,
             describe: errors::describe,
             state: LiveState::SignedOut,
+            refused: false,
             epoch: None,
             reading: None,
             refresh: Refresh::default(),
@@ -171,6 +180,13 @@ impl<T: Send + 'static> Live<T> {
         &self.state
     }
 
+    /// Whether the last answer was that this person may not read it, or that it
+    /// does not exist. What was read before is then no longer theirs to see. A
+    /// read that failed in another way says nothing about that.
+    pub fn refused(&self) -> bool {
+        self.refused
+    }
+
     /// Reads again, for Try again or after a change. Nothing happens while
     /// nobody is signed in.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
@@ -190,6 +206,7 @@ impl<T: Send + 'static> Live<T> {
             return;
         }
         self.epoch = epoch;
+        self.refused = false;
         self.refresh = Refresh::default();
         if epoch.is_some() {
             self.read(true, cx);
@@ -229,6 +246,8 @@ impl<T: Send + 'static> Live<T> {
                         .update(cx, |session, cx| session.suspect(error, listed, cx))
                 });
                 let delay = this.refresh.next(&answer);
+                let status = answer.as_ref().err().and_then(Error::status);
+                this.refused = matches!(status, Some(403 | 404));
                 this.state = LiveState::answered(
                     answer.map_err(|error| (this.describe)(&error)),
                     this.is_empty,
@@ -524,6 +543,7 @@ decode!(
     SetupAudit,
     Project,
     ProjectMember,
+    ProjectRoleChange,
     GrantCandidate,
     ProjectKey,
     VmResource,
@@ -533,8 +553,10 @@ decode!(
     EphemeralPlacement,
     EphemeralPolicy,
     EphemeralQueue,
+    HostnameStatus,
     IngressStatus,
-    DatabaseResource
+    DatabaseResource,
+    VolumeResource
 );
 
 /// A service of a project, by its ID and name only. A service whose spec this
@@ -651,6 +673,18 @@ pub fn project_members(
 ) -> Entity<Live<Vec<ProjectMember>>> {
     list(
         move |client, page| client.list_project_members(organisation, project, page),
+        cx,
+    )
+}
+
+/// Changes to project access, newest first, across every page.
+pub fn project_role_changes(
+    organisation: Id,
+    project: Id,
+    cx: &mut App,
+) -> Entity<Live<Vec<ProjectRoleChange>>> {
+    list(
+        move |client, page| client.list_project_role_changes(organisation, project, page),
         cx,
     )
 }
@@ -879,6 +913,16 @@ pub fn routes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<Ro
         organisation,
         project,
         move |client, page| client.list_routes(organisation, project, page),
+        cx,
+    )
+}
+
+/// The volumes of a project: `listVolumes`, every page, shared.
+pub fn volumes(organisation: Id, project: Id, cx: &mut App) -> Entity<Live<Vec<VolumeResource>>> {
+    project_list(
+        organisation,
+        project,
+        move |client, page| client.list_volumes(organisation, project, page),
         cx,
     )
 }

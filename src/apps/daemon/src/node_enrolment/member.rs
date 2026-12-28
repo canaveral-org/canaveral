@@ -199,7 +199,12 @@ impl MemberState {
     }
 
     pub fn read(directory: &Path) -> Result<Option<Self>, Failure> {
-        let state: Option<Self> = load(&directory.join(FILE))?;
+        Self::read_from(directory, rustix::process::geteuid().as_raw())
+    }
+
+    /// Read the state that `account` keeps in `directory`.
+    fn read_from(directory: &Path, account: u32) -> Result<Option<Self>, Failure> {
+        let state: Option<Self> = load_from(&directory.join(FILE), account)?;
         if state.as_ref().is_some_and(|state| {
             state.epoch == 0
                 || state
@@ -870,6 +875,9 @@ pub(super) fn lab_pinned_voter(
     pinned_voter(stream, installation, &authorities, Some(checkpoint))
 }
 
+#[cfg(any(target_os = "linux", test))]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) mod host_trust;
 #[cfg(all(test, target_os = "linux", feature = "native-host-fixture"))]
 mod lab_proof10;
 #[cfg(any(target_os = "linux", test))]
@@ -915,26 +923,16 @@ pub(crate) async fn run_member(
     let ingress_probe = mesh.probe.clone();
     let ingress_latest = latest.clone();
     #[cfg(target_os = "linux")]
-    let executor = std::env::var_os("CANAVERAL_HOST_EXECUTOR_QUEUE").and_then(|path| {
-        match super::executor::Queue::open(path.into(), subject) {
-            Ok(queue) => Some(queue),
-            Err(error) => {
-                tracing::error!(%error, "host executor queue unavailable");
-                None
-            }
-        }
-    });
+    let executor = super::executor::configured(subject);
     #[cfg(target_os = "linux")]
-    let executor = executor
-        .as_ref()
-        .map(|queue| queue as &dyn placement::Executor);
+    let executor = executor.as_deref();
     #[cfg(not(target_os = "linux"))]
     let executor = None;
     let key = &key;
     tokio::select! {
         _ = shutdown => Ok(()),
         _ = report_inventory(&mut state, directory, key, renew_before, observed) => Ok(()),
-        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), |request| {
+        _ = mesh::drive_pinned(mesh.config, directory, runtime, subject, epoch, Some(mesh.requests), || mesh_latest.borrow().endpoints.clone(), |request| {
             let state = pinned_state(&mesh_latest, epoch);
             async move { contact_mesh(&state?, key, request).await }
         }) => Ok(()),
@@ -1799,7 +1797,8 @@ pub(super) async fn exchange(
             | Reply::MeshV1 { .. }
             | Reply::IngressV1 { .. }
             | Reply::PlacementV1 { .. }
-            | Reply::OutputOfferV1 { .. } => Err(crypto_error()),
+            | Reply::OutputOfferV1 { .. }
+            | Reply::MetricsOfferV1 { .. } => Err(crypto_error()),
         }
     })
     .await
@@ -1981,16 +1980,52 @@ fn pinned_voter(
     Ok(subject.actor())
 }
 
+/// Sends one part of the measurements to every control node, since the API can
+/// be read on each of them. Answers how soon the most eager one wants more, or
+/// `None` when none took them or this node is not enrolled.
+pub(super) async fn send_metrics(
+    state: &MemberState,
+    local: &canaverald::metrics::Local,
+    part: canaverald::metrics::Part,
+) -> Option<u64> {
+    let key = state.local_identity().ok()?.1;
+    let Phase::Active { certificate } = &state.phase else {
+        return None;
+    };
+    let calls = state.endpoints.iter().map(|endpoint| {
+        let key = &key;
+        tokio::time::timeout(DEADLINE, async move {
+            let mut stream = connect(
+                std::slice::from_ref(endpoint),
+                &state.authorities,
+                Some((key, certificate)),
+            )
+            .await?;
+            pinned_voter(
+                &stream,
+                state.installation_id,
+                &state.authorities,
+                state.checkpoint.as_ref(),
+            )?;
+            super::metrics::exchange(&mut stream, local, part).await
+        })
+    });
+    futures_util::future::join_all(calls)
+        .await
+        .into_iter()
+        .filter_map(|call| call.ok()?.ok())
+        .min()
+}
+
 #[cfg(target_os = "linux")]
 pub(super) async fn poll_output(
-    state_dir: &Path,
+    state: &MemberState,
     expected: SubjectId,
     retained: Vec<canaverald::container_output::Slot>,
     read: impl Fn(canaverald::container_output::Read) -> canaverald::container_output::Tail,
     expire: impl Fn(Vec<canaverald::container_output::Slot>),
 ) -> Result<(), Failure> {
     use canaverald::container_output::{Tail, FRAME_BYTES};
-    let state = MemberState::read(state_dir)?.ok_or_else(crypto_error)?;
     let (subject, key) = state.local_identity()?;
     if subject != expected {
         return Err(crypto_error());

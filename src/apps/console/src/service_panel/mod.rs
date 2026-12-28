@@ -1,0 +1,149 @@
+//! One service to look at: how it does, its copies on the machines they run
+//! on, where it is reached, its volumes, and what can be done with it. It is
+//! the panel beside a project's canvas, and the service's own screen.
+//!
+//! The canvas opens it with [`open`] and draws what that returns:
+//!
+//! ```ignore
+//! let place = (organisation, project, service);
+//! let panel = service_panel::open(place, navigate, close, cx);
+//! // Later, in a column of any width from service_panel::NARROWEST up:
+//! div().w(px(service_panel::WIDTH)).h_full().child(panel.clone())
+//! ```
+//!
+//! The panel reads the service itself and keeps reading while it is kept, so
+//! the canvas drops it when the selection changes.
+
+mod look;
+pub mod model;
+mod view;
+
+use std::rc::Rc;
+
+use canaveral_sdk::types::{RouteResource, ServiceResource, VolumeResource};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, FocusHandle, Focusable, Subscription, Window,
+};
+
+use crate::{
+    api::{live, Live, Place},
+    model::route::Route,
+    screens::{service::ServiceScreen, Navigate},
+};
+
+/// The width that suits the panel beside a canvas, in points.
+pub const WIDTH: f32 = 360.;
+/// Below this width the panel is cut off.
+pub const NARROWEST: f32 = 320.;
+
+/// Called when the panel is no longer wanted: someone closed it, or removed
+/// the service. The canvas then drops the panel and its selection.
+pub type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// The panel of one service, for beside the canvas. `navigate` goes to the
+/// screens that the panel leads to, such as the service's own.
+pub fn open(place: Place, navigate: Navigate, close: Close, cx: &mut App) -> Entity<ServicePanel> {
+    cx.new(|cx| ServicePanel::new(place, navigate, Some(close), cx))
+}
+
+/// The same panel as the service's own screen. Its title is above it.
+pub(crate) fn screen(place: Place, navigate: Navigate, cx: &mut App) -> Entity<ServicePanel> {
+    cx.new(|cx| ServicePanel::new(place, navigate, None, cx))
+}
+
+pub struct ServicePanel {
+    place: Place,
+    /// What is read of the service, and the dialogs that change it.
+    service: Entity<ServiceScreen>,
+    /// The routes of its project, of which some may lead to it.
+    routes: Entity<Live<Vec<RouteResource>>>,
+    /// The services of its project, of which another may have its name.
+    services: Entity<Live<Vec<ServiceResource>>>,
+    /// The volumes of its project, once the service turns out to use one.
+    volumes: Option<Entity<Live<Vec<VolumeResource>>>>,
+    /// How it closes, when it is beside a canvas.
+    beside: Option<Close>,
+    navigate: Navigate,
+    /// What can be changed is shown.
+    changing: bool,
+    /// The button that showed it. The focus returns there after a change.
+    change_button: Option<FocusHandle>,
+    /// The technical details are shown.
+    technical: bool,
+    focus: FocusHandle,
+    /// Of the buttons in its head.
+    buttons: [FocusHandle; 2],
+    _observing: Vec<Subscription>,
+}
+
+impl ServicePanel {
+    fn new(
+        place: Place,
+        navigate: Navigate,
+        beside: Option<Close>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (organisation, project, id) = place;
+        // The dialogs leave for the list once the service is removed. Beside
+        // a canvas there is no list to go to, and the panel closes instead.
+        let leave: Navigate = match beside.clone() {
+            Some(close) => Rc::new(move |_: Route, window, cx| close(window, cx)),
+            None => navigate.clone(),
+        };
+        let service = cx.new(|cx| ServiceScreen::new(organisation, project, id, leave, cx));
+        let routes = live::routes(organisation, project, cx);
+        let services = live::service_resources(organisation, project, cx);
+        Self {
+            _observing: vec![
+                cx.observe(&service, |this, _, cx| this.follow(cx)),
+                cx.observe(&routes, |_, _, cx| cx.notify()),
+                cx.observe(&services, |_, _, cx| cx.notify()),
+            ],
+            place,
+            service,
+            routes,
+            services,
+            volumes: None,
+            beside,
+            navigate,
+            changing: false,
+            change_button: None,
+            technical: false,
+            focus: cx.focus_handle(),
+            buttons: [cx.focus_handle(), cx.focus_handle()],
+        }
+    }
+
+    pub fn service(&self) -> &Entity<ServiceScreen> {
+        &self.service
+    }
+
+    /// Reads the volumes once the service names one.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let uses_volumes = || {
+            let read = self.service.read(cx).service().read(cx).state().loaded()?;
+            let containers = &read.resource.spec.workload.config.containers;
+            Some(containers.iter().any(|one| !one.volumes.is_empty()))
+        };
+        if self.volumes.is_none() && uses_volumes() == Some(true) {
+            let (organisation, project, _) = self.place;
+            let volumes = live::volumes(organisation, project, cx);
+            self._observing
+                .push(cx.observe(&volumes, |_, _, cx| cx.notify()));
+            self.volumes = Some(volumes);
+        }
+        cx.notify();
+    }
+
+    fn close(&self, window: &mut Window, cx: &mut App) {
+        if let Some(close) = self.beside.clone() {
+            close(window, cx);
+        }
+    }
+}
+
+impl Focusable for ServicePanel {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}

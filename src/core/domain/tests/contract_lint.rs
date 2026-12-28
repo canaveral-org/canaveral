@@ -46,9 +46,8 @@ fn actors() -> Vec<Actor> {
             "organisation_owner",
             session(Some(OrganisationRole::Owner), None),
         ),
-        ("project_owner", session(member, Some(ProjectRole::Owner))),
+        ("project_admin", session(member, Some(ProjectRole::Admin))),
         ("member", session(member, Some(ProjectRole::Member))),
-        ("viewer", session(member, Some(ProjectRole::Viewer))),
         ("foreign_organisation_owner", session(None, None)),
         (
             "project_key",
@@ -456,7 +455,7 @@ fn project_use_requires_member_or_owner() {
     for actor in actors() {
         assert_eq!(
             authorise(actor.principal, Action::UseProject, Visibility::Visible).is_ok(),
-            matches!(actor.name, "project_owner" | "member"),
+            matches!(actor.name, "project_admin" | "member"),
             "{}",
             actor.name
         );
@@ -672,6 +671,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::ProjectRoleChange(_) => unreachable!("role changes have no watch frame"),
             Resource::ProjectKey(value) => (
                 "ProjectKey",
                 object(
@@ -713,6 +713,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                     value.id,
                 ),
             ),
+            Resource::Operator(value) => ("Operator", object(Collection::Operators, value.id)),
             Resource::Database(value) => (
                 "DatabaseResource",
                 Subject::Object(canaveral_domain::database_object(value.project, value.id)),
@@ -725,6 +726,10 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 let me = Me {
                     account: value.clone(),
                     memberships: vec![],
+                    password_change: Some(canaveral_domain::PasswordChange {
+                        changed_at: 1,
+                        session_id: value.id,
+                    }),
                 };
                 assert!(conforms(
                     &root,
@@ -776,7 +781,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
                 "{schema}: {frame}"
             );
         } else {
-            assert_eq!(schema, "Account");
+            assert!(matches!(schema, "Account" | "Operator"), "{schema}");
         }
     }
     assert_eq!(
@@ -798,6 +803,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "ProjectMember",
             "ProjectKey",
             "SetupAudit",
+            "Operator",
             "Account"
         ])
     );
@@ -964,6 +970,8 @@ fn permanent_condition_types_match_contract() {
         ManagementDrift,
         DeletionPending,
         ScalingDown,
+        Stopping,
+        Stopped,
         PlacementBlocked,
     ] {
         let condition = serde_json::to_value(kind.condition()).unwrap();

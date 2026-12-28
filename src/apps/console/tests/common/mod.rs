@@ -9,10 +9,12 @@ use std::{thread, time::Duration};
 #[cfg(feature = "daemon-integration")]
 pub mod daemon;
 mod fixture;
+pub mod shop;
+pub mod walk;
 
+pub use canaveral_console::window_options;
 use canaveral_console::{
     api::Connection, bridge, init, kit::Field, screens::connection::ConnectionScreen, shell::Shell,
-    window_options,
 };
 use gpui_kit::{
     test::{TestQueryExt as _, TestWindowExt as _},
@@ -214,6 +216,20 @@ pub fn click_within(
     settle(cx);
 }
 
+/// What the bar above the screen says about the session, if anything.
+pub fn notice(cx: &mut TestAppContext, window: AnyWindowHandle) -> Option<String> {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        let id = gpui_kit::ElementId::from("session");
+        let elements = window.elements();
+        let notice = elements
+            .iter()
+            .find(|element| element.path().last() == Some(&id));
+        notice.map(|notice| notice.label().expect("it has words").to_string())
+    })
+    .unwrap()
+}
+
 /// Whether a dialog is open, after its frames are drawn.
 pub fn dialog_open(cx: &mut TestAppContext, window: AnyWindowHandle) -> bool {
     cx.update_window(window, |_, window, cx| {
@@ -251,6 +267,16 @@ pub fn click_far(
     window: AnyWindowHandle,
     id: impl Into<gpui_kit::ElementId>,
 ) {
+    press_far(cx, window, id);
+    settle(cx);
+}
+
+/// Clicks a control below the fold, without waiting for what follows.
+pub fn press_far(
+    cx: &mut TestAppContext,
+    window: AnyWindowHandle,
+    id: impl Into<gpui_kit::ElementId>,
+) {
     let id = id.into();
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
@@ -268,5 +294,4 @@ pub fn click_far(
         window.click(id, cx);
     })
     .unwrap();
-    settle(cx);
 }

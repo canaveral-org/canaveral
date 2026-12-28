@@ -116,6 +116,16 @@ pub enum ErrorCode {
     HostnameVerificationLimited,
     /// `hostname_wrapping_key_unavailable`
     HostnameWrappingKeyUnavailable,
+    /// `image_access_denied`
+    ImageAccessDenied,
+    /// `image_name_invalid`
+    ImageNameInvalid,
+    /// `image_not_found`
+    ImageNotFound,
+    /// `image_registry_unavailable`
+    ImageRegistryUnavailable,
+    /// `image_unsupported`
+    ImageUnsupported,
     /// `ingress_address_denied`
     IngressAddressDenied,
     /// `ingress_already_published`
@@ -174,8 +184,12 @@ pub enum ErrorCode {
     InvalidRequest,
     /// `io`
     Io,
+    /// `last_admin`
+    LastAdmin,
     /// `last_control_node`
     LastControlNode,
+    /// `last_operator`
+    LastOperator,
     /// `last_owner`
     LastOwner,
     /// `lease_key_already_issued`
@@ -380,6 +394,11 @@ impl ErrorCode {
         Self::HostnameUnavailable,
         Self::HostnameVerificationLimited,
         Self::HostnameWrappingKeyUnavailable,
+        Self::ImageAccessDenied,
+        Self::ImageNameInvalid,
+        Self::ImageNotFound,
+        Self::ImageRegistryUnavailable,
+        Self::ImageUnsupported,
         Self::IngressAddressDenied,
         Self::IngressAlreadyPublished,
         Self::IngressAttachmentUnavailable,
@@ -409,7 +428,9 @@ impl ErrorCode {
         Self::InvalidPath,
         Self::InvalidRequest,
         Self::Io,
+        Self::LastAdmin,
         Self::LastControlNode,
+        Self::LastOperator,
         Self::LastOwner,
         Self::LeaseKeyAlreadyIssued,
         Self::LeaseKeyClaimRaced,
@@ -540,6 +561,11 @@ impl ErrorCode {
             Self::HostnameUnavailable => "hostname_unavailable",
             Self::HostnameVerificationLimited => "hostname_verification_limited",
             Self::HostnameWrappingKeyUnavailable => "hostname_wrapping_key_unavailable",
+            Self::ImageAccessDenied => "image_access_denied",
+            Self::ImageNameInvalid => "image_name_invalid",
+            Self::ImageNotFound => "image_not_found",
+            Self::ImageRegistryUnavailable => "image_registry_unavailable",
+            Self::ImageUnsupported => "image_unsupported",
             Self::IngressAddressDenied => "ingress_address_denied",
             Self::IngressAlreadyPublished => "ingress_already_published",
             Self::IngressAttachmentUnavailable => "ingress_attachment_unavailable",
@@ -569,7 +595,9 @@ impl ErrorCode {
             Self::InvalidPath => "invalid_path",
             Self::InvalidRequest => "invalid_request",
             Self::Io => "io",
+            Self::LastAdmin => "last_admin",
             Self::LastControlNode => "last_control_node",
+            Self::LastOperator => "last_operator",
             Self::LastOwner => "last_owner",
             Self::LeaseKeyAlreadyIssued => "lease_key_already_issued",
             Self::LeaseKeyClaimRaced => "lease_key_claim_raced",
@@ -703,6 +731,11 @@ impl From<&str> for ErrorCode {
             "hostname_unavailable" => Self::HostnameUnavailable,
             "hostname_verification_limited" => Self::HostnameVerificationLimited,
             "hostname_wrapping_key_unavailable" => Self::HostnameWrappingKeyUnavailable,
+            "image_access_denied" => Self::ImageAccessDenied,
+            "image_name_invalid" => Self::ImageNameInvalid,
+            "image_not_found" => Self::ImageNotFound,
+            "image_registry_unavailable" => Self::ImageRegistryUnavailable,
+            "image_unsupported" => Self::ImageUnsupported,
             "ingress_address_denied" => Self::IngressAddressDenied,
             "ingress_already_published" => Self::IngressAlreadyPublished,
             "ingress_attachment_unavailable" => Self::IngressAttachmentUnavailable,
@@ -732,7 +765,9 @@ impl From<&str> for ErrorCode {
             "invalid_path" => Self::InvalidPath,
             "invalid_request" => Self::InvalidRequest,
             "io" => Self::Io,
+            "last_admin" => Self::LastAdmin,
             "last_control_node" => Self::LastControlNode,
+            "last_operator" => Self::LastOperator,
             "last_owner" => Self::LastOwner,
             "lease_key_already_issued" => Self::LeaseKeyAlreadyIssued,
             "lease_key_claim_raced" => Self::LeaseKeyClaimRaced,

@@ -123,10 +123,10 @@ function writeIcon(output, exec) {
   }
 }
 
-/** The licence files the bundle carries, as name to bytes. */
-export function notices() {
+/** The licence files that a package for `target` carries, as name to bytes. */
+export function notices(target = TARGET) {
   const own = readFileSync(join(CONSOLE, 'THIRD_PARTY_NOTICES.md'));
-  const closure = dependencyClosure(CONSOLE, TARGET, { [EXECUTABLE]: EXECUTABLE });
+  const closure = dependencyClosure(CONSOLE, target, { [EXECUTABLE]: EXECUTABLE });
   return {
     LICENSE: readFileSync(join(ROOT, 'LICENSE')),
     [STD_NOTICES]: rustStdNotices(CONSOLE).bytes,
@@ -221,8 +221,9 @@ export function zipApp(app, directory, build, exec = runCommand) {
 }
 
 /** Compiles the release binary with the build number and commit in it, and without paths of this machine. */
-function compile({ build, commit }) {
+export function compile({ build, commit }) {
   const cargoHome = process.env.CARGO_HOME ?? join(homedir(), '.cargo');
+  const output = process.env.CARGO_TARGET_DIR ?? join(CONSOLE, 'target');
   execFileSync('cargo', ['build', '--release', '--locked', '--bin', EXECUTABLE], {
     cwd: CONSOLE,
     stdio: 'inherit',
@@ -231,13 +232,13 @@ function compile({ build, commit }) {
       MACOSX_DEPLOYMENT_TARGET: TARGETS[TARGET].macos,
       CANAVERAL_CONSOLE_BUILD: String(build),
       CANAVERAL_CONSOLE_COMMIT: commit,
-      CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${ROOT}=/canaveral`].join('\x1f'),
+      CARGO_ENCODED_RUSTFLAGS: [`--remap-path-prefix=${cargoHome}=/cargo`, `--remap-path-prefix=${ROOT}=/canaveral`, `--remap-path-prefix=${output}=/target`].join('\x1f'),
       // Either path can hold a space. The cc crate reads quotes only when it is told to.
       CC_SHELL_ESCAPED_FLAGS: '1',
       CFLAGS: `'-ffile-prefix-map=${cargoHome}=/cargo' '-ffile-prefix-map=${ROOT}=/canaveral'`,
     },
   });
-  return join(process.env.CARGO_TARGET_DIR ?? join(CONSOLE, 'target'), 'release', EXECUTABLE);
+  return join(output, 'release', EXECUTABLE);
 }
 
 function options(args, names) {
