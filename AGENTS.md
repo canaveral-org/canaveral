@@ -53,8 +53,12 @@ changes into separate pull requests.
    Review its complete diff. Use a draft if unfinished work must be saved.
    Keep issue status, evidence and remaining acceptance checks in Linear.
 
-Run ordinary test suites during development only. Hosted PR checks enforce
-source coverage, policy and workflow integrity. A ready PR also builds the
+Run ordinary test suites locally during development. Since 28 December 2026 (the
+owner) the full suites may also run on GitHub's standard hosted machines, which
+are free for a public repository, as one shared round for approved pull requests:
+push the merged commit to a `check/**` branch and read the table of
+[Test round](.github/workflows/round.yaml). Required checks are unchanged.
+Hosted PR checks enforce source coverage, policy and workflow integrity. A ready PR also builds the
 CLI when Foundation is affected. The protected queue requires every hosted
 build and security check for the candidate. A push to `main` verifies that
 result for the exact commit and repeats those checks if verification fails.

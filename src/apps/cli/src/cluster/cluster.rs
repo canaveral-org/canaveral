@@ -1,4 +1,7 @@
-use super::{Api, Failure};
+use super::{
+    render::{self, Cell, Listing, Tone},
+    Api, Failure,
+};
 use crate::local;
 use canaveral_sdk::{
     compose_join_string,
@@ -154,7 +157,82 @@ fn tenancy(path: &Path) -> Result<NodeTenancy, Failure> {
     Ok(tenancy)
 }
 
+static NODES: Listing = Listing {
+    columns: &[
+        ("NAME", |node| Cell::of(&node["name"])),
+        ("STATE", state),
+        ("ROLES", |node| {
+            Cell::new(role_names(&node["cluster"]["roles"]))
+        }),
+        ("CPUS", |node| Cell::of(&node["inventory"]["logicalCpus"])),
+        ("MEMORY", |node| {
+            Cell::new(render::bytes(&node["inventory"]["memoryBytes"]))
+        }),
+        ("PLATFORM", |node| {
+            let inventory = &node["inventory"];
+            Cell::new(format!(
+                "{} {}",
+                render::words(&inventory["platform"]),
+                inventory["architecture"].as_str().unwrap_or("-")
+            ))
+        }),
+        ("ID", |node| Cell::of(&node["id"])),
+    ],
+    empty: "No nodes.",
+};
+
+static JOIN_TOKENS: Listing = Listing {
+    columns: &[
+        ("NAME", |token| Cell::of(&token["name"])),
+        ("STATE", |token| {
+            let tone = match token["state"].as_str() {
+                Some("available") => Tone::Good,
+                _ => Tone::Plain,
+            };
+            Cell::toned(render::words(&token["state"]), tone)
+        }),
+        ("EXPIRES", |token| {
+            Cell::new(render::when(&token["expiresAt"]))
+        }),
+        ("ID", |token| Cell::of(&token["id"])),
+    ],
+    empty: "No join tokens.",
+};
+
+/// Whether a node takes work, and otherwise the most important reason.
+fn state(node: &Value) -> Cell {
+    let cluster = &node["cluster"];
+    let set = |field: &str| cluster["placement"][field] == true;
+    match cluster["state"].as_str() {
+        Some("active") if set("fenced") => Cell::toned("fenced", Tone::Bad),
+        Some("active") if node["inventory"]["health"]["healthy"] == false => {
+            Cell::toned("unhealthy", Tone::Bad)
+        }
+        Some("active") if set("draining") => Cell::toned("draining", Tone::Waiting),
+        Some("active") => Cell::toned("active", Tone::Good),
+        Some("joining") => Cell::toned("joining", Tone::Waiting),
+        _ => Cell::new(render::words(&cluster["state"])),
+    }
+}
+
+fn role_names(roles: &Value) -> String {
+    let control = (roles["control"] == true).then_some("control");
+    let host = roles["host"].as_array().into_iter().flatten();
+    let names: Vec<_> = control
+        .into_iter()
+        .chain(host.filter_map(Value::as_str))
+        .collect();
+    if names.is_empty() {
+        return "-".into();
+    }
+    names.join(", ")
+}
+
 impl Node {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List { .. }).then_some(&NODES)
+    }
+
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {
@@ -262,6 +340,10 @@ impl Defaults {
 }
 
 impl Token {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List { .. }).then_some(&JOIN_TOKENS)
+    }
+
     pub(super) async fn run(self, api: &Api) -> Result<Value, Failure> {
         let client = &api.client;
         let call = match self {

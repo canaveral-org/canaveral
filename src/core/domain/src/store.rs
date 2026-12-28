@@ -268,6 +268,7 @@ pub enum QueryKind {
         scope: crate::LeaseScope,
         verifier: crate::Verifier,
     },
+    ProjectCanvas(crate::ProjectScope),
     EphemeralPolicy(crate::EphemeralScope),
     EphemeralCeiling {
         organisation_id: Uuid,
@@ -329,7 +330,16 @@ pub enum QueryKind {
         node: crate::NodeActor,
         executions: Vec<Uuid>,
     },
+    /// The permits an executor may be asked about again, so it can forget the
+    /// rest. A node with more than [`MAX_OPEN_PERMITS`] gets an error, keeps
+    /// everything and asks again later.
+    SettledPermits {
+        node: crate::NodeActor,
+    },
 }
+
+/// How many permits one [`View::SettledPermits`] may leave open.
+pub const MAX_OPEN_PERMITS: usize = 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Page {
@@ -372,6 +382,11 @@ pub enum View {
     },
     HostnameAcmeAccount(Option<Box<crate::HostnameAcmeAccount>>),
     HostnameWrappingKey(crate::HostnameWrappingKeyStatus),
+    CertificateClock {
+        clock: Timestamp,
+        /// Seconds from the service clock to the time of day, once known.
+        ahead: Option<i64>,
+    },
     RecoveryKey(crate::RecoveryKeyStatus),
     HostnameIngressCertificate {
         hostname: String,
@@ -455,6 +470,7 @@ pub enum View {
     NodeUsage(crate::NodeUsage),
     JoinMaterial(crate::JoinMaterial),
     CapacityLedger(crate::CapacityLedger),
+    ProjectCanvas(crate::ProjectCanvas),
     EphemeralPolicy(crate::EphemeralPolicy),
     EphemeralQueue(crate::EphemeralQueueSummary),
     EphemeralPlacement(crate::EphemeralPlacement),
@@ -481,6 +497,13 @@ pub enum View {
     HostContact(Option<crate::HostContact>),
     LeaseAdmission(Option<crate::LeaseAdmission>),
     ContainerFenceFloor(Vec<Uuid>),
+    /// Control never asks the node again about a service permit up to `through`
+    /// that is not in `open`. Both come from one committed state, so `through`
+    /// is below every permit committed after it.
+    SettledPermits {
+        through: Version,
+        open: Vec<crate::PermanentWork>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

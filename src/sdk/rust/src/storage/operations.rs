@@ -16,6 +16,36 @@ crate::operations::operations! {
     look_up_model: LOOK_UP_MODEL
         () query [options: LookUpModelOptions]
         -> crate::types::ModelListing;
+    /// List the AI models of the installation.
+    ///
+    /// `listModels`: `GET /models`
+    list_models: LIST_MODELS
+        () query [page: ListOptions]
+        -> crate::types::ModelPage;
+    /// Read an AI model and the state of its copies.
+    ///
+    /// `getModel`: `GET /models/{modelId}`
+    get_model: GET_MODEL
+        (model_id)
+        -> crate::types::ModelResource;
+    /// Add an AI model to chosen nodes.
+    ///
+    /// `addModel`: `PUT /models/{modelId}`
+    add_model: ADD_MODEL
+        (model_id) json [body: crate::types::ModelPut]
+        -> crate::types::ModelResource;
+    /// Choose the nodes that hold an AI model.
+    ///
+    /// `setModelNodes`: `PATCH /models/{modelId}`
+    set_model_nodes: SET_MODEL_NODES
+        (model_id) if_match [version] json [body: crate::types::ModelNodes]
+        -> crate::types::ModelResource;
+    /// Remove an AI model from every node.
+    ///
+    /// `removeModel`: `DELETE /models/{modelId}`
+    remove_model: REMOVE_MODEL
+        (model_id) if_match [version]
+        -> ();
     /// List databases.
     ///
     /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`

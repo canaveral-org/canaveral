@@ -3,7 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
-use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
 const MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const CONFIG: &str = "application/vnd.oci.image.config.v1+json";
@@ -431,17 +431,32 @@ fn owned_tasks(root: &Path, project: ProjectScope) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+fn server_pid(root: &Path, project: ProjectScope) -> u32 {
     let tasks = owned_tasks(root, project);
     let mut tasks = tasks.lines().skip(1);
     let server = tasks.next().expect("server task");
     assert!(tasks.next().is_none(), "client task still present");
-    let pid = server
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse::<u32>()
-        .unwrap();
+    server.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// Wait until the kernel holds the process in a write. No signal ends that.
+async fn wait_until_stuck(pid: u32) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        if stat.rsplit(')').next().unwrap().starts_with(" D ") {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the service does not wait: {stat}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+    let pid = server_pid(root, project);
     let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
     let group = membership
         .lines()
@@ -512,6 +527,17 @@ fn mounted_volume(root: &Path) -> Option<PathBuf> {
     let mount = mounts.next()?;
     assert!(mounts.next().is_none(), "one volume has two mounts");
     Some(mount)
+}
+
+/// The space that the data files of all volumes take on the node's disk.
+fn disk_blocks(local: &Path) -> u64 {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::read_dir(local.join("disks"))
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_name().to_string_lossy().starts_with("volume-"))
+        .map(|entry| entry.metadata().unwrap().blocks())
+        .sum()
 }
 
 async fn run(case: Case) {
@@ -926,27 +952,23 @@ async fn run(case: Case) {
         // This service goes through the executor's socket and pinned trust.
         // The other case shares the queue directory.
         let executor = executor::socket_fixture(socket.clone());
-        let control = Arc::new(executor::FixtureControl::default());
-        let finish = FinishWorker(control.clone());
-        let same_socket = socket.clone();
         let mut unreported = true;
-        let start_daemon = daemon.clone();
-        let start = move || {
-            tokio::task::spawn_blocking(move || {
-                let daemon = start_daemon;
+        let start = || {
+            let control = Arc::new(executor::FixtureControl::default());
+            let finish = FinishWorker(control.clone());
+            let (daemon, queue_path) = (daemon.clone(), queue_path.clone());
+            let (config, socket, ca) = (config.clone(), socket.clone(), ca.clone());
+            let worker = tokio::task::spawn_blocking(move || {
                 executor::Worker::run_fixture(daemon, queue_path, config, Some(socket), ca, control)
-            })
+            });
+            (worker, finish)
         };
         // To kill the executor, it first runs as a process of its own.
-        let mut start = Some(start);
         let kill_after = case.kill_after();
         let (mut worker, mut crashing) = if kill_after.is_some() {
-            (
-                None,
-                Some(executor_process(local.path(), Some(&same_socket))),
-            )
+            (None, Some(executor_process(local.path(), Some(&socket))))
         } else {
-            (start.take().map(|start| start()), None)
+            (Some(start()), None)
         };
         // The restart kills the first run, so no exit of its own is reported.
         let exits: &[u32] = if kill_after.is_some() { &[0] } else { &[42, 0] };
@@ -956,33 +978,44 @@ async fn run(case: Case) {
         let mut last = None;
         let mut confirmed_bytes = None;
         let mut asked_bytes = VOLUME_BYTES;
-        let grow = async |bytes: u64| {
-            let kind = QueryKind::VolumeCopy { object: pin };
-            let actor = Actor::Node(controller);
+        let version = async |object| {
+            let kind = QueryKind::Get(Subject::Object(object));
+            let actor = fixture.operator;
             let query = Query { actor, at: 0, kind };
-            let view = fixture.store.read(query).await.unwrap().unwrap().value;
-            let View::VolumeCopy { volume, .. } = view else {
-                panic!("missing volume")
-            };
+            match fixture.store.read(query).await.unwrap() {
+                Ok(found) => match found.value {
+                    View::Resource(found) => Some(found.version()),
+                    _ => panic!("expected one resource"),
+                },
+                Err(ErrorCode::NotFound) => None,
+                Err(error) => panic!("read failed: {error:?}"),
+            }
+        };
+        let change = async |object, mutation: Mutation| {
+            let command = Command::V2(CommandV2 {
+                actor: fixture.operator,
+                at: 0,
+                operation: Some(Operation {
+                    id: Uuid::new_v4(),
+                    fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+                }),
+                if_match: version(object).await,
+                mutation,
+            });
+            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
+            applied
+        };
+        let grow = async |bytes: u64| {
             let edit = Mutation::EditVolume {
                 object: pin,
                 name: None,
                 size_bytes: Some(bytes),
                 manager: PermanentManager::Direct,
             };
-            let command = Command::V2(CommandV2 {
-                actor: fixture.operator,
-                at: 0,
-                operation: Some(Operation {
-                    id: Uuid::new_v4(),
-                    fingerprint: Fingerprint::of(&serde_json::to_vec(&edit).unwrap()),
-                }),
-                if_match: Some(volume.version),
-                mutation: edit,
-            });
-            let Outcome::V1(applied) = fixture.store.propose(command).await.unwrap();
-            applied
+            change(pin, edit).await
         };
+        let delete_volume = || change(pin, Mutation::DeleteVolume { object: pin });
+        let mut refused_in_use = false;
         let observed = std::cell::Cell::new(None);
         let mut exchange = |request, probe| {
             let (state, key, observed) = (&state, &key, &observed);
@@ -997,7 +1030,9 @@ async fn run(case: Case) {
         tokio::time::timeout(Duration::from_secs(120), async {
             loop {
                 assert!(
-                    worker.as_ref().is_none_or(|worker| !worker.is_finished()),
+                    worker
+                        .as_ref()
+                        .is_none_or(|(worker, _)| !worker.is_finished()),
                     "managed volume worker stopped"
                 );
                 // The service is not placed before the executor says that it
@@ -1036,6 +1071,14 @@ async fn run(case: Case) {
                 let holds = |name: &str| {
                     mounted_volume(&root).is_some_and(|mount| mount.join(name).exists())
                 };
+                if !refused_in_use && holds("marker") {
+                    let reply = delete_volume().await;
+                    assert!(
+                        matches!(reply, Applied::Rejected(ErrorCode::VolumeReferenced)),
+                        "{reply:?}"
+                    );
+                    refused_in_use = true;
+                }
                 // Refused only until the attachment is confirmed.
                 if case == Case::VolumeGrowth
                     && asked_bytes == VOLUME_BYTES
@@ -1049,9 +1092,18 @@ async fn run(case: Case) {
                     && confirmed_bytes == Some(asked_bytes)
                     && kill_after.is_some_and(holds)
                 {
+                    if case == Case::VolumeAfterRestart {
+                        // As an executor that ends in the middle of a snapshot.
+                        let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
+                        canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
+                        drop(volume);
+                    }
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
+                    if case == Case::VolumeAfterRestart {
+                        wait_until_stuck(server_pid(&root, project)).await;
+                    }
                     assert!(
                         mounted_volume(&root).unwrap().join("marker").exists(),
                         "the volume must outlive its executor"
@@ -1062,7 +1114,7 @@ async fn run(case: Case) {
                         let reply = grow(final_bytes).await;
                         assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
                     }
-                    worker = start.take().map(|start| start());
+                    worker = Some(start());
                 }
                 let passed = host_member
                     .pass(&probe, Some(executor.as_ref()), &mut exchange)
@@ -1166,12 +1218,49 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert_eq!(members[0].stdout.text, "fixture-volume-marker\n");
         assert_eq!(mounted_volume(&root), None);
-        drop(finish);
-        tokio::time::timeout(Duration::from_secs(15), worker.unwrap())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
+        assert!(refused_in_use);
+        let stopped = async |(worker, finish): (tokio::task::JoinHandle<_>, FinishWorker)| {
+            drop(finish);
+            let result: Result<(), _> = tokio::time::timeout(Duration::from_secs(15), worker)
+                .await
+                .unwrap()
+                .unwrap();
+            result.unwrap();
+        };
+        if case == Case::VolumeAfterExit {
+            let mut gone = async |object, what: &str| {
+                tokio::time::timeout(Duration::from_secs(30), async {
+                    while version(object).await.is_some() {
+                        let passed = host_member
+                            .pass(&probe, Some(executor.as_ref()), &mut exchange)
+                            .await
+                            .is_ok();
+                        planner
+                            .step(&fixture.store, true, Some(&imports), None)
+                            .await
+                            .unwrap();
+                        tokio::time::sleep(host_member.next_pause(passed)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("{what} was not removed"));
+            };
+            let reply = change(object, Mutation::DeletePermanent { object }).await;
+            assert!(!matches!(reply, Applied::Rejected(_)), "{reply:?}");
+            gone(object, "the service").await;
+            // Only a delete of its own removes the data.
+            stopped(worker.take().unwrap()).await;
+            let kept = disk_blocks(local.path());
+            assert!(kept > 0, "the volume went with its service");
+            let reply = delete_volume().await;
+            assert!(matches!(reply, Applied::Resource(_)), "{reply:?}");
+            assert_eq!(disk_blocks(local.path()), kept);
+            worker = Some(start());
+            gone(pin, "the volume deleted while its node was off").await;
+            assert_eq!(disk_blocks(local.path()), 0);
+            println!("deleting the volume returned {kept} blocks to the node");
+        }
+        stopped(worker.unwrap()).await;
         assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 0);
         drop(stop);
         server.await.unwrap();
@@ -2130,6 +2219,42 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+
+        // The worker asks control what it may forget. The records of the
+        // finished container go, those of the older running server stay.
+        let finished = committed.get().unwrap().work.permit.id;
+        assert!(server_permit < finished);
+        let runtime_journal = local.path().join("runtime/.replicas");
+        let records = |permit: u64| {
+            let journal = std::fs::read(&runtime_journal).unwrap();
+            let state: serde_json::Value = serde_json::from_slice(&journal[8 + 32..]).unwrap();
+            let permit = serde_json::json!(Uuid::from_u128(permit.into()));
+            let receipts = state["receipts"].as_object().unwrap().values();
+            receipts
+                .chain(state["replicas"].as_array().unwrap())
+                .filter(|record| record["execution"]["permit"] == permit)
+                .count()
+        };
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while records(finished) > 0 {
+                planner
+                    .step(&fixture.store, true, Some(&imports), None)
+                    .await
+                    .unwrap();
+                let passed = host_member
+                    .pass(&probe, Some(&queue), &mut exit_exchange)
+                    .await
+                    .is_ok();
+                tokio::time::sleep(host_member.next_pause(passed)).await;
+            }
+        })
+        .await
+        .expect("the worker kept the records of a settled container");
+        assert!(
+            records(server_permit) >= 3,
+            "the running server lost its records"
+        );
+        println!("worker forgot the finished container and kept the running server");
     }
 
     // The real worker renews the lease of a running workload and replaces no

@@ -230,13 +230,15 @@ impl<D: ServiceVolumeDriver> StorageHost<D> {
         };
         let operation = match &action {
             ServiceVolumeAction::Prepare(_) => {
-                if attachment.held
-                    || volume.state != VolumeState::Desired
-                    || copy.observed_bytes != Some(volume.spec.size_bytes)
+                let attached = attachment.attached && copy.dispatch.is_none();
+                // An attached volume can have been asked to grow since. That
+                // must not hold up the other volumes of its service.
+                let current = copy.observed_bytes == Some(volume.spec.size_bytes);
+                if attachment.held || volume.state != VolumeState::Desired || !(attached || current)
                 {
                     return Ok(Held(VolumeHold::Attachment));
                 }
-                if attachment.attached && copy.dispatch.is_none() {
+                if attached {
                     let Some(writer) = slot
                         .writer
                         .as_ref()
