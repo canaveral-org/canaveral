@@ -263,12 +263,17 @@ async fn a_key_shows_its_details(cx: &mut TestAppContext) {
     assert!(requests(&fixture, "getProjectKey")[0].path.ends_with(KEY));
     let tree = spoken(cx, window);
     for expected in [
-        words::KEY_SECTION,
         "Read the project, Change permanent workloads",
-        KEY,
+        &format!("Key ID: {KEY}"),
+        "Hide the details of key Deploy",
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    // The same button closes them again.
+    click(cx, window, format!("key-details-{KEY}"));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Key ID"), "{tree}");
+    assert_eq!(requests(&fixture, "getProjectKey").len(), 1);
 }
 
 #[gpui_kit::test]

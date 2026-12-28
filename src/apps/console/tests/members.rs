@@ -102,12 +102,15 @@ async fn an_owner_sees_the_members_and_the_audit(cx: &mut TestAppContext) {
     for expected in [
         "Ada Example, Owner",
         "Grace Example, Member",
-        "Member not set up yet, Member, Setup pending",
+        "Member not set up yet, Member",
+        "Invited 15 December 2025",
         "Change the role of Grace Example",
         "Remove Grace Example",
         "New setup credential for Member not set up yet",
-        "Setup credential for Grace Example, Issued 15 December 2025 by Ada Example, Redeemed by Grace Example on 15 December 2025",
-        "Setup credential for Member not set up yet, Issued 15 December 2025 by Ada Example, Not redeemed",
+        "Setup credential for Grace Example, Issued 15 December 2025",
+        "Used 15 December 2025",
+        "Setup credential for Member not set up yet, Issued 15 December 2025",
+        words::NOT_USED,
         words::ADD,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
@@ -401,15 +404,20 @@ async fn an_audit_record_shows_its_details(cx: &mut TestAppContext) {
         .ends_with(GRACE_SETUP));
     let tree = spoken(cx, window);
     for expected in [
-        words::AUDIT_RECORD_SECTION,
-        "Grace Example",
-        "15 December 2025, 00:00 UTC",
-        "16 December 2025, 00:00 UTC",
-        "Redeemed by Grace Example on 15 December 2025",
+        "Issued by: Ada Example",
+        "Issued: 15 December 2025, 00:00 UTC",
+        "Expires: 16 December 2025, 00:00 UTC",
+        "Outcome: Used by Grace Example on 15 December 2025",
         GRACE_SETUP,
+        text::HIDE_DETAILS,
     ] {
         assert!(tree.contains(expected), "lacks {expected}: {tree}");
     }
+    // The same button closes them again.
+    click(cx, window, format!("audit-details-{GRACE_SETUP}"));
+    let tree = spoken(cx, window);
+    assert!(!tree.contains("Issued by: Ada Example"), "{tree}");
+    assert_eq!(count(&fixture, "getSetupAudit"), 1);
 }
 
 #[gpui_kit::test]

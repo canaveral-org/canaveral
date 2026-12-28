@@ -12,8 +12,8 @@ use canaveral_console::{
 };
 use canaveral_sdk::{testing::FakeResponse, types::Id};
 use common::{
-    click, dialog_open, open, operations, retype, settle, shop::Shop, spoken, visit, Fixture, ADA,
-    GRACE_IN_PROJECT, LAB, LIN, PROJECT,
+    click, click_far, dialog_open, open, operations, retype, settle, shop::Shop, spoken, visit,
+    Fixture, ADA, GRACE_IN_PROJECT, LAB, LIN, PROJECT,
 };
 use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext};
 use serde_json::{json, Value};
@@ -383,9 +383,12 @@ async fn a_project_opens_and_back_and_forward_work(cx: &mut TestAppContext) {
     fixture.answer_me();
     let (window, shell) = on_website(cx, &fixture).await;
     assert_eq!(route(cx, &shell), website());
+    click_far(cx, window, "toggle");
     let tree = spoken(cx, window);
     for expected in [
         r#""label": "Project settings""#,
+        "People: 2",
+        "Keys: 1",
         "Example Website",
         PROJECT,
         "Ada Example, Admin",

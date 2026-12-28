@@ -5,20 +5,25 @@
 use std::rc::Rc;
 
 use canaveral_sdk::{
-    types::{Id, Organisation, OrganisationMember, OrganisationRole, OwnerSetup, SetupAudit},
+    types::{
+        Id, Organisation, OrganisationMember, OrganisationRole, OrganisationState, OwnerSetup,
+        SetupAudit,
+    },
     Secret,
 };
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Live, MutationId, Session},
-    kit::{self, ListRow},
+    kit::{self, Symbol},
     model::{
         errors::{self, Wording},
-        format, text,
+        format,
+        look::Tone,
+        text,
         text::{members as words, organisations},
     },
 };
@@ -303,14 +308,16 @@ impl OrganisationScreen {
         );
     }
 
-    /// Opens the details of one setup credential of the audit:
-    /// `getSetupAudit`.
+    /// Opens the details of one setup credential of the audit, or closes them
+    /// again: `getSetupAudit`.
     pub fn show_record(&mut self, setup: Id, cx: &mut Context<Self>) {
         if self
             .record
             .as_ref()
             .is_some_and(|(kept, ..)| *kept == setup)
         {
+            self.record = None;
+            cx.notify();
             return;
         }
         let record = live::setup_audit_record(self.id, setup, cx);
@@ -319,15 +326,9 @@ impl OrganisationScreen {
         cx.notify();
     }
 
-    fn details(&self, operator: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+    fn overview(&self, operator: bool, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let organisation = self.organisation.clone();
-        let pending = self
-            .organisation
-            .read(cx)
-            .state()
-            .loaded()
-            .is_some_and(|organisation| organisation.owner_setup == OwnerSetup::Pending);
-        let details = kit::live(
+        kit::live(
             "organisation-data",
             self.organisation.read(cx).state(),
             kit::LiveText {
@@ -336,18 +337,45 @@ impl OrganisationScreen {
             },
             move |_, _, cx| organisation.update(cx, |live, cx| live.reload(cx)),
             |organisation| {
-                kit::fields(
-                    "organisation-fields",
+                let made = text::made(organisation.created_at);
+                let mut about = vec![
+                    kit::spoken("made", made.clone(), kit::quiet(made, cx)).into_any_element()
+                ];
+                let pending = organisation.owner_setup == OwnerSetup::Pending;
+                if pending {
+                    let words = organisations::NO_OWNER;
+                    about.push(
+                        kit::status("no-owner", Tone::Busy, words, cx)
+                            .wraps()
+                            .into_any_element(),
+                    );
+                }
+                if organisation.state != OrganisationState::Active {
+                    let state = organisations::state(&organisation.state).to_owned();
+                    about.push(
+                        kit::status("state", Tone::Warning, state, cx)
+                            .wraps()
+                            .into_any_element(),
+                    );
+                }
+                // Only an operator issues the first owner's setup, and only while
+                // the organisation has none.
+                let setup = (operator && pending).then(|| {
+                    kit::action(
+                        "first-owner-setup",
+                        words::FIRST_OWNER_SETUP,
+                        None,
+                        true,
+                        cx.listener(|this, _, window, cx| this.first_owner_setup(window, cx)),
+                    )
+                    .into_any_element()
+                });
+                kit::overview(
+                    "organisation",
+                    Symbol::Organisation,
+                    organisation.name.clone(),
+                    about,
                     vec![
-                        (text::NAME, organisation.name.clone()),
-                        (
-                            organisations::STATE,
-                            organisations::state(&organisation.state).into(),
-                        ),
-                        (
-                            organisations::OWNER_SETUP,
-                            organisations::owner_setup(&organisation.owner_setup).into(),
-                        ),
                         (
                             organisations::MEMBERS,
                             organisation.member_count.to_string(),
@@ -356,32 +384,36 @@ impl OrganisationScreen {
                             organisations::PROJECTS,
                             organisation.project_count.to_string(),
                         ),
-                        (text::CREATED, format::date(organisation.created_at)),
-                        (organisations::ORGANISATION_ID, organisation.id.to_string()),
                     ],
+                    setup.into_iter().collect(),
                     cx,
                 )
                 .into_any_element()
             },
             cx,
-        );
-        let content = div()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .child(details)
-            // Only an operator issues the first owner's setup, and only while
-            // the organisation has none.
-            .when(operator && pending, |this| {
-                this.child(kit::action(
-                    "first-owner-setup",
-                    words::FIRST_OWNER_SETUP,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.first_owner_setup(window, cx)),
-                ))
-            });
-        kit::section("organisation", organisations::DETAILS_SECTION, content, cx).into_any_element()
+        )
+        .into_any_element()
+    }
+
+    fn technical(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let organisation = self.organisation.read(cx).state().loaded()?;
+        let fields = vec![
+            (
+                organisations::STATE,
+                organisations::state(&organisation.state).to_owned(),
+            ),
+            (
+                organisations::OWNER_SETUP,
+                organisations::owner_setup(&organisation.owner_setup).to_owned(),
+            ),
+            (organisations::ORGANISATION_ID, organisation.id.to_string()),
+        ];
+        let fields = kit::fields("organisation-fields", fields, cx);
+        Some(kit::technical("organisation-technical", fields, window, cx).into_any_element())
     }
 
     fn members_section(&self, owner: &Owner, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
@@ -396,7 +428,7 @@ impl OrganisationScreen {
             },
             move |_, _, cx| members.update(cx, |live, cx| live.reload(cx)),
             |members| {
-                let rows = members
+                let cards = members
                     .iter()
                     .map(|member| {
                         let mut actions = vec![
@@ -427,16 +459,32 @@ impl OrganisationScreen {
                                 Self::new_setup,
                             ));
                         }
-                        ListRow {
-                            main: words::name(member),
-                            beside: words::row_detail(member),
-                            name: words::row_name(member),
-                            current: false,
-                            actions,
+                        let mut parts = vec![kit::person_head(
+                            member.display_name.as_deref(),
+                            words::name(member),
+                            words::role(&member.role),
+                            cx,
+                        )
+                        .into_any_element()];
+                        if words::pending(member) {
+                            let waiting = words::waiting(member);
+                            parts.push(
+                                kit::status("waiting", Tone::Busy, waiting, cx)
+                                    .wraps()
+                                    .into_any_element(),
+                            );
                         }
+                        parts.push(kit::row("actions", actions).into_any_element());
+                        kit::card(
+                            ElementId::Name(format!("member-{}", member.id).into()),
+                            words::row_name(member),
+                            None,
+                            parts,
+                        )
+                        .into_any_element()
                     })
                     .collect();
-                kit::rows("members", words::LIST, rows, cx).into_any_element()
+                kit::uneven_cards("members", words::LIST, cards).into_any_element()
             },
             cx,
         );
@@ -452,14 +500,13 @@ impl OrganisationScreen {
                 cx.listener(|this, _, window, cx| this.add_member(window, cx)),
             ))
             .child(list);
-        kit::section("members-section", words::SECTION, content, cx).into_any_element()
+        kit::wide_section("members-section", words::SECTION, content, cx).into_any_element()
     }
 
     fn audit_section(&self, owner: &Owner, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let audit = owner.audit.clone();
         let known = owner.members.read(cx).state().loaded().cloned();
         let known = known.as_deref();
-        let this = cx.entity().downgrade();
         let list = kit::live(
             "audit-data",
             owner.audit.read(cx).state(),
@@ -469,68 +516,93 @@ impl OrganisationScreen {
             },
             move |_, _, cx| audit.update(cx, |live, cx| live.reload(cx)),
             |records| {
-                let rows = records
+                let cards = records
                     .iter()
-                    .map(|record| {
-                        let this = this.clone();
-                        let setup = record.id;
-                        ListRow {
-                            main: words::audit_for(record, known),
-                            beside: words::audit_detail(record, known),
-                            name: words::audit_row(record, known),
-                            current: false,
-                            actions: vec![kit::action(
-                                ElementId::Name(format!("audit-details-{setup}").into()),
-                                words::AUDIT_DETAILS,
-                                Some(words::audit_details_name(record, known)),
-                                true,
-                                move |_, _, cx| {
-                                    let _ = this.update(cx, |this, cx| this.show_record(setup, cx));
-                                },
-                            )
-                            .into_any_element()],
-                        }
-                    })
-                    .collect();
-                kit::rows("audit", words::AUDIT_LIST, rows, cx).into_any_element()
+                    .map(|record| self.invitation(record, known, cx));
+                let cards = cards.collect();
+                kit::uneven_cards("audit", words::AUDIT_LIST, cards).into_any_element()
             },
             cx,
         );
-        let record = self.record.as_ref().map(|(_, record, _)| {
-            let reload = record.clone();
-            kit::section(
-                "audit-record",
-                words::AUDIT_RECORD_SECTION,
-                kit::live(
-                    "audit-record-data",
-                    record.read(cx).state(),
-                    kit::LiveText {
-                        loading: words::AUDIT_RECORD_LOADING,
-                        empty: Vec::new(),
-                    },
-                    move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
-                    |record| {
-                        let mut fields = vec![
-                            (words::ISSUED_FOR, words::audit_for(record, known)),
-                            (words::ISSUED_BY, words::audit_by(record, known)),
-                            (words::ISSUED, format::moment(record.created_at)),
-                            (words::EXPIRES, format::moment(record.expires_at)),
-                            (words::OUTCOME, words::outcome(record, known)),
-                        ];
-                        if let Some(note) = &record.note {
-                            fields.push((words::NOTE, note.clone()));
-                        }
-                        fields.push((words::SETUP_ID, record.id.to_string()));
-                        kit::fields("audit-record-fields", fields, cx).into_any_element()
-                    },
-                    cx,
-                ),
+        kit::wide_section("audit-section", words::AUDIT_SECTION, list, cx).into_any_element()
+    }
+
+    /// The card of one setup credential, with its details once they are asked
+    /// for.
+    fn invitation(
+        &self,
+        record: &SetupAudit,
+        known: Option<&[OrganisationMember]>,
+        cx: &Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let setup = record.id;
+        let open = self.record.as_ref().filter(|(open, ..)| *open == setup);
+        let tone = if record.redeemed_at.is_some() {
+            Tone::Active
+        } else {
+            Tone::Idle
+        };
+        let mut parts = vec![
+            kit::card_head(
+                Symbol::Invitation,
+                words::audit_for(record, known),
+                words::issued(record),
                 cx,
             )
-            .into_any_element()
-        });
-        let content = div().flex().flex_col().gap_3().child(list).children(record);
-        kit::section("audit-section", words::AUDIT_SECTION, content, cx).into_any_element()
+            .into_any_element(),
+            kit::status("used", tone, words::used(record), cx)
+                .wraps()
+                .into_any_element(),
+        ];
+        if let Some((_, live, _)) = open {
+            let reload = live.clone();
+            let details = kit::live(
+                "audit-record-data",
+                live.read(cx).state(),
+                kit::LiveText {
+                    loading: words::AUDIT_RECORD_LOADING,
+                    empty: Vec::new(),
+                },
+                move |_, _, cx| reload.update(cx, |live, cx| live.reload(cx)),
+                |record| {
+                    let mut details = vec![
+                        (words::ISSUED_BY, words::audit_by(record, known)),
+                        (words::ISSUED, format::moment(record.created_at)),
+                        (words::EXPIRES, format::moment(record.expires_at)),
+                        (words::OUTCOME, words::outcome(record, known)),
+                    ];
+                    if let Some(note) = &record.note {
+                        details.push((words::NOTE, note.clone()));
+                    }
+                    details.push((words::SETUP_ID, record.id.to_string()));
+                    kit::details("audit-record", details, cx).into_any_element()
+                },
+                cx,
+            );
+            parts.push(details.into_any_element());
+        }
+        let label = if open.is_some() {
+            text::HIDE_DETAILS
+        } else {
+            text::DETAILS
+        };
+        parts.push(
+            kit::action(
+                ElementId::Name(format!("audit-details-{setup}").into()),
+                label,
+                Some(words::audit_details_name(record, known, open.is_some())),
+                true,
+                cx.listener(move |this, _, _, cx| this.show_record(setup, cx)),
+            )
+            .into_any_element(),
+        );
+        kit::card(
+            ElementId::Name(format!("audit-{setup}").into()),
+            words::audit_row(record, known),
+            None,
+            parts,
+        )
+        .into_any_element()
     }
 }
 
@@ -582,12 +654,12 @@ fn member_action(
 }
 
 impl Render for OrganisationScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(me) = self.session.read(cx).state().me() else {
             return super::signed_out(&self.session, cx);
         };
         let operator = me.account.operator;
-        let details = self.details(operator, cx);
+        let overview = self.overview(operator, cx);
         let rest: Vec<gpui_kit::AnyElement> = match self.owner.as_ref() {
             Some(owner) => vec![
                 self.members_section(owner, cx),
@@ -595,7 +667,7 @@ impl Render for OrganisationScreen {
             ],
             // An owner's reads start once the organisation has been read.
             None if self.is_owner(cx) => Vec::new(),
-            None => vec![kit::section(
+            None => vec![kit::wide_section(
                 "members-section",
                 words::SECTION,
                 kit::paragraphs("owners-only", vec![words::OWNERS_ONLY.into()], cx),
@@ -606,9 +678,10 @@ impl Render for OrganisationScreen {
         div()
             .flex()
             .flex_col()
-            .gap_6()
-            .child(details)
+            .gap_8()
+            .child(overview)
             .children(rest)
+            .children(self.technical(window, cx))
             .into_any_element()
     }
 }
