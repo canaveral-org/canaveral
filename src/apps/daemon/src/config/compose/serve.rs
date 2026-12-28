@@ -916,7 +916,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let inventory = async {
             if host {
                 let node = bootstrap.node;
-                node.report(&*store, &state, change_signal.clone(), async || {
+                node.report(&*store, &state, change_signal.clone(), !local_volumes, async || {
                     host_role.is_none()
                         || node_enrolment::reports_from_its_store(&store, node.actor()).await
                 })
@@ -1024,7 +1024,10 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                                 &runtime,
                                 renewal,
                                 member_mesh,
-                                Default::default(),
+                                node_enrolment::MemberServices {
+                                    executor_volumes: !local_volumes,
+                                    ..Default::default()
+                                },
                                 std::future::pending(),
                             )
                             .await;

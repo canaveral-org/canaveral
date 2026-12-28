@@ -8,11 +8,11 @@ use gpui_kit::{
     div,
     prelude::FluentBuilder as _,
     px, App, AssetSource, ElementId, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
+    ParentElement as _, Rems, RenderOnce, Role, SharedString, StatefulInteractiveElement as _,
     Styled as _, TestSupportExt as _, Window,
 };
 
-use super::mark::mark;
+use super::{mark::mark, points};
 use crate::model::{
     look::{Kind, Tone},
     palette::{Palette, Rgb},
@@ -134,7 +134,7 @@ pub fn status(
         tone,
         word: word.into(),
         color: hsla(tone.text(palette(cx))),
-        size: px(12.),
+        size: points(12.),
         wraps: false,
     }
 }
@@ -145,7 +145,7 @@ pub struct Status {
     tone: Tone,
     word: SharedString,
     color: Hsla,
-    size: Pixels,
+    size: Rems,
     wraps: bool,
 }
 
@@ -158,7 +158,7 @@ impl Status {
         }
     }
 
-    pub fn text_size(self, size: Pixels) -> Self {
+    pub fn text_size(self, size: Rems) -> Self {
         Self { size, ..self }
     }
 }
