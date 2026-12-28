@@ -137,5 +137,18 @@ async fn an_unfinished_or_wrong_copy_is_not_kept() {
         .fetch(async |_| Ok(Some((part, bytes.clone()))))
         .await;
     assert!(matches!(result, Err(Problem::Contact)), "{result:?}");
+
+    // It does not fit on the disk here.
+    let huge = Part {
+        size: 1 << 60,
+        ..part
+    };
+    let result = machines
+        .fetch(async |_| Ok(Some((huge, bytes.clone()))))
+        .await;
+    assert!(
+        matches!(&result, Err(Problem::Here(error)) if error.to_string().contains("free some space")),
+        "{result:?}"
+    );
     assert_eq!(machines.files(), 0);
 }
