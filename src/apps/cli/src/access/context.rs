@@ -541,6 +541,7 @@ mod tests {
         let mut api = super::super::fake_api(&fake, directory.path());
         api.context = Some(ContextFile {
             path: directory.path().join("context.json"),
+            account: None,
         });
         let delete = |project: &str| Project::Delete {
             id: project.parse().unwrap(),
