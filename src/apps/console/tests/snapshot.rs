@@ -22,10 +22,11 @@ fn main() {
     use std::collections::HashSet;
 
     use canaveral_console::model::{
+        look::{Kind, Tone},
         palette::{Appearance, Palette, Rgb},
         route::Route,
     };
-    use render::{render, FakeSession, Snapshot};
+    use render::{render, render_pieces, FakeService, FakeSession, Snapshot};
 
     let mut images = Vec::new();
     for (appearance, scale, session) in [
@@ -36,6 +37,8 @@ fn main() {
             route: Route::Account,
             appearance,
             session,
+            service: FakeService::Mixed,
+            panel: false,
             size: (800, 600),
             scale,
             machines: None,
@@ -54,6 +57,34 @@ fn main() {
         // Text has many shades at its edges, and plain surfaces only a few.
         let shades: HashSet<_> = image.pixels().collect();
         assert!(shades.len() > 50, "{appearance:?}: {} shades", shades.len());
+        images.push(image);
+    }
+    // The sheet of shared pieces has every kind and every state on it, each in
+    // the colour that the palette in use gives it.
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        let image = render_pieces(&Snapshot {
+            route: Route::Projects,
+            appearance,
+            session: FakeSession::SignedOut,
+            service: FakeService::Mixed,
+            panel: false,
+            size: (1300, 860),
+            scale: 1.,
+            machines: None,
+            steps: Vec::new(),
+        })
+        .unwrap();
+        let shown: HashSet<_> = image.pixels().map(|pixel| pixel.0).collect();
+        let palette = Palette::of(appearance);
+        let kinds = Kind::ALL.map(|kind| (kind.word(), kind.color(palette)));
+        let tones = Tone::ALL.map(|tone| ("a state", tone.mark(palette)));
+        for (name, Rgb(color)) in kinds.into_iter().chain(tones) {
+            let [_, red, green, blue] = color.to_be_bytes();
+            assert!(
+                shown.contains(&[red, green, blue, 255]),
+                "{appearance:?} does not show {name} in {color:06x}"
+            );
+        }
         images.push(image);
     }
     println!("snapshot: drew {} images", images.len());
