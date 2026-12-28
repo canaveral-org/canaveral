@@ -281,8 +281,8 @@ mod tests {
         assert_eq!(values, [1, 2, 4, 5]);
         // What is older than an hour goes.
         usage.add(answer(
-            10_830,
-            json!([copy(0, "current", 6, 10_820, json!([6]))]),
+            10_840,
+            json!([copy(0, "current", 6, 10_830, json!([6]))]),
         ));
         assert_eq!(usage.lines(Processor)[0].1, [vec![(3590. / 3600., 6)]]);
     }

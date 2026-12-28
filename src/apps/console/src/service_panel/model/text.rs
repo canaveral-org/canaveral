@@ -48,10 +48,16 @@ pub fn measure(measure: Measure, several: bool) -> String {
     }
 }
 
+/// A size with the units that people know, as the map of the cluster has them:
+/// "512 MB" is what the API and the forms call 512 MiB.
+fn plain(size: &str) -> String {
+    size.replacen(".0 ", " ", 1).replacen("iB", "B", 1)
+}
+
 fn amount(measure: Measure, amount: u64) -> String {
     match measure {
         Measure::Processor => format::cpu(amount),
-        Measure::Memory => format::bytes(amount).replacen(".0 ", " ", 1),
+        Measure::Memory => plain(&format::bytes(amount)),
     }
 }
 
@@ -144,7 +150,7 @@ pub fn glance(glance: &Glance) -> String {
             _ => "Working, but not all copies".into(),
         },
         Glance::All(state) => match state {
-            CopyState::Blocked(_) => "Waiting for a node".into(),
+            CopyState::Blocked(_) => "Waiting for a machine".into(),
             CopyState::Broken => "Broken".into(),
             state => words::copy_state(state),
         },
@@ -158,12 +164,12 @@ fn short(id: Id) -> String {
 
 pub fn place(place: Where, nodes: &[Node]) -> String {
     match place {
-        Where::Node(id) => nodes
-            .iter()
-            .find(|node| node.id == id)
-            .map_or_else(|| format!("Node {}", short(id)), |node| node.name.clone()),
-        Where::Nowhere => "Without a node".into(),
-        Where::Unsaid => "Node not known".into(),
+        Where::Node(id) => nodes.iter().find(|node| node.id == id).map_or_else(
+            || format!("Machine {}", short(id)),
+            |node| node.name.clone(),
+        ),
+        Where::Nowhere => "Without a machine".into(),
+        Where::Unsaid => "Machine not known".into(),
     }
 }
 
@@ -236,12 +242,13 @@ pub fn volume_health(health: VolumeHealth) -> &'static str {
         VolumeHealth::Preparing => "Being prepared",
         VolumeHealth::Growing => "Growing",
         VolumeHealth::Removing => "Being removed",
-        VolumeHealth::Held => "Its old node still holds it",
+        VolumeHealth::Held => "Its old machine still holds it",
         VolumeHealth::Unavailable => "Not available",
         VolumeHealth::Gone => "No longer exists",
     }
 }
 
-pub fn volume_size(bytes: u64) -> String {
-    format::exact_bytes(bytes)
+/// A size that someone chose.
+pub fn size(bytes: u64) -> String {
+    plain(&format::exact_bytes(bytes))
 }

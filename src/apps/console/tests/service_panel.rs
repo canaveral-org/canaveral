@@ -124,7 +124,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "example-api",
             "Healthy. 3 of 3 copies healthy",
             "Processor: 0.5 CPUs",
-            "Memory: 512 MiB",
+            "Memory: 512 MB",
             // Each copy is on the card of its node.
             "Node One",
             "Copy 1: healthy. On Node One.",
@@ -135,7 +135,7 @@ async fn the_panel_shows_a_service_without_technical_words(cx: &mut TestAppConte
             "example-api:8080",
             "For this project",
             "/var/lib/uploads",
-            "10 GiB",
+            "10 GB",
             "In use",
             "/var/lib/index",
             "Being prepared",
@@ -220,8 +220,8 @@ async fn a_service_without_volumes_does_not_read_them(cx: &mut TestAppContext) {
     expect(
         &tree,
         &[
-            "Waiting for a node",
-            "Without a node",
+            "Waiting for a machine",
+            "Without a machine",
             "2 copies cannot be placed: no node has enough of its budget free.",
             "1 copy cannot be placed: the node is draining.",
         ],
@@ -290,7 +290,7 @@ async fn what_could_not_be_read_is_said_and_read_again(cx: &mut TestAppContext) 
     let tree = said(cx, window);
     expect(
         &tree,
-        &["https://app.example.com", "example-api:8080", "10 GiB"],
+        &["https://app.example.com", "example-api:8080", "10 GB"],
     );
     for gone in unread {
         assert!(!tree.contains(gone), "shows {gone}: {tree}");
@@ -328,7 +328,7 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
         &[
             // The copy that uses the most, against what it may use.
             "Processor, busiest copy: 38% of 0.5 CPUs now. The most in the last hour was",
-            "Memory, busiest copy: 236 MiB of 512 MiB now. The most in the last hour was",
+            "Memory, busiest copy: 236 MB of 512 MB now. The most in the last hour was",
         ],
     );
     assert!(!tree.contains(words::CLOSE_TO_LIMIT), "{tree}");
@@ -353,7 +353,7 @@ async fn the_panel_charts_what_the_copies_use(cx: &mut TestAppContext) {
     expect(
         &said(cx, window),
         &[
-            "Memory, busiest copy: 500 MiB of 512 MiB now. The most in the last hour was 500 MiB of 512 MiB.",
+            "Memory, busiest copy: 500 MB of 512 MB now. The most in the last hour was 500 MB of 512 MB.",
             words::CLOSE_TO_LIMIT,
         ],
     );
@@ -402,11 +402,42 @@ async fn use_that_is_not_measured_is_never_a_number(cx: &mut TestAppContext) {
         &tree,
         &[
             "Processor: 0.5 CPUs",
-            "Memory: 512 MiB",
+            "Memory: 512 MB",
             common::NOT_MEASURED,
         ],
     );
     for wrong in ["last hour", "0%"] {
         assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+    }
+}
+
+#[gpui_kit::test]
+async fn a_copy_that_runs_no_more_has_no_use_of_now(cx: &mut TestAppContext) {
+    let stopped = |copy: &mut Value| {
+        copy["state"] = json!("none");
+        copy["reason"] = json!("not_running");
+        copy["message"] = json!("This copy does not run.");
+        copy.as_object_mut().unwrap().remove("latest");
+    };
+    // What it used before it stopped is still of the last hour.
+    let fixture = Fixture::signed_in();
+    let mut used = common::full_use();
+    stopped(&mut used["copies"][0]);
+    let window = with_use(cx, &fixture, common::broken_service(), used.clone()).await;
+    expect(
+        &said(cx, window),
+        &["Memory: Limit 512 MB. The most in the last hour was 469 MB of 512 MB."],
+    );
+
+    // After that hour, and for a service without copies, only the limits stay.
+    used["copies"][0].as_object_mut().unwrap().remove("points");
+    for used in [used, common::no_use()] {
+        let fixture = Fixture::signed_in();
+        let window = with_use(cx, &fixture, common::broken_service(), used).await;
+        let tree = said(cx, window);
+        expect(&tree, &["Processor: 0.5 CPUs", "Memory: 512 MB"]);
+        for wrong in ["last hour", "0%", "does not run"] {
+            assert!(!tree.contains(wrong), "shows {wrong}: {tree}");
+        }
     }
 }
