@@ -10,6 +10,7 @@ pub mod kit;
 pub mod model;
 pub mod screens;
 pub mod shell;
+pub mod update;
 
 use std::process;
 
