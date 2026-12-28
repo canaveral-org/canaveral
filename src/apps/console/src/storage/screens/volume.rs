@@ -5,12 +5,10 @@
 use std::rc::Rc;
 
 use canaveral_sdk::types::{VolumeCondition, VolumeEdit, VolumeResource};
-use gpui_kit::{
-    div, AnyElement, App, IntoElement, ParentElement as _, Styled as _, WeakEntity, Window,
-};
+use gpui_kit::{div, AnyElement, App, IntoElement, ParentElement as _, Styled as _, Window};
 
 use super::{
-    change_dialog::{self, Change, ChangeDialog, Form},
+    change_dialog::{self, Change, Form},
     permanent::{field, Reload},
 };
 use crate::{
@@ -59,9 +57,9 @@ pub fn space(volume: &VolumeResource, cx: &App) -> Option<AnyElement> {
     Some(content.into_any_element())
 }
 
-/// The volume that a dialog changes. The change is sent on the version that
-/// `newest` has by then: each report of its machine is a new version, and no
-/// reason to refuse. Another size, name or manager is one.
+/// The volume that a dialog changes. Another size or name is sent on the
+/// version that `newest` has by then: each report of its machine is a new
+/// version, and no reason to refuse. Another size, name or manager is one.
 #[derive(Clone)]
 pub struct Subject {
     pub volume: VolumeResource,
@@ -93,15 +91,13 @@ impl Subject {
     }
 }
 
-fn open(change: Change, note: Vec<String>, window: &mut Window, cx: &mut App) -> Dialog {
+fn open(change: Change, note: Vec<String>, window: &mut Window, cx: &mut App) {
     let form = Form {
         note,
         ..Form::default()
     };
-    Some(change_dialog::open_form(change, form, None, window, cx).downgrade())
+    change_dialog::open_form(change, form, None, window, cx);
 }
-
-type Dialog = Option<WeakEntity<ChangeDialog>>;
 
 /// Opens the dialog that makes a volume larger.
 pub fn grow(of: Subject, window: &mut Window, cx: &mut App) {
@@ -146,8 +142,10 @@ pub fn rename(of: Subject, window: &mut Window, cx: &mut App) {
     open(change, Vec::new(), window, cx);
 }
 
-/// Opens the dialog that removes a volume with everything in it. `newest` has
-/// to give none for a volume that something uses by now.
+/// Opens the dialog that removes a volume with everything in it. It removes
+/// only the version that was read: with any other, something may have used the
+/// volume and saved more in it than the dialog says. `newest` has to give none
+/// for a volume that something uses by now.
 pub fn remove(of: Subject, window: &mut Window, cx: &mut App) {
     let note = words::removing(&of.name, &of.volume);
     let mut change = Change::new(
@@ -157,10 +155,17 @@ pub fn remove(of: Subject, window: &mut Window, cx: &mut App) {
         words::REMOVE,
         Box::new(move |_, cx| {
             let (version, reload) = (of.version(cx)?, of.reload.clone());
+            if version != of.volume.version {
+                return Err(errors::REOPEN_CHANGED);
+            }
             api::delete_volume(of.place(), version, move |cx| reload(cx), cx)
         }),
     );
     change.describe = errors::describe_volume_removal;
-    let dialog = open(change, note, window, cx);
-    change_dialog::destructive(&dialog, cx);
+    let form = Form {
+        note,
+        ..Form::default()
+    };
+    let dialog = change_dialog::open_versioned(change, form, window, cx);
+    change_dialog::destructive(&Some(dialog.downgrade()), cx);
 }

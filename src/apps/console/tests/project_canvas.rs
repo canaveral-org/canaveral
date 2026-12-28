@@ -457,34 +457,55 @@ async fn a_volume_is_removed_only_while_nothing_uses_it(cx: &mut TestAppContext)
     ] {
         assert!(tree.contains(text), "lacks {text}: {tree}");
     }
-    // A second Enter closes it.
     assert_eq!(common::focused(cx, window), "Cancel");
 
-    // Someone gives it to a service before this person decides.
+    // Someone gives it to a service, which saves more in it, and takes it away
+    // again. What the dialog says goes with it is no longer true.
+    let refused = |cx: &mut TestAppContext| {
+        let tree = spoken(cx, window);
+        assert!(tree.contains(&*errors::REOPEN_CHANGED.what), "{tree}");
+        assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+    };
     in_use.answer(&fixture);
     reload(cx, &screen);
     click(cx, window, "submit");
-    let tree = spoken(cx, window);
-    assert!(tree.contains(&*errors::REOPEN_CHANGED.what), "{tree}");
-    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
-
+    refused(cx);
     shop.volumes[1]["version"] = json!(9);
+    shop.volumes[1]["usage"]["usedBytes"] = json!(39_u64 << 30);
     shop.answer(&fixture);
     reload(cx, &screen);
-    let busy = FakeResponse::problem(409, "volume_referenced");
-    fixture.api.reply("deleteVolume", busy);
+    // This dialog removes nothing any more, and Enter closes it.
+    click(cx, window, "submit");
+    refused(cx);
+    press(cx, window, &["enter"]);
+    assert!(!common::dialog_open(cx, window));
+    assert!(volume_changes(&fixture, "deleteVolume").is_empty());
+
+    click(cx, window, "remove");
+    let tree = spoken(cx, window);
+    assert!(tree.contains("It had 39 GB in it"), "{tree}");
+    // The same, unseen: only the version tells.
+    shop.volumes[1]["version"] = json!(12);
+    shop.answer(&fixture);
+    reload(cx, &screen);
+    click(cx, window, "submit");
+    refused(cx);
+
+    click(cx, window, "cancel");
+    click(cx, window, "remove");
+    let held = FakeResponse::problem(409, "volume_referenced");
+    fixture.api.reply("deleteVolume", held);
     click(cx, window, "submit");
     let tree = spoken(cx, window);
     assert!(tree.contains("still has this volume"), "{tree}");
     let removed = shop.volumes.remove(1);
-    fixture
-        .api
-        .reply("deleteVolume", FakeResponse::new(202, removed));
+    let removed = FakeResponse::new(202, removed);
+    fixture.api.reply("deleteVolume", removed);
     shop.answer(&fixture);
     click(cx, window, "submit");
     let removals = volume_changes(&fixture, "deleteVolume");
     assert_eq!(removals.len(), 2);
-    assert_eq!(removals[1].expected_version, Some(9));
+    assert_eq!(removals[1].expected_version, Some(12));
     let tree = spoken(cx, window);
     assert!(!tree.contains("search-data"), "{tree}");
 }

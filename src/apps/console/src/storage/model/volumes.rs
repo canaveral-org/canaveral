@@ -1,7 +1,7 @@
 //! The volumes of a project, ready to show: each with the services that use it.
 
 use canaveral_sdk::types::{
-    Id, Node, PermanentManager, VolumePlacement, VolumeResource, VolumeState,
+    Id, Node, PermanentManager, VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use crate::model::{
@@ -86,9 +86,12 @@ pub fn grows(volume: &VolumeResource) -> bool {
 
 /// Whether a volume can be removed here, with everything in it. Not while a
 /// service or a virtual machine names it, which is `used`, and not while its
-/// machine still holds it for something.
+/// machine holds it for something, or may still do so.
 pub fn removes(volume: &VolumeResource, used: bool) -> bool {
-    let held = volume.observed.as_ref().is_some_and(|seen| seen.attached);
+    use VolumeCondition::{AttachmentPending, DetachUnconfirmed};
+    let holds = |one: &VolumeCondition| matches!(one, AttachmentPending | DetachUnconfirmed);
+    let attached = volume.observed.as_ref().is_some_and(|seen| seen.attached);
+    let held = attached || volume.conditions.iter().any(holds);
     changes(volume) && volume.drift.is_none() && !used && !held
 }
 
@@ -418,6 +421,8 @@ mod tests {
         let stack = json!({ "kind": "stack", "id": NODE });
         for other in [
             json!({ "observed": free, "state": "deleting" }),
+            json!({ "observed": free, "conditions": ["attachment_pending"] }),
+            json!({ "observed": free, "conditions": ["detach_unconfirmed"] }),
             json!({ "observed": free, "managedBy": stack }),
             json!({ "observed": free, "drift": { "kind": "direct" } }),
         ] {
