@@ -10,7 +10,7 @@ use crate::{
     download::{self, Checksum, DownloadError, Downloader, Options, Request},
     Cancellation, Digest,
 };
-use rustix::fs::{self as unix, FlockOperation};
+use rustix::fs::{self as unix, AtFlags, FlockOperation, Mode, OFlags};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, DirBuilder, File, Permissions};
 use std::io;
@@ -81,8 +81,21 @@ impl Publisher {
     }
 }
 
-/// The model folder of one node. Everything it knows is on the disk, so any
-/// part of the daemon may open it.
+/// A model that a user holds.
+#[derive(Debug)]
+pub struct HeldModel {
+    pub path: PathBuf,
+    /// The folder itself, opened without following a link. A process with more
+    /// rights than the owner of the shelf mounts this one, not the path.
+    pub folder: File,
+}
+
+/// The model folder of one node. Everything it knows is on the disk.
+///
+/// One process owns it: it calls [`Self::open`] and adds and removes models.
+/// Another one, also under another account that can write here, may only find,
+/// hold and release models through [`Self::existing`]. It creates nothing that
+/// the owner could not remove.
 #[derive(Clone, Debug)]
 pub struct Shelf {
     root: PathBuf,
@@ -107,7 +120,18 @@ impl Shelf {
                 .recursive(true)
                 .create(folder)?;
         }
+        File::create(root.join("lock"))?;
         Ok(shelf)
+    }
+
+    /// The shelf that its owner already made, or `None` when there is none.
+    /// This creates nothing.
+    pub fn existing(root: &Path) -> io::Result<Option<Self>> {
+        let shelf = Self {
+            root: root.into(),
+            keep_free: KEEP_FREE,
+        };
+        Ok(found(shelf.lock_file())?.map(|_| shelf))
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -126,27 +150,31 @@ impl Shelf {
     /// Keeps a complete model in place for `user`, also after a restart, until
     /// `release`. `None` means that the model is not on this node. Holding it
     /// again for the same user is harmless.
-    pub fn hold(&self, model: Uuid, user: Uuid) -> io::Result<Option<PathBuf>> {
+    pub fn hold(&self, model: Uuid, user: Uuid) -> io::Result<Option<HeldModel>> {
         let _lock = self.lock()?;
-        let Some(path) = self.path(model) else {
+        let Some(folder) = found(self.folder("models", model))? else {
             return Ok(None);
         };
-        let holds = self.holds().join(model.to_string());
-        DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(&holds)?;
-        File::create(holds.join(user.to_string()))?.sync_all()?;
-        sync(&holds)?;
-        sync(&self.holds())?;
-        Ok(Some(path))
+        let holds = self.folder("holds", model)?;
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let mark = unix::openat(&holds, user.to_string(), flags, Mode::RUSR | Mode::WUSR)?;
+        File::from(mark).sync_all()?;
+        holds.sync_all()?;
+        Ok(Some(HeldModel {
+            path: self.models().join(model.to_string()),
+            folder,
+        }))
     }
 
     /// Ends the hold of `user`, if it has one.
     pub fn release(&self, model: Uuid, user: Uuid) -> io::Result<()> {
         let _lock = self.lock()?;
-        let holds = self.holds().join(model.to_string());
-        absent_is_fine(fs::remove_file(holds.join(user.to_string())))
+        let Some(holds) = found(self.folder("holds", model))? else {
+            return Ok(());
+        };
+        absent_is_fine(
+            unix::unlinkat(holds, user.to_string(), AtFlags::empty()).map_err(io::Error::from),
+        )
     }
 
     pub fn held(&self, model: Uuid) -> io::Result<bool> {
@@ -318,6 +346,12 @@ impl Shelf {
         for folder in &folders {
             sync(folder)?;
         }
+        // Made here, so that whoever holds the model only adds a file to it.
+        DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(self.holds().join(model.id.to_string()))?;
+        sync(&self.holds())?;
         // An incomplete folder can only be a damaged one.
         let target = self.models().join(model.id.to_string());
         absent_is_fine(fs::remove_dir_all(&target))?;
@@ -327,9 +361,22 @@ impl Shelf {
 
     /// Taking a model away and starting to use it exclude each other.
     fn lock(&self) -> io::Result<File> {
-        let lock = File::create(self.root.join("lock"))?;
+        let lock = self.lock_file()?;
         unix::flock(&lock, FlockOperation::LockExclusive)?;
         Ok(lock)
+    }
+
+    fn lock_file(&self) -> io::Result<File> {
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        Ok(unix::open(self.root.join("lock"), flags, Mode::empty())?.into())
+    }
+
+    /// Opens the folder of a model without following a link, because the owner
+    /// of the shelf can have fewer rights than this process.
+    fn folder(&self, kind: &str, model: Uuid) -> io::Result<File> {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let kind = unix::open(self.root.join(kind), flags, Mode::empty())?;
+        Ok(unix::openat(kind, model.to_string(), flags, Mode::empty())?.into())
     }
 
     fn partial(&self) -> PathBuf {
@@ -361,6 +408,14 @@ fn names(folder: &Path) -> io::Result<Vec<String>> {
     fs::read_dir(folder)?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
         .collect()
+}
+
+fn found<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 fn absent_is_fine(result: io::Result<()>) -> io::Result<()> {

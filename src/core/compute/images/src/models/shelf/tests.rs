@@ -157,13 +157,13 @@ async fn a_held_model_stays_through_a_restart() {
     let user = Uuid::from_u128(7);
     let folder = tempfile::tempdir().unwrap();
     let before = shelf(folder.path());
-    assert_eq!(before.hold(one.id, user).unwrap(), None);
+    assert!(before.hold(one.id, user).unwrap().is_none());
     assert!(!before.held(one.id).unwrap(), "nothing was there to hold");
     before
         .fetch(&one, &site.publisher, &Cancellation::default())
         .await
         .unwrap();
-    let path = before.hold(one.id, user).unwrap().unwrap();
+    let path = before.hold(one.id, user).unwrap().unwrap().path;
 
     let after = shelf(folder.path());
     assert!(!after.remove(one.id).unwrap());
@@ -244,4 +244,40 @@ fn a_sweep_clears_what_a_stop_left_and_unwanted_parts() {
     shelf.sweep(&digests(&[&two])).unwrap();
     assert!(!part(&one).exists() && part(&two).exists());
     assert!(names(&shelf.models()).unwrap().is_empty());
+}
+
+/// The process that runs containers can have more rights than the daemon that
+/// owns the shelf. It must not create folders or follow links here.
+#[tokio::test]
+async fn another_process_only_adds_its_hold_and_follows_no_link() {
+    let site = Site::start(&[(&address("example/one", "a.gguf"), b"bytes")]).await;
+    let one = model(1, "example/one", &[("a.gguf", b"bytes")]);
+    let user = Uuid::from_u128(7);
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("models");
+    assert!(Shelf::existing(&root).unwrap().is_none());
+    assert!(!root.exists());
+
+    let owner = shelf(&root);
+    let other = Shelf::existing(&root).unwrap().unwrap();
+    owner
+        .fetch(&one, &site.publisher, &Cancellation::default())
+        .await
+        .unwrap();
+    let holds = owner.holds().join(one.id.to_string());
+    assert!(holds.is_dir(), "the owner made it");
+    let held = other.hold(one.id, user).unwrap().unwrap();
+    assert_eq!(
+        held.folder.metadata().unwrap().ino(),
+        fs::metadata(&held.path).unwrap().ino()
+    );
+    assert!(!owner.remove(one.id).unwrap());
+    other.release(one.id, user).unwrap();
+
+    let outside = folder.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::remove_dir(&holds).unwrap();
+    std::os::unix::fs::symlink(&outside, &holds).unwrap();
+    assert!(other.hold(one.id, user).is_err());
+    assert!(names(&outside).unwrap().is_empty());
 }
