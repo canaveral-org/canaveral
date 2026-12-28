@@ -2,15 +2,17 @@
 //! the screen first offers the organisations the account can see, then lists
 //! the projects of the one chosen. An owner of the organisation creates one.
 
+use std::rc::Rc;
+
 use canaveral_sdk::types::{Id, OrganisationRole};
 use gpui_kit::{
-    div, prelude::FluentBuilder as _, App, Context, ElementId, Entity, IntoElement,
-    ParentElement as _, Render, Styled as _, Subscription, WeakEntity, Window,
+    div, App, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, Styled as _,
+    Subscription, WeakEntity, Window,
 };
 
 use crate::{
     api::{self, live, Session},
-    kit::{self, ListRow},
+    kit::{self, ListRow, MainAction},
     model::{route::Route, text, text::projects as words},
 };
 
@@ -66,6 +68,23 @@ impl ProjectsScreen {
         })
     }
 
+    /// "New project", for an owner of the organisation chosen.
+    pub fn main_action(this: &Entity<Self>, cx: &App) -> Option<MainAction> {
+        let screen = this.read(cx);
+        if !screen.owns(screen.choice.read(cx).organisation()?, cx) {
+            return None;
+        }
+        let this = this.clone();
+        Some(MainAction {
+            id: "new-project",
+            label: words::NEW,
+            enabled: true,
+            on_click: Rc::new(move |window, cx| {
+                this.update(cx, |this, cx| this.create(window, cx));
+            }),
+        })
+    }
+
     /// Opens the dialog that creates a project in the organisation chosen.
     pub fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(organisation) = self.choice.read(cx).organisation() else {
@@ -112,7 +131,7 @@ impl ProjectsScreen {
                         .iter()
                         .map(|project| {
                             let navigate = navigate.clone();
-                            let route = Route::Project(organisation, project.id);
+                            let route = Route::ProjectCanvas(organisation, project.id);
                             ListRow {
                                 main: project.name.clone(),
                                 beside: words::row_detail(project),
@@ -144,9 +163,6 @@ impl Render for ProjectsScreen {
             return super::signed_out(&self.session, cx);
         }
         let choice = self.choice.read(cx);
-        let owner = choice
-            .organisation()
-            .is_some_and(|organisation| self.owns(organisation, cx));
         let picker = choice.organisation_picker(self.choice.clone(), cx);
         let list = self.list(cx);
         div()
@@ -155,15 +171,6 @@ impl Render for ProjectsScreen {
             .gap_6()
             .max_w_128()
             .child(picker)
-            .when(owner, |this| {
-                this.child(kit::action(
-                    "new-project",
-                    words::NEW,
-                    None,
-                    true,
-                    cx.listener(|this, _, window, cx| this.create(window, cx)),
-                ))
-            })
             .children(list)
             .into_any_element()
     }

@@ -100,7 +100,7 @@ fn connector(path: &Path) -> (Arc<Connector>, mpsc::UnboundedReceiver<ExitStatus
     )
 }
 
-struct CapabilityServer {
+pub(super) struct CapabilityServer {
     server: Server,
     clock_stop: Option<oneshot::Sender<()>>,
     clock_task: Option<JoinHandle<()>>,
@@ -124,7 +124,7 @@ impl CapabilityServer {
         }
     }
 
-    async fn stop(mut self) {
+    pub(super) async fn stop(mut self) {
         self.stop_clock().await;
         self.server.stop().await;
     }
@@ -191,7 +191,10 @@ async fn start_with_store<S: Store + 'static>(
     .await
 }
 
-async fn keep_clock<S: Store + 'static>(server: Server, store: Arc<S>) -> CapabilityServer {
+pub(super) async fn keep_clock<S: Store + 'static>(
+    server: Server,
+    store: Arc<S>,
+) -> CapabilityServer {
     advance_clock(&*store).await;
     let (clock_stop, mut stop_clock) = oneshot::channel();
     let clock_task = tokio::spawn(async move {
