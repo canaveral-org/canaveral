@@ -53,6 +53,7 @@ fn reads(route: Route) -> Option<&'static str> {
         Route::Home | Route::Organisations => CanaveralClient::LIST_ORGANISATIONS,
         Route::Nodes => CanaveralClient::LIST_NODES,
         Route::Placement => CanaveralClient::EXPLAIN_PLACEMENT,
+        Route::Settings => CanaveralClient::LIST_SETTINGS,
         Route::Projects => CanaveralClient::LIST_PROJECTS,
         Route::Services => CanaveralClient::LIST_SERVICES,
         Route::VirtualMachines => CanaveralClient::LIST_VMS,
