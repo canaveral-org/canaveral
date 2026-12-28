@@ -572,7 +572,7 @@ impl Validate for CreateVolumeParams {
     }
 }
 
-pub type CreateVolumeRequest = VolumeSpec;
+pub type CreateVolumeRequest = VolumeCreate;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1159,6 +1159,61 @@ impl Validate for EditVmParams {
 }
 
 pub type EditVmRequest = PermanentPatch;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(untagged)]
+pub enum EditVolumeOkBody {
+    VolumeResource(VolumeResource),
+    PermanentWriteReceipt(PermanentWriteReceipt),
+}
+
+impl<'de> Deserialize<'de> for EditVolumeOkBody {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let mut fallback = None;
+        if let Some((variant, valid)) = validate::variant::<VolumeResource>(&value) {
+            if valid {
+                return Ok(Self::VolumeResource(variant));
+            }
+            fallback.get_or_insert(Self::VolumeResource(variant));
+        }
+        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
+            if valid {
+                return Ok(Self::PermanentWriteReceipt(variant));
+            }
+            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
+        }
+        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of EditVolumeOkBody"))
+    }
+}
+
+impl Validate for EditVolumeOkBody {
+    fn validate(&self) -> Result<(), Invalid> {
+        match self {
+            Self::VolumeResource(value) => value.validate(),
+            Self::PermanentWriteReceipt(value) => value.validate(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EditVolumeParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for EditVolumeParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type EditVolumeRequest = VolumeEdit;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -2020,61 +2075,6 @@ impl Validate for GoBackNodeSystemParams {
 
 pub type GoBackNodeSystemRequest = NodeGoBackRequest;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(untagged)]
-pub enum GrowVolumeOkBody {
-    VolumeResource(VolumeResource),
-    PermanentWriteReceipt(PermanentWriteReceipt),
-}
-
-impl<'de> Deserialize<'de> for GrowVolumeOkBody {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let mut fallback = None;
-        if let Some((variant, valid)) = validate::variant::<VolumeResource>(&value) {
-            if valid {
-                return Ok(Self::VolumeResource(variant));
-            }
-            fallback.get_or_insert(Self::VolumeResource(variant));
-        }
-        if let Some((variant, valid)) = validate::variant::<PermanentWriteReceipt>(&value) {
-            if valid {
-                return Ok(Self::PermanentWriteReceipt(variant));
-            }
-            fallback.get_or_insert(Self::PermanentWriteReceipt(variant));
-        }
-        fallback.ok_or_else(|| serde::de::Error::custom("the value matches no variant of GrowVolumeOkBody"))
-    }
-}
-
-impl Validate for GrowVolumeOkBody {
-    fn validate(&self) -> Result<(), Invalid> {
-        match self {
-            Self::VolumeResource(value) => value.validate(),
-            Self::PermanentWriteReceipt(value) => value.validate(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct GrowVolumeParams {
-    pub organisation_id: Id,
-    pub project_id: Id,
-    pub resource_id: Id,
-}
-
-impl Validate for GrowVolumeParams {
-    fn validate(&self) -> Result<(), Invalid> {
-        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
-        self.project_id.validate().map_err(|e| e.within("projectId"))?;
-        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
-        Ok(())
-    }
-}
-
-pub type GrowVolumeRequest = VolumeGrow;
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InviteOperatorParams {
@@ -2151,6 +2151,8 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     DisplayFrames,
     #[serde(rename = "display.close")]
     DisplayClose,
+    #[serde(rename = "display.record")]
+    DisplayRecord,
     #[serde(rename = "input.pointer")]
     InputPointer,
     #[serde(rename = "input.keys")]
@@ -2173,6 +2175,18 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     AppsTerminate,
     #[serde(rename = "apps.list")]
     AppsList,
+    #[serde(rename = "apps.remove")]
+    AppsRemove,
+    #[serde(rename = "apps.open")]
+    AppsOpen,
+    #[serde(rename = "apps.notify")]
+    AppsNotify,
+    #[serde(rename = "apps.log")]
+    AppsLog,
+    #[serde(rename = "apps.crashes")]
+    AppsCrashes,
+    #[serde(rename = "apps.crash")]
+    AppsCrash,
     #[serde(rename = "network.tunnel")]
     NetworkTunnel,
     #[serde(rename = "network.forward")]
@@ -2187,10 +2201,16 @@ pub enum InvokeCapabilityParamsCapabilityOperation {
     LifecycleSnapshot,
     #[serde(rename = "lifecycle.restore")]
     LifecycleRestore,
+    #[serde(rename = "device.controls")]
+    DeviceControls,
+    #[serde(rename = "device.press")]
+    DevicePress,
+    #[serde(rename = "device.set")]
+    DeviceSet,
 }
 
 impl InvokeCapabilityParamsCapabilityOperation {
-    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore];
+    pub const ALL: &'static [Self] = &[Self::FilesList, Self::FilesStat, Self::FilesRead, Self::FilesWrite, Self::FilesUpload, Self::FilesDownload, Self::FilesDelete, Self::TerminalOpen, Self::TerminalAttach, Self::TerminalResize, Self::TerminalWrite, Self::TerminalReconnect, Self::TerminalClose, Self::CommandsRun, Self::CommandsInspect, Self::CommandsCancel, Self::DisplayOpen, Self::DisplayFrames, Self::DisplayClose, Self::DisplayRecord, Self::InputPointer, Self::InputKeys, Self::InputText, Self::InputGestures, Self::AccessibilityTree, Self::AccessibilityQuery, Self::AccessibilityAct, Self::AppsInstall, Self::AppsLaunch, Self::AppsTerminate, Self::AppsList, Self::AppsRemove, Self::AppsOpen, Self::AppsNotify, Self::AppsLog, Self::AppsCrashes, Self::AppsCrash, Self::NetworkTunnel, Self::NetworkForward, Self::LifecycleStart, Self::LifecycleStop, Self::LifecycleRestart, Self::LifecycleSnapshot, Self::LifecycleRestore, Self::DeviceControls, Self::DevicePress, Self::DeviceSet];
 
     /// The value on the wire.
     pub fn as_str(self) -> &'static str {
@@ -2214,6 +2234,7 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::DisplayOpen => "display.open",
             Self::DisplayFrames => "display.frames",
             Self::DisplayClose => "display.close",
+            Self::DisplayRecord => "display.record",
             Self::InputPointer => "input.pointer",
             Self::InputKeys => "input.keys",
             Self::InputText => "input.text",
@@ -2225,6 +2246,12 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::AppsLaunch => "apps.launch",
             Self::AppsTerminate => "apps.terminate",
             Self::AppsList => "apps.list",
+            Self::AppsRemove => "apps.remove",
+            Self::AppsOpen => "apps.open",
+            Self::AppsNotify => "apps.notify",
+            Self::AppsLog => "apps.log",
+            Self::AppsCrashes => "apps.crashes",
+            Self::AppsCrash => "apps.crash",
             Self::NetworkTunnel => "network.tunnel",
             Self::NetworkForward => "network.forward",
             Self::LifecycleStart => "lifecycle.start",
@@ -2232,6 +2259,9 @@ impl InvokeCapabilityParamsCapabilityOperation {
             Self::LifecycleRestart => "lifecycle.restart",
             Self::LifecycleSnapshot => "lifecycle.snapshot",
             Self::LifecycleRestore => "lifecycle.restore",
+            Self::DeviceControls => "device.controls",
+            Self::DevicePress => "device.press",
+            Self::DeviceSet => "device.set",
         }
     }
 }
@@ -2852,6 +2882,25 @@ impl Validate for ManageVmParams {
 }
 
 pub type ManageVmRequest = PermanentManagement;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManageVolumeParams {
+    pub organisation_id: Id,
+    pub project_id: Id,
+    pub resource_id: Id,
+}
+
+impl Validate for ManageVolumeParams {
+    fn validate(&self) -> Result<(), Invalid> {
+        self.organisation_id.validate().map_err(|e| e.within("organisationId"))?;
+        self.project_id.validate().map_err(|e| e.within("projectId"))?;
+        self.resource_id.validate().map_err(|e| e.within("resourceId"))?;
+        Ok(())
+    }
+}
+
+pub type ManageVolumeRequest = PermanentManagement;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -6993,14 +7042,14 @@ impl GetVolumeResponse {
     }
 }
 
-/// The successes of `growVolume`, one variant per status.
+/// The successes of `editVolume`, one variant per status.
 #[derive(Clone, Debug, PartialEq)]
-pub enum GrowVolumeResponse {
+pub enum EditVolumeResponse {
     /// 200
-    Ok(GrowVolumeOkBody),
+    Ok(EditVolumeOkBody),
 }
 
-impl GrowVolumeResponse {
+impl EditVolumeResponse {
     /// The HTTP status.
     pub fn status(&self) -> u16 {
         match self {
@@ -7081,6 +7130,29 @@ impl DiscardVolumeCopyResponse {
     pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
         match self {
             Self::NoContent => Ok(None),
+        }
+    }
+}
+
+/// The successes of `manageVolume`, one variant per status.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ManageVolumeResponse {
+    /// 200
+    Ok(VolumeResource),
+}
+
+impl ManageVolumeResponse {
+    /// The HTTP status.
+    pub fn status(&self) -> u16 {
+        match self {
+            Self::Ok(_) => 200,
+        }
+    }
+
+    /// The JSON body, or `None` for a status without one.
+    pub fn to_json(&self) -> Result<Option<Vec<u8>>, serde_json::Error> {
+        match self {
+            Self::Ok(body) => serde_json::to_vec(body).map(Some),
         }
     }
 }

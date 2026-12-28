@@ -200,6 +200,7 @@ enum Endpoint {
     Database,
     Volumes,
     Volume,
+    VolumeManagement,
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
@@ -682,6 +683,7 @@ impl Endpoint {
             },
             Self::Volume
             | Self::Volumes
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy => Collection::Volumes {
@@ -726,6 +728,7 @@ impl Endpoint {
         let id = match self {
             Self::Database
             | Self::Volume
+            | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
@@ -867,7 +870,10 @@ async fn dispatch<S: Store + 'static>(
     }
     let if_match = if matches!(
         endpoint,
-        Endpoint::PermanentManagement(_) | Endpoint::HostnameVerification | Endpoint::NodePlacement
+        Endpoint::PermanentManagement(_)
+            | Endpoint::VolumeManagement
+            | Endpoint::HostnameVerification
+            | Endpoint::NodePlacement
     ) || expected == Method::PATCH
         || (expected == Method::DELETE && !matches!(endpoint, Endpoint::Logout))
     {
@@ -963,8 +969,10 @@ async fn dispatch<S: Store + 'static>(
             let status = if expected == Method::PUT
                 && !(environment::replies_ok(endpoint)
                     || cluster::replies_ok(endpoint)
-                    || matches!(endpoint, Endpoint::PermanentManagement(_)))
-            {
+                    || matches!(
+                        endpoint,
+                        Endpoint::PermanentManagement(_) | Endpoint::VolumeManagement
+                    )) {
                 StatusCode::CREATED
             } else {
                 StatusCode::OK
@@ -1696,17 +1704,18 @@ mod tests {
                     "deleteSecret",
                     "deleteVolume",
                     "discardVolumeCopy",
+                    "editVolume",
                     "getDatabase",
                     "getModel",
                     "getSecret",
                     "getVolume",
                     "getVolumeRecovery",
-                    "growVolume",
                     "listDatabases",
                     "listModels",
                     "listSecrets",
                     "listVolumes",
                     "lookUpModel",
+                    "manageVolume",
                     "removeModel",
                     "replaceSecret",
                     "setModelNodes",

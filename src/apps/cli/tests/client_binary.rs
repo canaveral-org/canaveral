@@ -414,3 +414,48 @@ async fn a_run_whose_terminal_closed_withdraws_its_request() {
     assert!(seen.contains(&"PUT cancel".to_owned()), "{seen:?}");
     assert_eq!(ended.code(), Some(129), "{seen:?}");
 }
+
+/// An address that refuses the connection got nothing. One that takes the
+/// request and hangs up may have made the change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_says_whether_it_may_have_been_made() {
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session.json");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    let token = generate_credential(CredentialKind::Session).unwrap();
+    SessionStore::new(session.clone())
+        .save(
+            &ApiOrigin::new(api.parse().unwrap()).unwrap(),
+            token.expose(),
+        )
+        .unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let delete = [
+        "--api",
+        &api,
+        "service",
+        "-o",
+        id,
+        "-p",
+        id,
+        "delete",
+        id,
+        "--version",
+        "1",
+    ];
+    let hang_up = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 4096];
+        let read = tokio::io::AsyncReadExt::read(&mut stream, &mut request).await;
+        assert!(read.unwrap() > 0);
+    });
+    let cut = canaveral(&session, &delete).await;
+    hang_up.await.unwrap();
+    let refused = canaveral(&session, &delete).await;
+    for (output, exit, code) in [(cut, 8, "outcome_unknown"), (refused, 7, "network_error")] {
+        assert_eq!(output.status.code(), Some(exit));
+        let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(problem["code"], code);
+    }
+}

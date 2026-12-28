@@ -358,6 +358,7 @@
                         "image_access_denied",
                         "image_unsupported",
                         "volume_shrink",
+                        "volume_name_taken",
                         "volume_topology_unsupported",
                         "volume_quota",
                         "volume_contribution",
@@ -1006,6 +1007,79 @@
         ],
         "type": "object"
       },
+      "AppCrash": {
+        "additionalProperties": false,
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "crash": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "crash",
+          "app",
+          "at"
+        ],
+        "type": "object"
+      },
+      "AppCrashPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppCrash"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppCrashRead": {
+        "additionalProperties": false,
+        "description": "Read a part of a crash report, which is JSON text without anything about the machine that ran the device.",
+        "properties": {
+          "crash": {
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          }
+        },
+        "required": [
+          "crash",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
       "AppId": {
         "additionalProperties": false,
         "properties": {
@@ -1031,6 +1105,19 @@
         ],
         "type": "object"
       },
+      "AppLink": {
+        "additionalProperties": false,
+        "properties": {
+          "link": {
+            "description": "A web address or a link of an installed app, with its scheme.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "link"
+        ],
+        "type": "object"
+      },
       "AppList": {
         "additionalProperties": false,
         "properties": {
@@ -1043,6 +1130,94 @@
         },
         "required": [
           "limit"
+        ],
+        "type": "object"
+      },
+      "AppLog": {
+        "additionalProperties": false,
+        "description": "Read what an app wrote to the system's log, from the oldest line to the newest. Without a cursor, the newest lines are read.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "cursor": {
+            "$ref": "#/components/schemas/CapabilityPageCursor"
+          },
+          "limit": {
+            "$ref": "#/components/schemas/CapabilityPageLimit"
+          }
+        },
+        "required": [
+          "app",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "AppLogLine": {
+        "additionalProperties": false,
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "level",
+          "text"
+        ],
+        "type": "object"
+      },
+      "AppLogPage": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "Reads the lines that come after these. Null before the first line.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/AppLogLine"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Lines between the cursor and the first line here that no longer fit.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "cursor",
+          "skipped"
+        ],
+        "type": "object"
+      },
+      "AppMessage": {
+        "additionalProperties": false,
+        "description": "Deliver a push message to an app, as Apple's service would.",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "payload": {
+            "description": "The message as JSON text with an aps object.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "app",
+          "payload"
         ],
         "type": "object"
       },
@@ -1513,6 +1688,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingChange"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/InputPointer"
                   },
                   "operation": {
@@ -1613,6 +1801,71 @@
                 "required": [
                   "arguments"
                 ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppId"
+                  },
+                  "operation": {
+                    "const": "apps.remove"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLink"
+                  },
+                  "operation": {
+                    "const": "apps.open"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppMessage"
+                  },
+                  "operation": {
+                    "const": "apps.notify"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DevicePress"
+                  },
+                  "operation": {
+                    "const": "device.press"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/DeviceSetting"
+                  },
+                  "operation": {
+                    "const": "device.set"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
               }
             ]
           }
@@ -1647,6 +1900,7 @@
           "display.open",
           "display.frames",
           "display.close",
+          "display.record",
           "input.pointer",
           "input.keys",
           "input.text",
@@ -1658,13 +1912,22 @@
           "apps.launch",
           "apps.terminate",
           "apps.list",
+          "apps.remove",
+          "apps.open",
+          "apps.notify",
+          "apps.log",
+          "apps.crashes",
+          "apps.crash",
           "network.tunnel",
           "network.forward",
           "lifecycle.start",
           "lifecycle.stop",
           "lifecycle.restart",
           "lifecycle.snapshot",
-          "lifecycle.restore"
+          "lifecycle.restore",
+          "device.controls",
+          "device.press",
+          "device.set"
         ],
         "type": "string"
       },
@@ -1830,6 +2093,19 @@
               {
                 "properties": {
                   "arguments": {
+                    "$ref": "#/components/schemas/DisplayRecordingRead"
+                  },
+                  "operation": {
+                    "const": "display.record"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
                     "$ref": "#/components/schemas/AccessibilityTree"
                   },
                   "operation": {
@@ -1860,6 +2136,45 @@
                   },
                   "operation": {
                     "const": "apps.list"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppLog"
+                  },
+                  "operation": {
+                    "const": "apps.log"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppList"
+                  },
+                  "operation": {
+                    "const": "apps.crashes"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/AppCrashRead"
+                  },
+                  "operation": {
+                    "const": "apps.crash"
                   }
                 },
                 "required": [
@@ -1951,6 +2266,19 @@
                   },
                   "operation": {
                     "const": "lifecycle.restore"
+                  }
+                },
+                "required": [
+                  "arguments"
+                ]
+              },
+              {
+                "properties": {
+                  "arguments": {
+                    "$ref": "#/components/schemas/CapabilityEmpty"
+                  },
+                  "operation": {
+                    "const": "device.controls"
                   }
                 },
                 "required": [
@@ -2828,6 +3156,215 @@
         ],
         "type": "object"
       },
+      "DeviceAppearance": {
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "const": "appearance"
+          },
+          "value": {
+            "enum": [
+              "light",
+              "dark"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceButton": {
+        "enum": [
+          "home",
+          "lock",
+          "siri",
+          "volume_up",
+          "volume_down"
+        ],
+        "type": "string"
+      },
+      "DeviceControls": {
+        "additionalProperties": false,
+        "description": "What this device has. Anything else returns capability_unsupported.",
+        "properties": {
+          "buttons": {
+            "items": {
+              "$ref": "#/components/schemas/DeviceButton"
+            },
+            "type": "array"
+          },
+          "permissions": {
+            "items": {
+              "$ref": "#/components/schemas/DevicePermission"
+            },
+            "type": "array"
+          },
+          "settings": {
+            "items": {
+              "enum": [
+                "rotation",
+                "appearance",
+                "language",
+                "location",
+                "permission"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "buttons",
+          "settings",
+          "permissions"
+        ],
+        "type": "object"
+      },
+      "DeviceLanguage": {
+        "additionalProperties": false,
+        "properties": {
+          "language": {
+            "type": "string"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "setting": {
+            "const": "language"
+          }
+        },
+        "required": [
+          "setting",
+          "language"
+        ],
+        "type": "object"
+      },
+      "DeviceLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "latitude": {
+            "maximum": 90,
+            "minimum": -90,
+            "type": "number"
+          },
+          "longitude": {
+            "maximum": 180,
+            "minimum": -180,
+            "type": "number"
+          },
+          "setting": {
+            "const": "location"
+          }
+        },
+        "required": [
+          "setting",
+          "latitude",
+          "longitude"
+        ],
+        "type": "object"
+      },
+      "DevicePermission": {
+        "enum": [
+          "camera",
+          "contacts",
+          "location",
+          "microphone",
+          "notifications",
+          "photos"
+        ],
+        "type": "string"
+      },
+      "DevicePermit": {
+        "additionalProperties": false,
+        "properties": {
+          "allowed": {
+            "type": "boolean"
+          },
+          "app": {
+            "type": "string"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/DevicePermission"
+          },
+          "setting": {
+            "const": "permission"
+          }
+        },
+        "required": [
+          "setting",
+          "app",
+          "permission",
+          "allowed"
+        ],
+        "type": "object"
+      },
+      "DevicePress": {
+        "additionalProperties": false,
+        "properties": {
+          "button": {
+            "$ref": "#/components/schemas/DeviceButton"
+          },
+          "hold_ms": {
+            "description": "How long to hold it. The adapter limits this.",
+            "maximum": 4294967295,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "button",
+          "hold_ms"
+        ],
+        "type": "object"
+      },
+      "DeviceRotation": {
+        "additionalProperties": false,
+        "properties": {
+          "setting": {
+            "const": "rotation"
+          },
+          "value": {
+            "enum": [
+              "portrait",
+              "portrait_upside_down",
+              "landscape_left",
+              "landscape_right"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "setting",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DeviceSetting": {
+        "description": "Set up the device for a test. A language counts for apps that are opened after it, as a\nBCP 47 tag such as nl and a region such as NL.\n",
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/DeviceRotation"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceAppearance"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLanguage"
+          },
+          {
+            "$ref": "#/components/schemas/DeviceLocation"
+          },
+          {
+            "$ref": "#/components/schemas/DevicePermit"
+          }
+        ]
+      },
       "DisplayControl": {
         "oneOf": [
           {
@@ -3026,6 +3563,95 @@
         "required": [
           "max_width",
           "max_height"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingChange": {
+        "description": "Start a recording of the screen, or stop it. A device keeps one, until the next starts.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "step": {
+                "const": "start"
+              }
+            },
+            "required": [
+              "step"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "recording": {
+                "$ref": "#/components/schemas/CapabilityHandle"
+              },
+              "step": {
+                "const": "stop"
+              }
+            },
+            "required": [
+              "step",
+              "recording"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "DisplayRecordingId": {
+        "additionalProperties": false,
+        "properties": {
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingRead": {
+        "additionalProperties": false,
+        "properties": {
+          "limit": {
+            "description": "Maximum bytes to return, up to the advertised chunk_bytes.",
+            "maximum": 4294967295,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "offset": {
+            "$ref": "#/components/schemas/CapabilityOffset"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          },
+          "step": {
+            "const": "read"
+          }
+        },
+        "required": [
+          "step",
+          "recording",
+          "offset",
+          "limit"
+        ],
+        "type": "object"
+      },
+      "DisplayRecordingReady": {
+        "additionalProperties": false,
+        "description": "A finished recording, as an MP4 file with H.264 video.",
+        "properties": {
+          "manifest": {
+            "$ref": "#/components/schemas/TransferManifest"
+          },
+          "recording": {
+            "$ref": "#/components/schemas/CapabilityHandle"
+          }
+        },
+        "required": [
+          "recording",
+          "manifest"
         ],
         "type": "object"
       },
@@ -3672,6 +4298,7 @@
           "ingress_claim_stale",
           "volume_size_invalid",
           "volume_shrink",
+          "volume_name_taken",
           "volume_topology_unsupported",
           "volume_quota",
           "volume_contribution",
@@ -8375,6 +9002,21 @@
             "minItems": 0,
             "type": "array"
           },
+          "sshKeys": {
+            "description": "Public keys in OpenSSH form that may sign in to a Linux guest. They reach a machine on its first start. Changing them restarts a running machine.",
+            "items": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 16,
+            "minItems": 0,
+            "type": "array"
+          },
+          "stopped": {
+            "description": "While true the machine is off and uses no CPU or memory. Its disk and every setting stay. Omitted or false means it runs, also after its node restarts. Linux guests only.",
+            "type": "boolean"
+          },
           "volumes": {
             "items": {
               "$ref": "#/components/schemas/VolumeRef"
@@ -11072,7 +11714,7 @@
         "type": "integer"
       },
       "VolumeCondition": {
-        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions.",
+        "description": "Allocation pending waits for the storage host allocator to plan and commit a copy. Engine refused and stale copy are recovery conditions. Nearly full means that less than a tenth is free.",
         "enum": [
           "allocation_pending",
           "provision_pending",
@@ -11082,21 +11724,57 @@
           "detach_unconfirmed",
           "unavailable",
           "engine_refused",
-          "stale_copy"
+          "stale_copy",
+          "management_drift",
+          "nearly_full"
         ],
         "type": "string"
       },
-      "VolumeGrow": {
+      "VolumeCreate": {
         "additionalProperties": false,
         "properties": {
+          "manager": {
+            "$ref": "#/components/schemas/PermanentWriteManager"
+          },
+          "name": {
+            "$ref": "#/components/schemas/VolumeName"
+          },
+          "placement": {
+            "$ref": "#/components/schemas/VolumePlacement"
+          },
           "sizeBytes": {
             "$ref": "#/components/schemas/VolumeBytes"
           }
         },
         "required": [
-          "sizeBytes"
+          "sizeBytes",
+          "placement"
         ],
         "type": "object"
+      },
+      "VolumeEdit": {
+        "additionalProperties": false,
+        "description": "Give a name, a size or both.",
+        "minProperties": 1,
+        "properties": {
+          "manager": {
+            "$ref": "#/components/schemas/PermanentWriteManager"
+          },
+          "name": {
+            "$ref": "#/components/schemas/VolumeName"
+          },
+          "sizeBytes": {
+            "$ref": "#/components/schemas/VolumeBytes"
+          }
+        },
+        "type": "object"
+      },
+      "VolumeName": {
+        "description": "Unique among the volumes of the project, including one that is being deleted.",
+        "maxLength": 63,
+        "minLength": 1,
+        "pattern": "^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$",
+        "type": "string"
       },
       "VolumeObservation": {
         "additionalProperties": false,
@@ -11273,11 +11951,24 @@
             },
             "type": "array"
           },
+          "drift": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PermanentManager"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "generation": {
             "$ref": "#/components/schemas/Version"
           },
           "id": {
             "$ref": "#/components/schemas/Id"
+          },
+          "managedBy": {
+            "$ref": "#/components/schemas/PermanentManager"
           },
           "observed": {
             "anyOf": [
@@ -11298,6 +11989,16 @@
           "state": {
             "$ref": "#/components/schemas/VolumeState"
           },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VolumeUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version": {
             "$ref": "#/components/schemas/Version"
           }
@@ -11309,7 +12010,10 @@
           "generation",
           "spec",
           "state",
+          "managedBy",
+          "drift",
           "observed",
+          "usage",
           "conditions"
         ],
         "type": "object"
@@ -11317,6 +12021,9 @@
       "VolumeSpec": {
         "additionalProperties": false,
         "properties": {
+          "name": {
+            "$ref": "#/components/schemas/VolumeName"
+          },
           "placement": {
             "$ref": "#/components/schemas/VolumePlacement"
           },
@@ -11325,6 +12032,7 @@
           }
         },
         "required": [
+          "name",
           "sizeBytes",
           "placement"
         ],
@@ -11336,6 +12044,33 @@
           "deleting"
         ],
         "type": "string"
+      },
+      "VolumeUsage": {
+        "additionalProperties": false,
+        "description": "What the filesystem in the volume last reported. The filesystem keeps part of the size for itself.",
+        "properties": {
+          "availableBytes": {
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "totalBytes": {
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "usedBytes": {
+            "maximum": 1099511627776,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "totalBytes",
+          "usedBytes",
+          "availableBytes"
+        ],
+        "type": "object"
       },
       "WaitingWork": {
         "additionalProperties": false,
@@ -19701,6 +20436,7 @@
                 "display.open",
                 "display.frames",
                 "display.close",
+                "display.record",
                 "input.pointer",
                 "input.keys",
                 "input.text",
@@ -19712,13 +20448,22 @@
                 "apps.launch",
                 "apps.terminate",
                 "apps.list",
+                "apps.remove",
+                "apps.open",
+                "apps.notify",
+                "apps.log",
+                "apps.crashes",
+                "apps.crash",
                 "network.tunnel",
                 "network.forward",
                 "lifecycle.start",
                 "lifecycle.stop",
                 "lifecycle.restart",
                 "lifecycle.snapshot",
-                "lifecycle.restore"
+                "lifecycle.restore",
+                "device.controls",
+                "device.press",
+                "device.set"
               ],
               "type": "string"
             }
@@ -19826,6 +20571,12 @@
           "accessibility.tree": {
             "$ref": "#/components/schemas/AccessibilityPage"
           },
+          "apps.crash": {
+            "$ref": "#/components/schemas/CapabilityByteRange"
+          },
+          "apps.crashes": {
+            "$ref": "#/components/schemas/AppCrashPage"
+          },
           "apps.install": {
             "$ref": "#/components/schemas/AppId"
           },
@@ -19834,6 +20585,18 @@
           },
           "apps.list": {
             "$ref": "#/components/schemas/AppPage"
+          },
+          "apps.log": {
+            "$ref": "#/components/schemas/AppLogPage"
+          },
+          "apps.notify": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.open": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "apps.remove": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
           },
           "apps.terminate": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -19847,6 +20610,15 @@
           "commands.run": {
             "$ref": "#/components/schemas/CommandId"
           },
+          "device.controls": {
+            "$ref": "#/components/schemas/DeviceControls"
+          },
+          "device.press": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
+          "device.set": {
+            "$ref": "#/components/schemas/CapabilityEmpty"
+          },
           "display.close": {
             "$ref": "#/components/schemas/CapabilityEmpty"
           },
@@ -19855,6 +20627,19 @@
           },
           "display.open": {
             "$ref": "#/components/schemas/DisplayViewId"
+          },
+          "display.record": {
+            "steps": {
+              "read": {
+                "$ref": "#/components/schemas/CapabilityByteRange"
+              },
+              "start": {
+                "$ref": "#/components/schemas/DisplayRecordingId"
+              },
+              "stop": {
+                "$ref": "#/components/schemas/DisplayRecordingReady"
+              }
+            }
           },
           "files.delete": {
             "$ref": "#/components/schemas/CapabilityEmpty"
@@ -26006,8 +26791,8 @@
         }
       ],
       "patch": {
-        "description": "Returns volume_writer_busy while the copy is attached or a dispatch is in flight.",
-        "operationId": "growVolume",
+        "description": "A volume grows in place, also while a service uses it. The larger size is committed at once and growth_pending is set until the host has grown the filesystem. volume_writer_busy means that a service is starting or stopping with the volume, or that its host is working on it. Try again then. A volume never becomes smaller. A stack assertion requires a project owner.",
+        "operationId": "editVolume",
         "parameters": [
           {
             "$ref": "#/components/parameters/OperationId"
@@ -26020,7 +26805,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VolumeGrow"
+                "$ref": "#/components/schemas/VolumeEdit"
               }
             }
           },
@@ -26112,7 +26897,7 @@
             "projectKey": []
           }
         ],
-        "summary": "Grow a volume",
+        "summary": "Rename or grow a volume",
         "x-authorization": [
           {
             "action": "write_volume",
@@ -26123,9 +26908,10 @@
             "scope": "project"
           }
         ],
-        "x-domain-binding": "Mutation::GrowVolume"
+        "x-domain-binding": "Mutation::EditVolume"
       },
       "put": {
+        "description": "Without a name the volume is called volume- and its ID. A stack assertion requires a project owner.",
         "operationId": "createVolume",
         "parameters": [
           {
@@ -26136,7 +26922,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VolumeSpec"
+                "$ref": "#/components/schemas/VolumeCreate"
               }
             }
           },
@@ -26435,6 +27221,134 @@
           }
         ],
         "x-domain-binding": "Mutation::DiscardVolumeCopy"
+      }
+    },
+    "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/management": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/organisationId"
+        },
+        {
+          "in": "path",
+          "name": "projectId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        },
+        {
+          "in": "path",
+          "name": "resourceId",
+          "required": true,
+          "schema": {
+            "$ref": "#/components/schemas/Id"
+          }
+        }
+      ],
+      "put": {
+        "operationId": "manageVolume",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/OperationId"
+          },
+          {
+            "$ref": "#/components/parameters/IfMatch"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermanentManagement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VolumeResource"
+                }
+              }
+            },
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "pattern": "^\"[1-9][0-9]*\"$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Problem400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Problem401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Problem403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Problem404"
+          },
+          "405": {
+            "$ref": "#/components/responses/Problem405"
+          },
+          "408": {
+            "$ref": "#/components/responses/Problem408"
+          },
+          "409": {
+            "$ref": "#/components/responses/Problem409"
+          },
+          "410": {
+            "$ref": "#/components/responses/Problem410"
+          },
+          "412": {
+            "$ref": "#/components/responses/Problem412"
+          },
+          "413": {
+            "$ref": "#/components/responses/Problem413"
+          },
+          "415": {
+            "$ref": "#/components/responses/Problem415"
+          },
+          "428": {
+            "$ref": "#/components/responses/Problem428"
+          },
+          "429": {
+            "$ref": "#/components/responses/Problem429"
+          },
+          "500": {
+            "$ref": "#/components/responses/Problem500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Problem503"
+          }
+        },
+        "security": [
+          {
+            "sessionCookie": []
+          },
+          {
+            "sessionBearer": []
+          }
+        ],
+        "summary": "Set who manages a volume",
+        "x-authorization": [
+          {
+            "action": "manage_permanent",
+            "actors": [
+              "project_admin"
+            ],
+            "scope": "project"
+          }
+        ],
+        "x-domain-binding": "Mutation::ManageVolume"
       }
     },
     "/organisations/{organisationId}/projects/{projectId}/volumes/{resourceId}/recovery": {

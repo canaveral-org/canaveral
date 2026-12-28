@@ -107,8 +107,8 @@ test('a failed test runs five more times and never counts as a clean pass', asyn
 test('native suites run the steps of the developer list on a machine of their own', async () => {
   const suites = parse(readFileSync(new URL('local-suites.yaml', import.meta.url), 'utf8'));
   const groups = nativeGroups(Object.keys(suites), suites, skippedTests);
-  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-mesh-wire', 'container-native',
-    'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-mesh-wire-arm', 'container-native-arm',
+  assert.deepEqual(groups.map(group => group.id), ['foundation', 'vm-linux', 'vm-firecracker', 'host-executor-native', 'linux-https-wire', 'linux-mesh-wire', 'restore-linux', 'container-native',
+    'project-network-native', 'microvm-native', 'storage-native', 'vm-linux-arm', 'host-executor-native-arm', 'linux-https-wire-arm', 'linux-mesh-wire-arm', 'container-native-arm',
     'project-network-native-arm', 'storage-native-arm'].map(name => 'native-' + name));
   for (const { id, name, cache, checks, arm } of groups) {
     assert.equal(arm === true, id.endsWith('-arm'), id);
