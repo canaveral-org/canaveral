@@ -12101,6 +12101,59 @@ coverage:
           - canaveral_store::snapshot::volume_dispatch_and_ledger_survive_restart_and_snapshot
           - command_roundtrip::command_roundtrip
   - capabilities:
+      - api:listVolumeSnapshots
+      - api:getVolumeSnapshot
+      - api:createVolumeSnapshot
+      - api:deleteVolumeSnapshot
+      - api:previewVolumeSnapshot
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner
+      - job: core/foundation-store
+        tests:
+          - contract_lint::contract_lint
+  - capabilities:
+      - cli:volume restore
+      - cli:volume snapshot
+      - cli:volume snapshot preview
+      - cli:volume snapshot create
+      - cli:volume snapshot list
+      - cli:volume snapshot show
+      - cli:volume snapshot delete
+    checks:
+      - job: core/foundation
+        tests:
+          - http::volume_snapshot_cli_says_the_cost_and_restores
+  - capabilities:
+      - command:CreateVolumeSnapshot
+      - command:DeleteVolumeSnapshot
+      - command:ReportVolumeSnapshot
+      - query:VolumeSnapshotWork
+      - query:VolumeSnapshotPreview
+      - state:VolumeSnapshotState.creating
+      - state:VolumeSnapshotState.ready
+      - state:VolumeSnapshotState.failed
+      - state:VolumeSnapshotState.deleting
+      - state:VolumeCondition.RestorePending
+      - error:volume_snapshot_in_progress
+      - error:volume_snapshot_in_use
+      - error:volume_snapshot_not_ready
+      - error:volume_snapshot_unsupported
+      - feature:volume-snapshot-accounting
+      - feature:volume-restore-before-use
+    checks:
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_snapshot_is_charged_in_full_until_its_size_is_known
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_service_goes_on_with_a_volume_that_is_copied
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_restored_volume_is_filled_before_anything_uses_it
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_volume_that_is_never_filled_lets_its_snapshot_go
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_preview_says_what_a_snapshot_takes_or_why_there_is_none
+          - canaveral_domain::apply::cluster_tests::storage_tests::snapshots::a_lost_node_takes_its_snapshots_with_it
+          - command_roundtrip::command_roundtrip
+  - capabilities:
       - command:AllocateVolume
       - query:LocalVolumeCandidate
       - query:EnrolledVolumeCandidate

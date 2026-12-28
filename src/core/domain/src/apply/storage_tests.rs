@@ -3,6 +3,8 @@ use crate::apply::storage::keys::testing as storage_keys;
 
 #[path = "storage_tests/growth.rs"]
 mod growth;
+#[path = "storage_tests/snapshots.rs"]
+mod snapshots;
 
 struct Volumes {
     tx: MemoryTransaction,
@@ -62,6 +64,7 @@ impl Volumes {
             self.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {
@@ -238,6 +241,7 @@ fn local_volume_discovery_requires_current_control_and_skips_assigned_copies() {
             f.owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {
@@ -1069,6 +1073,7 @@ fn volume_parent_and_references_are_project_scoped() {
             foreign_owner,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {

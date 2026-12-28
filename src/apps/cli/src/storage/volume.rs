@@ -60,6 +60,21 @@ pub(super) enum Command {
         #[arg(long)]
         version: u64,
     },
+    /// Keep what a volume holds now, and see what is kept
+    Snapshot {
+        #[command(subcommand)]
+        command: SnapshotCommand,
+    },
+    /// Make a new volume with the data of a snapshot. No volume is overwritten
+    Restore {
+        /// The new volume
+        id: Uuid,
+        #[arg(long)]
+        snapshot: Uuid,
+        /// Unique among the project's volumes
+        #[arg(long)]
+        name: Option<String>,
+    },
     Recovery {
         id: Uuid,
     },
@@ -81,6 +96,74 @@ pub(super) enum Command {
         #[arg(long, allow_hyphen_values = true)]
         cursor: Option<String>,
     },
+}
+
+#[derive(Subcommand)]
+pub(super) enum SnapshotCommand {
+    /// Say what a snapshot of a volume would take, without making it
+    Preview {
+        volume: Uuid,
+    },
+    /// Make a snapshot on the volume's node. It says what that takes first.
+    /// The snapshot does not survive the loss of that disk
+    Create {
+        id: Uuid,
+        #[arg(long)]
+        volume: Uuid,
+    },
+    List(Page),
+    Show {
+        id: Uuid,
+    },
+    Delete {
+        id: Uuid,
+        #[arg(long)]
+        version: u64,
+    },
+}
+
+impl SnapshotCommand {
+    async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
+        let client = &api.client;
+        let preview = |volume| client.preview_volume_snapshot(org, project, volume);
+        let call = match self {
+            Self::Preview { volume } => preview(volume).untyped(),
+            Self::Create { id, volume } => {
+                // The result is the only thing on the standard output.
+                if let Some(cost) = cost(&api.send(preview(volume)).await?) {
+                    eprintln!("{cost}");
+                }
+                let body = json!({"volumeId": volume});
+                client
+                    .create_volume_snapshot(org, project, id, Body::raw(body))
+                    .untyped()
+            }
+            Self::List(page) => client
+                .list_volume_snapshots(org, project, page.into())
+                .untyped(),
+            Self::Show { id } => client.get_volume_snapshot(org, project, id).untyped(),
+            Self::Delete { id, version } => {
+                client.delete_volume_snapshot(org, project, id, version)
+            }
+        };
+        api.send(call).await
+    }
+}
+
+/// What a snapshot takes, in words. None if the service refuses it anyway.
+fn cost(preview: &Value) -> Option<String> {
+    if !preview["block"].is_null() {
+        return None;
+    }
+    let mebibytes = preview["neededBytes"].as_u64()?.div_ceil(1 << 20);
+    let seconds = preview["copySeconds"].as_u64()?;
+    let waits = match preview["pauseSeconds"].as_u64() {
+        Some(pause) => format!("Writes to the volume can wait for {pause} s."),
+        None => "Nothing uses the volume.".into(),
+    };
+    Some(format!(
+        "The snapshot can take {mebibytes} MiB and {seconds} s. {waits}"
+    ))
 }
 
 impl Command {
@@ -137,6 +220,21 @@ impl Command {
                 }),
             ),
             Self::Delete { id, version } => client.delete_volume(org, project, id, version),
+            Self::Snapshot { command } => return command.run(api, org, project).await,
+            Self::Restore { id, snapshot, name } => {
+                let source = client.get_volume_snapshot(org, project, snapshot);
+                let mut body = json!({
+                    "sizeBytes": api.send(source).await?["sizeBytes"],
+                    "placement": {"kind": "scheduled"},
+                    "snapshotId": snapshot,
+                });
+                if let Some(name) = name {
+                    body["name"] = json!(name);
+                }
+                client
+                    .create_volume(org, project, id, Body::raw(body))
+                    .untyped()
+            }
             Self::Recovery { id } => client.get_volume_recovery(org, project, id).untyped(),
             Self::ClearHold { id, copy_id, epoch } => {
                 let body = json!({"copyId": copy_id, "epoch": epoch});
@@ -167,5 +265,28 @@ fn placement_known(spec: &VolumeCreate) -> bool {
         VolumePlacement::Replicated(replicated) => {
             replicated.kind == "replicated" && u16::try_from(replicated.copies).is_ok()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_says_its_cost_before_it_is_made() {
+        let mut preview = json!({
+            "block": null, "neededBytes": 3_000_000, "copySeconds": 41,
+            "pauseSeconds": 3, "measured": false,
+        });
+        assert_eq!(
+            cost(&preview).unwrap(),
+            "The snapshot can take 3 MiB and 41 s. Writes to the volume can wait for 3 s."
+        );
+        preview["pauseSeconds"] = Value::Null;
+        assert!(cost(&preview)
+            .unwrap()
+            .ends_with("Nothing uses the volume."));
+        preview["block"] = json!("node_full");
+        assert_eq!(cost(&preview), None);
     }
 }

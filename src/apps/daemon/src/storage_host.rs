@@ -789,6 +789,7 @@ mod tests {
         assert_eq!(next(&desired, &ready), Ok(None));
 
         let dispatch = |operation| VolumeDispatch {
+            restore: None,
             engine_generation: 1,
             engine_consumer: Uuid::from_u128(4),
             operation_id: 7,

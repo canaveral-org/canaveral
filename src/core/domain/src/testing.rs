@@ -2707,6 +2707,7 @@ async fn verify_volume_limits(store: &impl Store, at: Timestamp, operator: Actor
     ));
     let volume = |number| volume_object(project, id(number));
     let create = |number, size_bytes| Mutation::CreateVolume {
+        snapshot_id: None,
         manager: Default::default(),
         object: volume(number),
         spec: VolumeSpec {

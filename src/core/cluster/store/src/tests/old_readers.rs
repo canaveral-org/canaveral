@@ -190,6 +190,7 @@ async fn volumes_from_before_names_replay_the_same_and_get_a_name() {
 
     let object = volume_object(project, Uuid::from_u128(VOLUME));
     let create = |object, name: &str| Mutation::CreateVolume {
+        snapshot_id: None,
         object,
         spec: VolumeSpec {
             name: name.into(),

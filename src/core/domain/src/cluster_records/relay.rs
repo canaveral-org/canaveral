@@ -161,6 +161,7 @@ fn node_bound(actor: NodeActor, command: &CommandV2) -> Option<RelayAuthority> {
         Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
+        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. } => Some(RelayAuthority::OwnNode),
         Mutation::GrantVolumeAttachments { work } => {
             (work.node() == actor).then_some(RelayAuthority::OwnNode)
@@ -278,6 +279,7 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::BeginVolumeOperation { .. }
         | Mutation::ReportVolume { .. }
         | Mutation::ReportVolumeUsage { .. }
+        | Mutation::ReportVolumeSnapshot { .. }
         | Mutation::RefreshPermanentVolumes { .. }
         | Mutation::GrantVolumeAttachments { .. } => false,
         // `relay_authority` unwraps a relative lifetime before this match.
@@ -325,6 +327,8 @@ fn credential_authorized(mutation: &Mutation) -> bool {
         | Mutation::CreateDatabase { .. }
         | Mutation::BindDatabase { .. }
         | Mutation::CreateVolume { .. }
+        | Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
         | Mutation::ManageVolume { .. }

@@ -1000,6 +1000,22 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "It is not yet confirmed that the volume was released.",
             "Wait for the confirmation, or clear the hold if the node is gone.",
         ),
+        VolumeSnapshotInProgress => w(
+            "A snapshot of the volume is being made.",
+            "Wait until it is ready, then try again.",
+        ),
+        VolumeSnapshotNotReady => w(
+            "The snapshot is not complete.",
+            "Choose a snapshot that is ready.",
+        ),
+        VolumeSnapshotInUse => w(
+            "Volumes are still being filled from this snapshot.",
+            "Wait until they are ready, then try again.",
+        ),
+        VolumeSnapshotUnsupported => w(
+            "The volume's node cannot make snapshots.",
+            "Update Canaveral on that node first.",
+        ),
         VolumeReportStale | VolumeReportAuthority => w(
             "The volume changed while this was sent.",
             "Load it again, then try again.",

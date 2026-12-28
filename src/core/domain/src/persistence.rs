@@ -196,6 +196,35 @@ pub fn check_snapshot_row(
         | (_, Record::Resource(Resource::Database(_))) => {
             return Err("invalid database row in snapshot");
         }
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::VolumeSnapshots { project },
+                id,
+            })),
+            Record::Resource(Resource::VolumeSnapshot(snapshot)),
+        ) if *project == snapshot.project
+            && *id == snapshot.id
+            && !id.is_nil()
+            && snapshot.version > 0
+            && !snapshot.node_id.is_nil()
+            && !snapshot.volume.id.is_nil() => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::VolumeSnapshots { .. },
+                ..
+            })),
+            Record::Tombstone,
+        ) => {}
+        (
+            RecordKey::Subject(Subject::Object(Object {
+                collection: Collection::VolumeSnapshots { .. },
+                ..
+            })),
+            _,
+        )
+        | (_, Record::Resource(Resource::VolumeSnapshot(_))) => {
+            return Err("invalid volume snapshot row in snapshot");
+        }
         (RecordKey::DatabaseName(_, name), Record::DatabaseName(id))
             if !id.is_nil() && canaveral_domain_foundation::label(name) => {}
         (RecordKey::DatabaseName(..), _) | (_, Record::DatabaseName(_)) => {

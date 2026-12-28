@@ -179,6 +179,9 @@ enum Endpoint {
     VolumeRecovery,
     ClearVolumeHold,
     DiscardVolumeCopy,
+    VolumeSnapshotPreview,
+    VolumeSnapshots,
+    VolumeSnapshot,
     PermanentList(PermanentKind),
     PermanentItem(PermanentKind),
     PermanentManagement(PermanentKind),
@@ -616,7 +619,11 @@ impl Endpoint {
             | Self::VolumeManagement
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
-            | Self::DiscardVolumeCopy => Collection::Volumes {
+            | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview => Collection::Volumes {
+                project: ids.project()?,
+            },
+            Self::VolumeSnapshot | Self::VolumeSnapshots => Collection::VolumeSnapshots {
                 project: ids.project()?,
             },
             Self::Node | Self::Nodes => Collection::Nodes,
@@ -657,6 +664,8 @@ impl Endpoint {
             | Self::VolumeRecovery
             | Self::ClearVolumeHold
             | Self::DiscardVolumeCopy
+            | Self::VolumeSnapshotPreview
+            | Self::VolumeSnapshot
             | Self::PermanentItem(_)
             | Self::PermanentManagement(_) => ids.resource_id,
             Self::Node => ids.node_id,
@@ -1052,6 +1061,7 @@ async fn get<S: Store>(
         View::Me(me) => Ok(Json(me).into_response()),
         View::RecoveryKey(status) => Ok(Json(status).into_response()),
         View::VolumeRecovery(status) => Ok(Json(status).into_response()),
+        View::VolumeSnapshotPreview(preview) => Ok(Json(preview).into_response()),
         View::NodeUsage(usage) => Ok(Json(usage).into_response()),
         View::JoinMaterial(mut material) => {
             if let Some(probe) = state
@@ -1542,16 +1552,21 @@ mod tests {
                     "clearVolumeHold",
                     "createDatabase",
                     "createVolume",
+                    "createVolumeSnapshot",
                     "deleteVolume",
+                    "deleteVolumeSnapshot",
                     "discardVolumeCopy",
                     "editVolume",
                     "getDatabase",
                     "getVolume",
                     "getVolumeRecovery",
+                    "getVolumeSnapshot",
                     "listDatabases",
+                    "listVolumeSnapshots",
                     "listVolumes",
                     "lookUpModel",
                     "manageVolume",
+                    "previewVolumeSnapshot",
                 ],
             ),
             (

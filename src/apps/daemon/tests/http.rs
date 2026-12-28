@@ -1767,6 +1767,12 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", volume_actor_id(actor));
             Some(json!({"sizeBytes": 4096, "placement": {"kind":"scheduled"}}))
         }
+        "createVolumeSnapshot" => {
+            // One volume for each caller: it takes one snapshot at a time.
+            let volume = volume_actor_id(actor);
+            ids.insert("resourceId", volume);
+            Some(json!({"volumeId": volume}))
+        }
         "editVolume" => Some(json!({"sizeBytes":8192})),
         "manageVolume" => Some(json!({"manager":{"kind":"direct"}})),
         "clearVolumeHold" | "discardVolumeCopy" => {
@@ -1774,7 +1780,7 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
             ids.insert("resourceId", id(resource));
             Some(json!({"copyId":id(resource + 10_000),"epoch":1}))
         }
-        "deleteVolume" => {
+        "deleteVolume" | "deleteVolumeSnapshot" => {
             ids.insert("resourceId", volume_actor_id(actor));
             None
         }
@@ -2440,7 +2446,24 @@ async fn tenant_matrix() {
                 }
             }
         }
-        let volumes = template.contains("/volumes");
+        let snapshots = template.contains("/volume-snapshots") || name == "previewVolumeSnapshot";
+        if snapshots {
+            let owner = session_actor(f.auth("project_admin"));
+            let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+            f.auth.insert("permanent_key", Auth::key(&token));
+            let numbers = [995, 996, 997, 998];
+            let host = seed_used_volumes(&f, &numbers).await;
+            if template.contains("/volume-snapshots") && name != "createVolumeSnapshot" {
+                for number in numbers {
+                    let object = volume_snapshot_object(f.project, id(number));
+                    let volume_id = id(number);
+                    let take = Mutation::CreateVolumeSnapshot { object, volume_id };
+                    proposal(&f.s, owner, take, None, time()).await;
+                    finish_snapshot(&f, host, number).await;
+                }
+            }
+        }
+        let volumes = template.contains("/volumes") && !snapshots;
         if volumes {
             let owner = session_actor(f.auth("project_admin"));
             let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
@@ -2451,6 +2474,7 @@ async fn tenant_matrix() {
                         &f.s,
                         owner,
                         Mutation::CreateVolume {
+                            snapshot_id: None,
                             manager: Default::default(),
                             object: volume_object(f.project, id(number)),
                             spec: VolumeSpec {
@@ -7429,7 +7453,7 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
     let token = verifier(CredentialKind::Join, &credential(CredentialKind::Join));
     let roles = NodeRoles {
         control: false,
-        host: [HostRole::Volume].into_iter().collect(),
+        host: [HostRole::Volume, HostRole::Container].into(),
     };
     proposal(
         &f.s,
@@ -7458,9 +7482,10 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
             name: "Fixture volume host".into(),
             inventory: NodeInventory {
                 disk: Some(DiskInventory {
-                    total_bytes: 16384,
-                    available_bytes: 16384,
+                    total_bytes: 65536,
+                    available_bytes: 65536,
                 }),
+                features: [VOLUME_SNAPSHOT_FEATURE.to_owned()].into(),
                 ..local.inventory
             },
             mesh_public_key: "volume-fixture-key".into(),
@@ -7495,7 +7520,11 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
             name: None,
             roles: None,
             budgets: Some(NodeBudgets {
-                volume_bytes: 16384,
+                volume_bytes: 65536,
+                permanent: Resources {
+                    cpu_millicores: 1000,
+                    ..Default::default()
+                },
                 ..Default::default()
             }),
             tenancy: Some(NodeTenancy::Dedicated {
@@ -7528,6 +7557,224 @@ async fn seed_volume_recovery(f: &Fixture, volumes: &[u128]) -> NodeActor {
     host
 }
 
+/// Volumes of 4096 bytes on a host that can make snapshots, each with a
+/// service that starts to use it.
+async fn seed_used_volumes(f: &Fixture, numbers: &[u128]) -> NodeActor {
+    let owner = session_actor(f.auth("project_admin"));
+    for &number in numbers {
+        let create = Mutation::CreateVolume {
+            snapshot_id: None,
+            manager: Default::default(),
+            object: volume_object(f.project, id(number)),
+            spec: VolumeSpec {
+                name: format!("orders-{number}"),
+                size_bytes: 4096,
+                placement: VolumePlacement::Scheduled,
+            },
+        };
+        proposal(&f.s, owner, create, None, time()).await;
+    }
+    let host = seed_volume_recovery(f, numbers).await;
+    for &number in numbers {
+        use_volume(f, host, number).await;
+    }
+    host
+}
+
+async fn use_volume(f: &Fixture, host: NodeActor, number: u128) {
+    let owner = session_actor(f.auth("project_admin"));
+    let object = volume_object(f.project, id(number));
+    let copy_id = id(number + 10_000);
+    let provision = Mutation::BeginVolumeOperation {
+        object,
+        copy_id,
+        generation: 1,
+        epoch: 1,
+        operation: VolumeOperation::Provision,
+    };
+    let Applied::VolumeDispatch(dispatch) =
+        proposal(&f.s, Actor::Node(host), provision, None, time()).await
+    else {
+        panic!("no provision")
+    };
+    let report = VolumeReport {
+        operation_id: dispatch.operation_id,
+        copy_id,
+        generation: 1,
+        epoch: 1,
+        consumer: None,
+        sequence: 1,
+        event: VolumeEvent::Provisioned { size_bytes: 4096 },
+    };
+    let report = Mutation::ReportVolume { object, report };
+    proposal(&f.s, Actor::Node(host), report, None, time()).await;
+
+    let service = Object {
+        collection: Collection::Permanent {
+            project: f.project,
+            resource_kind: PermanentKind::Service,
+        },
+        id: id(number + 20_000),
+    };
+    let mut spec = permanent_spec(PermanentKind::Service);
+    let PermanentConfig::Service(config) = &mut spec.workload else {
+        unreachable!()
+    };
+    config.containers[0].volumes = serde_json::from_value(json!([{"id": object.id}])).unwrap();
+    let create = Mutation::CreatePermanent {
+        object: service,
+        spec: Box::new(spec),
+        manager: PermanentManager::Direct,
+    };
+    proposal(&f.s, owner, create, None, time()).await;
+    let ledger = volume_matrix_node(f, host.node_id).await.cluster;
+    let local = volume_matrix_node(f, f.node).await;
+    let control = Actor::Node(NodeActor {
+        node_id: f.node,
+        incarnation: local.cluster.incarnation,
+    });
+    let assign = Mutation::AssignPermanent {
+        object: service,
+        replica: 0,
+        generation: 1,
+        node: host,
+        expected_revision: ledger.ledger_revision,
+    };
+    proposal(&f.s, control, assign, None, time()).await;
+    let permit = Mutation::PermitPermanentReport {
+        object: service,
+        replica: 0,
+        generation: 1,
+        node: host,
+    };
+    let Applied::PermanentPermit(permit) = proposal(&f.s, control, permit, None, time()).await
+    else {
+        panic!("no permit")
+    };
+    let work = PermanentWork {
+        object: service,
+        replica: 0,
+        permit,
+    };
+    let grant = Mutation::GrantVolumeAttachments { work };
+    proposal(&f.s, Actor::Node(host), grant, None, time()).await;
+}
+
+async fn finish_snapshot(f: &Fixture, host: NodeActor, number: u128) {
+    let object = volume_snapshot_object(f.project, id(number));
+    let result = VolumeSnapshotResult {
+        taken_at: time(),
+        stored_bytes: 1024,
+        shares_data: false,
+        paused_milliseconds: Some(40),
+        took_seconds: 2,
+    };
+    let report = VolumeSnapshotReport::Created { result };
+    let report = Mutation::ReportVolumeSnapshot { object, report };
+    proposal(&f.s, Actor::Node(host), report, None, time()).await;
+}
+
+#[tokio::test]
+async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
+    let f = Fixture::build().await;
+    let host = seed_used_volumes(&f, &[6060]).await;
+    let owner = session_actor(f.auth("project_admin"));
+    let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
+    let (deploy, owner) = (Auth::key(&token), f.auth("project_owner"));
+    let server = f.serve().await;
+    let (project, volume) = (f.project_path(), id(6060));
+    let path = format!("{project}/volume-snapshots/{}", id(6061));
+    let preview = format!("{project}/volumes/{volume}/snapshot-preview");
+    let cost = server
+        .send(Method::GET, &preview, &deploy, None, None)
+        .await;
+    cost.assert_status(200);
+    assert_eq!(cost.json()["block"], Value::Null);
+    assert_eq!(cost.json()["neededBytes"], 4096);
+
+    let body = Some(json!({"volumeId": volume}));
+    let made = server
+        .send(Method::PUT, &path, &deploy, body.clone(), None)
+        .await;
+    made.assert_status(201);
+    let made = made.json();
+    assert_eq!(made["state"], "creating");
+    assert_eq!(made["volume"], json!({"id": volume, "name": "orders-6060"}));
+    assert_eq!(made["result"], Value::Null);
+    let second = format!("{project}/volume-snapshots/{}", id(6062));
+    server
+        .send(Method::PUT, &second, owner, body, None)
+        .await
+        .code(ErrorCode::VolumeSnapshotInProgress);
+    let source = format!("{project}/volumes/{volume}");
+    server
+        .send(Method::DELETE, &source, owner, None, Some(1))
+        .await
+        .code(ErrorCode::VolumeSnapshotInProgress);
+    finish_snapshot(&f, host, 6061).await;
+    let list = format!("{project}/volume-snapshots");
+    let list = server.send(Method::GET, &list, owner, None, None).await;
+    let ready = &list.json()["items"][0];
+    assert_eq!(ready["state"], "ready");
+    assert_eq!(ready["result"]["storedBytes"], 1024);
+
+    // Whoever gets hold of a deploy key cannot remove what protects the data.
+    server
+        .send(Method::DELETE, &path, &deploy, None, Some(2))
+        .await
+        .code(ErrorCode::Forbidden);
+    let gone = server
+        .send(Method::DELETE, &path, owner, None, Some(2))
+        .await;
+    gone.assert_status(200);
+    assert_eq!(gone.json()["state"], "deleting");
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn volume_snapshot_cli_says_the_cost_and_restores() {
+    let f = Fixture::build().await;
+    let host = seed_used_volumes(&f, &[6070]).await;
+    let server = f.serve().await;
+    let directory = tempfile::tempdir().unwrap();
+    let session = directory.path().join("session");
+    let owner = f.auth("project_admin");
+    let token = owner.0.as_deref().unwrap().strip_prefix("Bearer ").unwrap();
+    let saved = json!({"token":token, "origin":server.base}).to_string();
+    private_test_file(&session, &saved);
+    let (org, project) = (f.org.to_string(), f.project.project_id.to_string());
+    let run = async |tail: &[&str]| {
+        let mut args = vec!["volume", "--organisation", &org, "--project", &project];
+        args.extend_from_slice(tail);
+        cli(&server, &session, &args).await
+    };
+    let [volume, snapshot, restored] = [6070, 6071, 6072].map(|number| id(number).to_string());
+    let preview = run(&["snapshot", "preview", &volume]).await;
+    assert_eq!(preview["neededBytes"], 4096);
+    let made = run(&["snapshot", "create", &snapshot, "--volume", &volume]).await;
+    assert_eq!(made["state"], "creating");
+    finish_snapshot(&f, host, 6071).await;
+    let ready = run(&["snapshot", "show", &snapshot]).await;
+    assert_eq!(ready["state"], "ready");
+    assert_eq!(run(&["snapshot", "list"]).await["items"][0], ready);
+    let created = run(&[
+        "restore",
+        &restored,
+        "--snapshot",
+        &snapshot,
+        "--name",
+        "orders-restored",
+    ])
+    .await;
+    assert_eq!(created["restoredFrom"], snapshot);
+    assert_eq!(created["spec"]["sizeBytes"], 4096);
+    assert_eq!(created["spec"]["name"], "orders-restored");
+    let _ = run(&["delete", &restored, "--version", "1"]).await;
+    let gone = run(&["snapshot", "delete", &snapshot, "--version", "2"]).await;
+    assert_eq!(gone["state"], "deleting");
+    server.stop().await;
+}
+
 async fn remove_volume_host(f: &Fixture, host: NodeActor) {
     let version = volume_matrix_node(f, host.node_id).await.version;
     assert_eq!(
@@ -7555,6 +7802,7 @@ async fn volume_operator_cli_recovers_and_discards_an_exact_copy() {
         &f.s,
         session_actor(f.auth("project_admin")),
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object,
             spec: VolumeSpec {

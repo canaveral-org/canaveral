@@ -29,6 +29,14 @@ pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::GetVolumeRecovery, Endpoint::VolumeRecovery),
     (OperationId::ClearVolumeHold, Endpoint::ClearVolumeHold),
     (OperationId::DiscardVolumeCopy, Endpoint::DiscardVolumeCopy),
+    (
+        OperationId::PreviewVolumeSnapshot,
+        Endpoint::VolumeSnapshotPreview,
+    ),
+    (OperationId::ListVolumeSnapshots, Endpoint::VolumeSnapshots),
+    (OperationId::GetVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::CreateVolumeSnapshot, Endpoint::VolumeSnapshot),
+    (OperationId::DeleteVolumeSnapshot, Endpoint::VolumeSnapshot),
 ];
 
 /// Endpoints whose unreadable credentials are answered with 404, so only an
@@ -51,8 +59,10 @@ input!(VolumeCreate {
     name: Option<String>,
     size_bytes: u64,
     placement: VolumePlacement,
-    manager: Option<PermanentManager>
+    manager: Option<PermanentManager>,
+    snapshot_id: Option<Uuid>
 });
+input!(VolumeSnapshotCreate { volume_id: Uuid });
 input!(VolumeEdit {
     name: Option<String>,
     size_bytes: Option<u64>,
@@ -78,10 +88,13 @@ pub(super) async fn query<S: Store>(
         Endpoint::ModelLookup => {
             Read::Response(Json(look_up_model(state, actor, query).await?).into_response())
         }
-        Endpoint::Databases | Endpoint::Volumes => Read::List,
-        Endpoint::Database | Endpoint::Volume => {
+        Endpoint::Databases | Endpoint::Volumes | Endpoint::VolumeSnapshots => Read::List,
+        Endpoint::Database | Endpoint::Volume | Endpoint::VolumeSnapshot => {
             Read::Query(QueryKind::Get(Subject::Object(endpoint.object(ids)?)))
         }
+        Endpoint::VolumeSnapshotPreview => Read::Query(QueryKind::VolumeSnapshotPreview {
+            object: endpoint.object(ids)?,
+        }),
         Endpoint::VolumeRecovery => Read::Query(QueryKind::VolumeRecovery {
             object: endpoint.object(ids)?,
         }),
@@ -170,6 +183,7 @@ pub(super) async fn mutation(
     match (endpoint, method) {
         (ClearVolumeHold | DiscardVolumeCopy | VolumeManagement, &Method::PUT)
         | (Database, &Method::PUT | &Method::PATCH)
+        | (VolumeSnapshot, &Method::PUT | &Method::DELETE)
         | (Volume, &Method::PUT | &Method::PATCH | &Method::DELETE) => {
             Ok(decode(endpoint, method, ids, request).await)
         }
@@ -225,6 +239,7 @@ async fn decode(
                     placement: input.placement,
                 },
                 manager: input.manager.unwrap_or_default(),
+                snapshot_id: input.snapshot_id,
             }
         }
         (Volume, &Method::PATCH) => {
@@ -239,6 +254,13 @@ async fn decode(
         (VolumeManagement, &Method::PUT) => Mutation::ManageVolume {
             object: endpoint.object(ids)?,
             manager: body::<VolumeManagementPut>(request).await?.manager,
+        },
+        (VolumeSnapshot, &Method::PUT) => Mutation::CreateVolumeSnapshot {
+            object: endpoint.object(ids)?,
+            volume_id: body::<VolumeSnapshotCreate>(request).await?.volume_id,
+        },
+        (VolumeSnapshot, &Method::DELETE) => Mutation::DeleteVolumeSnapshot {
+            object: endpoint.object(ids)?,
         },
         (Volume, &Method::DELETE) => Mutation::DeleteVolume {
             object: endpoint.object(ids)?,

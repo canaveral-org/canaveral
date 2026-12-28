@@ -1,0 +1,328 @@
+//! Snapshots of a volume, and volumes filled from one.
+
+use super::*;
+
+const NONE: VolumeSnapshotResult = VolumeSnapshotResult {
+    taken_at: 1_000,
+    stored_bytes: 1024,
+    shares_data: false,
+    paused_milliseconds: Some(40),
+    took_seconds: 2,
+};
+
+impl Volumes {
+    fn with_snapshots() -> (Self, Object, PermanentWork) {
+        let mut f = Self::new();
+        for actor in [HOST, SECOND] {
+            let mut node = fixture_node(&f.tx, actor);
+            node.inventory
+                .features
+                .insert(VOLUME_SNAPSHOT_FEATURE.into());
+            put_node(&mut f.tx, node);
+        }
+        let (volume, work) = f.in_use();
+        f.begin(volume, growth::ATTACH);
+        f.complete(volume, VolumeEvent::Attached);
+        (f, volume, work)
+    }
+
+    fn snapshot_object(&self, number: u128) -> Object {
+        volume_snapshot_object(self.project, id(number))
+    }
+
+    fn take(&mut self, number: u128, volume: Object) -> (Object, Applied) {
+        let object = self.snapshot_object(number);
+        let volume_id = volume.id;
+        let create = Mutation::CreateVolumeSnapshot { object, volume_id };
+        let result = self.send(self.owner, None, create);
+        (object, result)
+    }
+
+    fn snapshot(&self, object: Object) -> VolumeSnapshot {
+        let kind = QueryKind::Get(Subject::Object(object));
+        match read_as(&self.tx, self.owner, kind).unwrap() {
+            View::Resource(Resource::VolumeSnapshot(value)) => *value,
+            other => panic!("no snapshot: {other:?}"),
+        }
+    }
+
+    fn tell(&mut self, object: Object, node: NodeActor, report: VolumeSnapshotReport) -> Applied {
+        let report = Mutation::ReportVolumeSnapshot { object, report };
+        self.send(Actor::Node(node), None, report)
+    }
+
+    fn drop_snapshot(&mut self, object: Object) -> Applied {
+        let version = self.snapshot(object).version;
+        let delete = Mutation::DeleteVolumeSnapshot { object };
+        self.send(self.owner, Some(version), delete)
+    }
+
+    fn job(&self, node: NodeActor) -> Option<VolumeSnapshotJob> {
+        let kind = QueryKind::VolumeSnapshotWork { after: None };
+        match read_as(&self.tx, Actor::Node(node), kind).unwrap() {
+            View::VolumeSnapshotWork { job, .. } => job,
+            other => panic!("no work view: {other:?}"),
+        }
+    }
+
+    fn ask(&self, volume: Object) -> VolumeSnapshotPreview {
+        let kind = QueryKind::VolumeSnapshotPreview { object: volume };
+        match read_as(&self.tx, self.owner, kind).unwrap() {
+            View::VolumeSnapshotPreview(preview) => preview,
+            other => panic!("no preview: {other:?}"),
+        }
+    }
+
+    fn restore(&mut self, number: u128, snapshot: Object, size_bytes: u64) -> (Object, Applied) {
+        let object = volume_object(self.project, id(number));
+        let create = Mutation::CreateVolume {
+            object,
+            spec: VolumeSpec {
+                name: format!("restored-{number}"),
+                size_bytes,
+                placement: VolumePlacement::Scheduled,
+            },
+            manager: PermanentManager::Direct,
+            snapshot_id: Some(snapshot.id),
+        };
+        let result = self.send(self.owner, None, create);
+        (object, result)
+    }
+
+    fn charged(&self, snapshot: Object) -> Option<u64> {
+        let engine_id = volume_snapshot_engine_id(snapshot);
+        self.ledger(HOST).volume_copies.get(&engine_id).copied()
+    }
+
+    fn used(&self) -> u64 {
+        storage::project_volume_usage(&OwnerView::reader(&self.tx), self.project).unwrap()
+    }
+}
+
+fn refused(code: ErrorCode) -> Applied {
+    Applied::Rejected(code)
+}
+
+fn done() -> VolumeSnapshotReport {
+    VolumeSnapshotReport::Created { result: NONE }
+}
+
+#[test]
+fn a_snapshot_is_charged_in_full_until_its_size_is_known() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let before = f.used();
+    let (snapshot, taken) = f.take(500, volume);
+    assert!(matches!(taken, Applied::Resource(_)), "{taken:?}");
+    let value = f.snapshot(snapshot);
+    assert_eq!(value.state, VolumeSnapshotState::Creating);
+    assert_eq!(value.volume.name, f.volume(volume).spec.name);
+    assert_eq!((value.node_id, value.size_bytes), (HOST.node_id, 4096));
+    assert_eq!(f.charged(snapshot), Some(4096));
+    assert_eq!(f.used(), before + 4096);
+
+    // Only the node that holds the volume sees the work, and only it answers.
+    let job = f.job(HOST).unwrap();
+    let copy_id = f.copy(volume).id;
+    assert_eq!(job.object, snapshot);
+    assert_eq!(job.task, VolumeSnapshotTask::Create { volume, copy_id });
+    assert_eq!(f.job(SECOND), None);
+    assert_eq!(
+        f.tell(snapshot, SECOND, done()),
+        refused(ErrorCode::VolumeReportAuthority)
+    );
+
+    assert_eq!(f.tell(snapshot, HOST, done()), Applied::Empty);
+    let ready = f.snapshot(snapshot);
+    assert_eq!(ready.state, VolumeSnapshotState::Ready);
+    assert_eq!(ready.result, Some(NONE));
+    assert_eq!(f.charged(snapshot), Some(1024));
+    assert_eq!(f.used(), before + 1024);
+    assert_eq!(f.job(HOST), None);
+    // The node may send the same answer twice.
+    assert_eq!(f.tell(snapshot, HOST, done()), Applied::Empty);
+    assert_eq!(f.snapshot(snapshot), ready);
+
+    // The room comes back when the node has removed the data.
+    assert!(matches!(f.drop_snapshot(snapshot), Applied::Resource(_)));
+    assert_eq!(f.charged(snapshot), Some(1024));
+    assert_eq!(f.job(HOST).unwrap().task, VolumeSnapshotTask::Remove);
+    let removed = VolumeSnapshotReport::Removed;
+    assert_eq!(f.tell(snapshot, HOST, removed), Applied::Empty);
+    assert_eq!((f.charged(snapshot), f.used()), (None, before));
+    assert_eq!(f.job(HOST), None);
+}
+
+#[test]
+fn a_service_goes_on_with_a_volume_that_is_copied() {
+    let (mut f, volume, work) = Volumes::with_snapshots();
+    let (first, _) = f.take(500, volume);
+    let busy = ErrorCode::VolumeSnapshotInProgress;
+    assert_eq!(f.take(501, volume).1, refused(busy));
+    assert_eq!(f.delete(volume), refused(busy));
+    // A volume that has to grow would keep its service from starting.
+    assert_eq!(f.grow(volume, 8192), refused(busy));
+    f.stop(work);
+    f.begin(volume, VolumeOperation::Detach);
+    let proof_id = f.copy(volume).dispatch.unwrap().proof_id;
+    let detached = VolumeEvent::Detached { proof_id };
+    assert!(matches!(f.complete(volume, detached), Applied::Resource(_)));
+
+    // A failure says why, costs nothing and leaves the volume free.
+    let failure = VolumeSnapshotFailure::PauseTooLong;
+    f.tell(first, HOST, VolumeSnapshotReport::Failed { failure });
+    let failed = f.snapshot(first);
+    assert_eq!(failed.state, VolumeSnapshotState::Failed);
+    assert_eq!(failed.failure, Some(failure));
+    assert_eq!(f.charged(first), None);
+    assert_eq!(f.drop_snapshot(first), Applied::Empty);
+
+    // A finished snapshot does not hold its volume, and outlives it.
+    let (second, taken) = f.take(501, volume);
+    assert!(matches!(taken, Applied::Resource(_)), "{taken:?}");
+    f.tell(second, HOST, done());
+    assert!(matches!(f.grow(volume, 8192), Applied::Resource(_)));
+    assert_eq!(f.snapshot(second).size_bytes, 4096);
+}
+
+#[test]
+fn a_restored_volume_is_filled_before_anything_uses_it() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let (snapshot, _) = f.take(500, volume);
+    let not_ready = refused(ErrorCode::VolumeSnapshotNotReady);
+    assert_eq!(f.restore(301, snapshot, 4096).1, not_ready);
+    f.tell(snapshot, HOST, done());
+    let invalid = refused(ErrorCode::InvalidRequest);
+    assert_eq!(f.restore(301, snapshot, 8192).1, invalid);
+    let (restored, created) = f.restore(301, snapshot, 4096);
+    assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    assert_eq!(f.volume(restored).restored_from, Some(snapshot.id));
+
+    // It only fits on the node that has the snapshot.
+    let refusal = refused(ErrorCode::VolumeNotReady);
+    assert_eq!(f.allocate(restored, id(401), SECOND), refusal);
+    let kind = QueryKind::PlanVolume { object: restored };
+    let View::VolumeAllocation(Some(plan)) = read_as(&f.tx, Actor::Node(CONTROL), kind).unwrap()
+    else {
+        panic!("no plan")
+    };
+    assert_eq!(plan.node, HOST);
+    f.allocate(restored, id(401), HOST);
+    assert_eq!(
+        f.volume(restored).conditions,
+        [VolumeCondition::RestorePending]
+    );
+    let in_use = refused(ErrorCode::VolumeSnapshotInUse);
+    assert_eq!(f.drop_snapshot(snapshot), in_use);
+
+    let engine_id = volume_snapshot_engine_id(snapshot);
+    let Applied::VolumeDispatch(dispatch) = f.begin(restored, VolumeOperation::Provision) else {
+        panic!("no dispatch")
+    };
+    assert_eq!(dispatch.restore, Some(engine_id));
+    // An engine that has the volume does not say what is in it.
+    f.complete(
+        restored,
+        VolumeEvent::Refused {
+            reason: VolumeRefusal::Unavailable,
+        },
+    );
+    f.begin(restored, VolumeOperation::Observe);
+    f.complete(
+        restored,
+        VolumeEvent::Observed {
+            state: VolumeEngineState::Ready,
+            size_bytes: Some(4096),
+        },
+    );
+    assert_eq!(f.volume(restored).observed.unwrap().size_bytes, None);
+    assert_eq!(f.drop_snapshot(snapshot), in_use);
+    let Applied::VolumeDispatch(dispatch) = f.begin(restored, VolumeOperation::Provision) else {
+        panic!("the restore is not repeated")
+    };
+    assert_eq!(dispatch.restore, Some(engine_id));
+    f.complete(restored, VolumeEvent::Provisioned { size_bytes: 4096 });
+    assert!(f.volume(restored).conditions.is_empty());
+    assert!(matches!(f.drop_snapshot(snapshot), Applied::Resource(_)));
+}
+
+#[test]
+fn a_volume_that_is_never_filled_lets_its_snapshot_go() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let (snapshot, _) = f.take(500, volume);
+    f.tell(snapshot, HOST, done());
+    let restores = MAX_SNAPSHOT_RESTORES as u128;
+    for number in 0..restores {
+        let created = f.restore(310 + number, snapshot, 4096).1;
+        assert!(matches!(created, Applied::Resource(_)), "{created:?}");
+    }
+    let in_use = refused(ErrorCode::VolumeSnapshotInUse);
+    assert_eq!(f.restore(330, snapshot, 4096).1, in_use);
+    for number in 0..restores {
+        assert_eq!(f.drop_snapshot(snapshot), in_use);
+        let restored = volume_object(f.project, id(310 + number));
+        assert_eq!(f.delete(restored), Applied::Empty);
+    }
+    assert!(matches!(f.drop_snapshot(snapshot), Applied::Resource(_)));
+}
+
+#[test]
+fn a_preview_says_what_a_snapshot_takes_or_why_there_is_none() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let empty = f.create(301, 4096).0;
+    let blocked = Some(VolumeSnapshotBlock::VolumeNotReady);
+    assert_eq!(f.ask(empty).block, blocked);
+    f.allocate(empty, id(401), HOST);
+    f.begin(empty, VolumeOperation::Provision);
+    f.complete(empty, VolumeEvent::Provisioned { size_bytes: 4096 });
+    let unused = Some(VolumeSnapshotBlock::VolumeUnused);
+    assert_eq!(f.ask(empty).block, unused);
+    let refusal = refused(ErrorCode::VolumeNotReady);
+    assert_eq!(f.take(500, empty).1, refusal);
+
+    let free = f.ask(volume);
+    assert_eq!((free.block, free.needed_bytes), (None, 4096));
+    assert_eq!((free.pause_seconds, free.measured), (Some(1), false));
+    let mut host = fixture_node(&f.tx, HOST);
+    let budgets = host.cluster.budgets;
+    host.cluster.budgets.volume_bytes = 8192;
+    put_node(&mut f.tx, host);
+    assert_eq!(f.ask(volume).block, Some(VolumeSnapshotBlock::NodeFull));
+    assert!(matches!(f.take(500, volume).1, Applied::Rejected(_)));
+    let mut host = fixture_node(&f.tx, HOST);
+    host.cluster.budgets = budgets;
+    host.inventory.features.remove(VOLUME_SNAPSHOT_FEATURE);
+    put_node(&mut f.tx, host);
+    let outdated = Some(VolumeSnapshotBlock::NodeOutdated);
+    assert_eq!(f.ask(volume).block, outdated);
+    let refusal = refused(ErrorCode::VolumeSnapshotUnsupported);
+    assert_eq!(f.take(500, volume).1, refusal);
+}
+
+#[test]
+fn a_lost_node_takes_its_snapshots_with_it() {
+    let (mut f, volume, _) = Volumes::with_snapshots();
+    let before = f.used();
+    let (ready, _) = f.take(500, volume);
+    f.tell(ready, HOST, done());
+    let restored = f.restore(301, ready, 4096).0;
+    let (unfinished, _) = f.take(501, volume);
+    let version = fixture_node(&f.tx, HOST).version;
+    let remove = Mutation::RemoveNode {
+        node: HOST,
+        force: true,
+    };
+    assert_eq!(f.send(f.operator, Some(version), remove), Applied::Empty);
+    for snapshot in [ready, unfinished] {
+        let lost = f.snapshot(snapshot);
+        assert_eq!(lost.state, VolumeSnapshotState::Failed);
+        assert_eq!(lost.failure, Some(VolumeSnapshotFailure::NodeLost));
+        assert_eq!(f.drop_snapshot(snapshot), Applied::Empty);
+        assert_eq!(f.charged(snapshot), None);
+    }
+    // Nothing can fill the restored volume now, and it can still be deleted.
+    let kind = QueryKind::PlanVolume { object: restored };
+    let plan = read_as(&f.tx, Actor::Node(CONTROL), kind).unwrap();
+    assert_eq!(plan, View::VolumeAllocation(None));
+    assert_eq!(f.delete(restored), Applied::Empty);
+    assert_eq!(f.used(), before);
+}

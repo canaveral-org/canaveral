@@ -1,0 +1,556 @@
+//! Snapshots of volumes: who may have one, what it is charged and what its
+//! node still has to do.
+//!
+//! A snapshot has its own work and never takes the volume's dispatch, so a
+//! service can start, stop and grow its volume during a long copy. Its room
+//! is charged at the volume's full size before the node starts.
+
+use super::keys::{ActiveSnapshotKey, SnapshotDataKey, SnapshotKey, SnapshotWorkKey};
+use super::*;
+
+/// Careful speeds, those of a slow SD card, until a node measured its own.
+const READ_BYTES_PER_SECOND: u64 = 60_000_000;
+const WRITE_BYTES_PER_SECOND: u64 = 15_000_000;
+
+fn scope(object: Object) -> Decision<ProjectScope> {
+    match object.collection {
+        Collection::VolumeSnapshots { project } => Ok(project),
+        _ => Err(ErrorCode::InvalidRequest.into()),
+    }
+}
+
+pub(in crate::apply) fn access(object: Object, route: HttpRoute, create: bool) -> Decision<Access> {
+    let project = scope(object)?;
+    Ok(Access {
+        action: route.action(),
+        target: if create {
+            Target::Project(project)
+        } else {
+            Target::Object(object)
+        },
+        method: Some(route.method),
+        path: route.path(&[project.organisation_id, project.project_id, object.id]),
+    })
+}
+
+pub(in crate::apply) fn report_access(object: Object) -> Decision<Access> {
+    let mut access = access(object, route(OperationId::GetVolumeSnapshot), false)?;
+    access.action = Action::Internal;
+    access.method = Some("INTERNAL");
+    access.path.push_str("/report");
+    Ok(access)
+}
+
+pub(super) fn row(reader: &impl Reader, object: Object) -> Decision<VolumeSnapshot> {
+    scope(object)?;
+    match required(reader, object)? {
+        Resource::VolumeSnapshot(value) => Ok(*value),
+        _ => Err(StoreError::Corrupt.into()),
+    }
+}
+
+fn data(reader: &impl Reader, object: Object) -> StorageResult<Option<VolumeSnapshotData>> {
+    Ok(view(reader).get(&SnapshotDataKey::new(object))?.flatten())
+}
+
+fn work_key(node_id: Uuid, object: Object) -> SnapshotWorkKey {
+    SnapshotWorkKey {
+        node_id,
+        engine_id: volume_snapshot_engine_id(object),
+    }
+}
+
+/// The snapshot that is being made of a volume.
+fn active(reader: &impl Reader, volume: Object) -> StorageResult<Option<Object>> {
+    Ok(view(reader).get(&ActiveSnapshotKey(volume))?.flatten())
+}
+
+/// Refuse to delete or grow a volume while its node copies it. A growth would
+/// wait for the whole copy, and a service cannot start in the meantime.
+pub(super) fn ensure_idle(reader: &impl Reader, volume: Object) -> Decision<()> {
+    if active(reader, volume)?.is_some() {
+        return Err(ErrorCode::VolumeSnapshotInProgress.into());
+    }
+    Ok(())
+}
+
+pub(in crate::apply) fn project_has_snapshots(
+    reader: &impl Reader,
+    project: ProjectScope,
+) -> StorageResult<bool> {
+    Ok(reader
+        .next_object_id(Collection::VolumeSnapshots { project }, None)?
+        .is_some())
+}
+
+fn publish(plan: &mut Plan, object: Object, mut value: VolumeSnapshot) -> Decision<()> {
+    value.version = value.version.checked_add(1).ok_or(StoreError::Corrupt)?;
+    let value = Resource::VolumeSnapshot(Box::new(value));
+    stage(plan, SnapshotKey(object), value.clone());
+    plan.events.push((
+        Subject::Object(object),
+        Change::Upsert {
+            resource: value.clone(),
+        },
+    ));
+    plan.outcome = Applied::Resource(value);
+    Ok(())
+}
+
+/// What keeps a volume from getting a snapshot now.
+fn obstacle(
+    reader: &impl Reader,
+    object: Object,
+    value: &Volume,
+    current: Option<VolumeCopy>,
+) -> Decision<Result<(VolumeCopy, Node), VolumeSnapshotBlock>> {
+    use VolumeSnapshotBlock::*;
+    let Some(current) = current.filter(|copy| {
+        value.state == VolumeState::Desired
+            && !copy.stale
+            && !copy.ownership_uncertain
+            && copy.observed_bytes == Some(value.spec.size_bytes)
+            && !copy.attachment.is_some_and(|attachment| attachment.held)
+    }) else {
+        return Ok(Err(VolumeNotReady));
+    };
+    // The first epoch is that of a volume without a writer until now.
+    if current.epoch == 1 && value.restored_from.is_none() {
+        return Ok(Err(VolumeUnused));
+    }
+    if active(reader, object)?.is_some() {
+        return Ok(Err(SnapshotInProgress));
+    }
+    let node = match mutation::cluster_view::node_at(reader, current.node) {
+        Ok(node) if node.cluster.state == NodeState::Active && !node.cluster.placement.fenced => {
+            node
+        }
+        Ok(_) | Err(Failure::Rejected(_)) => return Ok(Err(NodeUnavailable)),
+        Err(error) => return Err(error),
+    };
+    if !node.inventory.features.contains(VOLUME_SNAPSHOT_FEATURE) {
+        return Ok(Err(NodeOutdated));
+    }
+    Ok(Ok((current, node)))
+}
+
+fn refusal(block: VolumeSnapshotBlock) -> Failure {
+    match block {
+        VolumeSnapshotBlock::VolumeNotReady
+        | VolumeSnapshotBlock::VolumeUnused
+        | VolumeSnapshotBlock::NodeUnavailable => ErrorCode::VolumeNotReady,
+        VolumeSnapshotBlock::SnapshotInProgress => ErrorCode::VolumeSnapshotInProgress,
+        VolumeSnapshotBlock::NodeOutdated => ErrorCode::VolumeSnapshotUnsupported,
+        VolumeSnapshotBlock::NodeFull => ErrorCode::BudgetDiskExceeded,
+    }
+    .into()
+}
+
+/// What a snapshot of the volume would take. Whoever may make one may ask.
+pub(in crate::apply) fn preview(
+    reader: &impl Reader,
+    identity: Identity,
+    object: Object,
+) -> Decision<View> {
+    let project = super::scope(object)?;
+    let action = route(OperationId::CreateVolumeSnapshot).action();
+    check(reader, identity, action, Target::Project(project))?;
+    let value = super::row(reader, object)?;
+    let current = copy(reader, object)?;
+    let size = value.spec.size_bytes;
+    let (block, node_id) = match obstacle(reader, object, &value, current)? {
+        Err(block) => (Some(block), None),
+        Ok((_, node)) => {
+            let fits = ClusterReservations::reading(reader).probe_volume(&node, size)?;
+            let block = fits.is_none().then_some(VolumeSnapshotBlock::NodeFull);
+            (block, Some(node.id))
+        }
+    };
+    let needed = value.usage.map_or(size, |usage| usage.used_bytes);
+    let last = match node_id {
+        Some(node_id) => last_result(reader, project, node_id)?,
+        None => None,
+    };
+    let scaled = |bytes: u64, amount: u64| {
+        u64::try_from(u128::from(needed) * u128::from(amount) / u128::from(bytes.max(1)))
+            .unwrap_or(u64::MAX)
+    };
+    let read = needed.div_ceil(READ_BYTES_PER_SECOND);
+    let in_use = current.is_some_and(|copy| copy.attachment.is_some());
+    let measured_pause = last.and_then(|last| {
+        let paused = last.paused_milliseconds?;
+        // A shared copy waits for the filesystem, not for the data.
+        Some(match last.shares_data {
+            true => paused,
+            false => scaled(last.stored_bytes, paused),
+        })
+    });
+    Ok(View::VolumeSnapshotPreview(VolumeSnapshotPreview {
+        block,
+        needed_bytes: needed,
+        copy_seconds: last.map_or(read * 2 + needed.div_ceil(WRITE_BYTES_PER_SECOND), |last| {
+            scaled(last.stored_bytes, last.took_seconds.max(1))
+        }),
+        pause_seconds: in_use.then(|| measured_pause.map_or(read, |pause| pause.div_ceil(1000))),
+        measured: last.is_some() && (!in_use || measured_pause.is_some()),
+    }))
+}
+
+/// The latest snapshot of the project on that node, for its speed. One of a
+/// few megabytes says too little.
+fn last_result(
+    reader: &impl Reader,
+    project: ProjectScope,
+    node_id: Uuid,
+) -> StorageResult<Option<VolumeSnapshotResult>> {
+    let rows = reader.objects(Collection::VolumeSnapshots { project }, None, usize::MAX)?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(_, record)| match record {
+            Record::Resource(Resource::VolumeSnapshot(value)) if value.node_id == node_id => {
+                value.result
+            }
+            _ => None,
+        })
+        .filter(|result| result.stored_bytes >= 64 << 20)
+        .max_by_key(|result| result.taken_at))
+}
+
+pub(in crate::apply) fn prepare(
+    reader: &impl Reader,
+    identity: Identity,
+    command: &CommandV2,
+) -> Decision<Plan> {
+    match command.mutation {
+        Mutation::CreateVolumeSnapshot { object, volume_id } => {
+            create(reader, object, volume_id, command.at)
+        }
+        Mutation::DeleteVolumeSnapshot { object } => {
+            delete(reader, object, command.if_match, command.at)
+        }
+        Mutation::ReportVolumeSnapshot { object, report } => {
+            let node = host(reader, identity)?;
+            self::report(reader, object, node, report, command.at)
+        }
+        _ => Err(StoreError::Corrupt.into()),
+    }
+}
+
+fn create(reader: &impl Reader, object: Object, volume_id: Uuid, at: Timestamp) -> Decision<Plan> {
+    let project = scope(object)?;
+    required(reader, project_object(project))?;
+    if object.id.is_nil() {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if reader
+        .get(&RecordKey::Subject(Subject::Object(object)))?
+        .is_some()
+    {
+        return Err(ErrorCode::AlreadyExists.into());
+    }
+    let volume = volume_object(project, volume_id);
+    let value = super::row(reader, volume)?;
+    let (copy, node) = obstacle(reader, volume, &value, copy(reader, volume)?)?.map_err(refusal)?;
+    let mut plan = Plan::new(Applied::Empty);
+    let engine_id = volume_snapshot_engine_id(object);
+    let bytes = value.spec.size_bytes;
+    quota(&mut plan, reader, project, 0, bytes)?;
+    ClusterReservations::new(reader, at)
+        .charge_volume(&mut plan, &node, engine_id, bytes)
+        .map_err(volume_grow_error)?;
+    let owner = CopyOwner::Live(object);
+    stage(&mut plan, CopyIdentityKey::new(engine_id), owner);
+    let kept = VolumeSnapshotData {
+        node: copy.node,
+        copy_id: copy.id,
+        reserved_bytes: bytes,
+        restores: BTreeSet::new(),
+    };
+    stage(&mut plan, SnapshotDataKey::new(object), Some(kept));
+    stage(&mut plan, ActiveSnapshotKey(volume), Some(object));
+    stage(&mut plan, work_key(node.id, object), Some(object));
+    let snapshot = VolumeSnapshot {
+        id: object.id,
+        project,
+        version: 0,
+        volume: VolumeSnapshotSource {
+            id: volume_id,
+            name: value.spec.name,
+        },
+        node_id: node.id,
+        size_bytes: bytes,
+        state: VolumeSnapshotState::Creating,
+        created_at: maintenance::clock(reader)?.at,
+        result: None,
+        failure: None,
+    };
+    publish(&mut plan, object, snapshot)?;
+    Ok(plan)
+}
+
+/// The volume can take another snapshot, unless this was not its latest.
+fn deactivate(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    value: &VolumeSnapshot,
+) -> StorageResult<()> {
+    let volume = volume_object(value.project, value.volume.id);
+    if active(reader, volume)? == Some(object) {
+        stage(plan, ActiveSnapshotKey(volume), None);
+    }
+    Ok(())
+}
+
+/// Give back everything the snapshot was charged and forget its data.
+fn release(
+    reader: &impl Reader,
+    object: Object,
+    value: &VolumeSnapshot,
+    kept: &VolumeSnapshotData,
+    at: Timestamp,
+) -> Decision<Plan> {
+    // A node that is gone or came back empty still has its ledger.
+    let Resource::Node(node) = required(reader, obj(Collection::Nodes, kept.node.node_id))? else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let engine_id = volume_snapshot_engine_id(object);
+    let mut plan = Plan::new(Applied::Empty);
+    ClusterReservations::new(reader, at).release_volume(
+        &mut plan,
+        &node,
+        engine_id,
+        kept.reserved_bytes,
+    )?;
+    quota(&mut plan, reader, value.project, kept.reserved_bytes, 0)?;
+    stage(
+        &mut plan,
+        CopyIdentityKey::new(engine_id),
+        CopyOwner::Retired,
+    );
+    stage(&mut plan, SnapshotDataKey::new(object), None);
+    stage(&mut plan, work_key(node.id, object), None);
+    deactivate(&mut plan, reader, object, value)?;
+    Ok(plan)
+}
+
+fn delete(
+    reader: &impl Reader,
+    object: Object,
+    expected: Option<Version>,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let mut value = row(reader, object)?;
+    if expected.ok_or(ErrorCode::PreconditionRequired)? != value.version {
+        return Ok(Plan::new(Applied::PermanentVersionConflict {
+            version: value.version,
+        }));
+    }
+    let kept = data(reader, object)?;
+    if kept.as_ref().is_some_and(|kept| !kept.restores.is_empty())
+        && value.state != VolumeSnapshotState::Failed
+    {
+        return Err(ErrorCode::VolumeSnapshotInUse.into());
+    }
+    match (value.state, kept) {
+        (VolumeSnapshotState::Failed, kept) => {
+            let mut plan = match kept {
+                Some(kept) => release(reader, object, &value, &kept, at)?,
+                None => Plan::new(Applied::Empty),
+            };
+            plan.delete(object, value.version)?;
+            Ok(plan)
+        }
+        (VolumeSnapshotState::Deleting, Some(_)) => Ok(Plan::new(Applied::Resource(
+            Resource::VolumeSnapshot(Box::new(value)),
+        ))),
+        (_, Some(kept)) => {
+            let mut plan = Plan::new(Applied::Empty);
+            value.state = VolumeSnapshotState::Deleting;
+            let key = work_key(kept.node.node_id, object);
+            stage(&mut plan, key, Some(object));
+            publish(&mut plan, object, value)?;
+            Ok(plan)
+        }
+        (_, None) => Err(StoreError::Corrupt.into()),
+    }
+}
+
+fn report(
+    reader: &impl Reader,
+    object: Object,
+    node: NodeActor,
+    report: VolumeSnapshotReport,
+    at: Timestamp,
+) -> Decision<Plan> {
+    let mut value = row(reader, object)?;
+    let Some(mut kept) = data(reader, object)?.filter(|kept| kept.node == node) else {
+        return Err(ErrorCode::VolumeReportAuthority.into());
+    };
+    let mut plan = Plan::new(Applied::Empty);
+    match (value.state, report) {
+        (VolumeSnapshotState::Creating, VolumeSnapshotReport::Created { mut result }) => {
+            // Blocks that describe the file can take it past the volume.
+            result.stored_bytes = result.stored_bytes.min(kept.reserved_bytes);
+            let current = mutation::cluster_view::node_at(reader, node)?;
+            let mut charged = Plan::new(Applied::Empty);
+            let engine_id = volume_snapshot_engine_id(object);
+            match ClusterReservations::new(reader, at).charge_volume(
+                &mut charged,
+                &current,
+                engine_id,
+                result.stored_bytes,
+            ) {
+                Ok(()) => {
+                    let (old, new) = (kept.reserved_bytes, result.stored_bytes);
+                    quota(&mut charged, reader, value.project, old, new)?;
+                    kept.reserved_bytes = new;
+                    plan = charged;
+                }
+                // A node over its budget keeps the larger charge.
+                Err(Failure::Rejected(_)) => {}
+                Err(error) => return Err(error),
+            }
+            stage(&mut plan, SnapshotDataKey::new(object), Some(kept));
+            stage(&mut plan, work_key(node.node_id, object), None);
+            deactivate(&mut plan, reader, object, &value)?;
+            value.state = VolumeSnapshotState::Ready;
+            value.result = Some(result);
+            publish(&mut plan, object, value)?;
+        }
+        (VolumeSnapshotState::Creating, VolumeSnapshotReport::Failed { failure }) => {
+            plan = release(reader, object, &value, &kept, at)?;
+            value.state = VolumeSnapshotState::Failed;
+            value.failure = Some(failure);
+            publish(&mut plan, object, value)?;
+        }
+        (VolumeSnapshotState::Deleting, VolumeSnapshotReport::Removed) => {
+            plan = release(reader, object, &value, &kept, at)?;
+            plan.delete(object, value.version)?;
+        }
+        // The same answer again, or one from before a delete.
+        (VolumeSnapshotState::Ready, VolumeSnapshotReport::Created { .. }) => {}
+        _ => return Err(ErrorCode::VolumeReportStale.into()),
+    }
+    plan.outcome = Applied::Empty;
+    Ok(plan)
+}
+
+/// The next snapshot that the calling node has work for.
+pub(in crate::apply) fn work(
+    reader: &impl Reader,
+    identity: Identity,
+    after: Option<Uuid>,
+) -> Decision<View> {
+    let node = host(reader, identity)?;
+    let collection = Collection::VolumeSnapshotWork {
+        node_id: node.node_id,
+    };
+    let Some((index, record)) = reader.objects(collection, after, 1)?.pop() else {
+        return Ok(View::VolumeSnapshotWork {
+            job: None,
+            next_after: None,
+        });
+    };
+    let Record::Grant(object) = record else {
+        return Err(StoreError::Corrupt.into());
+    };
+    let value = row(reader, object)?;
+    let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
+    let task = match value.state {
+        VolumeSnapshotState::Creating => VolumeSnapshotTask::Create {
+            volume: volume_object(value.project, value.volume.id),
+            copy_id: kept.copy_id,
+        },
+        VolumeSnapshotState::Deleting => VolumeSnapshotTask::Remove,
+        _ => return Err(StoreError::Corrupt.into()),
+    };
+    // An earlier life of the node left the data, and this one has none.
+    let job = (kept.node == node).then_some(VolumeSnapshotJob { object, task });
+    Ok(View::VolumeSnapshotWork {
+        job,
+        next_after: Some(index.id),
+    })
+}
+
+/// The node is gone, or came back without what it had.
+pub(super) fn mark_lost(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    object: Object,
+    node: NodeActor,
+) -> Decision<()> {
+    let mut value = row(reader, object)?;
+    if value.failure == Some(VolumeSnapshotFailure::NodeLost) {
+        return Ok(());
+    }
+    let kept = data(reader, object)?.ok_or(StoreError::Corrupt)?;
+    if kept.node != node {
+        return Err(StoreError::Corrupt.into());
+    }
+    stage(plan, work_key(node.node_id, object), None);
+    deactivate(plan, reader, object, &value)?;
+    value.state = VolumeSnapshotState::Failed;
+    value.failure = Some(VolumeSnapshotFailure::NodeLost);
+    publish(plan, object, value)
+}
+
+pub(super) fn is_lost(reader: &impl Reader, object: Object) -> Decision<bool> {
+    Ok(row(reader, object)?.failure == Some(VolumeSnapshotFailure::NodeLost))
+}
+
+/// Let a new volume be filled from a snapshot, which then stays until it is.
+pub(super) fn claim(
+    plan: &mut Plan,
+    reader: &impl Reader,
+    snapshot: Object,
+    volume: Uuid,
+    spec: &VolumeSpec,
+) -> Decision<()> {
+    let value = row(reader, snapshot)?;
+    let kept = data(reader, snapshot)?;
+    let (VolumeSnapshotState::Ready, Some(mut kept)) = (value.state, kept) else {
+        return Err(ErrorCode::VolumeSnapshotNotReady.into());
+    };
+    if spec.size_bytes != value.size_bytes
+        || matches!(spec.placement, VolumePlacement::Local { node_id } if node_id != value.node_id)
+    {
+        return Err(ErrorCode::InvalidRequest.into());
+    }
+    if kept.restores.len() >= MAX_SNAPSHOT_RESTORES {
+        return Err(ErrorCode::VolumeSnapshotInUse.into());
+    }
+    kept.restores.insert(volume);
+    stage(plan, SnapshotDataKey::new(snapshot), Some(kept));
+    Ok(())
+}
+
+/// The volume was filled, or will never be.
+pub(super) fn unclaim(plan: &mut Plan, reader: &impl Reader, volume: &Volume) -> Decision<()> {
+    let Some(id) = volume.restored_from else {
+        return Ok(());
+    };
+    let snapshot = volume_snapshot_object(volume.project, id);
+    if let Some(mut kept) = data(reader, snapshot)? {
+        if kept.restores.remove(&volume.id) {
+            stage(plan, SnapshotDataKey::new(snapshot), Some(kept));
+        }
+    }
+    Ok(())
+}
+
+/// Whether the node can hold the volume: one that is filled from a snapshot
+/// only fits where the snapshot is.
+pub(super) fn fits_source(
+    reader: &impl Reader,
+    volume: &Volume,
+    node: &Node,
+) -> StorageResult<bool> {
+    let Some(id) = volume.restored_from else {
+        return Ok(true);
+    };
+    let source = data(reader, volume_snapshot_object(volume.project, id))?;
+    Ok(source.is_some_and(|source| {
+        source.node.node_id == node.id && source.node.incarnation == node.cluster.incarnation
+    }))
+}

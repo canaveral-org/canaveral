@@ -181,6 +181,13 @@ pub enum QueryKind {
     VolumeEngineFloor {
         volume_id: Uuid,
     },
+    VolumeSnapshotPreview {
+        object: Object,
+    },
+    /// The next snapshot that the calling node has to make or remove.
+    VolumeSnapshotWork {
+        after: Option<Uuid>,
+    },
     VolumeEngineFloors {
         after: Option<Uuid>,
         limit: u16,
@@ -394,6 +401,11 @@ pub enum View {
     },
     VolumeRecovery(crate::VolumeRecovery),
     VolumeEngineFloor(Option<crate::VolumeEngineFloor>),
+    VolumeSnapshotPreview(crate::VolumeSnapshotPreview),
+    VolumeSnapshotWork {
+        job: Option<crate::VolumeSnapshotJob>,
+        next_after: Option<Uuid>,
+    },
     VolumeEngineFloors(crate::VolumeEngineFloorPage),
     VolumeCopy {
         volume: Box<crate::Volume>,

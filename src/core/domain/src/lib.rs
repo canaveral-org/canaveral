@@ -85,10 +85,14 @@ pub use canaveral_domain_network::{
 };
 pub use canaveral_domain_storage::{
     database_object, default_volume_name, volume_consumer_id, volume_detach_proof_id,
-    volume_engine_id, volume_object, Database, DatabaseEngine, DatabaseSpec, Volume, VolumeAccess,
-    VolumeCondition, VolumeCopy, VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent,
-    VolumeExposure, VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction,
-    VolumeRefusal, VolumeReport, VolumeRequirements, VolumeSpec, VolumeState, VolumeUsage,
+    volume_engine_id, volume_object, volume_snapshot_engine_id, volume_snapshot_object, Database,
+    DatabaseEngine, DatabaseSpec, Volume, VolumeAccess, VolumeCondition, VolumeCopy,
+    VolumeDispatch, VolumeEngineFloor, VolumeEngineState, VolumeEvent, VolumeExposure,
+    VolumeObservation, VolumeOperation, VolumePlacement, VolumeRecoveryAction, VolumeRefusal,
+    VolumeReport, VolumeRequirements, VolumeSnapshot, VolumeSnapshotBlock, VolumeSnapshotData,
+    VolumeSnapshotFailure, VolumeSnapshotJob, VolumeSnapshotPreview, VolumeSnapshotReport,
+    VolumeSnapshotResult, VolumeSnapshotSource, VolumeSnapshotState, VolumeSnapshotTask,
+    VolumeSpec, VolumeState, VolumeUsage, MAX_SNAPSHOT_RESTORES, VOLUME_SNAPSHOT_FEATURE,
 };
 pub use cluster_records::{
     check_lease_renewal, control_relay_allows, loss_detector_operation, may_retire_vm,

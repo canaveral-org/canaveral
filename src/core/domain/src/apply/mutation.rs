@@ -236,6 +236,15 @@ pub(super) fn mutation_access(mutation: &Mutation) -> Decision<Access> {
         DeleteVolume { object } => {
             return storage::access(object, route(OperationId::DeleteVolume), false)
         }
+        CreateVolumeSnapshot { object, .. } => {
+            let route = route(OperationId::CreateVolumeSnapshot);
+            return storage::snapshots::access(object, route, true);
+        }
+        DeleteVolumeSnapshot { object } => {
+            let route = route(OperationId::DeleteVolumeSnapshot);
+            return storage::snapshots::access(object, route, false);
+        }
+        ReportVolumeSnapshot { object, .. } => return storage::snapshots::report_access(object),
         AllocateVolume { object, .. } => return storage::internal_access(object, "allocate"),
         ReportVolume { object, .. } => return storage::internal_access(object, "report"),
         ReportVolumeUsage { object, .. } => return storage::internal_access(object, "usage"),
@@ -645,6 +654,11 @@ pub(super) fn prepare_under(
         Mutation::CreateDatabase { .. } | Mutation::BindDatabase { .. } => {
             database::prepare(reader, command)
         }
+        Mutation::CreateVolumeSnapshot { .. }
+        | Mutation::DeleteVolumeSnapshot { .. }
+        | Mutation::ReportVolumeSnapshot { .. } => {
+            storage::snapshots::prepare(reader, identity, command)
+        }
         Mutation::CreateVolume { .. }
         | Mutation::GrowVolume { .. }
         | Mutation::EditVolume { .. }
@@ -900,6 +914,7 @@ fn tenant(
                     != 0
                 || permanent::usage(reader, scope)?.count != 0
                 || database::project_has_databases(reader, project)?
+                || storage::snapshots::project_has_snapshots(reader, project)?
             {
                 ProjectEmpty::InUse
             } else {

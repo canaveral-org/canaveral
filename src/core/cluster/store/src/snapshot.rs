@@ -2572,6 +2572,7 @@ async fn volume_dispatch_and_ledger_survive_restart_and_snapshot() {
             7_002,
             None,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object,
                 spec: VolumeSpec {

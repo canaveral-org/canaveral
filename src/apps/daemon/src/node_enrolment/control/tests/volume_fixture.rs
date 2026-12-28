@@ -25,6 +25,7 @@ pub(super) async fn run(
     });
     for mutation in [
         Mutation::CreateVolume {
+            snapshot_id: None,
             manager: Default::default(),
             object: pin,
             spec: VolumeSpec {

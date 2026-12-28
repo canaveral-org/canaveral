@@ -4246,6 +4246,7 @@ async fn volume_first_create_waits_for_the_whole_replica_attachment() {
             &f.store,
             f.owner,
             Mutation::CreateVolume {
+                snapshot_id: None,
                 manager: Default::default(),
                 object: volume,
                 spec: VolumeSpec {
