@@ -109,7 +109,7 @@ async fn the_services_of_a_project_are_listed_with_how_their_copies_do(cx: &mut 
         &spoken(cx, window),
         &[
             "example-api, 1 of 4 copies healthy, 1 not healthy yet",
-            "example-queue, 0 of 1 copy healthy, its images are not resolved yet",
+            "example-queue, 0 of 1 copy healthy, looking up its image",
             "Open service example-api",
         ],
     );

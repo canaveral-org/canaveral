@@ -150,7 +150,7 @@ pub fn row_name(service: &ServiceResource) -> String {
     format!("{}, {}", service.spec.name, status(service))
 }
 
-/// Whether its images are not resolved yet. The list of services leaves the
+/// Whether its image is still being looked up. The list of services leaves the
 /// placement of each copy out, and still says this.
 fn waits_for_images(service: &ServiceResource) -> bool {
     service.replica_steps.is_none()
@@ -212,10 +212,14 @@ fn copy_standing(copy: &CopyState) -> (u8, Tone, String) {
         CopyState::Unreported => (1, Tone::Idle, "Not reported yet"),
         CopyState::Other(other) => return (1, Tone::Idle, format!("Other state ({other})")),
         CopyState::Starting => (2, Tone::Busy, "Starting"),
-        CopyState::Waiting => (2, Tone::Busy, "Choosing a node"),
+        CopyState::Waiting => (2, Tone::Busy, "Choosing a machine"),
         CopyState::Replacing => (2, Tone::Busy, "Replacing the old version"),
         CopyState::Unhealthy => (3, Tone::Warning, NOT_YET),
-        CopyState::Uncertain => (4, Tone::Warning, "Its node does not answer"),
+        CopyState::Uncertain => (4, Tone::Warning, "Its machine does not answer"),
+        // This goes by itself, unlike the other reasons.
+        CopyState::Blocked(PlacementBlockReason::ImagesUnresolved) => {
+            (2, Tone::Busy, "Looking up its image")
+        }
         CopyState::Blocked(reason) => {
             let reason = permanent::block_reason(reason);
             let mut letters = reason.chars();
@@ -806,7 +810,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_that_images_are_not_resolved_yet() {
+    fn a_card_says_that_an_image_is_being_looked_up() {
         let mut service = service("desired", &["ready"]);
         // As the list answers: without the placement.
         service.replica_steps = None;
@@ -814,8 +818,8 @@ mod tests {
         assert_eq!(standing(&service).1, "Not reported yet");
         service.conditions =
             serde_json::from_value(json!([{ "type": "reference_unresolved", "reason": "registry_resolution_unconfirmed" }])).unwrap();
-        assert_eq!(standing(&service).0, Tone::Warning);
-        assert_eq!(standing(&service).1, "Its images are not resolved yet");
+        assert_eq!(standing(&service).0, Tone::Busy);
+        assert_eq!(standing(&service).1, "Looking up its image");
     }
 
     #[test]

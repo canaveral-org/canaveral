@@ -97,11 +97,11 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
             "the project's network on the machine is still being cleaned up"
         }
         VolumeHostMismatch => "its volumes are on another machine",
-        CapacityHeld => "the capacity it needs is held",
+        CapacityHeld => "the room it needs is held",
         ArchitectureMismatch => "no machine has the processor it needs",
         InsufficientBudget => "no machine has enough room left",
         ImageSourceNotAllowed => "its image source is not allowed",
-        ImagesUnresolved => "its images are not resolved yet",
+        ImagesUnresolved => "looking up its image",
         VolumeUnavailable => "a volume it needs is unavailable",
         Unknown(other) => return format!("a reason this Console does not know ({other})"),
     };
