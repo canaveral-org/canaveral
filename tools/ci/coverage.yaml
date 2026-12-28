@@ -8366,6 +8366,7 @@ coverage:
           - console-app::a bundle is complete, signed with the hardened runtime and runs
           - console-app::a bundle that would not run on a supported Mac is refused
           - console-app::a changed bundle is refused
+          - console-app::a bundle can be checked without running anything of it
       - job: core/tools
         tests:
           - release::the Console version is a plain version of its own
@@ -8390,6 +8391,30 @@ coverage:
           - release::two runs over the same inputs give the same bytes
           - release::an archive holds the binaries and licences without host details
           - release::describe refuses the wrong target and build machine paths
+  - capabilities:
+      - feature:release-console-updates
+    checks:
+      - job: core/tools
+        tests:
+          - release::a build is signed for its own track only
+          - release::promotion keeps the archive and changes only the track
+          - release::a changed archive and a missing or wrong key are refused
+          - release::the key of a track can be replaced while old builds still update
+          - release::a build becomes a release of its own and old previews go
+          - release::a track takes a newer build of the track before it, never an older one
+          - release::nightly takes the last dev build of an earlier day
+          - release::the signed description that the Console reads keeps its form
+          - release::a release can stay out of the latest place, and be listed and removed
+  - capabilities:
+      - feature:release-console-signing
+    checks:
+      - job: core/tools
+        tests:
+          - release::an app is signed with its entitlements and stapled after Apple accepts it
+          - release::a signing environment that another branch could reach is refused
+          - release::new keys go to GitHub only, each private half to its own environment
+          - coverage-checker::nothing that a pull request starts can reach a signing key
+          - coverage-checker::the console release stays off, builds without keys and publishes without them
   - capabilities:
       - feature:release-refuses-foreign-builds
     checks:
