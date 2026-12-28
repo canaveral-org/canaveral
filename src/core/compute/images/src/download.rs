@@ -7,15 +7,20 @@
 
 use crate::Cancellation;
 use reqwest::header::{CONTENT_ENCODING, CONTENT_RANGE, RANGE};
-use reqwest::{redirect::Policy, Client, Response, StatusCode, Url};
+use reqwest::{redirect, Client, Response, StatusCode, Url};
 use rustix::fs::{self, FlockOperation, Mode, OFlags};
 use sha2::{Digest as _, Sha256, Sha512};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::watch;
+
+mod policy;
+pub use policy::Options;
+use policy::{Pace, Policy, Refusal};
 
 const MAX_REDIRECTS: usize = 5;
 const ATTEMPTS: u32 = 5;
@@ -149,6 +154,10 @@ pub enum DownloadError {
     /// Another download of the same file is running in this folder.
     Busy,
     Unreachable,
+    /// See [`Downloader::refused_hosts`].
+    HostNotAllowed,
+    /// The address is not on the public internet.
+    AddressNotAllowed,
     Refused {
         status: u16,
     },
@@ -179,6 +188,11 @@ impl std::fmt::Display for DownloadError {
                 "the server could not be reached or kept dropping the connection; \
                  what was received is kept, so try again later",
             ),
+            Self::HostNotAllowed => out
+                .write_str("the download leads to a host that is not on the list of allowed hosts"),
+            Self::AddressNotAllowed => {
+                out.write_str("the download leads to an address that is not on the public internet")
+            }
             Self::Refused { status } => {
                 write!(out, "the server refused the download with status {status}")
             }
@@ -241,6 +255,8 @@ impl From<std::io::Error> for Interrupted {
 #[derive(Clone, Debug)]
 pub struct Downloader {
     client: Client,
+    policy: Arc<Policy>,
+    pace: Option<Arc<Pace>>,
     /// Bytes are flushed to the disk at every multiple of this. After a
     /// restart, a download continues from the last one.
     flush_every: u64,
@@ -269,8 +285,18 @@ impl Partial {
 }
 
 impl Downloader {
+    /// Downloads from any address, as fast as it can.
     pub fn new() -> Result<Self, DownloadError> {
-        let redirect = Policy::custom(|attempt| {
+        Self::with(Options::default())
+    }
+
+    pub fn with(options: Options) -> Result<Self, DownloadError> {
+        let pace = options
+            .bytes_per_second
+            .map(|rate| Arc::new(Pace::new(rate)));
+        let policy = Arc::new(Policy::new(options));
+        let checked = policy.clone();
+        let redirect = redirect::Policy::custom(move |attempt| {
             let secure = attempt
                 .previous()
                 .last()
@@ -279,11 +305,13 @@ impl Downloader {
                 || (secure && attempt.url().scheme() != "https")
             {
                 attempt.stop()
+            } else if let Err(refusal) = checked.check(attempt.url()) {
+                attempt.error(refusal)
             } else {
                 attempt.follow()
             }
         });
-        let client = Client::builder()
+        let client = policy::guard(Client::builder(), &policy)
             .use_rustls_tls()
             .tls_built_in_root_certs(false)
             .tls_built_in_native_certs(true)
@@ -298,9 +326,17 @@ impl Downloader {
             })?;
         Ok(Self {
             client,
+            policy,
+            pace,
             flush_every: 32 << 20,
             first_wait: Duration::from_secs(1),
         })
+    }
+
+    /// The hosts that [`Options::hosts`] refused so far, for the message to the
+    /// person who must decide about them.
+    pub fn refused_hosts(&self) -> Vec<String> {
+        self.policy.refused_hosts()
     }
 
     /// Downloads `request` into `folder`, or continues an earlier attempt.
@@ -316,6 +352,7 @@ impl Downloader {
         cancellation: &Cancellation,
     ) -> Result<Downloaded, DownloadError> {
         let url = address(request)?;
+        self.policy.check(&url)?;
         let path = folder.join(request.checksum.file_name());
         let work = self.run(url, request, folder, &path, progress, cancellation);
         tokio::select! {
@@ -432,7 +469,10 @@ impl Downloader {
         let mut response = call
             .send()
             .await
-            .map_err(|_| Interrupted::Retry(DownloadError::Unreachable))?;
+            .map_err(|error| match Refusal::find(&error) {
+                Some(refusal) => Interrupted::Stop(refusal.into()),
+                None => Interrupted::Retry(DownloadError::Unreachable),
+            })?;
         let total = match self.accept(&response, partial).await? {
             Some(total) => total,
             None => return Err(Interrupted::Retry(DownloadError::BadAnswer)),
@@ -485,6 +525,9 @@ impl Downloader {
                 partial.file.sync_data().await?;
                 room(folder, total.unwrap_or(0), len, request.keep_free)?;
                 flushed = len;
+            }
+            if let Some(pace) = &self.pace {
+                pace.pay(chunk.len()).await;
             }
         }
         partial.file.flush().await?;

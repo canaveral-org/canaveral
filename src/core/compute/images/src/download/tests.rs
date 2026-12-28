@@ -395,6 +395,78 @@ async fn a_token_never_leaves_over_plain_http() {
     }
 }
 
+async fn fetch_with(options: Options, request: &Request) -> (Downloader, Option<DownloadError>) {
+    let folder = tempfile::tempdir().unwrap();
+    let limited = Downloader::with(options).unwrap();
+    let (progress, cancellation) = (watch::Sender::default(), Cancellation::default());
+    let result = limited
+        .fetch(request, folder.path(), &progress, &cancellation)
+        .await;
+    (limited, result.err())
+}
+
+#[tokio::test]
+async fn a_redirect_to_an_unlisted_host_is_refused_and_named() {
+    let content = content();
+    let target = Server::start(vec![serve(&content, content.len())]).await;
+    let elsewhere = target.url.replace("127.0.0.1", "localhost");
+    let server = Server::start(vec![Box::new(move |_| {
+        format!("HTTP/1.1 302 Found\r\nLocation: {elsewhere}\r\nContent-Length: 0\r\n\r\n").into()
+    })])
+    .await;
+    let request = request(&server.url, &content);
+    let only = |hosts: &[&str]| Options {
+        hosts: Some(hosts.iter().map(|&host| host.into()).collect()),
+        ..Options::default()
+    };
+
+    let (limited, error) = fetch_with(only(&["127.0.0.1"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(limited.refused_hosts(), ["localhost"]);
+    assert_eq!(server.offsets().len(), 1, "a refusal is final");
+    assert!(target.offsets().is_empty(), "the host was never contacted");
+
+    let (_, error) = fetch_with(only(&["localhost"]), &request).await;
+    assert_eq!(error, Some(DownloadError::HostNotAllowed));
+    assert_eq!(server.offsets().len(), 1, "the first address counts too");
+
+    let (_, error) = fetch_with(only(&["127.0.0.1", "localhost"]), &request).await;
+    assert_eq!(error, None);
+}
+
+#[tokio::test]
+async fn local_addresses_are_refused_before_any_connection() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        public_only: true,
+        ..Options::default()
+    };
+    // One is a literal address, the other a name that resolves to it.
+    for url in [
+        server.url.clone(),
+        server.url.replace("127.0.0.1", "localhost"),
+    ] {
+        let (_, error) = fetch_with(options.clone(), &request(&url, &content)).await;
+        assert_eq!(error, Some(DownloadError::AddressNotAllowed), "{url}");
+    }
+    assert!(server.offsets().is_empty());
+}
+
+#[tokio::test]
+async fn a_download_keeps_to_the_rate() {
+    let content = content();
+    let server = Server::start(vec![serve(&content, content.len())]).await;
+    let options = Options {
+        bytes_per_second: std::num::NonZeroU64::new(1_000_000),
+        ..Options::default()
+    };
+    let start = std::time::Instant::now();
+    let (_, error) = fetch_with(options, &request(&server.url, &content)).await;
+    assert_eq!(error, None);
+    assert!(start.elapsed() >= Duration::from_millis(390));
+}
+
 #[test]
 fn checksums_read_back_as_they_print() {
     for text in [
