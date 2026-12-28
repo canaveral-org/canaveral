@@ -339,9 +339,13 @@ pub fn copy_note(copy: &Copy) -> String {
             parts.push("It stopped, and will be started again.".into());
         }
         CopyState::Stopped => parts.push("It is not started again.".into()),
-        CopyState::Uncertain => {
-            parts.push("Its machine does not confirm whether it runs.".into());
-        }
+        CopyState::Uncertain => parts.push(match copy.silent_since {
+            Some(since) => format!(
+                "Not known right now. Its machine last reported {}.",
+                format::ago(since)
+            ),
+            None => "Its machine does not confirm whether it runs.".into(),
+        }),
         CopyState::Waiting => parts.push("A machine is being chosen.".into()),
         CopyState::Replacing => {
             parts.push("The previous version has to stop first.".into());

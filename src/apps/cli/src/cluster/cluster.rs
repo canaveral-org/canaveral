@@ -140,6 +140,7 @@ impl Machine {
                     status,
                     refusal,
                     named,
+                    led,
                     ..
                 } => Failure::Uncertain {
                     operation_id,
@@ -147,6 +148,7 @@ impl Machine {
                     status,
                     refusal,
                     named,
+                    led,
                 },
                 failure => failure,
             })?;
