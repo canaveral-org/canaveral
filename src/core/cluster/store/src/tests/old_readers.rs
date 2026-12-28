@@ -3,9 +3,9 @@
 use super::epoch::set_fixture_epoch;
 use super::*;
 use crate::format::{
-    before_service_inputs, before_service_stop, before_shown_apps as before_gate,
-    before_volume_destinations, ALPN, RAFT_FORMAT, SCHEMA_VERSION, SNAPSHOT_FORMAT,
-    VM_DISPATCH_ALPN,
+    before_hostname_backends, before_service_inputs, before_service_stop,
+    before_shown_apps as before_gate, before_volume_destinations, ALPN, RAFT_FORMAT,
+    SCHEMA_VERSION, SNAPSHOT_FORMAT, VM_DISPATCH_ALPN,
 };
 use std::io::{Read, Seek};
 
@@ -140,6 +140,23 @@ async fn service_stop_edits_replay_the_rule_of_the_original_entry() {
     .await;
 }
 
+/// The same for the ports that schema 67 opens to clients, and closes.
+#[tokio::test]
+async fn client_port_edits_replay_the_rule_of_the_original_entry() {
+    for clients in [true, false] {
+        service_edits_replay("route_redirects", before_gate::SCHEMA_VERSION, |service| {
+            service.containers[0]
+                .ports
+                .push(canaveral_domain::ServicePort {
+                    name: "http".into(),
+                    port: 8080,
+                    clients: Some(clients),
+                });
+        })
+        .await;
+    }
+}
+
 /// `envelope` is the log encoding of a raw patch at `schema`, the last
 /// format that refused what `change` writes.
 async fn service_edits_replay(
@@ -190,6 +207,7 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
         .push(canaveral_domain::ServicePort {
             name: "http".into(),
             port: 8080,
+            clients: None,
         });
     let hostname = "app.example.com".to_owned();
     let route = Mutation::CreatePermanent {
@@ -218,7 +236,7 @@ async fn route_redirect_edits_replay_the_rule_of_the_original_entry() {
         manager: PermanentManager::Direct,
     };
     let patch = serde_json::json!({"workload":{"config":{"listener":{"redirectHttp":false}}}});
-    let schema = before_gate::SCHEMA_VERSION;
+    let schema = before_hostname_backends::SCHEMA_VERSION;
     let updated = raw_edit_replays("service_stop", vec![service, route], patch, schema).await;
     let PermanentConfig::Route(route) = updated else {
         unreachable!()

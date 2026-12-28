@@ -1748,6 +1748,7 @@ components:
         - project:read
         - ephemeral:use
         - permanent:write
+        - client:connect
     Organisation:
       description: The operator sees seven fields (id, name, state, createdAt, memberCount, projectCount and ownerSetup) plus the version via ETag and watch metadata. The version changes only when one of the visible fields changes.
       type: object
@@ -1908,7 +1909,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 3
+          maxItems: 4
           items: {$ref: '#/components/schemas/KeyAction'}
     SetupAudit:
       type: object
@@ -2158,7 +2159,7 @@ components:
         actions:
           type: array
           uniqueItems: true
-          maxItems: 3
+          maxItems: 4
           items: {$ref: '#/components/schemas/KeyAction'}
         token: {$ref: '#/components/schemas/ProjectKeyToken'}
     SetupIssuePut:
