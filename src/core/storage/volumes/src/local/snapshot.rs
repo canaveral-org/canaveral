@@ -99,7 +99,7 @@ pub enum SnapshotError {
     PauseTooLong,
     /// The writes of the service could not be let through again.
     StillPaused(io::Error),
-    /// Nothing has used the volume yet, so there is nothing to keep.
+    /// Nothing has used the volume here since it was made or moved.
     Unused,
     /// The volume got another writer or size while it was copied.
     Changed,
@@ -146,7 +146,7 @@ impl std::fmt::Display for SnapshotError {
             Self::StillPaused(error) => {
                 write!(out, "the volume could not be released again: {error}")
             }
-            Self::Unused => out.write_str("the volume has never been used"),
+            Self::Unused => out.write_str("the volume has not been used on this machine yet"),
             Self::Changed => out.write_str("the volume changed hands or size during the copy"),
             Self::Damaged => out.write_str("the snapshot is damaged"),
             Self::Missing => out.write_str("the snapshot does not exist"),
@@ -527,18 +527,20 @@ impl Snapshots {
             return Err(SnapshotError::Refused(Refusal::Capacity));
         }
         let room = self.room(&listed)?;
-        let needed = usage(&source.file)?.allocated;
-        let refuse = |available| SnapshotError::NoRoom { needed, available };
-        let available = self.available(&room)?;
-        if needed > available {
-            return Err(refuse(available));
+        let refused = || -> Result<_> {
+            Ok(SnapshotError::NoRoom {
+                needed: usage(&source.file)?.allocated,
+                available: self.available(&room)?,
+            })
+        };
+        if usage(&source.file)?.allocated > self.available(&room)? {
+            return Err(refused()?);
         }
         self.build(id, source, created_at_ms, freeze, pause, &room, stop)
             .map_err(|error| match error {
-                SnapshotError::Volume(ref full) if no_space(full) => {
-                    refuse(self.available(&room).unwrap_or_default())
-                }
-                SnapshotError::NoRoom { available, .. } => refuse(available),
+                // The volume can have grown, and what was copied is gone again.
+                SnapshotError::NoRoom { .. } => refused().unwrap_or(error),
+                SnapshotError::Volume(ref full) if no_space(full) => refused().unwrap_or(error),
                 error => error,
             })
     }

@@ -262,6 +262,16 @@ fn a_busy_volume_is_cloned_where_the_filesystem_can() {
     snapshot_under_load("btrfs", true);
 }
 
+/// Take every block that the filesystem still has.
+fn fill_up(path: &Path) {
+    let mut fill = File::create(path).unwrap();
+    for size in [1 << 16, 4096] {
+        let block = vec![1; size];
+        while fill.write_all(&block).is_ok() {}
+    }
+    let _ = fill.sync_all();
+}
+
 #[test]
 #[ignore = "requires the prepared Linux volume fixture"]
 fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
@@ -283,12 +293,7 @@ fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
         let new = File::create(data.with_file_name("new")).unwrap();
         new.write_all_at(&vec![7; 8 << 20], 0).unwrap();
         new.sync_all().unwrap();
-        let mut fill = File::create(&fill).unwrap();
-        for size in [1 << 16, 4096] {
-            let block = vec![1; size];
-            while fill.write_all(&block).is_ok() {}
-        }
-        let _ = fill.sync_all();
+        fill_up(&fill);
     });
     let refused = volume.snapshot(&engine, &snapshots, id);
     assert!(
@@ -304,9 +309,12 @@ fn a_disk_that_fills_during_the_copy_leaves_no_snapshot_and_a_working_volume() {
         .unwrap();
     assert!(!snapshots.plan(&source).unwrap().fits());
 
-    // The snapshots can still be opened to remove one.
+    // Without a single block left they can still be opened, to remove one.
     drop(snapshots);
+    let rest = root.parent().unwrap().join("rest");
+    fill_up(&rest);
     let snapshots = Snapshots::open(&root, LIMITS).unwrap();
+    std::fs::remove_file(rest).unwrap();
 
     // With room again the volume still works, and so does a snapshot.
     std::fs::remove_file(other).unwrap();
@@ -345,7 +353,8 @@ fn data_written_during_the_copy_does_not_use_room_promised_to_a_volume() {
     });
     let refused = volume.snapshot(&engine, &snapshots, id);
     assert!(
-        matches!(refused, Err(SnapshotError::NoRoom { .. })),
+        matches!(refused, Err(SnapshotError::NoRoom { needed, available })
+            if needed > 24 << 20 && available < needed),
         "{refused:?}"
     );
     assert_eq!(snapshots.list().unwrap(), []);
