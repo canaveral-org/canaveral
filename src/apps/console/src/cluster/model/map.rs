@@ -5,10 +5,10 @@
 use std::collections::{BTreeMap, HashMap};
 
 use canaveral_sdk::types::{
-    Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics, NodeState,
-    NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
-    PermanentState, PlacementBlockReason, ServiceResource, VmResource, VolumeCondition,
-    VolumePlacement, VolumeResource, VolumeState,
+    HostnameStatus, Id, MetricsReason, MetricsState, Node, NodeInventoryPlatform, NodeMetrics,
+    NodeState, NodeUsage, PermanentConditionType, PermanentReplicaState, PermanentResourceAmounts,
+    PermanentState, PlacementBlockReason, RouteResource, ServiceResource, VmResource,
+    VolumeCondition, VolumePlacement, VolumeResource, VolumeState,
 };
 
 use super::{
@@ -28,6 +28,10 @@ pub struct Work {
     pub services: Vec<ServiceResource>,
     pub vms: Vec<VmResource>,
     pub volumes: Vec<VolumeResource>,
+    /// The addresses, and the claims of those with a hostname. The map has no
+    /// place for them, so only Home reads them.
+    pub routes: Vec<RouteResource>,
+    pub hostnames: Vec<HostnameStatus>,
     /// The name of each project that these are in.
     pub projects: HashMap<Id, String>,
     /// How many projects the account cannot see inside.
@@ -814,8 +818,13 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
     // Beside an open panel there may be no room for a large card either.
     let dense = machines > ROOMY || room < 296.;
     let (least, most) = if dense { (184., 260.) } else { (296., 420.) };
-    let columns = (((room + GAP) / (least + GAP)).floor() as usize).max(1);
-    let card = ((room - GAP * (columns - 1) as f32) / columns as f32).min(most);
+    // Large text makes a card and a gap a part of a pixel wide, and the window
+    // rounds each of them. Without some room for that the last card of a row
+    // would go to the next one.
+    const SPARE: f32 = 1.;
+    let columns = (((room + GAP) / (least + GAP + SPARE)).floor() as usize).max(1);
+    let spare = if columns > 1 { SPARE } else { 0. };
+    let card = ((room - GAP * (columns - 1) as f32) / columns as f32 - spare).min(most);
     Layout {
         columns,
         card: card.floor(),
@@ -825,7 +834,7 @@ pub fn layout(width: f32, machines: usize, beside: bool) -> Layout {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use serde_json::{json, Value};
 
     use super::*;
@@ -875,15 +884,15 @@ mod tests {
         assert_eq!(shows(7, false, Some(6)), (first(7), 0, false));
     }
 
-    const ONE: &str = "4d000000-0000-4000-8000-000000000001";
-    const TWO: &str = "4d000000-0000-4000-8000-000000000002";
+    pub(crate) const ONE: &str = "4d000000-0000-4000-8000-000000000001";
+    pub(crate) const TWO: &str = "4d000000-0000-4000-8000-000000000002";
     const API: &str = "2c000000-0000-4000-8000-000000000001";
 
     fn amounts(cpu: u64, memory: u64) -> Value {
         json!({ "cpuMillicores": cpu, "memoryBytes": memory, "diskBytes": 0, "gpuMemoryBytes": 0 })
     }
 
-    fn node(id: &str, name: &str, reported_at: u64) -> Node {
+    pub(crate) fn node(id: &str, name: &str, reported_at: u64) -> Node {
         serde_json::from_value(json!({
             "id": id, "name": name, "createdAt": 1, "version": 1,
             "inventory": {
@@ -920,7 +929,11 @@ mod tests {
     }
 
     /// The service api, with a step for each copy and what is seen of it.
-    fn api(steps: Vec<Value>, seen: Vec<(u64, &str, u64)>, volumes: Value) -> ServiceResource {
+    pub(crate) fn api(
+        steps: Vec<Value>,
+        seen: Vec<(u64, &str, u64)>,
+        volumes: Value,
+    ) -> ServiceResource {
         let steps: Vec<_> = steps
             .into_iter()
             .enumerate()
@@ -948,7 +961,7 @@ mod tests {
         .unwrap()
     }
 
-    fn volume(id: &str, placement: Value) -> VolumeResource {
+    pub(crate) fn volume(id: &str, placement: Value) -> VolumeResource {
         serde_json::from_value(json!({
             "id": id, "version": 1, "generation": 1, "state": "desired", "conditions": [],
             "project": { "organisationId": ONE, "projectId": ONE },
@@ -958,11 +971,11 @@ mod tests {
         .unwrap()
     }
 
-    fn on(node: &str) -> Value {
+    pub(crate) fn on(node: &str) -> Value {
         json!({ "state": "placed", "nodeId": node })
     }
 
-    fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
+    pub(crate) fn draw(nodes: &[Node], work: Option<&Work>, clock: u64) -> ClusterMap {
         map(nodes, &HashMap::new(), &HashMap::new(), work, clock)
     }
 
@@ -1414,6 +1427,8 @@ mod tests {
                         cards + aside <= width,
                         "{width}, {machines}: {columns} of {card}"
                     );
+                    let spare = width - cards - aside;
+                    assert!(columns == 1 || spare >= columns as f32, "{width}: {spare}");
                     assert!(card >= if dense { 184. } else { 296. }, "{width}: {card}");
                     assert!(waiting || !beside);
                 }

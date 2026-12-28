@@ -34,9 +34,10 @@ can replace the two options. For HTTPS, add `--ca-cert` before `mcp`.
 | Discovery | `capabilities_list` |
 | Files | `files_list`, `files_stat`, `files_read`, `files_write`, `files_delete` |
 | Commands | `commands_run`, `commands_inspect`, `commands_cancel` |
-| Display and input | `display_screenshot`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
+| Display and input | `display_screenshot`, `display_record_start`, `display_record_stop`, `input_pointer`, `input_keys`, `input_text`, `input_gestures` |
 | Screen elements | `accessibility_tree`, `accessibility_query`, `accessibility_act` |
-| Apps | `apps_install`, `apps_list`, `apps_launch`, `apps_terminate` |
+| Apps | `apps_install`, `apps_list`, `apps_launch`, `apps_terminate`, `apps_remove`, `apps_open`, `apps_notify`, `apps_log`, `apps_crashes`, `apps_crash` |
+| Device | `device_controls`, `device_press`, `device_rotation`, `device_appearance`, `device_language`, `device_location`, `device_permission` |
 | Power | `lifecycle_start`, `lifecycle_stop`, `lifecycle_restart` |
 
 Call `capabilities_list` first: a target may not offer every area. There are no
@@ -48,7 +49,7 @@ terminal or network tunnel tools.
 - Screenshots up to 4 MiB
 - 256 KiB per input line, 512 KiB per API response
 - 8 calls in progress, 32 lease claims held
-- 10 seconds per exchange, 35 seconds for apps and screen elements; waits up to 30 seconds
+- 10 seconds per exchange, 35 seconds for apps, screen elements and device settings; waits up to 30 seconds
 - Apps up to 2 GiB. `apps_install` reads the file on this computer and takes a `mutation` number for each part; go on with `nextMutation`, also after an error
 
 ## Leases
@@ -61,7 +62,7 @@ server never renews a lease and does not release it on exit.
 ## Retries
 
 Changing tools need an `operationId` that you choose. Ordered writes (files,
-commands, display, input and apps) also need the `channel` from discovery and a
+commands, display, input, apps and device settings) also need the `channel` from discovery and a
 `mutation` number, starting at 1 on a new channel. Send them one at a time.
 
 | Result | What to do |

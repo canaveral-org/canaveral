@@ -207,6 +207,9 @@ pub trait Provider {
         Vec::new()
     }
 
+    /// Whether this port may be an end of a line to a port of that type. A
+    /// refusal here also means that no line starts at the port, so nobody
+    /// begins one that can end nowhere.
     fn connection(
         &self,
         _block: BlockId,

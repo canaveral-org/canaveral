@@ -199,8 +199,10 @@ impl Host {
 
     /// What the borrower of a ready simulator does with it.
     pub(super) fn control(&self, lease: Uuid) -> Result<SimulatorControl, MobileError> {
-        let target = self.driver.target(&self.held(lease)?)?;
-        Ok(SimulatorControl::new(target))
+        let held = self.held(lease)?;
+        let target = self.driver.target(&held)?;
+        let tools = self.driver.tools(&held, &target)?;
+        Ok(SimulatorControl::new(target, tools))
     }
 
     /// Whether a lease still has its simulator.
