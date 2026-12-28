@@ -229,6 +229,13 @@ async fn admit_grant(store: &SqliteStore, checkpoint: &Checkpoint, heartbeat: He
 }
 
 fn split(network: &MemoryNetwork, voters: &[TestVoter], split: bool) {
+    if split {
+        // A cut voter has to notice that its contact is getting old. Its time
+        // stands still again once [`elected`] has found the leader.
+        for clock in voters.iter().filter_map(|voter| voter.elections.as_ref()) {
+            clock.run();
+        }
+    }
     let a = voters[0].subject.node_id;
     let b = voters[1].subject.node_id;
     network.cut(a, b, split);
