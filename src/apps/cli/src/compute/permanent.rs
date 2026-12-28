@@ -1049,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn cli_requires_resource_id_and_validates_known_response_types() {
+    fn a_new_resource_takes_an_id_or_none_and_known_response_types_are_validated() {
         let mut args = vec![
             "canaverald",
             "permanent",
@@ -1062,9 +1062,13 @@ mod tests {
             "--spec",
             "fixture.json",
         ];
-        assert!(super::super::Args::try_parse_from(&args).is_err());
+        assert!(super::super::Args::try_parse_from(&args).is_ok());
         args.push("00000000-0000-0000-0000-000000000003");
-        assert!(super::super::Args::try_parse_from(args).is_ok());
+        assert!(super::super::Args::try_parse_from(&args).is_ok());
+        // A name belongs in the spec, not in the place of the ID.
+        args.pop();
+        args.push("web");
+        assert!(super::super::Args::try_parse_from(&args).is_err());
         // URL-safe base64 cursors may begin with '-'.
         assert!(super::super::Args::try_parse_from([
             "canaverald",

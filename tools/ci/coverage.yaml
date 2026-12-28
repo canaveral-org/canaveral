@@ -11789,7 +11789,7 @@ coverage:
       - job: core/foundation
         tests:
           - http::permanent_partial_writes_require_versions_and_redact_write_only_receipts
-          - canaveral-bin::cli::permanent::tests::cli_requires_resource_id_and_validates_known_response_types
+          - canaveral-bin::cli::permanent::tests::a_new_resource_takes_an_id_or_none_and_known_response_types_are_validated
       - job: core/foundation-store
         tests:
           - contract_lint::permanent_additive_responses_and_architecture_principle

@@ -1,5 +1,5 @@
 pub(super) use super::context::Scope;
-use super::{context::Place, Api, Failure};
+use super::{context::Place, permanent, Api, Failure};
 use canaveral_sdk::{
     types::{
         HostnameLimits, IngressDelegationRangesItem, IngressLimits, IngressPublishBindsItem,
