@@ -1480,7 +1480,7 @@ async fn vms_of_a_lost_machine_move_by_level() {
         }
         moved
     };
-    let full = ReplacementStep::Refused(ErrorCode::CpuCapacity);
+    let full = ReplacementStep::Refused(ErrorCode::InsufficientFailoverReserve);
     assert_eq!(advance().await, ReplacementStep::Placed);
     assert_eq!(moved().await, ["small"]);
     assert_eq!(advance().await, full);
