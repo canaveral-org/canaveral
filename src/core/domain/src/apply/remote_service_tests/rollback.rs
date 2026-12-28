@@ -207,9 +207,11 @@ fn going_back_leaves_ports_as_open_to_clients_as_they_are() {
         let PermanentConfig::Service(mut service) = spec.workload else {
             unreachable!()
         };
-        for port in service.containers.iter_mut().flat_map(|one| &mut one.ports) {
-            port.clients = Some(open);
-        }
+        service.containers[0].ports = vec![ServicePort {
+            name: "web".into(),
+            port: 8080,
+            clients: Some(open),
+        }];
         let patch = serde_json::to_value(service).unwrap();
         resource_reply(edit(tx, owner, object, seq, patch));
     };
@@ -218,23 +220,16 @@ fn going_back_leaves_ports_as_open_to_clients_as_they_are() {
         let PermanentConfig::Service(service) = spec.workload else {
             unreachable!()
         };
-        let ports: Vec<_> = service
-            .containers
-            .iter()
-            .flat_map(|one| &one.ports)
-            .map(|port| port.open_to_clients())
-            .collect();
-        assert!(!ports.is_empty());
-        ports.into_iter().any(|open| open)
+        service.containers[0].ports[0].open_to_clients()
     };
     clients(&mut tx, 50, true);
-    assert!(versions(&tx, owner, object).versions.is_empty());
     rename(&mut tx, owner, object, 51, "later");
     clients(&mut tx, 52, false);
-    resource_reply(go_back(&mut tx, owner, object, 53, 1));
+    assert_eq!(generations(&tx, owner, object), [2, 1]);
+    resource_reply(go_back(&mut tx, owner, object, 53, 2));
     assert!(!open(&tx));
     clients(&mut tx, 54, true);
-    resource_reply(go_back(&mut tx, owner, object, 55, 2));
+    resource_reply(go_back(&mut tx, owner, object, 55, 3));
     assert!(open(&tx));
 }
 
