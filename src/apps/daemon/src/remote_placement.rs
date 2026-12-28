@@ -506,6 +506,9 @@ impl PlacementReconciler {
                     }
                 )
             }) {
+                if self.confirm_vm_removal(store, signal, item.object).await? {
+                    return Ok(true);
+                }
                 if replicated
                     && store.leader_command_authority().await.is_ok()
                     && store.vm_dispatch_enabled().await.unwrap_or(false)

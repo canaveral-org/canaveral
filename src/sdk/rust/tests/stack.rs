@@ -384,6 +384,46 @@ async fn a_service_that_cannot_change_runs_as_before_again() {
     );
 }
 
+/// Nobody should walk away from an app that is down without knowing it.
+#[tokio::test(start_paused = true)]
+async fn an_error_says_when_the_service_may_be_stopped() {
+    let answer = |version: u64| FakeResponse::new(200, json!({"version": version}));
+    let refused = || FakeResponse::problem(409, "quota_exceeded");
+    // The stop, the change and the start of the old version.
+    for (answers, stopped) in [
+        (vec![refused()], false),
+        (vec![answer(4), refused(), answer(5)], false),
+        (vec![answer(4), refused(), refused()], true),
+    ] {
+        let fixture = Fixture::new();
+        let (on, ..) = small(&fixture).await;
+        for answer in answers {
+            fixture.api.reply("editService", answer);
+        }
+        let plan = on.plan(&shop(), &Choices::default());
+        let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
+        assert_eq!(error.stopped, stopped, "{error:?}");
+    }
+
+    // A run before this one stopped it, so this one has nothing to undo.
+    let (_, mut service, route) = small(&Fixture::new()).await;
+    service["spec"]["workload"]["config"]["stopped"] = json!(true);
+    // That is known also when a file cannot hold the other settings.
+    let mut other = service.clone();
+    other["spec"]["workload"]["config"]["newSetting"] = json!(1);
+    for (service, replaces) in [(service, false), (other, true)] {
+        let fixture = Fixture::new();
+        let on = fixture.project(vec![service], vec![route.clone()]).await;
+        fixture.api.reply("editService", refused());
+        let plan = on.plan(&shop(), &Choices::default());
+        assert_eq!(plan.steps[0].replaces.is_some(), replaces);
+        assert!(!plan.steps[0].stops);
+        let error = on.apply(&shop(), &plan, |_| ()).await.unwrap_err();
+        assert!(error.stopped);
+        assert_eq!(fixture.sent().len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn whether_a_route_is_published_is_read_for_each_route() {
     let (service, route) = created().await;
