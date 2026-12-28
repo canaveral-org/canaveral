@@ -4,18 +4,24 @@
 use super::{InstallationImage, LeaseError, LinuxMicroVm};
 use crate::compute::ResolvedBoot;
 use canaveral_domain::{NodeActor, ProjectScope};
-use canaveral_image_cache::release;
+use canaveral_image_cache::{
+    download::{self, Checksum, Downloader, Request},
+    Cancellation,
+};
 use canaveral_vm::{firecracker, Architecture, Boot, BootDisk, Limits};
 use serde::Deserialize;
 use std::{
     fs::{self, File},
-    io::{self, Seek},
+    io,
     ops::RangeInclusive,
     path::{Path, PathBuf},
 };
+use tokio::sync::watch;
 use uuid::Uuid;
 
 const MAX_ARCHIVE_BYTES: u64 = 64 << 20;
+/// Room left on the disk for everything else this host does.
+const KEEP_FREE_BYTES: u64 = 256 << 20;
 
 pub struct Host {
     pub installation: Uuid,
@@ -137,24 +143,46 @@ impl Host {
     /// archive or from its publisher. Returns false when it is there already.
     pub async fn install_engine(&self, archive: Option<&Path>) -> Result<bool, HostError> {
         let store = self.engine_store();
+        let architecture =
+            architecture(std::env::consts::ARCH).ok_or(HostError::ArchitectureUnsupported)?;
+        let pin = firecracker::engine_pin(architecture);
+        let failed = |_| HostError::DownloadFailed;
+        let checksum: Checksum = format!("sha256:{}", pin.archive_sha256)
+            .parse()
+            .map_err(failed)?;
+        // An earlier run may have stopped between installing and clearing up.
         if firecracker::installed(&store).is_ok() {
+            download::discard(&self.root, checksum).map_err(failed)?;
             return Ok(false);
         }
-        let archive = match archive {
-            Some(path) => File::open(path).map_err(|_| HostError::ArchiveMissing)?,
-            None => {
-                let architecture = architecture(std::env::consts::ARCH)
-                    .ok_or(HostError::ArchitectureUnsupported)?;
-                let mut file = tempfile::tempfile()?;
-                let url = firecracker::engine_pin(architecture).archive;
-                release::download(url, MAX_ARCHIVE_BYTES, &mut file)
-                    .await
-                    .map_err(|_| HostError::DownloadFailed)?;
-                file.rewind()?;
-                file
-            }
+        let install = |archive| {
+            firecracker::install(archive, &store).map_err(|_| HostError::EngineUnverified)
         };
-        firecracker::install(archive, &store).map_err(|_| HostError::EngineUnverified)?;
+        if let Some(path) = archive {
+            install(File::open(path).map_err(|_| HostError::ArchiveMissing)?)?;
+            return Ok(true);
+        }
+        let request = Request {
+            url: pin.archive.into(),
+            checksum,
+            size: None,
+            max_bytes: MAX_ARCHIVE_BYTES,
+            keep_free: KEEP_FREE_BYTES,
+            bearer_token: None,
+        };
+        let downloaded = Downloader::new()
+            .map_err(failed)?
+            .fetch(
+                &request,
+                &self.root,
+                &watch::Sender::default(),
+                &Cancellation::default(),
+            )
+            .await
+            .map_err(failed)?;
+        install(downloaded.file)?;
+        // Only the installed programs are needed from here on.
+        download::discard(&self.root, checksum).map_err(failed)?;
         Ok(true)
     }
 

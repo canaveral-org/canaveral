@@ -6414,6 +6414,5 @@ fn a_sandbox_explains_that_no_node_has_kvm() {
     report(&mut tx, &[HOST], Some(true));
     assert_eq!(explained(&tx), (true, None));
 }
-
 #[path = "ephemeral_tests/work_queue.rs"]
 mod work_queue;
