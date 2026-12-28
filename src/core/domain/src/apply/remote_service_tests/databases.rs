@@ -603,7 +603,7 @@ const VERIFIER: &str = "SCRAM-SHA-256$4096:c2FsdA==$c3RvcmVk:c2VydmVy";
 fn credentials(password: u128, url: u128) -> DatabaseCredentials {
     let new = |fill: u128| NewSecret {
         id: id(fill),
-        sealed: secrets::sealed(1),
+        sealed: service_secrets::sealed(1),
     };
     DatabaseCredentials {
         user: "app".into(),
@@ -619,7 +619,7 @@ impl Served {
     /// A running database, two applications and the key that seals secrets.
     fn with_applications() -> (Self, [Object; 2]) {
         let mut f = Self::running();
-        let key_id = secrets::KEY;
+        let key_id = service_secrets::KEY;
         let mut register = command(f.owner, 0, None, Mutation::RegisterSecretsKey { key_id });
         (register.actor, register.operation) = (Actor::Internal, None);
         assert_eq!(run(&mut f.tx, register), Applied::Empty);
@@ -758,7 +758,7 @@ fn an_application_keeps_its_login_until_it_is_disconnected() {
         Mutation::ReplaceSecret {
             object: secret,
             revision: 2,
-            sealed: secrets::sealed(2),
+            sealed: service_secrets::sealed(2),
         },
         Mutation::DeleteSecret { object: secret },
     ];
@@ -802,7 +802,7 @@ fn a_connection_takes_only_a_complete_login() {
     let taken = Mutation::CreateSecret {
         object: secret_object(f.project, id(9)),
         name: "orders-db-url".into(),
-        sealed: secrets::sealed(1),
+        sealed: service_secrets::sealed(1),
     };
     assert!(matches!(f.send(None, taken), Applied::Resource(_)));
     assert_eq!(

@@ -49,6 +49,7 @@ mod storage;
 pub use container::{ImageInspection, ImageRegistry};
 pub(crate) use network::hostname;
 pub use network::hostname::{HostnameTxtResolver, TxtLookup};
+pub use storage::database_credentials;
 
 #[derive(Clone)]
 pub struct ApiConfig {

@@ -2059,6 +2059,28 @@ string_enum! {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DatabaseLogin {
+    #[serde(rename = "database")]
+    pub database: String,
+    #[serde(rename = "passwordSecretId")]
+    pub password_secret_id: Id,
+    #[serde(rename = "urlSecretId")]
+    pub url_secret_id: Id,
+    #[serde(rename = "user")]
+    pub user: String,
+}
+
+impl Fits for DatabaseLogin {
+    fn fits(&self) -> bool {
+        true
+            && self.database.fits()
+            && self.password_secret_id.fits()
+            && self.url_secret_id.fits()
+            && self.user.fits()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DatabasePage {
     #[serde(rename = "items")]
     pub items: Vec<DatabaseResource>,
@@ -2081,6 +2103,8 @@ impl Fits for DatabasePage {
 pub struct DatabaseResource {
     #[serde(rename = "id")]
     pub id: Id,
+    #[serde(rename = "login", default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<DatabaseLogin>,
     #[serde(rename = "project")]
     pub project: ProjectScope,
     #[serde(rename = "runtime", default, skip_serializing_if = "Option::is_none")]
@@ -2099,6 +2123,7 @@ impl Fits for DatabaseResource {
     fn fits(&self) -> bool {
         true
             && self.id.fits()
+            && self.login.fits()
             && self.project.fits()
             && self.runtime.fits()
             && self.service_id.fits()
@@ -9010,6 +9035,7 @@ pub fn round_trip(
         "Cursor" => again::<Cursor>(value),
         "DatabaseBinding" => again::<DatabaseBinding>(value),
         "DatabaseEngine" => again::<DatabaseEngine>(value),
+        "DatabaseLogin" => again::<DatabaseLogin>(value),
         "DatabasePage" => again::<DatabasePage>(value),
         "DatabaseResource" => again::<DatabaseResource>(value),
         "DatabaseRunning" => again::<DatabaseRunning>(value),

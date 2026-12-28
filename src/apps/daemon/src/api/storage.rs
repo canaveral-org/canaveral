@@ -17,6 +17,7 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 mod login;
+pub use login::database_credentials;
 
 pub(super) const BINDINGS: &[Binding] = &[
     (OperationId::LookUpModel, Endpoint::ModelLookup),
@@ -372,7 +373,7 @@ pub(super) async fn connect<S: Store>(
     }
     may_seal(state, actor, database.project).await?;
     *credentials = Some(Box::new(
-        login::credentials(custody(state)?, &database, operation_id).await?,
+        database_credentials(custody(state)?, &database, operation_id).await?,
     ));
     Ok((mutation, fingerprint))
 }

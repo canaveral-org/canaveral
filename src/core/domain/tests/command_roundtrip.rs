@@ -1806,6 +1806,7 @@ fn samples() -> Golden {
             spec: database_spec,
             service_id: Some(id),
             runtime: None,
+            login: None,
             status: None,
         })),
         Resource::Volume(Box::new(Volume {

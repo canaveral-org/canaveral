@@ -361,7 +361,7 @@ pub(in crate::apply) fn bind(
             (format!("{name}-url"), &new.url),
         ]
     });
-    let exchanged = secrets::exchange(reader, project, before.service_id.map(app), old, &new)?;
+    let exchanged = secrets::exchange(reader, project, before.service_id, old, &new)?;
     plan.absorb(Owner::Storage, exchanged);
 
     let server = app(runtime.service_id);

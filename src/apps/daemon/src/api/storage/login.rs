@@ -13,7 +13,7 @@ const SALT_BYTES: usize = 16;
 /// password of this length.
 const ITERATIONS: u32 = 4096;
 
-fn random<const N: usize>() -> ApiResult<Zeroizing<[u8; N]>> {
+fn random<const N: usize>() -> Result<Zeroizing<[u8; N]>, ErrorCode> {
     let mut bytes = Zeroizing::new([0; N]);
     ring::rand::SystemRandom::new()
         .fill(bytes.as_mut())
@@ -43,11 +43,12 @@ fn verifier(password: &str, salt: &[u8]) -> String {
     )
 }
 
-pub(super) async fn credentials(
+/// A new random login for the application that `database` is given to.
+pub async fn database_credentials(
     custody: &dyn SecretCustody,
     database: &Database,
     operation_id: Uuid,
-) -> ApiResult<DatabaseCredentials> {
+) -> Result<DatabaseCredentials, ErrorCode> {
     let launch = postgresql_launch();
     let port = launch.port.port;
     let password = Zeroizing::new(URL_SAFE_NO_PAD.encode(random::<PASSWORD_BYTES>()?.as_ref()));
@@ -58,7 +59,7 @@ pub(super) async fn credentials(
         password.as_str(),
         canaveral_domain::database_address(&database.spec.name)
     ));
-    let seal = async |value: &str| -> ApiResult<NewSecret> {
+    let seal = async |value: &str| -> Result<NewSecret, ErrorCode> {
         let id = Uuid::new_v4();
         let intent = SecretIntent {
             project: database.project,

@@ -3079,6 +3079,27 @@ impl Validate for DatabaseEngine {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DatabaseLogin {
+    pub database: String,
+    pub password_secret_id: Id,
+    pub url_secret_id: Id,
+    pub user: String,
+}
+
+impl Validate for DatabaseLogin {
+    fn validate(&self) -> Result<(), Invalid> {
+        validate::field(&self.database, "database", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.database.validate().map_err(|e| e.within("database"))?;
+        self.password_secret_id.validate().map_err(|e| e.within("passwordSecretId"))?;
+        self.url_secret_id.validate().map_err(|e| e.within("urlSecretId"))?;
+        validate::field(&self.user, "user", &[Check::MinLength(1), Check::MaxLength(63)])?;
+        self.user.validate().map_err(|e| e.within("user"))?;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabasePage {
     pub items: Vec<DatabaseResource>,
     #[serde(deserialize_with = "validate::present")]
@@ -3100,6 +3121,8 @@ impl Validate for DatabasePage {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DatabaseResource {
     pub id: Id,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<DatabaseLogin>,
     pub project: ProjectScope,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime: Option<DatabaseRuntime>,
@@ -3114,6 +3137,7 @@ pub struct DatabaseResource {
 impl Validate for DatabaseResource {
     fn validate(&self) -> Result<(), Invalid> {
         self.id.validate().map_err(|e| e.within("id"))?;
+        self.login.validate().map_err(|e| e.within("login"))?;
         self.project.validate().map_err(|e| e.within("project"))?;
         self.runtime.validate().map_err(|e| e.within("runtime"))?;
         self.service_id.validate().map_err(|e| e.within("serviceId"))?;

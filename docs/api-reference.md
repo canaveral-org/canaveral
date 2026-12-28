@@ -6462,6 +6462,7 @@ Messages: to the API none, from the API none.
 | `Cursor` | `canaveral_sdk::types::Cursor` |
 | `DatabaseBinding` | `canaveral_sdk::types::DatabaseBinding` |
 | `DatabaseEngine` | `canaveral_sdk::types::DatabaseEngine` |
+| `DatabaseLogin` | `canaveral_sdk::types::DatabaseLogin` |
 | `DatabasePage` | `canaveral_sdk::types::DatabasePage` |
 | `DatabaseResource` | `canaveral_sdk::types::DatabaseResource` |
 | `DatabaseRunning` | `canaveral_sdk::types::DatabaseRunning` |

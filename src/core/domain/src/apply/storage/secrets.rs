@@ -183,7 +183,7 @@ fn put_count(plan: &mut Plan, project: ProjectScope, count: u64) {
 pub(in crate::apply) fn exchange(
     reader: &impl Reader,
     project: ProjectScope,
-    user: Option<Object>,
+    user: Option<Uuid>,
     old: &[Uuid],
     new: &[(String, &NewSecret)],
 ) -> Decision<Plan> {
@@ -421,7 +421,7 @@ fn named_by_a_service(
     reader: &impl Reader,
     project: ProjectScope,
     id: Uuid,
-    except: Option<Object>,
+    except: Option<Uuid>,
 ) -> Decision<bool> {
     let services = Collection::PermanentLive {
         project,
@@ -435,7 +435,7 @@ fn named_by_a_service(
             after = Some(object.id);
             match row {
                 Record::Resource(Resource::Permanent(service)) => {
-                    if Some(object) != except && references(&service.spec).contains(&id) {
+                    if Some(object.id) != except && references(&service.spec).contains(&id) {
                         return Ok(true);
                     }
                 }
