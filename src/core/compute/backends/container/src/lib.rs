@@ -47,7 +47,7 @@ pub use native::OutputReader;
 #[cfg(target_os = "linux")]
 pub use native::{
     CgroupBudget, Containerd, ContainerdConfig, ExitCutoffs, ImageDiskBudget, StopWatchdog,
-    VerifiedTool,
+    VerifiedTool, LAUNCHER,
 };
 pub use output::{MemberOutput, StreamTail, STREAM_TAIL_BYTES};
 #[cfg(any(target_os = "linux", test))]
