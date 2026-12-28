@@ -95,6 +95,10 @@ function github({ digests = true } = {}) {
     }
     if ((match = /^\/repos\/o\/r\/releases\/(\d+)$/.exec(pathname))) {
       const release = byId(match[1]);
+      if (method === 'DELETE') {
+        releases.splice(releases.indexOf(release), 1);
+        return new Response(null, { status: 204 });
+      }
       if (method === 'PATCH') {
         Object.assign(release, JSON.parse(body));
         // Publishing a release whose tag is absent creates the tag at its target; `main` stands for the default branch head.
@@ -106,6 +110,7 @@ function github({ digests = true } = {}) {
       const object = tags.get(decodeURIComponent(match[1]));
       return object ? json(200, { ref: `refs/tags/${decodeURIComponent(match[1])}`, object }) : json(404, { message: 'Not Found' });
     }
+    if ((match = /^\/repos\/o\/r\/git\/refs\/tags\/(.+)$/.exec(pathname)) && method === 'DELETE') return tags.delete(decodeURIComponent(match[1])) ? new Response(null, { status: 204 }) : json(422, { message: 'Reference does not exist' });
     if ((match = /^\/repos\/o\/r\/git\/tags\/([0-9a-f]{40})$/.exec(pathname)) && annotated.has(match[1])) return json(200, { sha: match[1], object: annotated.get(match[1]) });
     return json(404, { message: 'Not Found' });
   };
@@ -182,6 +187,24 @@ test('the GitHub destination drafts, uploads and publishes through the REST API'
   const before = fake.requests.length;
   assert.deepEqual(await publishRelease({ assets, destination: fake.destination, allowTestData: true }), { tag: TAG, state: 'published', uploaded: [] });
   assert.ok(fake.requests.slice(before).every(request => request.startsWith('GET ')));
+});
+
+test('a release can stay out of the latest place, and be listed and removed', async () => {
+  const fake = github(), quiet = new GitHubDestination({ repository: 'o/r', token: 'secret', fetch: fake.fetch, latest: false });
+  for (const [destination, tag] of [[quiet, 'console-dev-1'], [fake.destination, 'v1.0.0']]) {
+    const draft = await destination.createDraft(tag, { name: tag, prerelease: false, commit: COMMIT });
+    await destination.upload(draft, { name: 'file', bytes: Buffer.from('bytes') });
+    await destination.publish(draft, new Map([['file', sha256(Buffer.from('bytes'))]]));
+  }
+  assert.deepEqual(fake.releases.map(release => release.make_latest), ['false', undefined]);
+  await quiet.createDraft('console-dev-2', { name: 'draft', prerelease: true, commit: COMMIT });
+  const listed = await quiet.list();
+  assert.deepEqual(listed.map(({ tag, state }) => [tag, state]), [['console-dev-1', 'published'], ['v1.0.0', 'published'], ['console-dev-2', 'draft']]);
+  await quiet.remove(listed[0]);
+  // The tag may be gone already, after a run that stopped.
+  await quiet.remove(listed[2]);
+  assert.deepEqual((await quiet.list()).map(({ tag }) => tag), ['v1.0.0']);
+  assert.deepEqual([...fake.tags.keys()], ['v1.0.0']);
 });
 
 test('a GitHub upload that stopped part way is replaced on the next run', async t => {

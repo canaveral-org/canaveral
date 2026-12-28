@@ -257,7 +257,7 @@ mod pilot {
         let pulled = fetch(project, &image)?;
         let (command, mut environment) = if watchlist {
             let process = pulled
-                .process_for_mounts(&volumes, None)
+                .process_for_mounts(&volumes)
                 .map_err(|why| why.field())?;
             (
                 vec!["/usr/local/bin/node".into(), "/media/app.mjs".into()],
@@ -267,13 +267,7 @@ mod pilot {
             let process = pulled
                 // The guest owner probes /health on the task loopback before
                 // opening its socket. Never run an image's shell command here.
-                .process_for_mounts(
-                    &volumes,
-                    Some(&[
-                        "CMD-SHELL",
-                        r#"curl --noproxy 'localhost' -Lk -fsS "${HEALTHCHECK_URL}" || exit 1"#,
-                    ]),
-                )
+                .process_for_mounts(&volumes)
                 .map_err(|why| why.field())?;
             if process
                 .environment
@@ -299,6 +293,7 @@ mod pilot {
             containers: vec![ContainerSpec {
                 name: member.clone(),
                 image,
+                working_directory: None,
                 command,
                 environment,
                 limits: LIMITS,

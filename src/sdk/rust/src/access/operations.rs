@@ -40,6 +40,36 @@ crate::operations::operations! {
     edit_me: EDIT_ME
         () if_match [version] json [body: crate::types::AccountPatch]
         -> crate::types::Account;
+    /// Change the signed-in account's password.
+    ///
+    /// `changePassword`: `PUT /me/password`
+    change_password: CHANGE_PASSWORD
+        () json [body: crate::types::PasswordPut]
+        -> ();
+    /// List the installation's operators.
+    ///
+    /// `listOperators`: `GET /operators`
+    list_operators: LIST_OPERATORS
+        () query [page: ListOptions]
+        -> crate::types::OperatorPage;
+    /// Read an operator or an invitation.
+    ///
+    /// `getOperator`: `GET /operators/{operatorId}`
+    get_operator: GET_OPERATOR
+        (operator_id)
+        -> crate::types::Operator;
+    /// Invite an operator with a setup credential.
+    ///
+    /// `inviteOperator`: `PUT /operators/{operatorId}`
+    invite_operator: INVITE_OPERATOR
+        (operator_id) json [body: crate::types::OperatorPut]
+        -> crate::types::Operator;
+    /// Take the operator role away or cancel an invitation.
+    ///
+    /// `removeOperator`: `DELETE /operators/{operatorId}`
+    remove_operator: REMOVE_OPERATOR
+        (operator_id) if_match [version]
+        -> ();
     /// List visible organisations.
     ///
     /// `listOrganisations`: `GET /organisations`
