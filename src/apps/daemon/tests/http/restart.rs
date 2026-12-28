@@ -245,10 +245,10 @@ async fn a_restart_is_no_change_to_what_a_stack_manages() {
     })
     .await;
     let before = test.now().await;
-    // Only an admin may write as a stack.
+    // Only an admin may write as a stack. A key is not told more.
     test.restart(&server, "permanent_key", Uuid::new_v4())
         .await
-        .code(ErrorCode::Forbidden);
+        .code(ErrorCode::NotFound);
     assert_eq!(test.now().await, before);
     test.restart(&server, "project_admin", Uuid::new_v4())
         .await
