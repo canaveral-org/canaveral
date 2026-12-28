@@ -4054,6 +4054,7 @@ coverage:
         tests:
           - canaveral_vm::qemu::args::tests::lasting_kvm_arguments
           - canaveral_vm::qemu::args::tests::a_lasting_guest_needs_its_own_directory_and_a_sender_address
+          - canaveral_vm::qemu::args::tests::only_a_guest_with_a_screen_needs_room_for_its_socket
           - linux_driver::lasting disk survives its instances
   - capabilities:
       - feature:vm-linux-network-namespace
@@ -13714,6 +13715,13 @@ coverage:
       - job: core/project-network-native
         tests:
           - project_network_native::single_node_project_packets
+  - capabilities:
+      - feature:project-network-virtual-machine-link
+      - feature:project-network-machine-speaks-only-as-itself
+    checks:
+      - job: core/project-network-native
+        tests:
+          - project_network_native::virtual_machine_packets
   - capabilities:
       - feature:project-network-attachment-preflight
     checks:

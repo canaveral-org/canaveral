@@ -23,7 +23,8 @@ mod linux;
 pub use internet_rules::InternetBlock;
 #[cfg(target_os = "linux")]
 pub use linux::{
-    DnsServer, Internet, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace, Tool,
+    DnsServer, GuestLink, Internet, InternetPath, InternetTools, Linux, LinuxConfig, NetNamespace,
+    Tool,
 };
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/policy.rs"]

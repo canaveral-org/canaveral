@@ -1,0 +1,151 @@
+use super::*;
+use std::ffi::{c_int, c_ulong};
+use std::fs::OpenOptions;
+use std::os::fd::{AsFd, AsRawFd};
+
+const TUNSETIFF: c_ulong = 0x4004_54ca;
+const IFF_TAP_NO_PI: u16 = 0x1002;
+const LINK: &str = "eth0";
+
+extern "C" {
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+}
+
+fn enter(guest: &str) {
+    let namespace = File::open(Path::new("/run/netns").join(guest)).unwrap();
+    rustix::thread::move_into_link_name_space(
+        namespace.as_fd(),
+        Some(rustix::thread::LinkNameSpaceType::Network),
+    )
+    .unwrap();
+}
+
+/// Opens a tap device of the thread's network namespace, or makes it.
+fn open_tap(name: &str) -> File {
+    #[repr(C)]
+    struct Request {
+        name: [u8; 16],
+        flags: u16,
+        rest: [u8; 22],
+    }
+    let mut request = Request {
+        name: [0; 16],
+        flags: IFF_TAP_NO_PI,
+        rest: [0; 22],
+    };
+    request.name[..name.len()].copy_from_slice(name.as_bytes());
+    let device = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/net/tun")
+        .unwrap();
+    // SAFETY: the kernel reads and writes one interface request of this size.
+    let opened = unsafe { ioctl(device.as_raw_fd(), TUNSETIFF, &raw mut request) };
+    assert_eq!(opened, 0, "{name}: {}", std::io::Error::last_os_error());
+    device
+}
+
+/// Stands in for a hypervisor with a running guest. The kernel's stack in
+/// the namespace `system` is the guest's own system: its only way out is the
+/// tap device that the workload's namespace offers.
+fn boot(workload: &Guest, system: &Guest, link: &GuestLink) {
+    let (outside, inside, tap) = (workload.0, system.0, link.tap.clone());
+    let (tap, card) = std::thread::spawn(move || {
+        enter(outside);
+        let tap = open_tap(&tap);
+        enter(inside);
+        (tap, open_tap(LINK))
+    })
+    .join()
+    .unwrap();
+    hardware_address(system, link.mac);
+    let address = format!("{}/{}", link.address, link.prefix);
+    ip(&["-n", system.0, "addr", "add", &address, "dev", LINK]);
+    ip(&["-n", system.0, "link", "set", LINK, "up"]);
+    for (mut from, mut to) in [
+        (tap.try_clone().unwrap(), card.try_clone().unwrap()),
+        (card, tap),
+    ] {
+        std::thread::spawn(move || {
+            let mut frame = [0; 65_536];
+            while let Ok(length) = from.read(&mut frame) {
+                let _ = to.write(&frame[..length]);
+            }
+        });
+    }
+}
+
+fn hardware_address(system: &Guest, mac: [u8; 6]) {
+    let mac = mac.map(|byte| format!("{byte:02x}")).join(":");
+    ip(&["-n", system.0, "link", "set", LINK, "address", &mac]);
+}
+
+/// A machine with its own network stack takes the place of a container on a
+/// project network. It reaches its project and is reached by it, finds names
+/// there, stays out of other projects, and can only speak as itself.
+pub(super) fn run() {
+    let (_journal, mut lab) = open_lab(None);
+    let (a, b) = (network(1), network(2));
+    let subnet = probe(&mut lab, a);
+    probe(&mut lab, b);
+    let web = Guest::new("fixture-vm-web");
+    let other = Guest::new("fixture-vm-other");
+    let workload = Guest::new("fixture-vm-workload");
+    let system = Guest::new("fixture-vm-system");
+    let (web_handle, web_address) = lab.attach(attachment(a, 21, "web", Egress::None), &web);
+    let (other_handle, other_address) =
+        lab.attach(attachment(b, 22, "other", Egress::None), &other);
+    let machine = attachment(a, 23, "machine", Egress::None);
+    let assignment = machine.assignment;
+    let (handle, address) = lab.attach(machine, &workload);
+    assert_eq!(lab.run(Command::Ready(web_handle, true)), Outcome::Updated);
+
+    assert!(lab.driver.link_guest(other_handle, &web.ns()).is_err());
+    let link = lab.driver.link_guest(handle, &workload.ns()).unwrap();
+    assert_eq!(
+        (link.address, link.prefix, link.gateway),
+        (address, subnet.prefix, subnet.gateway())
+    );
+    assert_eq!(link.routes, []);
+    assert!(lab.driver.link_guest(handle, &workload.ns()).is_err());
+    boot(&workload, &system, &link);
+
+    assert!(system.ping(web_address), "the machine reaches a container");
+    assert!(web.ping(address), "a container reaches the machine");
+    assert_eq!(
+        lab.dns(&system, link.gateway, "web.cvl"),
+        web_address.to_string()
+    );
+    println!("native packet proof: a machine and a container reach each other");
+
+    // With a route everywhere, only the host keeps it in its project.
+    let gateway = link.gateway.to_string();
+    ip(&["-n", system.0, "route", "add", "default", "via", &gateway]);
+    assert!(!system.ping(other_address), "another project was reached");
+
+    let forged = Ipv4Addr::from(u32::from(subnet.base) + 29);
+    assert!(![address, web_address, link.gateway].contains(&forged));
+    let extra = format!("{forged}/{}", subnet.prefix);
+    ip(&["-n", system.0, "addr", "add", &extra, "dev", LINK]);
+    arp_probe(&system, &web, forged, web_address);
+    hardware_address(&system, [2, 0, 0, 0, 0, 1]);
+    assert!(
+        !system.ping(web_address),
+        "a forged hardware address passed"
+    );
+    hardware_address(&system, link.mac);
+    assert!(
+        system.ping(web_address),
+        "the machine's own address works again"
+    );
+    println!("native packet proof: a machine speaks only as itself");
+
+    assert_eq!(lab.run(Command::Fence(a, assignment)), Outcome::Fenced);
+    assert!(!system.ping(web_address), "a fenced machine sent a packet");
+    lab.detach(handle);
+    lab.detach(web_handle);
+    lab.detach(other_handle);
+    for network in [a, b] {
+        assert_eq!(lab.run(Command::Remove(network)), Outcome::Removed);
+    }
+}

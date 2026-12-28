@@ -8,6 +8,9 @@ mod linux {
     mod internet {
         include!("project_network_native/internet.rs");
     }
+    mod guest {
+        include!("project_network_native/guest.rs");
+    }
     use sha2::{Digest, Sha256};
     use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
@@ -21,6 +24,7 @@ mod linux {
     const CASE: &str = "single_node_project_packets";
     const ROUTED_CASE: &str = "two_host_project_packets";
     const INTERNET_CASE: &str = "internet_access_packets";
+    const GUEST_CASE: &str = "virtual_machine_packets";
     const FIXTURE: &str = "CNV_NETWORK_FIXTURE";
     const DNS: u16 = 53;
     const UPSTREAM: u16 = 5354;
@@ -1427,6 +1431,7 @@ mod linux {
             println!("{CASE}: test");
             println!("{ROUTED_CASE}: test");
             println!("{INTERNET_CASE}: test");
+            println!("{GUEST_CASE}: test");
             return;
         }
         if std::env::var_os(FIXTURE).is_none() {
@@ -1465,6 +1470,7 @@ mod linux {
                     (CASE, run as fn()),
                     (ROUTED_CASE, routed::run),
                     (INTERNET_CASE, internet::run),
+                    (GUEST_CASE, guest::run),
                 ] {
                     if name == case {
                         run();
@@ -1475,7 +1481,7 @@ mod linux {
             // own: the kernel removes the links of a deleted namespace some
             // time later, and the next case would still find them.
             cases if cases.iter().all(|case| !case.starts_with('-')) => {
-                for case in [CASE, ROUTED_CASE, INTERNET_CASE] {
+                for case in [CASE, ROUTED_CASE, INTERNET_CASE, GUEST_CASE] {
                     if !cases.is_empty() && !cases.iter().any(|name| name == case) {
                         continue;
                     }
