@@ -47,6 +47,7 @@ cleanup() {
   wait 2>/dev/null || true
   ip link del "$tag" 2>/dev/null || true
   nft delete table ip "$tag" 2>/dev/null || true
+  for way in -i -o; do iptables -D FORWARD $way "$tag" -j ACCEPT 2>/dev/null || true; done
   rm -rf --one-file-system "$scratch" || result=1
   exit "$result"
 }
@@ -72,6 +73,10 @@ table ip $tag {
   chain out { type nat hook postrouting priority 100; ip saddr $net.0/24 oifname != "$tag" masquerade; }
 }
 N
+# Docker drops what a bridge of somebody else forwards.
+if [[ $(iptables -S FORWARD 2>/dev/null || true) == *'-P FORWARD DROP'* ]]; then
+  for way in -i -o; do iptables -I FORWARD $way "$tag" -j ACCEPT; done
+fi
 machine() {
   local name=$1 address=$2 ns=$tag-$1 dir=$scratch/$1
   mkdir -p "$dir"/{state,run,queue,host/{images,volumes,mounts,sockets}}
