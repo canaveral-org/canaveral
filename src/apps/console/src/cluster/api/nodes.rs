@@ -21,6 +21,7 @@ use super::{
 use crate::model::{
     errors::{self, Wording},
     forms::{self, BudgetForm},
+    live::LiveState,
 };
 
 /// Reads one entity again.
@@ -173,12 +174,12 @@ pub fn create_join_token(
     let name = forms::optional_name(name);
     let roles = forms::optional_roles(roles)?;
     let lifetime = forms::lifetime(lifetime)?;
-    let material = material
-        .read(cx)
-        .state()
-        .loaded()
-        .cloned()
-        .ok_or(errors::NOT_LOADED)?;
+    let material = match material.read(cx).state() {
+        LiveState::Loaded(material) => material.clone(),
+        // Waiting does not help here, so it says what went wrong.
+        LiveState::Failed(wording) => return Err(wording.clone()),
+        _ => return Err(errors::NOT_LOADED),
+    };
     // The SDK reads the endpoints as socket addresses; the joining node
     // checks the authorities.
     let material = serde_json::to_value(material)

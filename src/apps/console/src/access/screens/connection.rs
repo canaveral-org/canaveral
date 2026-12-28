@@ -192,6 +192,10 @@ impl ConnectionScreen {
             self.used = used;
         }
         if signed_in {
+            if self.setting_up {
+                // The next account set up here is another person's.
+                self.display_name.clear(window, cx);
+            }
             self.setting_up = false;
             self.to_sign_in = false;
         }
