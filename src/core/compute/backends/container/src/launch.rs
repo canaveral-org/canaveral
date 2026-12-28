@@ -14,7 +14,8 @@ use uuid::Uuid;
 /// Why a service replica cannot be launched as specified.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LaunchRefusal {
-    /// Attached volume delivery is incomplete, or a member requests secrets or GPU memory.
+    /// Attached volume or model delivery is incomplete, or a member requests
+    /// secrets or GPU memory.
     AttachedInputs,
     /// The image a member names is not among the pulled images, by its key.
     ImageMissing(Uuid),
@@ -44,11 +45,28 @@ pub fn replica_spec_with_volumes(
     service: &ServiceSpec,
     images: &BTreeMap<Uuid, PulledImage>,
     process_limit: u32,
+    mounted: BTreeMap<Uuid, VolumeMount>,
+) -> Result<ReplicaSpec, LaunchRefusal> {
+    replica_spec_with_inputs(service, images, process_limit, mounted, BTreeMap::new())
+}
+
+/// As [`replica_spec_with_volumes`], with the directory bound for the AI model
+/// of each member that names one, by member name.
+pub fn replica_spec_with_inputs(
+    service: &ServiceSpec,
+    images: &BTreeMap<Uuid, PulledImage>,
+    process_limit: u32,
     mut mounted: BTreeMap<Uuid, VolumeMount>,
+    mut models: BTreeMap<String, VolumeMount>,
 ) -> Result<ReplicaSpec, LaunchRefusal> {
     let mut containers = Vec::with_capacity(service.containers.len());
     for member in &service.containers {
-        if !member.secrets.is_empty() || member.resources.gpu_memory_bytes != 0 {
+        let model = models.remove(&member.name);
+        if !member.secrets.is_empty()
+            || member.model.is_some() != model.is_some()
+            || !model.as_ref().is_none_or(VolumeMount::is_model)
+            || member.resources.gpu_memory_bytes != 0
+        {
             return Err(LaunchRefusal::AttachedInputs);
         }
         let mut destinations = BTreeSet::new();
@@ -132,11 +150,11 @@ pub fn replica_spec_with_volumes(
                     protocol: Protocol::Tcp,
                 })
                 .collect(),
-            volumes,
+            volumes: volumes.into_iter().chain(model).collect(),
             secrets: Vec::new(),
         });
     }
-    if !mounted.is_empty() {
+    if !mounted.is_empty() || !models.is_empty() {
         return Err(LaunchRefusal::AttachedInputs);
     }
     Ok(ReplicaSpec { containers })
@@ -147,8 +165,8 @@ mod tests {
     use super::*;
     use crate::registry::{fixture_image_with_process, ImageProcess, RegistryProject};
     use canaveral_domain::{
-        ImageRef, Resources, RestartPolicy, SecretRef, ServiceContainer, ServicePort,
-        ServiceVolumeRef,
+        ImageRef, Resources, RestartPolicy, SecretRef, ServiceContainer, ServiceModelRef,
+        ServicePort, ServiceVolumeRef,
     };
 
     const IMAGE: Uuid = Uuid::from_u128(7);
@@ -173,6 +191,7 @@ mod tests {
             command: None,
             args: Some(vec!["--port".into(), "8080".into()]),
             environment: None,
+            model: None,
         }
     }
 
@@ -329,12 +348,62 @@ mod tests {
         });
         let mut with_gpu = member("web");
         with_gpu.resources.gpu_memory_bytes = 1;
-        for member in [with_volume, with_secret, with_gpu] {
+        let mut with_model = member("web");
+        with_model.model = Some(ServiceModelRef {
+            id: Uuid::from_u128(5),
+        });
+        for member in [with_volume, with_secret, with_gpu, with_model] {
             assert_eq!(
                 replica_spec(&service(vec![member]), &BTreeMap::new(), 64).err(),
                 Some(LaunchRefusal::AttachedInputs)
             );
         }
+    }
+
+    #[test]
+    fn a_member_with_a_model_needs_exactly_its_own_directory() {
+        let plain = member("web");
+        let mut web = member("web");
+        web.model = Some(ServiceModelRef {
+            id: Uuid::from_u128(5),
+        });
+        let mount = |destination: &str, read_only| VolumeMount {
+            attachment: crate::AttachmentId(Uuid::from_u128(8).try_into().unwrap()),
+            destination: destination.into(),
+            read_only,
+        };
+        let launch = |member: &ServiceContainer, bound: &[(&str, VolumeMount)]| {
+            replica_spec_with_inputs(
+                &service(vec![member.clone()]),
+                &images(Ok(process())),
+                64,
+                BTreeMap::new(),
+                bound
+                    .iter()
+                    .map(|(name, mount)| ((*name).into(), mount.clone()))
+                    .collect(),
+            )
+        };
+        let own = mount(crate::MODEL_DIRECTORY, true);
+        let replica = launch(&web, &[("web", own.clone())]).unwrap();
+        assert_eq!(replica.containers[0].volumes, [own.clone()]);
+        for (member, bound) in [
+            (&web, vec![]),
+            (&web, vec![("other", own.clone())]),
+            (&web, vec![("web", mount(crate::MODEL_DIRECTORY, false))]),
+            (&web, vec![("web", mount("/models", true))]),
+            (&web, vec![("web", own.clone()), ("other", own.clone())]),
+            (&plain, vec![("web", own.clone())]),
+        ] {
+            assert_eq!(
+                launch(member, &bound).err(),
+                Some(LaunchRefusal::AttachedInputs)
+            );
+        }
+        // It is not a volume of the service, and it never stands in for one.
+        let bindings = [(None, "web", &own)];
+        let mounts = crate::attached_volumes::service_mounts(&service(vec![web]), bindings);
+        assert!(mounts.unwrap().is_empty());
     }
 
     #[test]

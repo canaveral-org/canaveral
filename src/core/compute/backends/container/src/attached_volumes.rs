@@ -1,4 +1,4 @@
-use crate::{ContainerSpec, VolumeMount};
+use crate::{ContainerSpec, VolumeMount, MODEL_DIRECTORY};
 use canaveral_domain::service_volume_destination_valid as destination_valid;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +25,9 @@ pub(crate) fn service_mounts<'a>(
     }
     let mut mounted = BTreeMap::new();
     for (volume, member, mount) in bindings {
+        if volume.is_none() && mount.is_model() {
+            continue;
+        }
         let id = volume.ok_or(Error::PrivateDirectory)?;
         if mount.read_only || requested.remove(&id) != Some((member, mount.destination.as_str())) {
             return Err(Error::PrivateDirectory);
@@ -50,7 +53,7 @@ pub(crate) fn matches(member: &ContainerSpec, bindings: &[DirectoryMount<'_>]) -
         && member.volumes.len() == bindings.len()
         && member.volumes.iter().zip(bindings).all(|(mount, binding)| {
             mount == binding.mount
-                && destination_valid(&mount.destination)
+                && (destination_valid(&mount.destination) || mount.is_model())
                 && destinations.insert(&mount.destination)
                 && attachments.insert(mount.attachment.0)
         })
@@ -272,7 +275,8 @@ mod linux {
             recorded: Option<&VolumeMount>,
             service_volume: Option<Uuid>,
         ) -> Result<VolumeMount, Error> {
-            if !destination_valid(destination) {
+            let model = read_only && service_volume.is_none() && destination == MODEL_DIRECTORY;
+            if !model && !destination_valid(destination) {
                 return Err(Error::PrivateDirectory);
             }
             let source = source_path(source)?;
@@ -335,7 +339,9 @@ mod linux {
                                 || (binding.member == pin.member
                                     && binding.mount.destination == pin.mount.destination)
                                 || binding.mount.attachment == pin.mount.attachment))
+                        // Any number of containers may read one model.
                         || (overlaps
+                            && !(binding.mount.is_model() && pin.mount.is_model())
                             && (*other == execution
                                 || !pin.mount.read_only
                                 || !binding.mount.read_only))
@@ -604,6 +610,7 @@ mod linux {
                     command: None,
                     args: None,
                     environment: None,
+                    model: None,
                 }],
                 stopped: false,
             };

@@ -879,6 +879,7 @@ components:
           host_project_network_limit,
           project_network_cleanup_pending,
           volume_host_mismatch,
+          model_not_ready,
           capacity_held,
           architecture_mismatch,
           insufficient_budget,

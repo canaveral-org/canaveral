@@ -231,6 +231,8 @@ pub(in crate::apply) fn host_request(
         Some(HostOutdated)
     } else if !network::mesh_admitted(reader, node, clock, gate)? {
         Some(MeshAdmissionMissing)
+    } else if !storage::models::on_node(reader, &value.spec.model_ids(), node.id)? {
+        Some(ModelNotReady)
     } else {
         None
     };

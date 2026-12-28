@@ -97,6 +97,7 @@ pub fn block_reason(reason: &PlacementBlockReason) -> String {
             "the project's network on the node is still being cleaned up"
         }
         VolumeHostMismatch => "its volumes are on another node",
+        ModelNotReady => "no node has its AI model yet",
         CapacityHeld => "the capacity it needs is held",
         ArchitectureMismatch => "no node has its architecture",
         InsufficientBudget => "no node has enough of its budget free",

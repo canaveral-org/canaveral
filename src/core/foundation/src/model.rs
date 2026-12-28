@@ -333,6 +333,7 @@ errors! {
     IngressClaimStale => ("ingress_claim_stale", 409, "Publication generation changed"),
     ModelInUse => ("model_in_use", 409, "A node still uses this model"),
     ModelRemoving => ("model_removing", 409, "This model is being removed"),
+    ModelUnresolved => ("model_unresolved", 409, "The installation has no model with the ID the service names"),
     ModelNotFound => ("model_not_found", 404, "The publisher does not offer this model and revision"),
     ModelPublisherUnavailable => ("model_publisher_unavailable", 503, "The model publisher gave no usable answer"),
     Internal => ("internal", 500, "Internal error"),

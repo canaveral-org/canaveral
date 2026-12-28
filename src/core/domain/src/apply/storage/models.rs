@@ -196,6 +196,46 @@ fn wanted(nodes: &[Uuid]) -> Decision<BTreeSet<Uuid>> {
     Ok(wanted)
 }
 
+/// Refuses a service that names a model this installation does not have or is
+/// about to delete.
+pub(in crate::apply) fn require(
+    reader: &impl Reader,
+    models: impl IntoIterator<Item = Uuid>,
+) -> Decision<()> {
+    for id in models {
+        match view(reader).get(&ModelKey(id))?.flatten() {
+            Some(Resource::Model(model)) if model.removing => {
+                return Err(ErrorCode::ModelRemoving.into())
+            }
+            Some(Resource::Model(_)) => {}
+            Some(_) => return Err(StoreError::Corrupt.into()),
+            None => return Err(ErrorCode::ModelUnresolved.into()),
+        }
+    }
+    Ok(())
+}
+
+/// Whether the node has a complete copy of every model and keeps it.
+pub(in crate::apply) fn on_node(
+    reader: &impl Reader,
+    models: &BTreeSet<Uuid>,
+    node_id: Uuid,
+) -> StorageResult<bool> {
+    for &id in models {
+        let ready = match view(reader).get(&ModelKey(id))?.flatten() {
+            Some(Resource::Model(model)) => model.copies.iter().any(|copy| {
+                copy.node_id == node_id && copy.progress == ModelProgress::Ready && !copy.removing
+            }),
+            Some(_) => return Err(StoreError::Corrupt),
+            None => false,
+        };
+        if !ready {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn require_node(reader: &impl Reader, id: Uuid) -> Decision<()> {
     match required(reader, obj(Collection::Nodes, id))? {
         Resource::Node(node) if node.cluster.state == NodeState::Active => Ok(()),

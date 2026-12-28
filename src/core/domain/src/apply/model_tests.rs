@@ -275,3 +275,117 @@ fn a_use_that_starts_during_a_release_blocks_no_other_change() {
     assert_eq!(f.remove(), Applied::Empty);
     assert!(f.model().unwrap().removing);
 }
+
+/// A service whose first container reads the model, in a project of its own.
+struct Reading {
+    f: Fixture,
+    owner: Actor,
+    object: Object,
+}
+
+impl Reading {
+    fn new(f: Fixture) -> Self {
+        let mut f = f;
+        let (owner, account) = put_person(&mut f.tx, 20, false);
+        let project = ProjectScope {
+            organisation_id: id(130),
+            project_id: id(131),
+        };
+        put_tenant(
+            &mut f.tx,
+            project,
+            &[(account, OrganisationRole::Owner, ProjectRole::Admin)],
+        );
+        let object = obj(
+            Collection::Permanent {
+                project,
+                resource_kind: PermanentKind::Service,
+            },
+            id(941),
+        );
+        Self { f, owner, object }
+    }
+
+    fn spec(model: Option<u128>) -> PermanentSpec {
+        let mut spec = permanent_tests::spec(PermanentKind::Service, 1);
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            unreachable!()
+        };
+        service.containers[0].model = model.map(|model| ServiceModelRef { id: id(model) });
+        spec
+    }
+
+    fn create(&mut self, model: Option<u128>) -> Applied {
+        let mutation = Mutation::CreatePermanent {
+            object: self.object,
+            spec: Box::new(Self::spec(model)),
+            manager: PermanentManager::Direct,
+        };
+        self.f.send(self.owner, None, mutation)
+    }
+
+    fn edit(&mut self, model: Option<u128>, replicas: u16) -> Applied {
+        let mut spec = Self::spec(model);
+        let PermanentConfig::Service(service) = &mut spec.workload else {
+            unreachable!()
+        };
+        service.replicas = replicas;
+        let version = self.stored().version;
+        let mutation = Mutation::EditPermanent {
+            object: self.object,
+            patch: serde_json::to_value(&spec).unwrap(),
+            manager: PermanentManager::Direct,
+        };
+        self.f.send(self.owner, Some(version), mutation)
+    }
+
+    fn stored(&self) -> PermanentResource {
+        match required(&self.f.tx, self.object) {
+            Ok(Resource::Permanent(value)) => *value,
+            other => panic!("expected a service, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_service_names_a_model_that_is_there_to_stay() {
+    let mut r = Reading::new(Fixture::new());
+    assert_eq!(
+        r.create(Some(MODEL)),
+        Applied::Rejected(ErrorCode::ModelUnresolved)
+    );
+    assert!(matches!(r.create(None), Applied::Resource(_)));
+    assert_eq!(
+        r.edit(Some(MODEL), 1),
+        Applied::Rejected(ErrorCode::ModelUnresolved)
+    );
+
+    let mut r = Reading::new(Fixture::with_model());
+    r.f.report(SECOND, held(ModelProgress::Ready, false));
+    r.f.remove();
+    assert_eq!(
+        r.create(Some(MODEL)),
+        Applied::Rejected(ErrorCode::ModelRemoving)
+    );
+}
+
+#[test]
+fn a_service_whose_model_is_gone_still_takes_other_edits() {
+    let mut r = Reading::new(Fixture::with_model());
+    assert!(matches!(r.create(Some(MODEL)), Applied::Resource(_)));
+    r.f.remove();
+    for node in [CONTROL, SECOND] {
+        r.f.report(node, ModelReport::Gone);
+    }
+    assert_eq!(r.f.model(), None);
+    assert!(matches!(r.edit(Some(MODEL), 1), Applied::Resource(_)));
+    assert_eq!(
+        r.edit(Some(MODEL + 5), 1),
+        Applied::Rejected(ErrorCode::ModelUnresolved)
+    );
+    assert!(matches!(r.edit(None, 1), Applied::Resource(_)));
+    assert_eq!(
+        r.edit(Some(MODEL), 1),
+        Applied::Rejected(ErrorCode::ModelUnresolved)
+    );
+}

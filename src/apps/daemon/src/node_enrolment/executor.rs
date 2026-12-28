@@ -2115,6 +2115,7 @@ pub(super) mod tests {
             command: Some(vec!["/bin/sh".into()]),
             args: None,
             environment: None,
+            model: None,
         });
         assert!(queue.intent(&substituted).is_err());
     }

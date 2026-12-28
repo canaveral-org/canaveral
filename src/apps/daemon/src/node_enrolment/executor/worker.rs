@@ -15,6 +15,7 @@ use std::{
 
 mod driver;
 mod ingress;
+mod models;
 mod routed;
 mod volumes;
 use driver::{ContainerDriver, Phase};
@@ -1635,9 +1636,13 @@ impl Host {
         binding: &mut ss::DriverBinding<'_, ContainerDriver, ss::FileStore>,
         launch: &LaunchClock,
     ) -> Result<(), Failure> {
-        let (spec, images) = self
-            .io
-            .block_on(self.pull(intent, scope, driver.execution))?;
+        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
+            return Err(local("host_executor_workload_unsupported"));
+        };
+        let models = self.mount_models(service, scope, driver.execution, private)?;
+        let (spec, images) =
+            self.io
+                .block_on(self.pull(intent, service, scope, driver.execution, models))?;
         launch.reached("images_pulled");
         // Unpack before taking the runtime that every other execution needs
         // to observe its task: create then finds the images ready. The first
@@ -2214,12 +2219,11 @@ impl Host {
     async fn pull(
         &self,
         intent: &Intent,
+        service: &ServiceSpec,
         scope: registry::RegistryProject,
         execution: containers::Execution,
+        models: models::Mounts,
     ) -> Result<(containers::ReplicaSpec, Vec<registry::PulledImage>), Failure> {
-        let PermanentConfig::Service(service) = &intent.dispatch.spec.workload else {
-            return Err(local("host_executor_workload_unsupported"));
-        };
         // Only the local storage host can supply these pins. Release the
         // shared runtime before registry I/O and keep the IDs across retries.
         let mounted = if service
@@ -2247,11 +2251,12 @@ impl Host {
         // not yet pulled, so each image is pulled only once every earlier
         // member has been checked.
         let replica = loop {
-            match containers::launch::replica_spec_with_volumes(
+            match containers::launch::replica_spec_with_inputs(
                 service,
                 &pulled,
                 self.settings.process_limit,
                 mounted.clone(),
+                models.clone(),
             ) {
                 Ok(replica) => break replica,
                 Err(containers::launch::LaunchRefusal::ImageMissing(image)) => {
@@ -2569,7 +2574,14 @@ impl recovery::Cleanup<network::AttachmentHandle> for Cleanup<'_> {
             }
             private_file::remove_durable(&namespace).map_err(engine_unavailable)?;
         }
-        Ok(())
+        // A start that was refused before create still pins its directories.
+        self.host
+            .runtime
+            .try_lock()
+            .map_err(engine_unavailable)?
+            .discard_unused_directory_bindings(self.execution)
+            .map_err(engine_unavailable)?;
+        self.host.release_models(self.execution, self.private)
     }
 }
 

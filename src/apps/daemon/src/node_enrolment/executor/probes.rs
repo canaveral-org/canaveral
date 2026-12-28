@@ -173,6 +173,30 @@ fn report_window_ns(check: &HealthCheck) -> u64 {
         .saturating_mul(1_000_000_000)
 }
 
+/// One HTTP request for a health path. The path was checked when the service
+/// was accepted, so it cannot end the request line.
+#[cfg(any(target_os = "linux", test))]
+fn http_question(target: std::net::SocketAddr, path: &str) -> String {
+    format!(
+        "GET {path} HTTP/1.1\r\nHost: {target}\r\nUser-Agent: canaveral-health-check\r\n\
+         Accept: */*\r\nConnection: close\r\n\r\n"
+    )
+}
+
+/// Whether an HTTP answer has a 2xx status. `None` asks for more bytes.
+#[cfg(any(target_os = "linux", test))]
+fn http_healthy(reply: &[u8]) -> Option<bool> {
+    const FORM: &[u8] = b"HTTP/1.x 2xx";
+    let fits = FORM.iter().zip(reply).all(|(form, byte)| match form {
+        b'x' => byte.is_ascii_digit(),
+        form => form == byte,
+    });
+    if !fits {
+        return Some(false);
+    }
+    (reply.len() >= FORM.len()).then_some(true)
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
@@ -187,6 +211,7 @@ mod linux {
     struct Check {
         ordinal: u16,
         port: u16,
+        path: Option<String>,
         interval: Duration,
         timeout: Duration,
         next: Instant,
@@ -229,6 +254,7 @@ mod linux {
                 checks.push(Check {
                     ordinal: u16::try_from(index).expect("replica member ordinal"),
                     port: port.port,
+                    path: check.path.clone(),
                     interval: Duration::from_secs(check.interval_seconds.into()),
                     timeout: Duration::from_secs(check.timeout_seconds.into()),
                     next: Instant(0),
@@ -326,6 +352,7 @@ mod linux {
                 let namespace = Arc::clone(&self.namespace);
                 let target = SocketAddr::from((self.address, check.port));
                 let timeout = check.timeout;
+                let path = check.path.clone();
                 let container = check.ordinal;
                 check.next = Instant(now.0.saturating_add(check.interval.as_nanos() as u64));
                 let clock = queue.clock.clone().ok_or_else(crypto_error)?;
@@ -344,9 +371,9 @@ mod linux {
                             runtime.block_on(async {
                                 tokio::select! {
                                     _ = cancelled => Err(("cancelled", None)),
-                                    connected = tokio::time::timeout(timeout, tokio::net::TcpStream::connect(target)) => {
-                                        connected.map_err(|_| ("connect_timeout", None))?
-                                            .map_err(|error| ("tcp_connect", error.raw_os_error()))
+                                    answered = tokio::time::timeout(timeout, answers(target, path.as_deref())) => {
+                                        answered.map_err(|_| ("answer_timeout", None))?
+                                            .map_err(|error| ("no_answer", error.raw_os_error()))
                                     }
                                 }
                             })
@@ -354,7 +381,7 @@ mod linux {
                         let passed = match connect() {
                             Ok(_) => true,
                             Err((stage, errno)) => {
-                                tracing::debug!(container, stage, errno, "service TCP probe failed");
+                                tracing::debug!(container, stage, errno, "service health check failed");
                                 false
                             }
                         };
@@ -367,6 +394,29 @@ mod linux {
                 queue.save_live(intent.dispatch.work, "probes", &self.journal)?;
             }
             Ok(())
+        }
+    }
+
+    /// Connects, and with a path also waits for a 2xx answer to it.
+    async fn answers(target: SocketAddr, path: Option<&str>) -> std::io::Result<()> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(target).await?;
+        let Some(path) = path else {
+            return Ok(());
+        };
+        stream
+            .write_all(http_question(target, path).as_bytes())
+            .await?;
+        let mut reply = Vec::new();
+        loop {
+            match http_healthy(&reply) {
+                Some(true) => return Ok(()),
+                Some(false) => return Err(std::io::ErrorKind::InvalidData.into()),
+                None if stream.read_buf(&mut reply).await? == 0 => {
+                    return Err(std::io::ErrorKind::UnexpectedEof.into())
+                }
+                None => {}
+            }
         }
     }
 
@@ -406,6 +456,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_http_check_asks_for_its_path_and_wants_a_success() {
+        let target = "10.0.0.2:8080".parse().unwrap();
+        let question = http_question(target, "/health?full=1");
+        assert!(question.starts_with("GET /health?full=1 HTTP/1.1\r\nHost: 10.0.0.2:8080\r\n"));
+        assert!(question.ends_with("\r\n\r\n") && question.matches("\r\n\r\n").count() == 1);
+
+        for (reply, healthy) in [
+            ("HTTP/1.1 200 OK\r\n", Some(true)),
+            ("HTTP/1.0 204", Some(true)),
+            // The port is open while the program still loads.
+            ("HTTP/1.1 503 Service Unavailable\r\n", Some(false)),
+            ("HTTP/1.1 301 Moved\r\n", Some(false)),
+            ("SSH-2.0-server\r\n", Some(false)),
+            ("", None),
+            ("HTTP/1.1 2", None),
+        ] {
+            assert_eq!(http_healthy(reply.as_bytes()), healthy, "{reply:?}");
+        }
+    }
+
+    #[test]
     fn durable_probe_waits_for_started_and_does_not_repeat_after_restart_or_unknown() {
         let (subject, mut dispatch) = super::super::tests::fixture();
         let work = dispatch.work;
@@ -429,6 +500,7 @@ mod tests {
                 timeout_seconds: 1,
                 failure_threshold: 1,
                 success_threshold: 2,
+                path: None,
             }),
             restart_policy: RestartPolicy::Never,
             volumes: Vec::new(),
@@ -436,6 +508,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            model: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -545,6 +618,7 @@ mod tests {
                 timeout_seconds: 1,
                 failure_threshold: 1,
                 success_threshold: 2,
+                path: None,
             }),
             restart_policy: RestartPolicy::Never,
             volumes: Vec::new(),
@@ -552,6 +626,7 @@ mod tests {
             command: None,
             args: None,
             environment: None,
+            model: None,
         });
         let path = crate::node_enrolment::private_scratch();
         let queue = Queue::open_with_clock(path.path().join("queue"), subject, None).unwrap();
@@ -636,6 +711,7 @@ mod tests {
                     timeout_seconds: *timeout,
                     failure_threshold: 1,
                     success_threshold: 2,
+                    path: None,
                 }),
                 restart_policy: RestartPolicy::Never,
                 volumes: Vec::new(),
@@ -643,6 +719,7 @@ mod tests {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
             });
         }
         let path = crate::node_enrolment::private_scratch();

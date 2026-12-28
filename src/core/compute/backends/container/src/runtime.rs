@@ -522,6 +522,25 @@ impl Runtime {
         )
     }
 
+    /// Pin the directory with the files of a container's AI model. It always
+    /// appears read-only at [`MODEL_DIRECTORY`](crate::MODEL_DIRECTORY).
+    #[cfg(target_os = "linux")]
+    pub fn bind_model_directory(
+        &mut self,
+        project: RegistryProject,
+        execution: Execution,
+        member: &MemberName,
+        source: &Path,
+    ) -> Result<VolumeMount, Error> {
+        self.pin_directory(
+            project,
+            execution,
+            member,
+            crate::MODEL_DIRECTORY,
+            (source, true, None),
+        )
+    }
+
     #[cfg(target_os = "linux")]
     fn pin_directory(
         &mut self,

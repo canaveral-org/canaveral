@@ -1,6 +1,6 @@
 //! What a service container runs: its image and its environment variables.
 
-use crate::{RegistryImageDescriptor, ServiceSpec};
+use crate::{HealthCheck, RegistryImageDescriptor, ServiceSpec};
 use canaveral_domain_foundation::{Fingerprint, ImageRef};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -21,8 +21,17 @@ pub const MAX_ENVIRONMENT_BYTES: usize = 16 * 1024;
 pub const SERVICE_IMAGE_FEATURE: &str = "service_image";
 /// A host with this feature passes a service's own environment variables.
 pub const SERVICE_ENVIRONMENT_FEATURE: &str = "service_environment";
+/// A host with this feature asks an HTTP path for a service's health.
+pub const SERVICE_HTTP_CHECK_FEATURE: &str = "service_http_check";
+/// A host with this feature gives a container the files of an AI model.
+pub const SERVICE_MODEL_FEATURE: &str = "service_model";
 /// The spec features this version's host executor carries out in full.
-pub const SERVICE_FEATURES: [&str; 2] = [SERVICE_ENVIRONMENT_FEATURE, SERVICE_IMAGE_FEATURE];
+pub const SERVICE_FEATURES: [&str; 4] = [
+    SERVICE_ENVIRONMENT_FEATURE,
+    SERVICE_HTTP_CHECK_FEATURE,
+    SERVICE_IMAGE_FEATURE,
+    SERVICE_MODEL_FEATURE,
+];
 
 /// The image of one service container.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -300,15 +309,30 @@ impl ServiceSpec {
             .iter()
             .flat_map(|container| {
                 let image = matches!(container.image, ServiceImage::Registry(_));
+                let http = |check: &HealthCheck| check.path.is_some();
                 [
                     image.then_some(SERVICE_IMAGE_FEATURE),
                     container
                         .environment
                         .is_some()
                         .then_some(SERVICE_ENVIRONMENT_FEATURE),
+                    container
+                        .health_check
+                        .as_ref()
+                        .is_some_and(http)
+                        .then_some(SERVICE_HTTP_CHECK_FEATURE),
+                    container.model.is_some().then_some(SERVICE_MODEL_FEATURE),
                 ]
             })
             .flatten()
+            .collect()
+    }
+
+    /// The AI models that a machine must hold to run this service.
+    pub fn model_ids(&self) -> BTreeSet<Uuid> {
+        self.containers
+            .iter()
+            .filter_map(|container| container.model.map(|model| model.id))
             .collect()
     }
 
@@ -329,6 +353,10 @@ impl ServiceSpec {
             }
             .into();
             container.environment = None;
+            container.model = None;
+            if let Some(check) = &mut container.health_check {
+                check.path = None;
+            }
         }
         service
     }

@@ -1126,6 +1126,10 @@ fn known(code: &ErrorCode) -> Option<Wording> {
             "This model is being removed.",
             "Wait until it is gone, then add it again.",
         ),
+        ModelUnresolved => w(
+            "This installation does not have the model that the service names.",
+            "Add the model first, or choose another one.",
+        ),
         ModelNotFound => w(
             "The publisher does not offer this model and revision.",
             "Check the name, including its capitals, and the full commit.",

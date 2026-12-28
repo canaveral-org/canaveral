@@ -41,6 +41,7 @@ async fn offer_service(
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
             }],
             stopped: false,
         }),

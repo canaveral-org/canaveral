@@ -783,6 +783,7 @@ async fn run(case: Case) {
                                 interval_seconds: 5,
                                 timeout_seconds: 1,
                                 success_threshold: 2,
+                                path: None,
                                 failure_threshold: 1,
                             }),
                             restart_policy: if managed {
@@ -1557,6 +1558,7 @@ async fn run(case: Case) {
                         STEADY_SECONDS.to_string(),
                     ]),
                     environment: None,
+                    model: None,
                 }],
                 stopped: false,
             }),

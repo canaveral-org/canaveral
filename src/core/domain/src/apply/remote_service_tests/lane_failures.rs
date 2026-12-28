@@ -87,6 +87,7 @@ fn serve(tx: &mut MemoryTransaction, service: Object, probed: bool) {
         interval_seconds: 1,
         timeout_seconds: 1,
         success_threshold: 1,
+        path: None,
         failure_threshold: 1,
     });
     for index in [

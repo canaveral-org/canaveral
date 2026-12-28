@@ -2608,6 +2608,7 @@ pub(super) fn prepare_under(
         {
             return Err(ErrorCode::AlreadyExists.into());
         }
+        storage::models::require(reader, spec.model_ids())?;
         update_quota(&mut plan, reader, quota, project, None, Some(spec))?;
         storage::update_references(
             &mut plan,
@@ -2732,6 +2733,16 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
+            // Likewise for an AI model or an HTTP health path before schema 67.
+            if !rules.service_models()
+                && matches!(&spec.workload, PermanentConfig::Service(service)
+                if service.containers.iter().any(|member| {
+                    member.model.is_some()
+                        || member.health_check.as_ref().is_some_and(|check| check.path.is_some())
+                }))
+            {
+                return Err(ErrorCode::InvalidRequest.into());
+            }
             // Before schema 66, so was a route's HTTP redirect choice.
             if !rules.route_redirects()
                 && matches!(
@@ -2760,6 +2771,9 @@ pub(super) fn prepare_under(
                 return Err(ErrorCode::PermanentManagementConflict.into());
             }
             if value.spec != spec {
+                // A service whose model is gone can still be stopped or edited.
+                let known = value.spec.model_ids();
+                storage::models::require(reader, spec.model_ids().difference(&known).copied())?;
                 let previous_count = value.spec.replica_count();
                 let next_count = spec.replica_count();
                 let count_only = value.spec.with_replica_count(next_count)

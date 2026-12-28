@@ -1649,6 +1649,7 @@ fn permanent_spec(kind: PermanentKind) -> PermanentSpec {
                 command: None,
                 args: None,
                 environment: None,
+                model: None,
             }],
             stopped: false,
         }),

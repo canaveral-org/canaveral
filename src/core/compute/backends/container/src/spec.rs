@@ -271,6 +271,16 @@ pub struct VolumeMount {
     pub read_only: bool,
 }
 
+/// Where a container finds the files of its AI model. No volume can be mounted
+/// there or above it.
+pub const MODEL_DIRECTORY: &str = "/run/model";
+
+impl VolumeMount {
+    pub(crate) fn is_model(&self) -> bool {
+        self.read_only && self.destination == MODEL_DIRECTORY
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SecretReference {
     pub secret: SecretId,
