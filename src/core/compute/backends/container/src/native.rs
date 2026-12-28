@@ -295,7 +295,7 @@ impl Engine for Native {
             .filter(|member| !member.volumes.is_empty())
             .map(|member| {
                 let id = target.object(&member.name);
-                let spec = self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?;
+                let spec = self.member_spec(target, member, &id, oci::Rendering::CURRENT)?;
                 Ok((member.name.clone(), Sha256::digest(spec).into()))
             })
             .collect()
@@ -633,17 +633,17 @@ fn matches_member_spec(
     Ok(actual == render()?)
 }
 
-/// Whether `actual` is the spec this release writes for a member, or the one
-/// the previous release wrote. Without the second, an upgraded host would
-/// read its own earlier containers as foreign and never remove them.
+/// Whether `actual` is a description of this member that this release or an
+/// earlier one wrote. Without the earlier ones, an upgraded host would read
+/// its own running containers as foreign and never stop or remove them.
 fn matches_rendered_spec(
     actual: &[u8],
     recorded: Option<&[u8; 32]>,
     cleanup: bool,
-    render: impl Fn(oci::Sockets) -> Result<Vec<u8>, Error>,
+    render: impl Fn(oci::Rendering) -> Result<Vec<u8>, Error>,
 ) -> Result<bool, Error> {
-    for sockets in [oci::Sockets::TcpAndUdp, oci::Sockets::AnyProtocol] {
-        if matches_member_spec(actual, recorded, cleanup, || render(sockets))? {
+    for rendering in oci::Rendering::ALL {
+        if matches_member_spec(actual, recorded, cleanup, || render(rendering))? {
             return Ok(true);
         }
     }
@@ -652,15 +652,10 @@ fn matches_rendered_spec(
 
 #[cfg(test)]
 #[test]
-fn containers_of_the_previous_release_stay_owned_after_an_upgrade() {
-    let render = |sockets| {
-        Ok(match sockets {
-            oci::Sockets::TcpAndUdp => b"current".to_vec(),
-            oci::Sockets::AnyProtocol => b"previous".to_vec(),
-        })
-    };
+fn containers_of_an_earlier_release_stay_owned_after_an_upgrade() {
+    let render = |rendering: oci::Rendering| Ok(format!("{rendering:?}").into_bytes());
     for cleanup in [false, true] {
-        for owned in ["current", "previous"] {
+        for owned in ["LowPorts", "TcpAndUdp", "AnyProtocol"] {
             assert!(matches_rendered_spec(owned.as_bytes(), None, cleanup, render).unwrap());
         }
         assert!(!matches_rendered_spec(b"foreign", None, cleanup, render).unwrap());
@@ -668,7 +663,7 @@ fn containers_of_the_previous_release_stay_owned_after_an_upgrade() {
     // A recorded digest still decides cleanup alone.
     let recorded: [u8; 32] = Sha256::digest(b"recorded").into();
     assert!(matches_rendered_spec(b"recorded", Some(&recorded), true, render).unwrap());
-    assert!(!matches_rendered_spec(b"previous", Some(&recorded), true, render).unwrap());
+    assert!(!matches_rendered_spec(b"AnyProtocol", Some(&recorded), true, render).unwrap());
 }
 
 #[cfg(test)]
@@ -907,7 +902,7 @@ impl Native {
             &spec.value,
             target.directory_spec_digests.get(&member.name),
             cleanup,
-            |sockets| self.member_spec(target, member, id, sockets),
+            |rendering| self.member_spec(target, member, id, rendering),
         )
     }
 
@@ -916,7 +911,7 @@ impl Native {
         target: &Target<'_>,
         member: &ContainerSpec,
         id: &str,
-        sockets: oci::Sockets,
+        rendering: oci::Rendering,
     ) -> Result<Vec<u8>, Error> {
         oci::spec(
             member,
@@ -924,7 +919,7 @@ impl Native {
             &target.execution.owner(),
             target.network,
             &self.directory_mounts(target, member)?,
-            sockets,
+            rendering,
         )
     }
 
@@ -1257,7 +1252,7 @@ impl Native {
                 }),
                 spec: Some(w::Any {
                     type_url: oci::SPEC_TYPE.into(),
-                    value: self.member_spec(target, member, &id, oci::Sockets::TcpAndUdp)?,
+                    value: self.member_spec(target, member, &id, oci::Rendering::CURRENT)?,
                 }),
                 snapshotter: SNAPSHOTTER.into(),
                 snapshot_key: id,

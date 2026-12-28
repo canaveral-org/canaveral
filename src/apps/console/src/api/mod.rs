@@ -29,6 +29,8 @@ mod permanent;
 mod places;
 #[path = "../access/api/profiles.rs"]
 mod profiles;
+#[path = "../project_canvas/api/write.rs"]
+mod project_canvas;
 #[path = "../access/api/sign_in.rs"]
 mod sign_in;
 
@@ -55,7 +57,7 @@ pub use ingress::{
 };
 pub use live::{Live, WithSpec};
 pub use local_ports::{close_local_port, open_local_port, LocalPortState, LocalPorts};
-pub use map::{cluster_work, node_metrics, node_usages};
+pub use map::{cluster_work, node_metrics, node_usages, service_uses};
 pub use mutations::{MutationId, MutationState, Mutations};
 pub use nodes::{
     create_join_token, edit_node, manage_control, remove_node, revoke_join_token, rotate_identity,
@@ -66,6 +68,7 @@ pub use permanent::{
     create_from_json, create_route, create_service, create_vm, delete, edit_container,
     edit_from_json, edit_route, edit_size, edit_vm, manage, set_stopped, spec_text, Kind, Place,
 };
+pub use project_canvas::place_blocks;
 
 use crate::{
     bridge,
