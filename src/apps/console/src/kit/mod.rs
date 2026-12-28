@@ -49,7 +49,7 @@ pub use cards::{
 pub use charts::{chip, copies, count, joined, meter, ring, sparkline};
 pub use gpui_kit::component::IconName as Icon;
 pub use look::{kind_color, palette, status, symbol_tile, Symbol};
-pub use miniature::miniature;
+pub use miniature::{miniature, Picture};
 
 pub use colors::colors;
 

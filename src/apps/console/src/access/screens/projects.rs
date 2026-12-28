@@ -13,7 +13,7 @@ use gpui_kit::{
 
 use crate::{
     api::{self, live, Live, ProjectLists, Session},
-    kit::{self, MainAction, Symbol},
+    kit::{self, MainAction, Picture, Symbol},
     model::{live::LiveState, look::Tone, route::Route, text, text::projects as words},
     project_canvas::outline::Outline,
 };
@@ -224,7 +224,11 @@ impl ProjectsScreen {
             .children(health.map(|health| kit::quiet(health, cx)));
         let mut inside = Vec::new();
         if looked_into {
-            let picture = outline.map(|outline| outline.miniature.clone());
+            let picture = match read {
+                Some(Some(outline)) => Picture::Of(outline.miniature.clone()),
+                Some(None) => Picture::Locked,
+                None => Picture::Unknown,
+            };
             inside.push(kit::miniature(picture, cx).into_any_element());
         }
         inside.push(

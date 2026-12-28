@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use super::{
     cards::outline,
-    look::{hsla, kind_color, palette, Symbol},
+    look::{hsla, kind_color, palette, symbol_tile, Symbol},
 };
 use crate::model::look::{Miniature, Tone};
 
@@ -22,10 +22,19 @@ const APART: f32 = 12.;
 /// The size of a name. A block too small for it goes without.
 const LETTERS: f32 = 10.;
 
-/// `map` in the space of a card. While it is not known the space stays empty,
-/// so nothing moves once it is, and a project with nothing in it shows where
-/// its blocks will be.
-pub fn miniature(map: Option<Miniature>, cx: &App) -> impl IntoElement {
+/// What a card has a picture of.
+pub enum Picture {
+    /// It is not known yet, or could not be read.
+    Unknown,
+    /// This person may not see what is in it.
+    Locked,
+    Of(Miniature),
+}
+
+/// A picture in the space of a card. While it is not known the space stays
+/// empty, so nothing moves once it is, and a project with nothing in it shows
+/// where its blocks will be.
+pub fn miniature(picture: Picture, cx: &App) -> impl IntoElement {
     let frame = div()
         .flex()
         .items_center()
@@ -35,10 +44,11 @@ pub fn miniature(map: Option<Miniature>, cx: &App) -> impl IntoElement {
         .rounded(px(6.))
         .overflow_hidden()
         .bg(hsla(palette(cx).canvas));
-    match map {
-        None => frame,
-        Some(map) if map.blocks.is_empty() => frame.child(outline(Symbol::Projects, cx)),
-        Some(map) => frame.child(
+    match picture {
+        Picture::Unknown => frame,
+        Picture::Locked => frame.child(symbol_tile(Symbol::Locked, cx)),
+        Picture::Of(map) if map.blocks.is_empty() => frame.child(outline(Symbol::Projects, cx)),
+        Picture::Of(map) => frame.child(
             gpui_kit::canvas(
                 |_, _, _| (),
                 move |bounds, (), window, cx| paint(&map, bounds, window, cx),
