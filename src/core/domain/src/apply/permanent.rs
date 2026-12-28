@@ -2818,7 +2818,7 @@ pub(super) fn prepare_under(
             {
                 return Err(ErrorCode::InvalidRequest.into());
             }
-            // Likewise for `internetAccess` before schema 70.
+            // Likewise for `internetAccess` before schema 71.
             if kind == PermanentKind::Service
                 && !rules.service_internet()
                 && merged.pointer("/workload/config/internetAccess").is_some()

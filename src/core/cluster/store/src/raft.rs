@@ -1583,7 +1583,7 @@ struct RuleCommand {
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum EncodedCommand {
-    // Schema 70 recognizes the internet access of a service in raw patches.
+    // Schema 71 recognizes the internet access of a service in raw patches.
     ServiceInternet {
         service_internet: RuleCommand,
     },

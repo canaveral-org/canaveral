@@ -480,10 +480,13 @@ fn volume_tone(volume: &VolumeResource) -> Tone {
             DetachUnconfirmed | Unavailable | EngineRefused | StaleCopy
         )
     };
+    let busy = |condition: &VolumeCondition| !matches!(condition, ManagementDrift | NearlyFull);
     if volume.conditions.iter().any(broken) {
         Tone::Danger
-    } else if !volume.conditions.is_empty() || volume.state == VolumeState::Deleting {
+    } else if volume.conditions.iter().any(busy) || volume.state == VolumeState::Deleting {
         Tone::Busy
+    } else if volume.conditions.contains(&NearlyFull) {
+        Tone::Warning
     } else if volume.observed.is_some() {
         Tone::Active
     } else {
@@ -966,7 +969,8 @@ pub(crate) mod tests {
             "id": id, "version": 1, "generation": 1, "state": "desired", "conditions": [],
             "project": { "organisationId": ONE, "projectId": ONE },
             "observed": { "attached": true, "copyId": ONE },
-            "spec": { "sizeBytes": 1 << 30, "placement": placement },
+            "managedBy": { "kind": "direct" }, "drift": null, "usage": null,
+            "spec": { "name": "data", "sizeBytes": 1 << 30, "placement": placement },
         }))
         .unwrap()
     }
