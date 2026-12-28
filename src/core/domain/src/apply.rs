@@ -958,7 +958,7 @@ impl CommandRules {
 
     /// Whether a drain accepts a host that runs more than VMs.
     fn drains_services(self) -> bool {
-        self == Self::HostDrain
+        matches!(self, Self::HostDrain | Self::LevelOrder)
     }
 
     fn route_redirects(self) -> bool {
