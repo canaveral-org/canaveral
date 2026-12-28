@@ -6,6 +6,7 @@ mod disk;
 mod journal;
 pub mod models;
 mod origin;
+pub mod release;
 #[cfg(test)]
 mod tests;
 

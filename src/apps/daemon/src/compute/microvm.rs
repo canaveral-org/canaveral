@@ -7,8 +7,8 @@ use canaveral_domain::{
     NodeActor, ProjectScope, Timestamp, Version, WorkloadKind,
 };
 use canaveral_vm::{
-    Architecture, Boot, ContinuousInstant, Driver, DriverError, InstanceHandle, Network, Probe,
-    RunRef, StopOutcome, SupervisorToken, VmSpec, VmState,
+    Architecture, Boot, Driver, DriverError, InstanceHandle, Network, Probe, RunRef, StopOutcome,
+    SupervisorToken, VmSpec, VmState,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -23,6 +23,11 @@ use std::{
     time::Duration,
 };
 use uuid::Uuid;
+
+pub use canaveral_vm::ContinuousInstant;
+
+#[cfg(target_os = "linux")]
+pub mod host;
 
 const MIB: u64 = 1 << 20;
 /// How long a guest may take from its start until its agent answers.
