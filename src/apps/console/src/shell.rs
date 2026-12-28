@@ -460,6 +460,8 @@ impl Shell {
                         // A canvas reaches the edges and moves by itself. The
                         // form keeps its buttons in sight below what moves.
                         Route::ProjectCanvas(..) | Route::NewService(..) => content,
+                        // The map and the panel beside it each scroll by themselves.
+                        Route::Nodes | Route::Node(_) => content,
                         _ => kit::scrolling(
                             SharedString::from(format!("{route:?}")),
                             div().p_6().child(content),
