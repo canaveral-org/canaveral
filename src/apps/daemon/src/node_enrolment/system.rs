@@ -7,7 +7,7 @@
 //! the connection; the machine then tries again later.
 
 use super::*;
-use canaverald::node_system::{ask, Answer, AskFailure, Hub, System, ANSWER_BYTES};
+use canaverald::node_system::{ask, Answer, AskFailure, Hub, System, ANSWER_BYTES, LONGEST_CALL};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::{collections::BTreeSet, future::Future};
 
@@ -18,6 +18,10 @@ const AGAIN: Duration = Duration::from_secs(2);
 /// Between two attempts when nobody answered, or when this machine has no
 /// system that Canaveral manages.
 const IDLE: Duration = Duration::from_secs(30);
+/// Control closes the connection after this time, so an answer has to be there
+/// before it, with a moment for the way.
+const _: () =
+    assert!(LONGEST_CALL.as_secs() < DEADLINE.as_secs() - control::HANDSHAKE_TIMEOUT.as_secs());
 /// Stays well below the age at which a report is no longer current.
 const STATUS_KEPT: Duration = Duration::from_secs(20);
 
@@ -42,7 +46,7 @@ pub(super) async fn serve(
         return Ok(());
     };
     let answer: Answer = read_frame(stream, ANSWER_BYTES).await?;
-    if matches!(answer, Answer::Status(_)) {
+    if !answer.valid(&job.request) {
         return Err(crypto_error());
     }
     let _ = job.answer.send(answer);
@@ -100,10 +104,13 @@ impl<'a> Machine<'a> {
     /// What the machine said, or nothing when it may have done the request
     /// without saying so.
     async fn carry_out(&self, request: Asked) -> Option<Answer> {
-        tracing::info!(?request, "passing a request to the operating system");
+        let looks = request.looks();
+        if !looks {
+            tracing::info!(?request, "passing a request to the operating system");
+        }
         let answer = ask(self.socket, request).await;
         // The next report shows what the request changed.
-        {
+        if !looks {
             let mut kept = self.kept.lock().expect("machine status");
             kept.changes += 1;
             kept.status = None;
@@ -230,8 +237,12 @@ pub(super) async fn exchange(
     if matches!(request, Asked::Status {}) {
         return Err(crypto_error());
     }
-    let answer = machine.carry_out(request).await.ok_or_else(crypto_error)?;
-    write_frame(stream, &answer, ANSWER_BYTES).await
+    match machine.carry_out(request).await {
+        Some(answer) => write_frame(stream, &answer, ANSWER_BYTES).await,
+        // The end of the call says that there is no answer. The call itself
+        // went well, so the next one follows soon.
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -306,7 +317,9 @@ mod tests {
             };
             let report = system();
             let calling = async {
-                let _ = exchange(&mut client, &Machine::new(&socket), &report).await;
+                // Also without an answer, so that the next call follows soon.
+                let called = exchange(&mut client, &Machine::new(&socket), &report).await;
+                assert!(called.is_ok());
                 drop(client);
             };
             let (heard, asked, (), ()) = tokio::join!(

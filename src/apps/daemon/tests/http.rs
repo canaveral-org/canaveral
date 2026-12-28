@@ -1809,7 +1809,8 @@ fn route_case(template: &str, operation: &str, actor: &str, f: &Fixture) -> Case
         "manageControlMembership" => {
             Some(json!({"action":"withdraw","intentPosition":{"term":1,"index":0,"leader":id(1)}}))
         }
-        "restartNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
+        "restartNode" | "shutDownNode" | "updateNodeSystem" => Some(json!({"bootId": id(1)})),
+        "restartNodeService" => Some(json!({"service": "canaveral-core.service", "startId": "aa"})),
         "setNodeUpdateSettings" => Some(json!({
             "bootId": id(1), "track": "stable", "install": "night",
             "nightHours": {"from": 22, "to": 4}, "takeOlder": true,
@@ -2892,6 +2893,11 @@ async fn tenant_matrix() {
                         | "updateNodeSystem"
                         | "setNodeUpdateSettings"
                         | "goBackNodeSystem"
+                        | "shutDownNode"
+                        | "listNodeServices"
+                        | "restartNodeService"
+                        | "readNodeLog"
+                        | "getNodeHardware"
                         | "getControlSet"
                         | "manageControlMembership"
                         | "getJoinMaterial"
@@ -2943,6 +2949,11 @@ async fn tenant_matrix() {
                             | "updateNodeSystem"
                             | "setNodeUpdateSettings"
                             | "goBackNodeSystem"
+                            | "shutDownNode"
+                            | "listNodeServices"
+                            | "restartNodeService"
+                            | "readNodeLog"
+                            | "getNodeHardware"
                             | "getNode"
                             | "editNode"
                             | "removeNode"
@@ -2965,6 +2976,13 @@ async fn tenant_matrix() {
                             format!("/nodes/{}/system/update-settings", id(9999))
                         }
                         "goBackNodeSystem" => format!("/nodes/{}/system/go-back", id(9999)),
+                        "shutDownNode" => format!("/nodes/{}/system/shut-down", id(9999)),
+                        "listNodeServices" => format!("/nodes/{}/system/services", id(9999)),
+                        "restartNodeService" => {
+                            format!("/nodes/{}/system/restart-service", id(9999))
+                        }
+                        "readNodeLog" => format!("/nodes/{}/system/log", id(9999)),
+                        "getNodeHardware" => format!("/nodes/{}/system/hardware", id(9999)),
                         "rotateNodeIdentity" | "setNodeDefaults" => {
                             format!("/nodes/{}/identity", id(9999))
                         }
@@ -8690,6 +8708,109 @@ async fn an_operator_sees_restarts_and_updates_the_system_of_a_machine() {
         job.answer.send(Answer::Changed).unwrap();
     });
     assert_eq!(reply.json()["outcome"], "changed");
+
+    // A look at the machine comes from the machine itself, and only the kind
+    // that was asked.
+    let look = |what: &str| {
+        let path = format!("{path}/{what}");
+        let server = &server;
+        async move { server.send(Method::GET, &path, operator, None, None).await }
+    };
+    let none = look("services").await;
+    none.assert_status(200);
+    assert_eq!(none.json()["outcome"], "unsupported");
+    let mut open = system.clone();
+    open.actions = [
+        "services",
+        "log",
+        "hardware",
+        "restart-service",
+        "shut-down",
+    ]
+    .map(Into::into)
+    .into();
+    hub.record(node, open, time());
+    for wrong in [
+        "log?lines=0",
+        "log?lines=501",
+        "log?service=*.service",
+        "log?boot=1",
+    ] {
+        look(wrong).await.code(ErrorCode::InvalidRequest);
+    }
+    let service = json!({
+        "name": "canaveral-core.service", "description": "Canaveral", "state": "active",
+        "startedAt": 5, "startId": "aa", "restartable": true,
+    });
+    let line = json!({"at": 5, "from": "canaveral-core.service", "level": 6, "text": "ready"});
+    let hardware = json!({
+        "model": "Example", "threads": 2, "memoryBytes": 1024, "spaceBytes": 100, "freeBytes": 40,
+        "disks": [{"name": "sda", "bytes": 4096, "removable": false}],
+        "networks": [{
+            "name": "end0", "kind": "ether", "state": "routable", "addresses": ["192.0.2.7/24"],
+            "gateways": [], "nameServers": [],
+        }],
+    });
+    for (what, asked, answer, field, value) in [
+        (
+            "services",
+            json!({"request": "services"}),
+            json!({"answer": "services", "with": [service]}),
+            "services",
+            json!([service]),
+        ),
+        (
+            "log?lines=7&service=canaveral-core.service",
+            json!({"request": "log", "lines": 7, "service": "canaveral-core.service"}),
+            json!({"answer": "log", "with": {"lines": [line]}}),
+            "lines",
+            json!([line]),
+        ),
+        (
+            "hardware",
+            json!({"request": "hardware"}),
+            json!({"answer": "hardware", "with": hardware}),
+            "hardware",
+            hardware,
+        ),
+    ] {
+        let (reply, ()) = tokio::join!(look(what), async {
+            let job = hub.collect(node).await.unwrap();
+            assert_eq!(serde_json::to_value(&job.request).unwrap(), asked);
+            let answer: Answer = serde_json::from_value(answer).unwrap();
+            assert!(answer.valid(&job.request));
+            assert!(!answer.valid(&Request::Status {}));
+            job.answer.send(answer).unwrap();
+        });
+        reply.assert_status(200);
+        assert_eq!(reply.json()["outcome"], "answered");
+        assert_eq!(reply.json()[field], value);
+    }
+    for (what, body, asked) in [
+        (
+            "restart-service",
+            json!({"service": "canaveral-core.service", "startId": "aa"}),
+            "restart_service",
+        ),
+        ("shut-down", boot.clone(), "shut_down"),
+    ] {
+        let (reply, ()) = tokio::join!(send(Method::POST, what, body.clone()), async {
+            let job = hub.collect(node).await.unwrap();
+            let mut heard = serde_json::to_value(&job.request).unwrap();
+            assert_eq!(heard["request"], asked);
+            heard
+                .as_object_mut()
+                .unwrap()
+                .retain(|name, _| body.get(name).is_some());
+            assert_eq!(heard, body);
+            job.answer.send(Answer::Accepted).unwrap();
+        });
+        assert_eq!(reply.json()["outcome"], "accepted");
+    }
+    let wrong = json!({"service": "canaveral-core.service; reboot"});
+    send(Method::POST, "restart-service", wrong)
+        .await
+        .code(ErrorCode::InvalidRequest);
 
     // A silent machine keeps its last report, and is not asked.
     hub.record(node, system, time() - 120);
