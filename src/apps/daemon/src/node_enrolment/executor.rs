@@ -58,7 +58,7 @@ pub(super) struct Intent {
     requires: BTreeSet<String>,
 }
 
-/// Tells the daemon beside this executor which spec features it carries out.
+/// Tells the daemon beside this executor which features it carries out.
 #[cfg(any(target_os = "linux", test))]
 pub(super) fn publish_features(queue: &std::path::Path) -> Result<(), Failure> {
     save(
@@ -728,10 +728,11 @@ impl Queue {
     }
 }
 
-/// The container executor's placement and project-endpoint reads require
-/// a sole control voter.
+/// A container starts only under voters that are not changing: the voter that
+/// grants its first lease refuses a list that is no longer, or not yet, the
+/// only one. Control offers the container again.
 #[cfg(any(target_os = "linux", test))]
-const CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER: &str = "ordinary_renewal_requires_single_voter";
+const CONTROL_VOTERS_CHANGING: &str = "host_executor_control_voters_changing";
 
 /// The epoch of the checkpoint this process verified, the same one that
 /// projects the roster. Placement and every supervisor deadline use it and
@@ -768,26 +769,20 @@ impl ExecutorEpoch {
 }
 
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn sole_control_voter(
+pub(super) fn control_voters(
     checkpoint: &Checkpoint,
-) -> Result<(Uuid, canaveral_supervisor::renewal::Roster, ExecutorEpoch), Failure> {
-    let single_voter = CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER;
-    let voters: std::collections::BTreeSet<_> = checkpoint.voter_sets.iter().flatten().collect();
-    if checkpoint.voter_sets.len() != 1 || voters.len() != 1 {
+) -> Result<(canaveral_supervisor::renewal::Roster, ExecutorEpoch), Failure> {
+    if checkpoint.voter_sets.len() != 1 {
         tracing::warn!(
-            condition = single_voter,
-            voters = voters.len(),
+            condition = CONTROL_VOTERS_CHANGING,
             voter_sets = checkpoint.voter_sets.len(),
-            "container executor requires exactly one control voter"
+            "container start waits for a change of the control voters"
         );
-        return Err(local(single_voter));
+        return Err(local(CONTROL_VOTERS_CHANGING));
     }
     let epoch = ExecutorEpoch::of_verified_checkpoint(checkpoint)?;
     let roster = roster_from_verified_checkpoint(checkpoint, epoch.0).ok_or_else(crypto_error)?;
-    let [(&control, _)] = roster.keys.iter().collect::<Vec<_>>().as_slice() else {
-        return Err(local(single_voter));
-    };
-    Ok((control, roster, epoch))
+    Ok((roster, epoch))
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -1781,7 +1776,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn a_second_control_voter_is_refused_by_name_before_contact() {
+    async fn a_container_starts_under_any_settled_list_of_control_voters() {
         let checkpoint = super::super::control::renewal_tests::heartbeat_tls()
             .await
             .checkpoint;
@@ -1789,23 +1784,23 @@ pub(super) mod tests {
             panic!("fixture has one voter set");
         };
         let sole = *voters.iter().next().unwrap();
-        let (control, roster, _) = sole_control_voter(&checkpoint).unwrap();
-        assert_eq!(control, sole);
-        assert_eq!(roster.keys.len(), 1);
+        let (roster, _) = control_voters(&checkpoint).unwrap();
+        assert!(roster.keys.keys().eq([&sole]));
         let second = Uuid::from_u128(4242);
         let mut joined = checkpoint.clone();
         joined.voter_sets = vec![[sole, second].into_iter().collect()];
         let authority = joined.authorities[&sole].clone();
         joined.authorities.insert(second, authority);
+        let (roster, _) = control_voters(&joined).unwrap();
+        assert_eq!(roster.keys.len(), 2);
         let mut joint = checkpoint.clone();
         joint.voter_sets.push([sole, second].into_iter().collect());
         let mut replaced = checkpoint.clone();
         replaced.voter_sets.push([second].into_iter().collect());
-        for checkpoint in [joined, joint, replaced] {
+        for changing in [joint, replaced] {
             assert!(matches!(
-                sole_control_voter(&checkpoint),
-                Err(Failure::Local(name))
-                if name == CONTAINER_EXECUTOR_REQUIRES_SINGLE_VOTER
+                control_voters(&changing),
+                Err(Failure::Local(name)) if name == CONTROL_VOTERS_CHANGING
             ));
         }
     }
@@ -1816,7 +1811,7 @@ pub(super) mod tests {
             .await
             .checkpoint;
         assert_eq!(checkpoint.epoch, EPOCH);
-        let (_, roster, epoch) = sole_control_voter(&checkpoint).unwrap();
+        let (roster, epoch) = control_voters(&checkpoint).unwrap();
         // One source: the epoch that projected the roster is the one placement
         // and the driver's deadline check use.
         assert_eq!(epoch.get(), checkpoint.epoch);
@@ -1841,7 +1836,7 @@ pub(super) mod tests {
             mixed.epoch = other;
             assert!(
                 matches!(
-                    sole_control_voter(&mixed),
+                    control_voters(&mixed),
                     Err(Failure::Local(name)) if name == "node certificate operation failed"
                 ),
                 "epoch {other}"
@@ -1870,6 +1865,27 @@ pub(super) mod tests {
         queue.enqueue(&conflicting).unwrap();
         assert!(queue.enqueue(&dispatch).is_err());
         assert_eq!(queue.start(&dispatch).await, RemoteResult::Unknown);
+    }
+
+    #[tokio::test]
+    async fn work_of_a_restored_control_node_does_not_meet_used_permits() {
+        let (subject, dispatch) = fixture();
+        let directory = tempfile::tempdir().unwrap();
+        let queue = Queue::open_with_clock(directory.path().join("queue"), subject, None).unwrap();
+        // What the lost node still handed out after its last backup.
+        for permit in 8..12 {
+            let mut used = dispatch.clone();
+            used.work.permit.id = permit;
+            used.spec.name = format!("lost-{permit}");
+            queue.enqueue(&used).unwrap();
+        }
+        // The same numbers again would never start.
+        assert!(queue.enqueue(&dispatch).is_err());
+        let mut restored = dispatch;
+        restored.work.permit.id += canaveral_store::backup::NUMBER_MARGIN;
+        queue.enqueue(&restored).unwrap();
+        let newest = queue.queued_intents().unwrap().pop().unwrap();
+        assert_eq!(newest.dispatch.work, restored.work);
     }
 
     pub(in crate::node_enrolment) fn fixture() -> (SubjectId, RemoteDispatch) {

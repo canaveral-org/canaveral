@@ -62,6 +62,8 @@ struct FakeState {
     keep_network: bool,
     /// The executor's records have containers.
     containers_left: bool,
+    /// The directory for containers is on a disk of its own.
+    own_disk: bool,
     incomplete_import: bool,
     /// useradd committed passwd but not shadow.
     shadow_missing: bool,
@@ -422,6 +424,9 @@ impl Host for Fake {
     }
 
     fn remove_directory(&self, path: &str, recursive: bool) -> Result<()> {
+        if path == layout::CONTAINERS && self.state.borrow().own_disk {
+            return Err(Error::Foreign("canaveral-containers".into()));
+        }
         if self.entry(path)?.is_none() {
             return Ok(());
         }
@@ -904,19 +909,15 @@ impl Host for Fake {
                 }
             }
             (binary, ["host-runtime", "vacant"]) if *binary == *self.layout.binary => {
-                assert!(state
-                    .mesh_running
-                    .iter()
-                    .all(|name| *name == network.service));
+                let idle = [network.service, layout::KEEPER_UNIT];
+                assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
                 if state.containers_left {
                     return Ok(output(2, ""));
                 }
             }
             (binary, ["host-runtime", "release"]) if *binary == *self.layout.binary => {
-                assert!(state
-                    .mesh_running
-                    .iter()
-                    .all(|name| *name == network.service));
+                let idle = [network.service, layout::KEEPER_UNIT];
+                assert!(state.mesh_running.iter().all(|name| idle.contains(name)));
             }
             (_, ["host-network", "remove", "--state-dir", from, "--daemon-account", name])
                 if program == self.layout.binary =>
@@ -1570,7 +1571,10 @@ fn joining_services_stage_and_recover_at_each_journal_boundary() {
             ));
             expected.state.borrow_mut().image = NEW.into();
             expected.state.borrow_mut().fail_health = NEW.into();
-            assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+            assert!(matches!(
+                installer.install("1.1.0"),
+                Err(Error::RolledBack(_))
+            ));
             assert_eq!(boot_release(&expected), Some(release));
             installer.uninstall(Removal::KeepState).unwrap();
             assert!(boot_release(&expected).is_none());
@@ -1765,6 +1769,16 @@ fn invalid_deployment_settings_are_refused() {
             host_refusal,
         ),
         (
+            "host-join",
+            serde_json::json!({"registry_imports":"/srv/imports.json"}),
+            host_refusal,
+        ),
+        (
+            "bootstrap",
+            serde_json::json!({"registry_imports":"imports.json"}),
+            "registry_imports requires an absolute path",
+        ),
+        (
             "control-join",
             serde_json::json!({}),
             "control-join requires replication_bind",
@@ -1847,6 +1861,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
             enrolment_bind: Some("192.0.2.10:8082".parse().unwrap()),
             protected_host_failover: Some(true),
             loss_timing_lab: Some(true),
+            registry_imports: Some("/srv/imports.json".into()),
             ..Network::default()
         },
         ..Deployment::default()
@@ -1862,6 +1877,7 @@ fn managed_bootstrap_validates_and_writes_renewal_and_loss_policy() {
     ] {
         assert_eq!(config[key], true);
     }
+    assert_eq!(config["registry_imports"], "/srv/imports.json");
     deployment.mode = InstallMode::ControlJoin;
     assert!(deployment.validate().is_err());
     deployment.network.protected_host_failover = None;
@@ -2111,7 +2127,10 @@ fn upgrade_rolls_back_on_failed_health_check() {
         let snapshot = host.snapshot();
         host.state.borrow_mut().image = NEW.into();
         host.state.borrow_mut().fail_health = NEW.into();
-        assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+        assert!(matches!(
+            installer.install("1.1.0"),
+            Err(Error::RolledBack(_))
+        ));
         assert_eq!(host.snapshot(), snapshot);
         assert!(host.state.borrow().running);
     }
@@ -2566,7 +2585,7 @@ fn interrupted_rollback_retries_to_the_previous_release() {
         let start = baseline.state.borrow().mutations;
         assert!(matches!(
             baseline.installer().install("1.1.0"),
-            Err(Error::RolledBack)
+            Err(Error::RolledBack(_))
         ));
         let steps = baseline.state.borrow().mutations - start;
         for step in 1..=steps {
@@ -2579,7 +2598,7 @@ fn interrupted_rollback_retries_to_the_previous_release() {
             );
             assert_boot_consistent(&host, &releases, &context);
             assert!(
-                matches!(host.installer().install("1.1.0"), Err(Error::RolledBack)),
+                matches!(host.installer().install("1.1.0"), Err(Error::RolledBack(_))),
                 "{context}"
             );
             assert!(
@@ -2619,7 +2638,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 assert_eq!(result.unwrap().change, InstallChange::Upgraded);
                 assert_eq!(baseline.stored_schema(), Some(2));
             } else {
-                assert!(matches!(result, Err(Error::RolledBack)));
+                assert!(matches!(result, Err(Error::RolledBack(_))));
                 assert!(baseline.snapshot() == old);
                 assert_eq!(baseline.stored_schema(), Some(1));
             }
@@ -2635,7 +2654,7 @@ fn interrupted_migrating_upgrade_converges_and_rolls_back_with_its_state() {
                 if healthy {
                     retry.unwrap_or_else(|error| panic!("{context}: {error}"));
                 } else {
-                    assert!(matches!(retry, Err(Error::RolledBack)), "{context}");
+                    assert!(matches!(retry, Err(Error::RolledBack(_))), "{context}");
                 }
                 assert!(host.state.borrow().running, "{context}");
                 assert!(host.snapshot() == expected, "{context} did not converge");
@@ -2659,7 +2678,7 @@ fn rollback_restores_state_saved_before_a_migrating_upgrade() {
         host.state.borrow_mut().fail_health = NEW.into();
         assert!(matches!(
             installer.install_with_options("1.1.0", allow.clone()),
-            Err(Error::RolledBack)
+            Err(Error::RolledBack(_))
         ));
         // The new release migrated the store before failing its health
         // check. The previous release starts only on the restored copy.
@@ -2759,7 +2778,7 @@ fn keep_state_uninstall_refuses_after_upgrade_definition_is_published() {
             host.state.borrow_mut().fail_health = NEW.into();
             assert!(matches!(
                 installer.install_with_options("1.1.0", allow.clone()),
-                Err(Error::RolledBack)
+                Err(Error::RolledBack(_))
             ));
             assert_eq!(host.stored_schema(), Some(1));
             assert!(host.snapshot() == before);
@@ -2808,7 +2827,7 @@ fn interrupted_rollback_keeps_writes_made_after_the_restore() {
             assert!(matches!(
                 host.installer()
                     .install_with_options("1.1.0", allow.clone()),
-                Err(Error::RolledBack)
+                Err(Error::RolledBack(_))
             ));
             assert_eq!(host.read(&written, 16).unwrap(), b"acknowledged");
             found = true;
@@ -3230,7 +3249,7 @@ fn retry_after_every_effect(
         interrupted(&host);
         match run(&host) {
             Ok(()) => assert!(healthy, "{context}"),
-            Err(Error::RolledBack) => assert!(!healthy, "{context}"),
+            Err(Error::RolledBack(_)) => assert!(!healthy, "{context}"),
             Err(error) => panic!("{context}: {error}"),
         }
         assert_legacy_only(&host, &context);
@@ -3571,6 +3590,7 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
             "canaveral-supervisor.service",
             "canaveral-core.service",
             "canaveral-network.service",
+            "canaveral-keeper.service",
             "canaveral-containerd.service",
             "canaveral-executor.service",
             "canaveral-mesh.service",
@@ -3589,6 +3609,16 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     assert!(text("/etc/systemd/system/canaveral-mesh.service")
         .contains(" --project-guard /run/canaveral-executor/project-guard.json\n"));
 
+    // A keeper that stops takes every container along.
+    let keeper = text("/etc/systemd/system/canaveral-keeper.service");
+    for (step, action) in [("ExecStart", "run"), ("ExecStopPost", "end")] {
+        let line = format!("\n{step}={} host-keeper {action}\n", host.layout.binary);
+        assert!(keeper.contains(&line), "{keeper}");
+    }
+    assert!(text("/etc/systemd/system/canaveral-executor.service").contains(
+        "\nRequires=canaveral-network.service canaveral-keeper.service canaveral-containerd.service\n"
+    ));
+
     // What only starts at its second attempt brings the services that need it.
     let brings = |unit: &str, others: &str| {
         let text = text(&format!("/etc/systemd/system/canaveral-{unit}.service"));
@@ -3606,20 +3636,108 @@ fn a_container_host_starts_its_runtime_and_takes_everything_back() {
     host.state.borrow_mut().image = NEW.into();
     installer.install("1.1.0").unwrap();
     assert!(started(&host.state.borrow()).contains(&"canaveral-containerd.service".into()));
+    // The keeper runs on, because without it no container could.
+    let stops = |unit: &str| {
+        let stop = ["stop", unit];
+        let state = host.state.borrow();
+        state.commands.iter().any(|command| command[1..] == stop)
+    };
+    assert!(stops("canaveral-executor.service"));
+    assert!(!stops("canaveral-keeper.service"));
+    assert!(!started(&host.state.borrow()).contains(&"canaveral-keeper.service".into()));
 
     // Images and volumes stay until a purge.
     host.create_directory(layout::CONTAINERS).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
     assert!(host.state.borrow().mesh_running.is_empty());
-    assert!(host
-        .state
-        .borrow()
-        .commands
-        .iter()
-        .any(|command| command[1..] == ["host-runtime", "release"]));
+    // The release can refuse. Until it is done, the keeper ends nothing.
+    let last = |command: [&str; 2]| {
+        let state = host.state.borrow();
+        let mut commands = state.commands.iter();
+        commands.rposition(|ran| ran[1..] == command)
+    };
+    let released = last(["host-runtime", "release"]);
+    assert!(released.is_some() && released < last(["stop", "canaveral-keeper.service"]));
     assert!(host.entry(layout::CONTAINERS).unwrap().is_some());
+    // A disk of the machine stays mounted, and the message says where.
+    host.state.borrow_mut().own_disk = true;
+    let error = installer.uninstall(Removal::DeleteAllState).unwrap_err();
+    assert!(error.to_string().contains("at `canaveral-containers`"));
+    host.state.borrow_mut().own_disk = false;
     installer.uninstall(Removal::DeleteAllState).unwrap();
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
+}
+
+/// A container host whose release had no keeper yet. The next one starts every
+/// unit and then turns out not to work.
+#[cfg(test)]
+fn container_host_without_keeper(keeper: Layout) -> Fake {
+    let host = Fake::new(Platform::Linux);
+    host.state.borrow_mut().join_verified = true;
+    {
+        let installer = host.installer();
+        let options = InstallOptions {
+            deployment: Some(containers()),
+            ..InstallOptions::default()
+        };
+        installer.install_with_options("1.0.0", options).unwrap();
+        let mut manifest = installer.load().unwrap().unwrap();
+        let release = manifest.release.as_mut().unwrap();
+        let digest = release.companions.remove(keeper.service).unwrap();
+        manifest.blobs.retain(|blob| *blob != digest);
+        host.remove_file(&installer.asset(&digest)).unwrap();
+        host.remove_file(keeper.definition).unwrap();
+        host.remove_file(keeper.enablement()).unwrap();
+        installer.save(&manifest).unwrap();
+    }
+    {
+        let mut state = host.state.borrow_mut();
+        state.mesh_running.remove(keeper.service);
+        state.mesh_loaded.remove(keeper.service);
+        state.image = NEW.into();
+        state.fail_mesh = NEW.into();
+    }
+    host
+}
+
+#[test]
+fn a_rollback_to_a_release_without_the_keeper_removes_its_service() {
+    let companions = Platform::Linux.layout().companions(&containers());
+    let keeper = companions
+        .into_iter()
+        .map(|(unit, _)| unit)
+        .find(|unit| unit.service == layout::KEEPER_UNIT)
+        .unwrap();
+    let host = container_host_without_keeper(keeper);
+    let old = host.snapshot();
+    let running = host.state.borrow().mesh_running.clone();
+    let start = host.state.borrow().mutations;
+    let undone = |host: &Fake, context: &str| {
+        assert!(
+            matches!(host.installer().install("1.1.0"), Err(Error::RolledBack(_))),
+            "{context}"
+        );
+        assert!(host.snapshot() == old, "{context}");
+        assert_eq!(host.state.borrow().mesh_running, running, "{context}");
+    };
+    undone(&host, "without an interruption");
+    let steps = host.state.borrow().mutations - start;
+
+    // The node takes the same release once it works.
+    host.state.borrow_mut().fail_mesh.clear();
+    host.installer().install("1.1.0").unwrap();
+    assert!(host.state.borrow().mesh_running.contains(keeper.service));
+
+    for step in 1..=steps {
+        let context = format!("effect {step}");
+        let host = container_host_without_keeper(keeper);
+        host.state.borrow_mut().fail_after = Some(start + step);
+        assert!(
+            matches!(host.installer().install("1.1.0"), Err(Error::Io(_))),
+            "{context}"
+        );
+        undone(&host, &context);
+    }
 }
 
 #[test]
@@ -3681,7 +3799,10 @@ fn a_managed_mesh_follows_the_service_and_outlives_its_upgrades() {
     host.state.borrow_mut().commands.clear();
     host.state.borrow_mut().image = NEW.into();
     host.state.borrow_mut().fail_mesh = NEW.into();
-    assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+    let error = installer.install("1.1.0").unwrap_err();
+    assert!(matches!(&error, Error::RolledBack(Some(_))));
+    let cause = Error::Unhealthy.to_string();
+    assert!(error.to_string().ends_with(&cause), "{error}");
     assert_eq!(host.state.borrow().mesh_running, both);
     host.state.borrow_mut().fail_mesh.clear();
     assert_eq!(
@@ -3876,7 +3997,10 @@ fn daemon_upgrade_and_rollback_preserve_the_live_supervisor() {
     host.state.borrow_mut().commands.clear();
     host.state.borrow_mut().image = NEW.into();
     host.state.borrow_mut().fail_health = NEW.into();
-    assert!(matches!(installer.install("1.1.0"), Err(Error::RolledBack)));
+    assert!(matches!(
+        installer.install("1.1.0"),
+        Err(Error::RolledBack(_))
+    ));
     host.state.borrow_mut().fail_health.clear();
     assert_eq!(
         installer.install("1.1.0").unwrap().change,

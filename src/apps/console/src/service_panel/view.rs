@@ -74,7 +74,7 @@ impl ServicePanel {
         rows: Vec<AnyElement>,
         cx: &App,
     ) -> AnyElement {
-        look::surface(id, self.ground(cx))
+        look::surface(id, self.ground(cx), cx)
             .role(Role::List)
             .aria_label(name)
             .gap(kit::points(12.))
@@ -314,7 +314,7 @@ impl ServicePanel {
     fn limits(&self, service: &ServiceResource, cx: &App) -> AnyElement {
         let needs = services::needs(&service.spec);
         let limit = |id: &'static str, name: &'static str, value: String| {
-            look::card(id, CARD, self.ground(cx))
+            look::card(id, CARD, self.ground(cx), cx)
                 .role(Role::ListItem)
                 .aria_label(SharedString::from(format!("{name}: {value}")))
                 .gap(kit::points(4.))
@@ -437,7 +437,7 @@ impl ServicePanel {
                             .text_color(colors.quiet),
                     )
             });
-            look::card(ElementId::Name(id.into()), NODE_CARD, self.ground(cx))
+            look::card(ElementId::Name(id.into()), NODE_CARD, self.ground(cx), cx)
                 .when(at == Where::Nowhere, |card| {
                     // Not on a machine, so it does not look like one.
                     card.flex_basis(gpui_kit::relative(1.))
@@ -497,6 +497,9 @@ impl ServicePanel {
                         .p(kit::points(12.))
                         .rounded(px(8.))
                         .bg(self.ground(cx))
+                        .when(kit::system::is_lined(cx), |this| {
+                            this.border_1().border_color(colors.edge)
+                        })
                         .text_size(kit::points(12.))
                         .child(said("of", list_words::error_of(copies)).text_color(colors.quiet))
                         .child(
@@ -750,7 +753,7 @@ impl ServicePanel {
             let id = ElementId::Name(format!("change-container-{index}").into());
             kit::pressable(id, name, surface, press)
         });
-        let choices = look::surface("change-choices", self.ground(cx))
+        let choices = look::surface("change-choices", self.ground(cx), cx)
             .p(kit::points(4.))
             .gap(px(0.))
             .child(size)

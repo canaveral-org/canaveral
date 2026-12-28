@@ -4,11 +4,11 @@ use std::rc::Rc;
 
 use gpui_kit::{
     component::{ActiveTheme as _, Theme, ThemeConfig, ThemeConfigColors, ThemeMode},
-    App, SharedString, Subscription, Window, WindowAppearance,
+    App, Context, SharedString, Subscription, Window, WindowAppearance,
 };
 
-use super::text_size;
-use crate::model::palette::{Appearance, Palette, Rgb};
+use super::{system, text_size};
+use crate::model::palette::{Appearance, Contrast, Palette, Rgb};
 
 pub(super) fn init(cx: &mut App) {
     configure(cx);
@@ -21,24 +21,35 @@ pub(super) fn init(cx: &mut App) {
 }
 
 fn configure(cx: &mut App) {
-    let scale = text_size::scale(cx);
+    let (scale, contrast) = (text_size::scale(cx), system::contrast(cx));
     Theme::update(cx, |theme| {
-        theme.light_theme = Rc::new(config(Appearance::Light, scale));
-        theme.dark_theme = Rc::new(config(Appearance::Dark, scale));
+        theme.light_theme = Rc::new(config(Appearance::Light, contrast, scale));
+        theme.dark_theme = Rc::new(config(Appearance::Dark, contrast, scale));
     });
 }
 
-/// Shows every window with the size of text in use.
-pub(super) fn resize(cx: &mut App) {
+/// Shows every window with the size of text and the contrast in use.
+pub(super) fn refresh(cx: &mut App) {
     configure(cx);
     apply(shown(cx), cx);
 }
 
-/// Keeps the theme in the appearance the system has for this window. There is
-/// no switch of our own: the person has already chosen for the whole machine.
-pub fn follow_system(window: &mut Window, cx: &mut App) -> Subscription {
+/// Keeps the theme in the appearance the system has for this window, with the
+/// contrast and the motion a person has asked for. There is no switch of our
+/// own: they have already chosen for the whole machine.
+pub fn follow_system<T: 'static>(window: &mut Window, cx: &mut Context<T>) -> Subscription {
+    system::read(cx);
     apply(appearance(window.appearance()), cx);
-    window.observe_window_appearance(|window, cx| apply(appearance(window.appearance()), cx))
+    let look = window.observe_window_appearance(|window, cx| {
+        system::read(cx);
+        apply(appearance(window.appearance()), cx);
+    });
+    let wishes = cx.observe_window_activation(window, |_, window, cx| {
+        if window.is_window_active() {
+            system::read(cx);
+        }
+    });
+    Subscription::join(look, wishes)
 }
 
 /// Shows every window in this appearance.
@@ -74,7 +85,7 @@ fn mode(appearance: Appearance) -> ThemeMode {
     }
 }
 
-fn config(appearance: Appearance, scale: f32) -> ThemeConfig {
+fn config(appearance: Appearance, contrast: Contrast, scale: f32) -> ThemeConfig {
     let mut config = ThemeConfig::default();
     config.name = match appearance {
         Appearance::Light => "Canaveral light",
@@ -90,7 +101,7 @@ fn config(appearance: Appearance, scale: f32) -> ThemeConfig {
     config.radius_lg = Some(20);
     // On a dark canvas a lighter surface carries the depth, not a shadow.
     config.shadow = Some(appearance == Appearance::Light);
-    config.colors = colors(Palette::of(appearance));
+    config.colors = colors(Palette::of(appearance, contrast));
     config
 }
 
@@ -151,9 +162,18 @@ mod tests {
         cx.update(|cx| {
             super::super::init(cx);
             // There and back: nothing of one appearance stays in the other.
-            for appearance in [Appearance::Light, Appearance::Dark, Appearance::Light] {
+            let (light, dark) = (Appearance::Light, Appearance::Dark);
+            for (appearance, contrast) in [
+                (light, Contrast::Usual),
+                (dark, Contrast::Usual),
+                (dark, Contrast::More),
+                (light, Contrast::More),
+                (light, Contrast::Usual),
+            ] {
+                system::set_contrast(contrast, cx);
                 apply(appearance, cx);
-                let palette = Palette::of(appearance);
+                let palette = Palette::of(appearance, contrast);
+                assert_eq!(super::super::palette(cx), palette);
                 let theme = cx.theme();
                 assert_eq!(theme.is_dark(), appearance == Appearance::Dark);
                 assert_eq!(theme.shadow, appearance == Appearance::Light);
@@ -170,6 +190,8 @@ mod tests {
                     (theme.warning, palette.warning),
                     (theme.success, palette.ink),
                     (theme.ring, palette.focus),
+                    (theme.border, palette.edge),
+                    (theme.input, palette.control_edge),
                     (theme.chart_1, palette.accent),
                 ] {
                     assert_eq!(token, hsla(role), "{appearance:?} {role:06x?}");
