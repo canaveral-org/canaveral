@@ -721,7 +721,6 @@ fn resource_event_and_problem_samples_match_the_contract() {
             ),
             Resource::Volume(value) => (
                 "VolumeResource",
-                "VolumeSnapshotResource",
                 Subject::Object(canaveral_domain::volume_object(value.project, value.id)),
             ),
             Resource::VolumeSnapshot(value) => (
@@ -800,6 +799,7 @@ fn resource_event_and_problem_samples_match_the_contract() {
             "VmResource",
             "DatabaseResource",
             "VolumeResource",
+            "VolumeSnapshotResource",
             "ServiceResource",
             "RouteResource",
             "Installation",

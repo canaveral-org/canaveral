@@ -8153,7 +8153,7 @@ async fn volume_snapshots_are_made_by_a_key_and_deleted_by_an_owner() {
     let host = seed_used_volumes(&f, &[6060]).await;
     let owner = session_actor(f.auth("project_admin"));
     let token = key(&f.s, owner, f.project, 995, vec![KeyAction::PermanentWrite]).await;
-    let (deploy, owner) = (Auth::key(&token), f.auth("project_owner"));
+    let (deploy, owner) = (Auth::key(&token), f.auth("organisation_owner"));
     let server = f.serve().await;
     let (project, volume) = (f.project_path(), id(6060));
     let path = format!("{project}/volume-snapshots/{}", id(6061));
