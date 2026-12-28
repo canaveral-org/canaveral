@@ -199,13 +199,9 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
             fixture.answer_operator();
             if matches!(snapshot.route, Route::ProjectCanvas(..)) {
                 shop.answer(&fixture);
-                if creates {
-                    // Only the shop answers, first without the new service.
-                    let made = shop::Shop::new(1).services.remove(0);
-                    fixture
-                        .api
-                        .reply("createService", FakeResponse::new(201, made));
-                } else if !shop.services.is_empty() {
+                // Only the shop answers for a service that is made, first
+                // without it.
+                if !creates && !shop.services.is_empty() {
                     // The arrow to the right selects this service first.
                     shop.answer_panel(&fixture, 1.min(shop.services.len() - 1));
                 }
@@ -295,22 +291,23 @@ pub fn render(snapshot: &Snapshot) -> Result<RgbaImage> {
     settle(&mut cx);
     // A step acts on what is on screen, such as a button that a read brought.
     for step in &snapshot.steps {
+        let created =
+            matches!(step, Step::Create).then(|| fixture.api.reply_later("createService"));
         cx.update_window(window, |_, window, cx| {
             window.render_frame(cx);
             take(step, window, cx);
             window.render_frame(cx);
         })?;
-        settle(&mut cx);
-        if matches!(step, Step::Create) {
-            shop.create(&fixture);
-            shop.answer(&fixture);
-            shop.answer_panel(&fixture, shop.services.len() - 1);
+        if let Some(answer) = created {
+            cx.run_until_parked();
+            shop.create(&fixture, answer);
             // The form leaves when it is drawn again, and then all is read.
             for _ in 0..2 {
-                cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
                 settle(&mut cx);
+                cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
             }
         }
+        settle(&mut cx);
     }
     cx.update_window(window, |_, window, cx| window.render_frame(cx))?;
     // What moves by the clock of the context, such as a dialog that fades in

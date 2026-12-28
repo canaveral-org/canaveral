@@ -1,7 +1,9 @@
 //! A made-up shop in Example Website, small or large, for the canvas of a
 //! project.
 
-use canaveral_sdk::testing::FakeResponse;
+use std::{thread, time::Duration};
+
+use canaveral_sdk::testing::{FakeReply, FakeResponse};
 use serde_json::{json, Value};
 
 use super::fixture::{Fixture, IMAGE, LAB, NODE_ONE, NODE_TWO, PROJECT};
@@ -227,14 +229,20 @@ impl Shop {
     }
 
     /// Takes in the service that the Console asked for, healthy at once.
-    /// Answers its ID.
-    pub fn create(&mut self, fixture: &Fixture) -> String {
-        let requests = fixture.api.requests();
-        let mut requests = requests
-            .iter()
-            .filter(|request| request.operation == "createService");
-        let request = requests.next().expect("a service is created");
-        assert!(requests.next().is_none(), "only one service is created");
+    /// Everything that is read after `answer` has the service.
+    pub fn create(&mut self, fixture: &Fixture, answer: FakeReply) {
+        let request = || {
+            let mut requests = fixture.api.requests();
+            requests.retain(|request| request.operation == "createService");
+            assert!(requests.len() < 2, "only one service is created");
+            requests.pop()
+        };
+        // The request goes out on a thread of the SDK.
+        let request = (0..5_000).find_map(|_| {
+            thread::sleep(Duration::from_millis(1));
+            request()
+        });
+        let request = request.expect("a service is created");
         let id = request.path.rsplit('/').next().unwrap().to_owned();
         let asked = &request.body["spec"];
         let container = "/workload/config/containers/0/image";
@@ -243,8 +251,10 @@ impl Shop {
         service["spec"]["name"] = asked["name"].clone();
         *service["spec"].pointer_mut(container).unwrap() =
             asked.pointer(container).unwrap().clone();
-        self.services.push(service);
-        id
+        self.services.push(service.clone());
+        self.answer(fixture);
+        self.answer_panel(fixture, self.services.len() - 1);
+        answer.send(FakeResponse::new(201, service));
     }
 
     /// Answers the reads of the panel of one service, which are its own.

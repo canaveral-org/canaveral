@@ -38,6 +38,12 @@ fn name_image(
 
 /// Clicks a control at the end of the form, which scrolls in its panel.
 fn click_at_end(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
+    start_at_end(cx, window, id);
+    settle(cx);
+}
+
+/// The same, without waiting for what the click asks of the API.
+fn start_at_end(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static str) {
     cx.update_window(window, |_, window, cx| {
         window.render_frame(cx);
         let size = window.viewport_size();
@@ -51,14 +57,20 @@ fn click_at_end(cx: &mut TestAppContext, window: AnyWindowHandle, id: &'static s
         window.click(id, cx);
     })
     .unwrap();
-    settle(cx);
 }
 
-/// The service is made, and everything that is read after that has it.
-fn answer_created(fixture: &Fixture, shop: &mut Shop) {
-    shop.create(fixture);
-    shop.answer(fixture);
-    shop.answer_panel(fixture, shop.services.len() - 1);
+/// Creates the service of the form, and shows the canvas with it.
+fn create(cx: &mut TestAppContext, window: AnyWindowHandle, fixture: &Fixture, shop: &mut Shop) {
+    let answer = fixture.api.reply_later("createService");
+    start_at_end(cx, window, "create");
+    cx.run_until_parked();
+    shop.create(fixture, answer);
+    // The form leaves when it is drawn again, and then all is read.
+    for _ in 0..2 {
+        settle(cx);
+        spoken(cx, window);
+    }
+    settle(cx);
 }
 
 /// Whether the keyboard works on the canvas.
@@ -122,14 +134,7 @@ async fn a_new_service_goes_to_the_spot_that_was_chosen(cx: &mut TestAppContext)
     let name = cx.update(|cx| form.read(cx).fields()[0].clone());
     retype(cx, window, &name, "blog");
 
-    let answer = shop.services[0].clone();
-    let api = &fixture.api;
-    api.reply("createService", FakeResponse::new(201, answer));
-    click_at_end(cx, window, "create");
-    answer_created(&fixture, &mut shop);
-    // Drawing the form once more leaves it.
-    spoken(cx, window);
-    settle(cx);
+    create(cx, window, &fixture, &mut shop);
 
     // The person stays on the canvas, with the new service selected.
     assert_eq!(cx.update(|cx| shell.read(cx).route()), canvas_route());
@@ -198,16 +203,7 @@ async fn the_first_service_of_a_project_is_added_beside_the_empty_one(cx: &mut T
     }
     let form = form(cx, &screen);
     name_image(cx, &fixture, window, &form);
-    let mut shop = Shop::default();
-    let answer = Shop::new(1).services[0].clone();
-    let api = &fixture.api;
-    api.reply("createService", FakeResponse::new(201, answer));
-    click_at_end(cx, window, "create");
-    answer_created(&fixture, &mut shop);
-    spoken(cx, window);
-    settle(cx);
-    spoken(cx, window);
-    settle(cx);
+    create(cx, window, &fixture, &mut Shop::default());
     assert_eq!(positions(cx, &screen).len(), 1);
     assert!(keys_on_canvas(cx, window, &screen));
 }
