@@ -4751,7 +4751,11 @@ coverage:
           - canaverald-bin::state_backup::tests::keeps_the_newest_and_the_last_of_each_day
           - canaverald-bin::state_backup::tests::removes_only_old_backups_of_this_installation
           - canaverald-bin::state_backup::tests::copies_only_into_a_folder_that_is_there
+          - canaverald-bin::state_backup::tests::a_backup_never_fills_the_disk
           - canaverald-bin::state_backup::tests::a_backup_is_named_after_its_time
+          - canaverald-bin::state_backup::copies::tests::a_machine_keeps_a_whole_copy_and_says_so
+          - canaverald-bin::state_backup::copies::tests::an_unfinished_or_wrong_copy_is_not_kept
+          - canaverald-bin::node_enrolment::control::tests::only_a_machine_of_the_cluster_gets_a_backup
           - canaverald-bin::state_backup::tests::a_start_removes_what_a_crash_left_of_a_backup
           - canaverald-bin::state_backup::sealed::tests::opens_with_its_key_at_every_length_around_a_chunk
           - canaverald-bin::state_backup::sealed::tests::a_changed_cut_or_reordered_file_does_not_open
@@ -8656,6 +8660,7 @@ coverage:
           - join::the_tokens_are_listed_with_what_the_schema_has
           - join::a_new_token_shows_its_join_string_once
           - join::a_new_token_checks_its_fields_first
+          - join::a_new_token_says_why_no_machine_can_join
           - join::an_operator_revokes_a_token
   - capabilities:
       - feature:console-placement
@@ -13011,6 +13016,18 @@ coverage:
         tests:
           - http::environment_cli_requests_reads_and_bounds_environments
   - capabilities:
+      - api:listSystemImages
+      - cli:image
+      - cli:image list
+    checks:
+      - job: core/foundation
+        tests:
+          - http::tenant_matrix
+          - http::system_images_show_which_vms_of_the_project_use_them
+      - job: core/sdk
+        tests:
+          - types::a_system_image_is_read_with_and_without_a_publisher
+  - capabilities:
       - api:lookUpModel
       - cli:model
       - cli:model look-up
@@ -13172,9 +13189,18 @@ coverage:
       - job: core/foundation-store
         tests:
           - canaveral_domain::apply::cluster_tests::storage_tests::local_volume_discovery_requires_current_control_and_skips_assigned_copies
-          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_host_only_member
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
           - canaveral_domain::apply::cluster_tests::storage_tests::volume_plans_reserve_against_revisions_and_keep_fenced_copy_bytes
           - canaveral_domain::apply::cluster_tests::storage_tests::a_stale_expected_ledger_changes_nothing
+  - capabilities:
+      - feature:volumes-of-a-host-that-became-a-control-node
+    checks:
+      - job: core/foundation
+        tests:
+          - canaverald-bin::node_enrolment::member::tests::a_control_node_says_when_its_executor_serves_its_volumes
+      - job: core/foundation-store
+        tests:
+          - canaveral_domain::apply::cluster_tests::permanent_tests::remote_service_tests::the_controller_must_find_a_local_pin_to_a_member
   - capabilities:
       - command:GrantVolumeAttachments
       - command:BeginVolumeOperation
@@ -14893,10 +14919,12 @@ coverage:
       - feature:internet-link-stops-when-the-way-out-changes
       - feature:internet-link-restores-host-settings
       - feature:internet-link-keeps-the-order-of-vpn-routing-rules
+      - feature:internet-link-takes-answers-where-the-way-back-is-checked
     checks:
       - job: core/project-network
         tests:
           - canaveral_network::internet_rules::tests::a_closed_host_side_forwards_and_translates_nothing
+          - canaveral_network::internet_rules::tests::the_machine_takes_only_ipv4_and_only_with_our_table
           - canaveral_network::internet_rules::tests::the_handoff_avoids_routes_of_the_machine
           - canaveral_network::internet_rules::tests::the_mesh_side_opens_the_link_only_for_project_bridges
       - job: core/project-network-native

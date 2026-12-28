@@ -247,7 +247,7 @@ fn dispatch(
 }
 
 #[test]
-fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
+fn the_controller_must_find_a_local_pin_to_a_member() {
     let (mut tx, service, owner, _) = fixture_with_hosts(&[HOST], 1, None);
     let project = service.collection.project().unwrap();
     let tenant = project.organisation_id;
@@ -355,6 +355,14 @@ fn the_controller_must_find_a_local_pin_to_a_host_only_member() {
     }
     let query = scan(HOST, HOST_KEY, tenant, SAMPLE, cursor);
     assert!(read_as(&tx, Actor::Node(HOST), query).is_err());
+
+    // The host becomes a control node and leaves its volumes to its executor.
+    let mut promoted = node.clone();
+    promoted.cluster.roles.control = true;
+    let features = &mut promoted.inventory.features;
+    features.insert(EXECUTOR_VOLUMES_FEATURE.into());
+    put_node(&mut tx, promoted);
+    assert_eq!(page(&tx, cursor).as_ref(), Ok(&candidate));
     for disable in [
         |n: &mut Node| n.cluster.roles.control = true,
         |n: &mut Node| {

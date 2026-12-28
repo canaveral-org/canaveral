@@ -570,6 +570,7 @@ pub(crate) struct Listener {
     renewal: OrdinaryRenewal,
     renewal_lane: Option<Arc<renewal::Lane>>,
     local_placement_probe: Option<mesh::Probe>,
+    backups: Option<Arc<copies::Copies>>,
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
@@ -604,6 +605,7 @@ impl Listener {
             renewal: OrdinaryRenewal::default(),
             renewal_lane: None,
             local_placement_probe: None,
+            backups: None,
             output: Arc::default(),
             clients: Arc::default(),
             metrics: Arc::default(),
@@ -695,6 +697,11 @@ impl Listener {
 
     pub(crate) fn set_replicated(&mut self) {
         self.replicated = true;
+    }
+
+    /// Let the other machines fetch copies of this node's backups.
+    pub(crate) fn offer_backups(&mut self, copies: Arc<copies::Copies>) {
+        self.backups = Some(copies);
     }
 
     pub(crate) fn set_local_placement_probe(&mut self, probe: mesh::Probe) {
@@ -925,6 +932,7 @@ pub(crate) async fn listen(
                 let renewal_lane = Arc::clone(&renewal_lane);
                 let local_placement_probe = listener.local_placement_probe.clone();
                 let output = Arc::clone(&listener.output);
+                let backups = listener.backups.clone();
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
                 let systems = Arc::clone(&listener.systems);
@@ -940,7 +948,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, lines: &lines, backups: backups.as_ref(), renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1047,6 +1055,7 @@ struct Admission {
     endpoints: std::sync::Mutex<MemberWindow>,
     network_sync: std::sync::Mutex<MemberWindow>,
     output: std::sync::Mutex<MemberWindow>,
+    backups: std::sync::Mutex<MemberWindow>,
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
     systems: std::sync::Mutex<MemberWindow>,
@@ -1077,6 +1086,8 @@ const LOCAL_MESH_PLAN: &str = "local_mesh_plan";
 /// longer matches. The fetch reads the snapshot again up to
 /// `MESH_POSITION_RETRIES` times before answering `Unavailable`.
 const MESH_POSITION_MOVED: &str = "mesh_plan_position_moved";
+/// This voter does not lead, so it refused what only the leader answers.
+const NOT_LEADING: &str = "control_does_not_lead";
 
 /// The precise local reason behind a failure answered `Unavailable`.
 fn local_cause(failure: &Failure) -> Option<&'static str> {
@@ -1159,14 +1170,22 @@ async fn note_store_answer(
             code: ErrorCode::Unavailable
         }
     ) {
-        Some(match named {
-            Some(cause) => cause,
-            None => store_unavailable_cause(services.store, services.replicated).await,
-        })
+        match named {
+            // The host asks each voter in turn, and another one leads.
+            Some(NOT_LEADING) if another_leads(services.store).await => None,
+            Some(cause) if cause != NOT_LEADING => Some(cause),
+            _ => Some(store_unavailable_cause(services.store, services.replicated).await),
+        }
     } else {
         None
     };
     services.limits.store_unavailable.answered(request, cause);
+}
+
+/// Whether a majority of the voters just followed another one than this.
+async fn another_leads(store: &SqliteStore) -> bool {
+    let barrier = store.leader_barrier().await;
+    barrier.is_ok_and(|barrier| barrier.leader.node_id != store.identity().node_id)
 }
 
 impl Default for Admission {
@@ -1184,6 +1203,7 @@ impl Default for Admission {
             endpoints: MemberWindow::new(64).into(),
             network_sync: MemberWindow::new(32).into(),
             output: MemberWindow::new(8).into(),
+            backups: MemberWindow::new(8).into(),
             // One request for every connection to a copy on the host, so a
             // web page that opens many at once still gets through.
             clients: MemberWindow::new(128).into(),
@@ -1419,6 +1439,7 @@ struct Services<'a> {
     renewal_lane: &'a Arc<renewal::Lane>,
     local_placement_probe: Option<&'a mesh::Probe>,
     output: &'a canaverald::container_output::Relay,
+    backups: Option<&'a Arc<copies::Copies>>,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
     systems: &'a canaverald::node_system::Hub,
@@ -1715,6 +1736,29 @@ async fn connection(
         )
         .await;
     }
+    if let Request::BackupV1 { request } = request {
+        let part = match peer {
+            Some(chain) => backup_part(services, captured, &chain, request).await,
+            None => Err(Failure::Api(ErrorCode::InvalidCredentials)),
+        };
+        let (reply, bytes) = match part {
+            Ok(Some((part, bytes))) => (Reply::BackupV1 { part: Some(part) }, bytes),
+            Ok(None) => (Reply::BackupV1 { part: None }, Vec::new()),
+            Err(Failure::Api(code)) => (Reply::Rejected { code }, Vec::new()),
+            Err(_) => (
+                Reply::Rejected {
+                    code: ErrorCode::Unavailable,
+                },
+                Vec::new(),
+            ),
+        };
+        write_frame(&mut stream, &reply, REPLY_LIMIT).await?;
+        stream
+            .write_all(&bytes)
+            .await
+            .map_err(|_| Failure::Network)?;
+        return stream.flush().await.map_err(|_| Failure::Network);
+    }
     if let Request::SimulatorLineV1 { lease, offer } = request {
         let node = match peer {
             Some(chain) => {
@@ -1954,6 +1998,31 @@ async fn connection(
     write_frame(&mut stream, &reply, REPLY_LIMIT).await
 }
 
+async fn backup_part(
+    services: Services<'_>,
+    current: &Cluster,
+    chain: &[CertificateDer<'_>],
+    request: copies::Request,
+) -> Result<Option<(copies::Part, Vec<u8>)>, Failure> {
+    let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+    let (subject, _) = current.authenticate(leaf)?;
+    current
+        .client_verifier()?
+        .verify_client_cert(leaf, intermediates, UnixTime::now())
+        .map_err(|_| Failure::Api(ErrorCode::InvalidCredentials))?;
+    Admission::node_request(&services.limits.backups, subject.node_id)?;
+    let Some(copies) = services.backups.cloned() else {
+        return Ok(None);
+    };
+    tokio::task::spawn_blocking(move || copies.part(subject.node_id, request))
+        .await
+        .map_err(|_| crypto_error())?
+        .map_err(|error| {
+            tracing::warn!(condition = "state_backup_unreadable", %error, "could not send a backup to another machine");
+            local("could not read a backup")
+        })
+}
+
 async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Failure> {
     if !services.replicated
         || !services.renewal.enabled()
@@ -2070,7 +2139,7 @@ async fn placement_reply(
         _ => true,
     };
     if !leads {
-        return Err(Failure::Api(ErrorCode::Unavailable));
+        return Err(Failure::Local(NOT_LEADING));
     }
     let result = match request {
         placement::Request::Poll { nonce, after } => {
@@ -3793,6 +3862,83 @@ pub(super) mod tests {
         request.sign(&exporter, &signing).unwrap();
         let (issued, _) = exchange(&mut connection, &request).await.unwrap();
         (signing, issued.unwrap())
+    }
+
+    #[tokio::test]
+    async fn only_a_machine_of_the_cluster_gets_a_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let (store, operator) = fixture(directory.path(), &directory.path().join("store")).await;
+        let authority = control_identity(&store, directory.path(), true, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let trusted = [authority.certificate.clone()];
+        let backup = crate::state_backup::fixture(directory.path(), store.identity());
+        let copies = Arc::new(copies::Copies::new(directory.path(), store.identity()));
+        let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = socket.local_addr().unwrap();
+        let mut listener = Listener {
+            socket: Some(socket),
+            ..Listener::new(None)
+        };
+        listener.offer_backups(copies);
+        let (stop, receiver) = tokio::sync::watch::channel(());
+        let transport = tokio::spawn({
+            let store = Arc::clone(&store);
+            let directory = directory.path().to_owned();
+            async move { listen(listener, store, &directory, true, 600, None, receiver).await }
+        });
+        let inventory = canaverald::inventory(directory.path(), true).await.unwrap();
+        let host = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [14; 32],
+            (HostRole::Vm, None),
+        )
+        .await;
+        let ask = async |identity: Option<(&KeyPair, &Issued)>| -> Result<_, Failure> {
+            let mut stream = connect(&[endpoint], &trusted, identity).await?;
+            let request = Request::BackupV1 {
+                request: Default::default(),
+            };
+            write_frame(&mut stream, &request, REQUEST_LIMIT).await?;
+            let reply = read_frame(&mut stream, REPLY_LIMIT).await?;
+            let length = match &reply {
+                Reply::BackupV1 { part: Some(part) } => part.length,
+                _ => 0,
+            };
+            let mut bytes = vec![0; length as usize];
+            stream
+                .read_exact(&mut bytes)
+                .await
+                .map_err(|_| Failure::Network)?;
+            Ok((reply, bytes))
+        };
+        // The host can connect once the listener has seen its enrolment.
+        let (reply, bytes) = tokio::time::timeout(DEADLINE, async {
+            loop {
+                match ask(Some((&host.0, &host.1))).await {
+                    Ok(answer) => break answer,
+                    Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(matches!(reply, Reply::BackupV1 { part: Some(_) }));
+        assert_eq!(bytes, std::fs::read(backup).unwrap());
+        let (reply, _) = ask(None).await.unwrap();
+        assert!(matches!(
+            reply,
+            Reply::Rejected {
+                code: ErrorCode::InvalidCredentials
+            }
+        ));
+        stop.send(()).unwrap();
+        transport.await.unwrap();
     }
 
     #[tokio::test]
