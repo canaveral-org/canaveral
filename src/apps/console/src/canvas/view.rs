@@ -7,11 +7,11 @@ use std::{
 };
 
 use gpui_kit::{
-    canvas as drawing, div, point, prelude::FluentBuilder as _, px, rgb, size, App, Bounds,
-    BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Pixels,
-    Render, Role, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
-    TestSupportExt as _, Window, WindowAppearance,
+    base::A11yDisabledExt as _, canvas as drawing, div, point, prelude::FluentBuilder as _, px,
+    rgb, size, App, Bounds, BoxShadow, Context, CursorStyle, Div, EventEmitter, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, Render, Role, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, TestSupportExt as _, Window, WindowAppearance,
 };
 
 use super::{
@@ -1147,5 +1147,7 @@ impl Render for CanvasView {
                 "canvas-announcement",
                 self.spoken.clone(),
             ))
+            // The keyboard brings it into view where what is around it scrolls.
+            .a11y_disabled(false)
     }
 }
