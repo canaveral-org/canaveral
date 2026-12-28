@@ -23,19 +23,73 @@ const BLKTRACESETUP2: u32 = 0xc0c0_128e;
 /// mask of a trace and, shifted, in the action of its records. A write that is
 /// only queued may still reach the disk after somebody copied that part, so
 /// only its completion counts.
-const WRITE: u32 = 1 << 1;
-const COMPLETE: u32 = 1 << 7;
+const WRITE: u64 = 1 << 1;
+const COMPLETE: u64 = 1 << 7;
 /// Such a record is about the trace itself and has no number.
-const NOTIFY: u32 = 1 << 10;
+const NOTIFY: u64 = 1 << 10;
 const KIND_SHIFT: u32 = 16;
-/// "ea" and the version of the record.
-const MAGIC: u32 = 0x6561_7407;
-const RECORD: usize = 48;
 const SECTOR: u64 = 512;
 /// For each CPU. Together they have to hold what is written between two reads.
 /// Only full ones are read while the disk is followed, so each is small.
 const BUFFER_BYTES: u32 = 1 << 10;
 const BUFFERS: u32 = 2 << 10;
+
+/// How the kernel writes its records. Since Linux 6.19 the older form leaves
+/// out some writes, such as those of zeros, and nothing in it says so. The
+/// newer form came with that version, and has them.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Older,
+    Newer,
+}
+
+impl Form {
+    fn of(device: &File) -> Self {
+        let known = !matches!(
+            request(device, BLKTRACESETUP2)
+                .err()
+                .and_then(|error| error.raw_os_error()),
+            Some(libc::EINVAL | libc::ENOTTY)
+        );
+        if known {
+            Self::Newer
+        } else {
+            Self::Older
+        }
+    }
+
+    /// "ea" and the version of the record.
+    fn magic(self) -> u32 {
+        match self {
+            Self::Older => 0x6561_7407,
+            Self::Newer => 0x6561_7408,
+        }
+    }
+
+    fn record_bytes(self) -> usize {
+        match self {
+            Self::Older => 48,
+            Self::Newer => 64,
+        }
+    }
+
+    /// The kinds of a record, and how much follows it.
+    fn kinds_and_extra(self, record: &[u8]) -> (u64, u16) {
+        let extra = |at: usize| u16::from_ne_bytes([record[at], record[at + 1]]);
+        match self {
+            Self::Older => (u64::from(word(record, 28) >> KIND_SHIFT), extra(46)),
+            Self::Newer => (long(record, 32) >> KIND_SHIFT, extra(50)),
+        }
+    }
+}
+
+fn word(record: &[u8], at: usize) -> u32 {
+    u32::from_ne_bytes(record[at..at + 4].try_into().expect("4 bytes"))
+}
+
+fn long(record: &[u8], at: usize) -> u64 {
+    u64::from_ne_bytes(record[at..at + 8].try_into().expect("8 bytes"))
+}
 
 #[repr(C)]
 struct Setup {
@@ -49,6 +103,20 @@ struct Setup {
 }
 const _: () = assert!(size_of::<Setup>() == 72);
 
+#[repr(C)]
+struct NewerSetup {
+    name: [u8; 64],
+    kinds: u64,
+    buffer_bytes: u32,
+    buffers: u32,
+    start: u64,
+    end: u64,
+    process: u32,
+    flags: u32,
+    reserved: [u64; 11],
+}
+const _: () = assert!(size_of::<NewerSetup>() == 192);
+
 /// The writes to one disk. The kernel stops following them when this is
 /// dropped.
 pub struct DiskWrites {
@@ -60,6 +128,7 @@ pub struct DiskWrites {
 /// What one CPU recorded.
 struct Trace<R> {
     records: R,
+    form: Form,
     /// The number of its last record. They count up from 1.
     last: u32,
 }
@@ -69,20 +138,9 @@ impl DiskWrites {
     /// An error when the kernel or its settings do not allow it.
     pub fn new(directory: BorrowedFd<'_>) -> io::Result<Self> {
         let device = device_of(directory)?;
-        if skips_writes(&device) {
-            return Err(io::ErrorKind::Unsupported.into());
-        }
-        let mut setup = Setup {
-            name: [0; 32],
-            kinds: COMPLETE as u16,
-            buffer_bytes: BUFFER_BYTES,
-            buffers: BUFFERS,
-            start: 0,
-            end: 0,
-            process: 0,
-        };
-        let mut result = prepare(&device, &mut setup);
-        if result
+        let form = Form::of(&device);
+        let mut prepared = prepare(&device, form);
+        if prepared
             .as_ref()
             .is_err_and(|error| error.raw_os_error() == Some(libc::EBUSY))
         {
@@ -90,12 +148,12 @@ impl DiskWrites {
             // disk of a volume has no other user.
             let _ = request(&device, BLKTRACESTOP);
             let _ = request(&device, BLKTRACETEARDOWN);
-            result = prepare(&device, &mut setup);
+            prepared = prepare(&device, form);
         }
-        result?;
+        let name = prepared?;
         // From here on dropping it ends the trace.
         let mut writes = Self {
-            folder: debug_folder(&setup.name).inspect_err(|_| {
+            folder: debug_folder(&name).inspect_err(|_| {
                 let _ = request(&device, BLKTRACETEARDOWN);
             })?,
             device,
@@ -106,6 +164,7 @@ impl DiskWrites {
             let file = fs::openat(&writes.folder, format!("trace{cpu}"), flags, Mode::empty())?;
             writes.traces.push(Trace {
                 records: file.into(),
+                form,
                 last: 0,
             });
         }
@@ -201,13 +260,43 @@ fn request(device: &File, request: u32) -> io::Result<()> {
     }
 }
 
-fn prepare(device: &File, setup: &mut Setup) -> io::Result<()> {
-    // SAFETY: BLKTRACESETUP reads and writes one Setup for this FD.
-    if unsafe { libc::ioctl(device.as_raw_fd(), BLKTRACESETUP as _, setup) } == 0 {
-        Ok(())
-    } else {
-        Err(io::Error::last_os_error())
+/// Set the trace up, and say what the kernel calls the disk.
+fn prepare(device: &File, form: Form) -> io::Result<Vec<u8>> {
+    let mut older = Setup {
+        name: [0; 32],
+        kinds: COMPLETE as u16,
+        buffer_bytes: BUFFER_BYTES,
+        buffers: BUFFERS,
+        start: 0,
+        end: 0,
+        process: 0,
+    };
+    let mut newer = NewerSetup {
+        name: [0; 64],
+        kinds: COMPLETE,
+        buffer_bytes: BUFFER_BYTES,
+        buffers: BUFFERS,
+        start: 0,
+        end: 0,
+        process: 0,
+        flags: 0,
+        reserved: [0; 11],
+    };
+    let device = device.as_raw_fd();
+    // SAFETY: Each request reads and writes one setup of its own form.
+    let result = unsafe {
+        match form {
+            Form::Older => libc::ioctl(device, BLKTRACESETUP as _, &mut older),
+            Form::Newer => libc::ioctl(device, BLKTRACESETUP2 as _, &mut newer),
+        }
+    };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
     }
+    Ok(match form {
+        Form::Older => older.name.to_vec(),
+        Form::Newer => newer.name.to_vec(),
+    })
 }
 
 /// The block device that holds a mounted filesystem. Sysfs knows its name
@@ -230,7 +319,7 @@ fn device_of(directory: BorrowedFd<'_>) -> io::Result<File> {
 }
 
 /// The kernel's debug files of a disk.
-fn debug_folder(name: &[u8; 32]) -> io::Result<OwnedFd> {
+fn debug_folder(name: &[u8]) -> io::Result<OwnedFd> {
     let name = name.split(|byte| *byte == 0).next().unwrap_or_default();
     let name = std::str::from_utf8(name).map_err(io::Error::other)?;
     let root = kernel_files("debugfs")?;
@@ -256,34 +345,9 @@ fn kernel_files(filesystem: &str) -> io::Result<OwnedFd> {
     )?)
 }
 
-/// Since Linux 6.19 a trace of this form leaves out the writes of zeros, and
-/// nothing in it says so. Such a kernel also knows the request for the newer
-/// form, and then looks for its argument.
-fn skips_writes(device: &File) -> bool {
-    !matches!(
-        request(device, BLKTRACESETUP2)
-            .err()
-            .and_then(|error| error.raw_os_error()),
-        Some(libc::EINVAL | libc::ENOTTY)
-    )
-}
-
-/// Whether a trace on this machine can name every write to a disk.
-pub fn can_follow() -> bool {
-    let disk = || {
-        let disks = std::fs::read_dir("/sys/block").ok()?;
-        disks.flatten().find_map(|disk| {
-            let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-            let path = std::path::Path::new("/dev").join(disk.file_name());
-            fs::open(path, flags, Mode::empty()).ok().map(File::from)
-        })
-    };
-    !locked_down() && disk().is_some_and(|disk| !skips_writes(&disk))
-}
-
 /// Whether the kernel keeps its traces from everybody, as it does on many
 /// machines with Secure Boot.
-fn locked_down() -> bool {
+pub fn locked_down() -> bool {
     let read = || {
         let flags = OFlags::RDONLY | OFlags::CLOEXEC;
         let root = kernel_files("securityfs")?;
@@ -309,18 +373,17 @@ impl<R: Read> Trace<R> {
     /// Read one record, or say that there is none. A record never lies in two
     /// buffers.
     fn read_one(&mut self, seen: &mut dyn FnMut(Range<u64>)) -> io::Result<bool> {
-        let mut record = [0; RECORD];
-        let read = self.records.read(&mut record)?;
+        let mut record = [0; 64];
+        let record = &mut record[..self.form.record_bytes()];
+        let read = self.records.read(record)?;
         if read == 0 {
             return Ok(false);
         }
         self.records.read_exact(&mut record[read..])?;
-        let word = |at: usize| u32::from_ne_bytes(record[at..at + 4].try_into().expect("4 bytes"));
-        let extra = u16::from_ne_bytes([record[46], record[47]]);
+        let (kinds, extra) = self.form.kinds_and_extra(record);
         self.records.read_exact(&mut vec![0; extra.into()])?;
-        let sector = u64::from_ne_bytes(record[16..24].try_into().expect("8 bytes"));
-        let (length, kinds) = (word(24), word(28) >> KIND_SHIFT);
-        if word(0) != MAGIC || kinds == 0 {
+        let (sector, length) = (long(record, 16), word(record, 24));
+        if word(record, 0) != self.form.magic() || kinds == 0 {
             return Err(io::Error::other(
                 "the kernel records writes in another form",
             ));
@@ -329,7 +392,7 @@ impl<R: Read> Trace<R> {
             return Ok(true);
         }
         self.last = self.last.wrapping_add(1);
-        if word(4) != self.last {
+        if word(record, 4) != self.last {
             return Err(io::Error::other("a record of the kernel is missing"));
         }
         if kinds & WRITE != 0 && kinds & COMPLETE != 0 && length != 0 {
@@ -344,60 +407,95 @@ impl<R: Read> Trace<R> {
 mod tests {
     use super::*;
 
-    fn record(number: u32, action: u32, sector: u64, length: u32, extra: &[u8]) -> Vec<u8> {
-        let mut bytes = vec![0; RECORD];
-        bytes[..4].copy_from_slice(&MAGIC.to_ne_bytes());
-        bytes[4..8].copy_from_slice(&number.to_ne_bytes());
-        bytes[16..24].copy_from_slice(&sector.to_ne_bytes());
-        bytes[24..28].copy_from_slice(&length.to_ne_bytes());
-        bytes[28..32].copy_from_slice(&action.to_ne_bytes());
-        bytes[46..].copy_from_slice(&(extra.len() as u16).to_ne_bytes());
+    const FORMS: [Form; 2] = [Form::Older, Form::Newer];
+
+    fn record(
+        form: Form,
+        number: u32,
+        action: u64,
+        sector: u64,
+        length: u32,
+        extra: &[u8],
+    ) -> Vec<u8> {
+        let mut bytes = vec![0; form.record_bytes()];
+        let mut put = |at: usize, value: &[u8]| bytes[at..at + value.len()].copy_from_slice(value);
+        put(0, &form.magic().to_ne_bytes());
+        put(4, &number.to_ne_bytes());
+        put(16, &sector.to_ne_bytes());
+        put(24, &length.to_ne_bytes());
+        let after = (extra.len() as u16).to_ne_bytes();
+        match form {
+            Form::Older => {
+                put(28, &(action as u32).to_ne_bytes());
+                put(46, &after);
+            }
+            Form::Newer => {
+                // The process, which is where the older form has the action.
+                put(28, &u32::MAX.to_ne_bytes());
+                put(32, &action.to_ne_bytes());
+                put(50, &after);
+            }
+        }
         bytes.extend_from_slice(extra);
         bytes
     }
 
-    fn read(records: &[u8]) -> io::Result<Vec<Range<u64>>> {
-        let (mut seen, mut trace) = (Vec::new(), Trace { records, last: 0 });
+    fn read(form: Form, records: &[u8]) -> io::Result<Vec<Range<u64>>> {
+        let mut seen = Vec::new();
+        let mut trace = Trace {
+            records,
+            form,
+            last: 0,
+        };
         while trace.read_one(&mut |range| seen.push(range))? {}
         Ok(seen)
     }
 
-    const WRITTEN: u32 = 7 | (WRITE | COMPLETE) << KIND_SHIFT;
+    const WRITTEN: u64 = 7 | (WRITE | COMPLETE) << KIND_SHIFT;
 
     #[test]
     fn a_trace_names_every_write_that_reached_the_disk() {
-        let bytes = [
-            record(0, NOTIFY << KIND_SHIFT, 0, 0, b"a process"),
-            record(1, WRITTEN, 8, 4096, b"a note"),
-            record(2, 7 | (1 | COMPLETE) << KIND_SHIFT, 64, 4096, &[]),
-            // Queued, and not on the disk yet.
-            record(3, 1 | (WRITE | 1 << 4) << KIND_SHIFT, 128, 4096, &[]),
-            // A flush without data.
-            record(4, WRITTEN, 0, 0, &[]),
-            record(5, WRITTEN, 1 << 30, 512, &[]),
-        ]
-        .concat();
-        let expected = [4096..8192, 1 << 39..(1 << 39) + 512];
-        assert_eq!(read(&bytes).unwrap(), expected);
+        for form in FORMS {
+            let whole = record;
+            let record =
+                |number, action, sector, length| whole(form, number, action, sector, length, &[]);
+            let bytes = [
+                whole(form, 0, NOTIFY << KIND_SHIFT, 0, 0, b"a process"),
+                whole(form, 1, WRITTEN, 8, 4096, b"a note"),
+                record(2, 7 | (1 | COMPLETE) << KIND_SHIFT, 64, 4096),
+                // Queued, and not on the disk yet.
+                record(3, 1 | (WRITE | 1 << 4) << KIND_SHIFT, 128, 4096),
+                // A flush without data.
+                record(4, WRITTEN, 0, 0),
+                record(5, WRITTEN, 1 << 30, 512),
+            ]
+            .concat();
+            let expected = [4096..8192, 1 << 39..(1 << 39) + 512];
+            assert_eq!(read(form, &bytes).unwrap(), expected, "{form:?}");
+        }
+        // Only the newer form has room for this kind.
+        let zeros = WRITTEN | 1 << 22 << KIND_SHIFT;
+        let zeros = record(Form::Newer, 1, zeros, 8, 8192, &[]);
+        assert_eq!(read(Form::Newer, &zeros).unwrap(), [4096..12288]);
     }
 
     #[test]
     fn a_trace_with_a_doubtful_record_is_not_used() {
-        let whole = record(1, WRITTEN, 8, 4096, b"a note");
-        assert!(read(&whole).is_ok());
-        let mut other = whole.clone();
-        other[0] ^= 1;
-        let doubtful = [
-            other,
-            whole[..RECORD / 2].to_vec(),
-            whole[..RECORD + 3].to_vec(),
-            // The kernel had not filled it in yet.
-            record(1, 0, 0, 0, &[]),
-            // The one before it is missing.
-            record(2, WRITTEN, 8, 4096, &[]),
-        ];
-        for bytes in doubtful {
-            assert!(read(&bytes).is_err(), "{bytes:?}");
+        for (form, unexpected) in [(FORMS[0], FORMS[1]), (FORMS[1], FORMS[0])] {
+            let whole = record(form, 1, WRITTEN, 8, 4096, b"a note");
+            assert!(read(form, &whole).is_ok());
+            let doubtful = [
+                record(unexpected, 1, WRITTEN, 8, 4096, b"a note, and a longer one"),
+                whole[..form.record_bytes() / 2].to_vec(),
+                whole[..form.record_bytes() + 3].to_vec(),
+                // The kernel had not filled it in yet.
+                record(form, 1, 0, 0, 0, &[]),
+                // The one before it is missing.
+                record(form, 2, WRITTEN, 8, 4096, &[]),
+            ];
+            for bytes in doubtful {
+                assert!(read(form, &bytes).is_err(), "{form:?} {bytes:?}");
+            }
         }
     }
 }
