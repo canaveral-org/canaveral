@@ -48,7 +48,7 @@ pub(super) fn choose<'a>(
     usage: &BTreeMap<Uuid, ProjectUsage>,
     available: u64,
     rows: &'a [Row],
-) -> Result<Vec<&'a Stored>, Error> {
+) -> Result<Vec<&'a Row>, Error> {
     let entry = usize::from(need.size != 0);
     let mine = usage.get(&need.scope).cloned().unwrap_or_default();
     let (bytes, entries) = usage.values().fold((0_u64, 0), |(bytes, entries), used| {
@@ -83,16 +83,16 @@ pub(super) fn choose<'a>(
         project.free(row.2.size);
         node.free(row.2.size);
         disk = disk.saturating_sub(row.2.used);
-        chosen.push(&row.2);
+        chosen.push(row);
     }
     left.extend(others);
     left.sort_by_key(|(used, ..)| *used);
-    for (_, _, row) in left {
+    for row in left {
         if node == Over::default() && disk == 0 {
             break;
         }
-        node.free(row.size);
-        disk = disk.saturating_sub(row.used);
+        node.free(row.2.size);
+        disk = disk.saturating_sub(row.2.used);
         chosen.push(row);
     }
     if project != Over::default() || node != Over::default() {

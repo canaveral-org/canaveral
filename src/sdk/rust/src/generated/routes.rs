@@ -268,6 +268,56 @@ pub(crate) const LOOK_UP_MODEL: Route = Route {
     body: false,
 };
 
+/// `listModels`: `GET /models`
+pub(crate) const LIST_MODELS: Route = Route {
+    operation_id: "listModels",
+    method: "GET",
+    path: "/models",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getModel`: `GET /models/{modelId}`
+pub(crate) const GET_MODEL: Route = Route {
+    operation_id: "getModel",
+    method: "GET",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `addModel`: `PUT /models/{modelId}`
+pub(crate) const ADD_MODEL: Route = Route {
+    operation_id: "addModel",
+    method: "PUT",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `setModelNodes`: `PATCH /models/{modelId}`
+pub(crate) const SET_MODEL_NODES: Route = Route {
+    operation_id: "setModelNodes",
+    method: "PATCH",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `removeModel`: `DELETE /models/{modelId}`
+pub(crate) const REMOVE_MODEL: Route = Route {
+    operation_id: "removeModel",
+    method: "DELETE",
+    path: "/models/{modelId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listNodeMetrics`: `GET /node-metrics`
 pub(crate) const LIST_NODE_METRICS: Route = Route {
     operation_id: "listNodeMetrics",
@@ -636,6 +686,26 @@ pub(crate) const DELETE_PROJECT: Route = Route {
     query: &[],
     versioned: true,
     body: false,
+};
+
+/// `getProjectCanvas`: `GET /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const GET_PROJECT_CANVAS: Route = Route {
+    operation_id: "getProjectCanvas",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `placeCanvasBlocks`: `PUT /organisations/{organisationId}/projects/{projectId}/canvas`
+pub(crate) const PLACE_CANVAS_BLOCKS: Route = Route {
+    operation_id: "placeCanvasBlocks",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/canvas",
+    query: &[],
+    versioned: false,
+    body: true,
 };
 
 /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
@@ -1088,6 +1158,56 @@ pub(crate) const WITHDRAW_INGRESS: Route = Route {
     body: false,
 };
 
+/// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+pub(crate) const LIST_SECRETS: Route = Route {
+    operation_id: "listSecrets",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets",
+    query: &["cursor", "limit"],
+    versioned: false,
+    body: false,
+};
+
+/// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const GET_SECRET: Route = Route {
+    operation_id: "getSecret",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: false,
+};
+
+/// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const CREATE_SECRET: Route = Route {
+    operation_id: "createSecret",
+    method: "PUT",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: false,
+    body: true,
+};
+
+/// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const REPLACE_SECRET: Route = Route {
+    operation_id: "replaceSecret",
+    method: "PATCH",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: true,
+};
+
+/// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+pub(crate) const DELETE_SECRET: Route = Route {
+    operation_id: "deleteSecret",
+    method: "DELETE",
+    path: "/organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}",
+    query: &[],
+    versioned: true,
+    body: false,
+};
+
 /// `listServices`: `GET /organisations/{organisationId}/projects/{projectId}/services`
 pub(crate) const LIST_SERVICES: Route = Route {
     operation_id: "listServices",
@@ -1154,6 +1274,16 @@ pub(crate) const GET_SERVICE_METRICS: Route = Route {
     method: "GET",
     path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/metrics",
     query: &["step", "since"],
+    versioned: false,
+    body: false,
+};
+
+/// `connectService`: `GET /organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect`
+pub(crate) const CONNECT_SERVICE: Route = Route {
+    operation_id: "connectService",
+    method: "GET",
+    path: "/organisations/{organisationId}/projects/{projectId}/services/{resourceId}/ports/{portName}/connect",
+    query: &[],
     versioned: false,
     body: false,
 };
@@ -1406,6 +1536,11 @@ pub(crate) const ROUTES: &[Route] = &[
     EDIT_ME,
     CHANGE_PASSWORD,
     LOOK_UP_MODEL,
+    LIST_MODELS,
+    GET_MODEL,
+    ADD_MODEL,
+    SET_MODEL_NODES,
+    REMOVE_MODEL,
     LIST_NODE_METRICS,
     LIST_NODES,
     GET_NODE,
@@ -1443,6 +1578,8 @@ pub(crate) const ROUTES: &[Route] = &[
     CREATE_PROJECT,
     EDIT_PROJECT,
     DELETE_PROJECT,
+    GET_PROJECT_CANVAS,
+    PLACE_CANVAS_BLOCKS,
     LIST_DATABASES,
     GET_DATABASE,
     CREATE_DATABASE,
@@ -1488,6 +1625,11 @@ pub(crate) const ROUTES: &[Route] = &[
     GET_INGRESS_PUBLICATION,
     PUBLISH_INGRESS,
     WITHDRAW_INGRESS,
+    LIST_SECRETS,
+    GET_SECRET,
+    CREATE_SECRET,
+    REPLACE_SECRET,
+    DELETE_SECRET,
     LIST_SERVICES,
     GET_SERVICE,
     CREATE_SERVICE,
@@ -1495,6 +1637,7 @@ pub(crate) const ROUTES: &[Route] = &[
     DELETE_SERVICE,
     MANAGE_SERVICE,
     GET_SERVICE_METRICS,
+    CONNECT_SERVICE,
     LIST_VMS,
     GET_VM,
     CREATE_VM,

@@ -2,6 +2,7 @@ use super::*;
 use crate::node_enrolment::{executor, member};
 use crate::remote_placement::submit_at;
 use canaveral_network::ProjectAnswer;
+use std::collections::BTreeSet;
 
 const RESOURCES: Resources = Resources {
     cpu_millicores: 100,
@@ -126,6 +127,160 @@ async fn offer_service(
     }
 }
 
+const TIME: PlacementTime = PlacementTime {
+    boot: Uuid::from_u128(94),
+    elapsed_nanos: 1,
+};
+
+async fn settle_as(
+    store: &SqliteStore,
+    operator: Actor,
+    mutation: Mutation,
+    if_match: Option<Version>,
+) {
+    let applied = settle(
+        store,
+        Command::V2(CommandV2 {
+            actor: operator,
+            at: now(),
+            if_match,
+            operation: Some(Operation {
+                id: Uuid::new_v4(),
+                fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
+            }),
+            mutation,
+        }),
+    )
+    .await;
+    assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
+}
+
+/// An enrolled host with `role`, dedicated to the organisation of the new
+/// `project`, with synthetic placement evidence.
+async fn dedicated_host(
+    store: &Arc<SqliteStore>,
+    authority: &Authority,
+    operator: Actor,
+    endpoint: SocketAddr,
+    role: HostRole,
+    features: BTreeSet<String>,
+    project: ProjectScope,
+) -> (KeyPair, Issued) {
+    let trusted = [authority.certificate.clone()];
+    let inventory = NodeInventory {
+        features,
+        platform: HostPlatform::Linux,
+        architecture: "aarch64".into(),
+        logical_cpus: 2,
+        memory_bytes: 1 << 30,
+        gpu_memory_bytes: None,
+        reported_at: 1,
+        disk: None,
+        os_name: None,
+        os_version: None,
+        virtualisation: None,
+        health: None,
+    };
+    let mesh_key = [21; 32];
+    let (key, host) = tests::enrol_host(
+        store,
+        operator,
+        &inventory,
+        endpoint,
+        &trusted,
+        mesh_key,
+        (role, None),
+    )
+    .await;
+    let node = host.subject.actor();
+    let version = fixture_node(store, node.node_id).await.version;
+    for (mutation, if_match) in [
+        (
+            Mutation::CreateOrganisation {
+                organisation_id: project.organisation_id,
+                name: "Alias fixture".into(),
+                first_owner_id: Uuid::new_v4(),
+                setup: None,
+            },
+            None,
+        ),
+        (
+            Mutation::ConfigureNode {
+                node,
+                name: None,
+                roles: None,
+                budgets: Some(NodeBudgets {
+                    permanent: Resources {
+                        cpu_millicores: 1000,
+                        memory_bytes: 1 << 20,
+                        ..RESOURCES
+                    },
+                    ..NodeBudgets::default()
+                }),
+                tenancy: Some(NodeTenancy::Dedicated {
+                    organisation_id: project.organisation_id,
+                }),
+            },
+            Some(version),
+        ),
+        (
+            Mutation::CreateProject {
+                project,
+                name: "Shop".into(),
+                first_owner_id: Uuid::new_v4(),
+            },
+            None,
+        ),
+    ] {
+        settle_as(store, operator, mutation, if_match).await;
+    }
+
+    // Commit synthetic placement evidence without starting a mesh or a container.
+    publish_mesh(
+        store,
+        true,
+        None,
+        cluster_for(store, true).await.unwrap(),
+        host.subject,
+        &mesh::Request {
+            nonce: Uuid::new_v4(),
+            public_key: mesh_key,
+            endpoint: "192.0.2.21:51820".parse().unwrap(),
+            publish_new_key: true,
+            previous_public: None,
+            floor: None,
+            applied: None,
+        },
+    )
+    .await
+    .unwrap();
+    let identity_revision = fixture_node(store, node.node_id)
+        .await
+        .cluster
+        .identity
+        .revision;
+    let expires_at = placement::committed_clock(store).await.unwrap() + 5;
+    assert!(matches!(
+        submit_at(
+            store,
+            true,
+            authority.node,
+            RemotePlacement::AttestMesh {
+                node,
+                identity_revision,
+                expires_at,
+                observed: TIME,
+            },
+            None,
+            TIME,
+        )
+        .await
+        .unwrap(),
+        Applied::Empty
+    ));
+    (key, host)
+}
+
 /// Control as it was before readable names: it decodes only the version 1
 /// request, and closes the connection on any other without a reply.
 async fn serve_version_1(
@@ -202,32 +357,6 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
     );
     let trusted = [authority.certificate.clone()];
-    let inventory = NodeInventory {
-        features: Default::default(),
-        platform: HostPlatform::Linux,
-        architecture: "aarch64".into(),
-        logical_cpus: 2,
-        memory_bytes: 1 << 30,
-        gpu_memory_bytes: None,
-        reported_at: 1,
-        disk: None,
-        os_name: None,
-        os_version: None,
-        virtualisation: None,
-        health: None,
-    };
-    let mesh_key = [21; 32];
-    let (key, host) = tests::enrol_host(
-        &store,
-        operator,
-        &inventory,
-        endpoint,
-        &trusted,
-        mesh_key,
-        (HostRole::Container, None),
-    )
-    .await;
-    let node = host.subject.actor();
     let project = ProjectScope {
         organisation_id: Uuid::from_u128(91),
         project_id: Uuid::from_u128(92),
@@ -236,115 +365,30 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         project_id: Uuid::from_u128(93),
         ..project
     };
-    let version = fixture_node(&store, node.node_id).await.version;
-    for (mutation, if_match) in [
-        (
-            Mutation::CreateOrganisation {
-                organisation_id: project.organisation_id,
-                name: "Alias fixture".into(),
-                first_owner_id: Uuid::new_v4(),
-                setup: None,
-            },
-            None,
-        ),
-        (
-            Mutation::ConfigureNode {
-                node,
-                name: None,
-                roles: None,
-                budgets: Some(NodeBudgets {
-                    permanent: Resources {
-                        cpu_millicores: 1000,
-                        memory_bytes: 1 << 20,
-                        ..RESOURCES
-                    },
-                    ..NodeBudgets::default()
-                }),
-                tenancy: Some(NodeTenancy::Dedicated {
-                    organisation_id: project.organisation_id,
-                }),
-            },
-            Some(version),
-        ),
-        (
-            Mutation::CreateProject {
-                project,
-                name: "Shop".into(),
-                first_owner_id: Uuid::new_v4(),
-            },
-            None,
-        ),
-        (
-            Mutation::CreateProject {
-                project: other,
-                name: "Other project".into(),
-                first_owner_id: Uuid::new_v4(),
-            },
-            None,
-        ),
-    ] {
-        let applied = settle(
-            &store,
-            Command::V2(CommandV2 {
-                actor: operator,
-                at: now(),
-                if_match,
-                operation: Some(Operation {
-                    id: Uuid::new_v4(),
-                    fingerprint: Fingerprint::of(&serde_json::to_vec(&mutation).unwrap()),
-                }),
-                mutation,
-            }),
-        )
-        .await;
-        assert!(matches!(applied, Applied::Resource(_)), "{applied:?}");
-    }
-
-    // Commit synthetic placement evidence without starting a mesh or a container.
-    publish_mesh(
+    let (key, host) = dedicated_host(
         &store,
-        true,
-        None,
-        cluster_for(&store, true).await.unwrap(),
-        host.subject,
-        &mesh::Request {
-            nonce: Uuid::new_v4(),
-            public_key: mesh_key,
-            endpoint: "192.0.2.21:51820".parse().unwrap(),
-            publish_new_key: true,
-            previous_public: None,
-            floor: None,
-            applied: None,
-        },
+        &authority,
+        operator,
+        endpoint,
+        HostRole::Container,
+        BTreeSet::new(),
+        project,
     )
-    .await
-    .unwrap();
-    let controller = authority.node;
-    let time = PlacementTime {
-        boot: Uuid::from_u128(94),
-        elapsed_nanos: 1,
+    .await;
+    let node = host.subject.actor();
+    let mutation = Mutation::CreateProject {
+        project: other,
+        name: "Other project".into(),
+        first_owner_id: Uuid::new_v4(),
     };
+    settle_as(&store, operator, mutation, None).await;
+    let controller = authority.node;
+    let time = TIME;
     let submit = async |action| {
         submit_at(&store, true, controller, action, None, time)
             .await
             .unwrap()
     };
-    let identity_revision = fixture_node(&store, node.node_id)
-        .await
-        .cluster
-        .identity
-        .revision;
-    let expires_at = placement::committed_clock(&store).await.unwrap() + 5;
-    assert!(matches!(
-        submit(RemotePlacement::AttestMesh {
-            node,
-            identity_revision,
-            expires_at,
-            observed: time,
-        })
-        .await,
-        Applied::Empty
-    ));
     let object = |project, id| Object {
         collection: Collection::Permanent {
             project,
@@ -548,6 +592,21 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     // The offered service is not ready, so its name is withheld.
     assert_eq!(shop.answer("waiting"), ProjectAnswer::Unavailable);
 
+    // What the host may forget: control names the permits it still works on
+    // and the last one it issued.
+    let settled = async |state: &member::MemberState| {
+        let request = placement::Request::SettledPermits {
+            nonce: Uuid::new_v4(),
+        };
+        let (probe, _unused) = mesh::probe_channel();
+        member::contact_placement(state, &key, request, probe).await
+    };
+    let Ok(placement::Reply::SettledPermits { through, open, .. }) = settled(&current).await else {
+        panic!("expected the settled permits");
+    };
+    assert_eq!(through, foreign.permit.id);
+    assert_eq!(open, [web, waiting, foreign]);
+
     // The label moves to the other project. While both have it neither
     // answers to it, and at no step does it lead from one to the other.
     let rename = async |project, name: &str| {
@@ -607,6 +666,9 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
     assert_eq!(shop.answer("web"), ProjectAnswer::Unavailable);
     // It was asked for names once, not on every read.
     assert_eq!(undecodable.load(Ordering::Acquire), 1);
+    // It cannot say what the host may forget either, so the host keeps it all.
+    assert!(settled(&previous).await.is_err());
+    assert_eq!(undecodable.load(Ordering::Acquire), 2);
     // The upgraded control is noticed at the next retry.
     shop.retry_names();
     shop.read(&current, subject, waiting).await.unwrap();
@@ -630,4 +692,107 @@ async fn authenticated_project_endpoint_aliases_match_ready_sqlite_rows() {
         .shutdown()
         .await
         .unwrap();
+}
+
+/// A host asks for this over the member connection, and control logs it as a
+/// leader's command.
+#[tokio::test]
+async fn a_host_that_runs_only_vms_joins_a_project_network_through_the_log() {
+    let RenewalFixture {
+        directory,
+        store,
+        listener,
+        authority,
+        operator,
+        ..
+    } = RenewalFixture::start_with(CompactionOptions::default(), None, false).await;
+    let endpoint = listener.local_addr().unwrap();
+    let (stop, server) = serve_renewal_listener(
+        listener,
+        store.clone(),
+        directory.path().to_owned(),
+        Arc::new(renewal::Lane::new(OrdinaryRenewal::FixedEpoch)),
+    );
+    let project = ProjectScope {
+        organisation_id: Uuid::from_u128(91),
+        project_id: Uuid::from_u128(92),
+    };
+    let (_key, host) = dedicated_host(
+        &store,
+        &authority,
+        operator,
+        endpoint,
+        HostRole::Vm,
+        [LINUX_VM_FEATURE.to_owned()].into(),
+        project,
+    )
+    .await;
+    let node = host.subject.actor();
+    let object = Object {
+        collection: Collection::Permanent {
+            project,
+            resource_kind: PermanentKind::Vm,
+        },
+        id: Uuid::from_u128(99),
+    };
+    let mutation = Mutation::CreatePermanent {
+        object,
+        spec: Box::new(PermanentSpec {
+            schema_version: 1,
+            name: "build-box".into(),
+            workload: PermanentConfig::Vm(VmSpec {
+                architecture: "aarch64".into(),
+                resources: RESOURCES,
+                boot: VmBoot::Linux {
+                    image: ImageRef {
+                        id: Uuid::from_u128(95),
+                    },
+                },
+                volumes: Vec::new(),
+                secrets: Vec::new(),
+                stopped: false,
+                ssh_keys: vec![format!("ssh-ed25519 {}", "A".repeat(68))],
+            }),
+        }),
+        manager: PermanentManager::Direct,
+    };
+    settle_as(&store, operator, mutation, None).await;
+    let submit = async |action| {
+        submit_at(&store, true, authority.node, action, None, TIME)
+            .await
+            .unwrap()
+    };
+    let ledger_revision = fixture_node(&store, node.node_id)
+        .await
+        .cluster
+        .ledger_revision;
+    submit(RemotePlacement::Reserve {
+        object,
+        replica: 0,
+        generation: 1,
+        node,
+        ledger_revision,
+    })
+    .await;
+    let slice = async || {
+        let (networks, _) = store.host_project_networks(node, None).await.unwrap();
+        let [network] = networks.as_slice() else {
+            panic!("expected one project network");
+        };
+        network.slice
+    };
+    let before = slice().await;
+    assert!(!before.routed);
+    let joined = submit(RemotePlacement::ActivateNetwork {
+        project,
+        node,
+        generation: before.generation,
+        range_base: "10.161.0.0".parse().unwrap(),
+        range_prefix: 24,
+    })
+    .await;
+    assert_eq!(joined, Applied::Empty);
+    assert!(slice().await.routed);
+    stop.send(()).unwrap();
+    server.await.unwrap();
 }

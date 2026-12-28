@@ -16,6 +16,36 @@ crate::operations::operations! {
     look_up_model: LOOK_UP_MODEL
         () query [options: LookUpModelOptions]
         -> crate::types::ModelListing;
+    /// List the AI models of the installation.
+    ///
+    /// `listModels`: `GET /models`
+    list_models: LIST_MODELS
+        () query [page: ListOptions]
+        -> crate::types::ModelPage;
+    /// Read an AI model and the state of its copies.
+    ///
+    /// `getModel`: `GET /models/{modelId}`
+    get_model: GET_MODEL
+        (model_id)
+        -> crate::types::ModelResource;
+    /// Add an AI model to chosen nodes.
+    ///
+    /// `addModel`: `PUT /models/{modelId}`
+    add_model: ADD_MODEL
+        (model_id) json [body: crate::types::ModelPut]
+        -> crate::types::ModelResource;
+    /// Choose the nodes that hold an AI model.
+    ///
+    /// `setModelNodes`: `PATCH /models/{modelId}`
+    set_model_nodes: SET_MODEL_NODES
+        (model_id) if_match [version] json [body: crate::types::ModelNodes]
+        -> crate::types::ModelResource;
+    /// Remove an AI model from every node.
+    ///
+    /// `removeModel`: `DELETE /models/{modelId}`
+    remove_model: REMOVE_MODEL
+        (model_id) if_match [version]
+        -> ();
     /// List databases.
     ///
     /// `listDatabases`: `GET /organisations/{organisationId}/projects/{projectId}/databases`
@@ -40,6 +70,36 @@ crate::operations::operations! {
     bind_database: BIND_DATABASE
         (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::DatabaseBinding]
         -> crate::types::BindDatabaseResponse;
+    /// List secrets.
+    ///
+    /// `listSecrets`: `GET /organisations/{organisationId}/projects/{projectId}/secrets`
+    list_secrets: LIST_SECRETS
+        (organisation_id, project_id) query [page: ListOptions]
+        -> crate::types::SecretPage;
+    /// Read a secret's name and version.
+    ///
+    /// `getSecret`: `GET /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    get_secret: GET_SECRET
+        (organisation_id, project_id, resource_id)
+        -> crate::types::SecretResource;
+    /// Create a secret.
+    ///
+    /// `createSecret`: `PUT /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    create_secret: CREATE_SECRET
+        (organisation_id, project_id, resource_id) json [body: crate::types::SecretPut]
+        -> crate::types::SecretResource;
+    /// Replace the value of a secret.
+    ///
+    /// `replaceSecret`: `PATCH /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    replace_secret: REPLACE_SECRET
+        (organisation_id, project_id, resource_id) if_match [version] json [body: crate::types::SecretPatch]
+        -> crate::types::SecretResource;
+    /// Delete a secret.
+    ///
+    /// `deleteSecret`: `DELETE /organisations/{organisationId}/projects/{projectId}/secrets/{resourceId}`
+    delete_secret: DELETE_SECRET
+        (organisation_id, project_id, resource_id) if_match [version]
+        -> ();
     /// List volumes.
     ///
     /// `listVolumes`: `GET /organisations/{organisationId}/projects/{projectId}/volumes`

@@ -3,7 +3,7 @@ use crate::{
     node_enrolment::{executor, member::contact_placement, placement::Executor},
     registry_fixture::{reply, request, Registry},
 };
-use std::{collections::BTreeMap, os::unix::fs::MetadataExt, path::PathBuf};
+use std::{collections::BTreeMap, os::fd::AsFd, os::unix::fs::MetadataExt, path::PathBuf};
 
 #[path = "host_executor_native/machine.rs"]
 mod machine;
@@ -445,17 +445,32 @@ fn owned_tasks(root: &Path, project: ProjectScope) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+fn server_pid(root: &Path, project: ProjectScope) -> u32 {
     let tasks = owned_tasks(root, project);
     let mut tasks = tasks.lines().skip(1);
     let server = tasks.next().expect("server task");
     assert!(tasks.next().is_none(), "client task still present");
-    let pid = server
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse::<u32>()
-        .unwrap();
+    server.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+/// Wait until the kernel holds the process in a write. No signal ends that.
+async fn wait_until_stuck(pid: u32) {
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+        if stat.rsplit(')').next().unwrap().starts_with(" D ") {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the service does not wait: {stat}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn server_cgroup(root: &Path, project: ProjectScope) -> PathBuf {
+    let pid = server_pid(root, project);
     let membership = std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
     let group = membership
         .lines()
@@ -563,16 +578,19 @@ async fn run(case: Case) {
         }
     });
     let output_relay = Arc::new(canaverald::container_output::Relay::default());
+    let client_relay = Arc::new(canaverald::client_stream::Relay::default());
     let metrics_hub = Arc::new(canaverald::metrics::Hub::default());
     let serve = |socket| {
         let metrics = Arc::clone(&metrics_hub);
         let output = Arc::clone(&output_relay);
+        let clients = Arc::clone(&client_relay);
         let control_store = fixture.store.clone();
         let control_state = fixture.directory.path().to_owned();
         let local_probe = probe.clone();
         async move {
             let mut listener = Listener {
                 output,
+                clients,
                 metrics,
                 socket: Some(socket),
                 ..Listener::new(None)
@@ -793,6 +811,7 @@ async fn run(case: Case) {
                             ports: vec![ServicePort {
                                 name: "http".into(),
                                 port: 8080,
+                                clients: None,
                             }],
                             health_check: (!keeps).then_some(HealthCheck {
                                 port: "http".into(),
@@ -1089,15 +1108,22 @@ async fn run(case: Case) {
                     refused_in_use = true;
                 }
                 if crashing.is_some() && marked() {
+                    // As an executor that ends in the middle of a snapshot.
+                    let volume = std::fs::File::open(mounted_volume(&root).unwrap()).unwrap();
+                    canaveral_volume::linux::freeze(volume.as_fd()).unwrap();
+                    drop(volume);
                     let mut process = crashing.take().unwrap();
                     process.0.kill().unwrap();
                     process.0.wait().unwrap();
+                    wait_until_stuck(server_pid(&root, project)).await;
                     assert!(
                         mounted_volume(&root).unwrap().join("marker").exists(),
                         "the volume must outlive its executor"
                     );
                     assert_eq!(owned_tasks(&root, project).lines().skip(1).count(), 1);
-                    println!("killed the executor of a running service with a mounted volume");
+                    println!(
+                        "killed the executor of a service that waits to write to its paused volume"
+                    );
                     worker = Some(start());
                 }
                 let passed = host_member
@@ -1540,6 +1566,43 @@ async fn run(case: Case) {
     })
     .await
     .expect("the server's measured use did not reach control");
+
+    // A client's bytes reach exactly this copy, on a port that it declares.
+    // The fixture stays ready after a HEAD.
+    {
+        use canaverald::client_stream::{Offer, OpenFailure};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let offer = Offer {
+            work: dispatch.work,
+            port: 8080,
+        };
+        let mut tunnel = client_relay
+            .open(offer)
+            .await
+            .expect("the host did not connect to its ready copy");
+        tunnel
+            .write_all(b"HEAD / HTTP/1.1\r\nHost: fixture\r\n\r\n")
+            .await
+            .unwrap();
+        let mut answer = String::new();
+        tunnel.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer:?}");
+        let undeclared = Offer {
+            port: 8081,
+            ..offer
+        };
+        assert_eq!(
+            client_relay.open(undeclared).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        let mut replaced = offer;
+        replaced.work.permit.id += 1;
+        assert_eq!(
+            client_relay.open(replaced).await.err(),
+            Some(OpenFailure::Gone)
+        );
+        println!("a client connection reached the running copy through the authenticated host");
+    }
 
     let shared = canaverald::inventory(&daemon, true).await.unwrap();
     assert_eq!(shared.features, all_features());
@@ -2202,6 +2265,42 @@ async fn run(case: Case) {
         assert_eq!(members.len(), 1);
         assert!(members[0].stdout.text.is_empty());
         assert_eq!(members[0].stderr.text, "fixture: known container stderr\n");
+
+        // The worker asks control what it may forget. The records of the
+        // finished container go, those of the older running server stay.
+        let finished = committed.get().unwrap().work.permit.id;
+        assert!(server_permit < finished);
+        let runtime_journal = local.path().join("runtime/.replicas");
+        let records = |permit: u64| {
+            let journal = std::fs::read(&runtime_journal).unwrap();
+            let state: serde_json::Value = serde_json::from_slice(&journal[8 + 32..]).unwrap();
+            let permit = serde_json::json!(Uuid::from_u128(permit.into()));
+            let receipts = state["receipts"].as_object().unwrap().values();
+            receipts
+                .chain(state["replicas"].as_array().unwrap())
+                .filter(|record| record["execution"]["permit"] == permit)
+                .count()
+        };
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while records(finished) > 0 {
+                planner
+                    .step(&fixture.store, true, Some(&imports), None)
+                    .await
+                    .unwrap();
+                let passed = host_member
+                    .pass(&probe, Some(&queue), &mut exit_exchange)
+                    .await
+                    .is_ok();
+                tokio::time::sleep(host_member.next_pause(passed)).await;
+            }
+        })
+        .await
+        .expect("the worker kept the records of a settled container");
+        assert!(
+            records(server_permit) >= 3,
+            "the running server lost its records"
+        );
+        println!("worker forgot the finished container and kept the running server");
     }
 
     // The real worker renews the lease of a running workload and replaces no

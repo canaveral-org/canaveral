@@ -1,5 +1,6 @@
 //! Single-node project network authority and platform interfaces.
 
+mod address;
 #[cfg(any(target_os = "linux", test))]
 #[path = "linux/dns_tcp.rs"]
 mod dns_tcp;
@@ -340,6 +341,9 @@ pub enum Error {
     Engine,
     /// Routed workloads have no dedicated egress path compatible with the mesh gate.
     RoutedEgressUnavailable,
+    /// The internet link could not be opened, and closing it failed as well.
+    /// It may still carry traffic under the rules it had.
+    InternetNotClosed,
     /// The journal holds networks of the other mode, local bridges for a
     /// routed engine or routed slices for a local one. Their kernel state
     /// lives where this engine does not look, so the host must be drained
@@ -579,6 +583,10 @@ struct State {
     pending: BTreeMap<ProjectId, Pending>,
     fences: BTreeMap<OperationId, (Network, AssignmentId)>,
 }
+
+/// The resolvers that answer public names for workloads with internet
+/// access. The machine's own resolver is never asked instead.
+pub const PUBLIC_RESOLVERS: [Ipv4Addr; 2] = [Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)];
 
 const MAX_PROJECTS: usize = 64;
 const MAX_ENDPOINTS: usize = 64;

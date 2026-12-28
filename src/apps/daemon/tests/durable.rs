@@ -6,6 +6,8 @@ use canaveral_domain::{
 };
 use canaveral_store::{OpenOptions, SqliteStore};
 mod common;
+#[path = "durable/secrets.rs"]
+mod secrets;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 
@@ -1419,9 +1421,9 @@ fn state_format_version_is_a_standalone_probe() {
         canaveral_store::STATE_FORMAT_VERSION,
         canaveral_store::RAFT_FORMAT_VERSION,
     );
-    assert_eq!((schema, raft), (63, 47));
+    assert_eq!((schema, raft), (69, 47));
     let snapshot = canaveral_store::SNAPSHOT_FORMAT;
-    assert_eq!(snapshot, "CNVSNP52");
+    assert_eq!(snapshot, "CNVSNP57");
     assert_eq!(
         output.stdout,
         format!("schema={schema} raft={raft} snapshot={snapshot}\n").as_bytes()
@@ -2068,14 +2070,18 @@ async fn another_control_node_is_refused_while_a_service_exists() {
     let (status, body) = apply(added).await;
     assert_eq!(status, 200, "{body}");
 
+    // Nobody could finish a change that keeps none of the current voters.
+    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
+    let replace = json!({"Transition":{"voters":[other],
+        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
+    let (status, body) = prepare(Uuid::new_v4(), &replace).await;
+    assert_eq!((status, &body["code"]), (400, &json!("invalid_request")));
+
     // Beside a service, a learner can neither join nor replace the only
     // voter, but it can leave.
     create_service().await;
-    let (sole, other) = (own["node_id"].as_str().unwrap(), &identity["node_id"]);
     let promote = json!({"Transition":{"voters":[sole, other],"departing":{}}});
     refused(prepare(Uuid::new_v4(), &promote).await);
-    let replace = json!({"Transition":{"voters":[other],
-        "departing":{(sole):{"RetainLearner":{"keep_ca":false}}}}});
     refused(prepare(Uuid::new_v4(), &replace).await);
     // The command line passes the explanation on.
     let request = control.path().join("promote.json");
@@ -2855,6 +2861,16 @@ async fn three_daemons_grow_and_fence_lost_quorum() {
         let replay = create(leader.address).await.unwrap();
         assert_eq!(replay.status(), 201, "{}", replay.text().await.unwrap());
         assert_eq!(replay.json::<Value>().await.unwrap(), body);
+        secrets::assert_refused_with_several_voters(
+            &client,
+            token,
+            organisation,
+            [follower.address, leader.address],
+        )
+        .await;
+    }
+    for work in [&control, &hosts[0], &hosts[1]] {
+        assert!(!work.path().join(secrets::DEFAULT_KEY).exists());
     }
     let relay_endpoint = relay_endpoint.expect("no committed follower offered enrolment");
     // Keep the verified trust set and force this report through the follower.
@@ -3979,7 +3995,7 @@ fn assert_absent(name: &str, bytes: &[u8], needles: &[Vec<u8>]) {
             !bytes
                 .windows(needle.len())
                 .any(|window| window == needle.as_slice()),
-            "{name} holds private recovery key material"
+            "{name} holds secret material"
         );
     }
 }
