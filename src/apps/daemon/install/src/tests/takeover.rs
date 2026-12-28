@@ -99,14 +99,16 @@ fn an_interrupted_takeover_goes_on_or_gives_everything_back() {
             let start = host.state.borrow().mutations;
             host.state.borrow_mut().fail_after = Some(start + step);
             if installer.uninstall(Removal::GiveBack).is_err() {
-                let manifest = installer.load().unwrap().unwrap();
+                let manifest = installer.load().unwrap();
                 // Any removal goes on with one that is recorded.
                 installer
-                    .uninstall(if Installer::<Fake>::returning(&manifest) {
-                        Removal::KeepState
-                    } else {
-                        Removal::GiveBack
-                    })
+                    .uninstall(
+                        if manifest.as_ref().is_none_or(Installer::<Fake>::returning) {
+                            Removal::KeepState
+                        } else {
+                            Removal::GiveBack
+                        },
+                    )
                     .unwrap();
             }
             host.state.borrow_mut().fail_after = None;
@@ -236,14 +238,14 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
 
     // The node ran again after an interruption. A plain retry looks again.
     host.state.borrow_mut().containers_left = false;
-    let start = host.state.borrow().mutations;
     let mut step = 1;
     while !installer
         .load()
         .unwrap()
         .is_some_and(|manifest| Installer::<Fake>::returning(&manifest))
     {
-        host.state.borrow_mut().fail_after = Some(start.max(host.state.borrow().mutations) + step);
+        let start = host.state.borrow().mutations;
+        host.state.borrow_mut().fail_after = Some(start + step);
         installer.uninstall(Removal::GiveBack).unwrap_err();
         step += 1;
     }
@@ -254,7 +256,10 @@ fn a_node_keeps_what_the_earlier_setup_could_not_continue() {
     refused(Removal::KeepState);
     host.remove_file(&volume).unwrap();
     installer.uninstall(Removal::KeepState).unwrap();
-    assert!(host.entry("/srv/node/state/identity.json").unwrap().is_some());
+    assert!(host
+        .entry("/srv/node/state/identity.json")
+        .unwrap()
+        .is_some());
     assert!(host.entry(layout::CONTAINERS).unwrap().is_none());
 }
 

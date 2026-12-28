@@ -154,7 +154,10 @@ impl<H: Host> Installer<'_, H> {
     }
 
     pub(crate) fn returning(manifest: &Manifest) -> bool {
-        manifest.adoption.as_ref().is_some_and(|data| data.returning)
+        manifest
+            .adoption
+            .as_ref()
+            .is_some_and(|data| data.returning)
     }
 
     /// Stop what makes containers and volumes, and only then look for any that
@@ -178,7 +181,10 @@ impl<H: Host> Installer<'_, H> {
         let binary = self.layout.binary;
         // Without the program, nothing on this node ever made a container.
         if self.host.entry(binary)?.is_some()
-            && !self.host.run(binary, &["host-runtime", "vacant"])?.success()
+            && !self
+                .host
+                .run(binary, &["host-runtime", "vacant"])?
+                .success()
         {
             return Err(Error::Invalid(
                 "this node still has containers; run `uninstall --give-back` again to see them",
