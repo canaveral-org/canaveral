@@ -317,6 +317,67 @@ impl Container<'_> {
         granted.issuer().unwrap()
     }
 
+    /// What the voter at `endpoint` alone answers to requests that change
+    /// what a container has, and whether it logs that its store failed.
+    async fn change(
+        &self,
+        work: PermanentWork,
+        endpoint: SocketAddr,
+    ) -> (Vec<(&'static str, Result<(), Failure>)>, bool) {
+        let member = self.executor.member().unwrap().only_at(endpoint);
+        let nonce = Uuid::new_v4();
+        let Collection::Permanent { project, .. } = work.object.collection else {
+            panic!("a service belongs to a project");
+        };
+        let requests = [
+            ("offers", placement::Request::Poll { nonce, after: None }),
+            (
+                "report",
+                placement::Request::Report {
+                    nonce,
+                    progress: RemoteProgress {
+                        work,
+                        sequence: 1,
+                        result: RemoteResult::Accepted,
+                    },
+                },
+            ),
+            (
+                "volumes",
+                placement::Request::Volume {
+                    nonce,
+                    organisation_id: project.organisation_id,
+                    action: Box::new(canaverald::member_volumes::Request::Next { after: None }),
+                },
+            ),
+            (
+                "networks",
+                placement::Request::NetworkSync {
+                    nonce,
+                    change: Some(placement::NetworkChange::Cleanup {
+                        project,
+                        generation: work.generation(),
+                        retirement: None,
+                    }),
+                    member: None,
+                },
+            ),
+        ];
+        let (subscriber, log) = mesh::tests::condition_log();
+        let _log = tracing::subscriber::set_default(subscriber);
+        let mut answers = vec![];
+        for (name, request) in requests {
+            let (probe, _unused) = mesh::probe_channel();
+            let reply = member::contact_placement(&member, self.key, request, probe).await;
+            answers.push((name, reply.map(drop)));
+        }
+        let failed = log
+            .events()
+            .iter()
+            .any(|(_, condition)| condition == "control_store_unavailable");
+        (answers, failed)
+    }
+
     /// One voter's own final answer to this container.
     async fn ask(&mut self, voter: &TestVoter, endpoint: SocketAddr) -> Reply {
         let heartbeat = self.heartbeat();
@@ -381,19 +442,39 @@ fn rogue_grant(
     VerifiedEnvelope::verify(&bytes, &signature, roster).ok()
 }
 
-/// Asks control for `change` as an operator does, up to its intent.
+/// Asks control for `change` as an operator does, up to its intent. A busy
+/// machine can hold up the leader for longer than its lease, and it then has
+/// no quorum for a moment.
 async fn request(
     store: &SqliteStore,
     sequence: u128,
     change: MembershipChange,
 ) -> Result<serde_json::Value, MembershipRefusal> {
-    let expected_revision = store.view().await.unwrap().committed.revision.unwrap();
-    let request = ControlMembershipRequest::Prepare {
-        expected_revision,
-        change,
-    };
     let id = Uuid::from_u128(sequence);
-    control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new())).await
+    tokio::time::timeout(PATIENCE, async {
+        loop {
+            let expected_revision = store.view().await.unwrap().committed.revision.unwrap();
+            let request = ControlMembershipRequest::Prepare {
+                expected_revision,
+                change: change.clone(),
+            };
+            let answer =
+                control_membership::execute(store, id, request, async |_| Ok(BTreeMap::new()));
+            match answer.await {
+                Err(refused)
+                    if matches!(
+                        refused.code,
+                        ErrorCode::ControlQuorumUnavailable | ErrorCode::Unavailable
+                    ) =>
+                {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                answer => return answer,
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("seed {SEED}: no quorum for change {sequence}"))
 }
 
 /// Asks for `change`, after which machines could not find `voter`.
@@ -759,6 +840,26 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     container.read(work, "under three voters").await;
     // A voter keeps an address while the container runs.
     refuse_unknown_address(&stores[old], 221, announce(1, vec![]), &voters[1]).await;
+    // Only the leader answers what changes a container. Another voter works as
+    // it should, so it logs no fault.
+    for index in (0..voters.len()).filter(|index| *index != old) {
+        let (answers, failed) = container.change(work, endpoints[index]).await;
+        for (name, answer) in answers {
+            assert!(
+                matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))),
+                "{name}: {answer:?}"
+            );
+        }
+        assert!(!failed);
+    }
+    let (answers, failed) = container.change(work, endpoints[old]).await;
+    for (name, answer) in answers {
+        assert!(
+            !matches!(answer, Err(Failure::Api(ErrorCode::Unavailable))),
+            "{name}"
+        );
+    }
+    assert!(!failed);
 
     // The leader loses the others. The container renews with its successor.
     for index in (0..voters.len()).filter(|index| *index != old) {
@@ -770,6 +871,8 @@ async fn container_lease_follows_one_voter_to_three_and_back() {
     let deposed = container.ask(&voters[old], endpoints[old]).await;
     assert!(!matches!(deposed, Reply::Renewal { .. }));
     assert_eq!(container.due(), due);
+    let (_, failed) = container.change(work, endpoints[old]).await;
+    assert!(failed, "a voter without the others has a fault");
     container.renew("after a failover").await;
     container.read(work, "after a failover").await;
     // The host still asks the cut-off voter first when that one led.

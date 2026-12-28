@@ -285,6 +285,7 @@ pub(super) async fn stage_join(resolved: ResolvedServe) -> Result<(), Failure> {
     let _state_lock = node_enrolment::lock_state(&state)?;
     let member = installed_member(&state, control, replication_bind)?;
     if control {
+        node_enrolment::simulators::refuse_control(&state)?;
         node_enrolment::BootstrapReplica::prepare_learner(
             &state,
             &local_status::store_path(&state)?,
@@ -486,6 +487,7 @@ pub(super) async fn compose(
     let monitor = Monitor::start(&state, &runtime, installed_join)?;
     let database = local_status::store_path(&state)?;
     let mut replica = if let Some(member) = learner {
+        node_enrolment::simulators::refuse_control(&state)?;
         Some(
             node_enrolment::BootstrapReplica::prepare_learner(
                 &state,
@@ -657,6 +659,7 @@ async fn run_member(role: Member) -> Result<(), Failure> {
         result = node_enrolment::run_member(member, &state, &runtime, renewal, mesh.member(), Default::default(), signals.wait()) => result,
         () = node_enrolment::metrics::measure_machine(&state, &metrics, None) => Err(local("machine metrics stopped")),
         () = node_enrolment::metrics::send_machine(&state, &metrics) => Err(local("machine metrics stopped")),
+        () = node_enrolment::system::run(&state, canaverald::node_system::SOCKET.as_ref(), None, true) => Err(local("machine system reports stopped")),
         // Boxed, like the control role: its future is too deep to lay out inline.
         () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Member(&state))) => Err(local("AI model downloads stopped")),
         _ = monitor.run_member() => Err(local("local status monitor stopped")),
@@ -797,6 +800,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
         let output_relay = Arc::clone(&enrolment.output);
         let client_relay = Arc::clone(&enrolment.clients);
         let hub = Arc::clone(&enrolment.metrics);
+        let systems = Arc::clone(&enrolment.systems);
         let metrics = canaverald::metrics::Local::default();
         let image_registry = Arc::new(images.clone());
         let microvms = Arc::clone(&enrolment.microvms);
@@ -849,6 +853,8 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 diagnostics.output = Some(output_relay);
                 diagnostics.clients = Some(client_relay);
                 diagnostics.metrics = Arc::clone(&hub);
+                diagnostics.systems = Arc::clone(&systems);
+                diagnostics.offers = Arc::clone(&microvms.offers);
                 diagnostics.images = Some(image_registry);
                 diagnostics.acme_directory = acme_directory;
                 diagnostics.secrets = Some(Arc::new(crate::service_secrets::Custody::new(
@@ -989,6 +995,7 @@ async fn run_control(role: Control, launch: Launch) -> Result<(), Failure> {
                 () = node_enrolment::metrics::measure_machine(&state, &metrics, Some((&hub, bootstrap.node.actor()))) => Err(local("machine metrics stopped")),
                 // Other control nodes answer the API too.
                 () = node_enrolment::metrics::send_machine(&state, &metrics), if replication.is_some() => Err(local("machine metrics stopped")),
+                () = node_enrolment::system::run(&state, canaverald::node_system::SOCKET.as_ref(), Some((&systems, bootstrap.node.actor())), replication.is_some()) => Err(local("machine system reports stopped")),
                 () = Box::pin(node_enrolment::models::run(&state, &model_downloads, node_enrolment::models::Link::Control {
                     store: &store, signal: change_signal.as_ref(), node: bootstrap.node.actor(),
                 })) => Err(local("AI model downloads stopped")),

@@ -11,6 +11,9 @@ mod common;
 mod microvm_host;
 #[path = "durable/secrets.rs"]
 mod secrets;
+#[cfg(target_os = "macos")]
+#[path = "durable/simulator_host.rs"]
+mod simulator_host;
 #[path = "durable/voter_ports.rs"]
 mod voter_ports;
 

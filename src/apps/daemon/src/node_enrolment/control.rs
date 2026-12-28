@@ -573,6 +573,7 @@ pub(crate) struct Listener {
     pub(crate) output: Arc<canaverald::container_output::Relay>,
     pub(crate) clients: Arc<canaverald::client_stream::Relay>,
     pub(crate) metrics: Arc<canaverald::metrics::Hub>,
+    pub(crate) systems: Arc<canaverald::node_system::Hub>,
     pub(crate) microvms: Arc<super::microvm_agents::MicroVms>,
     #[cfg(test)]
     fail_once: bool,
@@ -605,6 +606,7 @@ impl Listener {
             output: Arc::default(),
             clients: Arc::default(),
             metrics: Arc::default(),
+            systems: Arc::default(),
             microvms: Arc::default(),
             #[cfg(test)]
             fail_once: false,
@@ -923,6 +925,7 @@ pub(crate) async fn listen(
                 let output = Arc::clone(&listener.output);
                 let clients = Arc::clone(&listener.clients);
                 let metrics = Arc::clone(&listener.metrics);
+                let systems = Arc::clone(&listener.systems);
                 let microvms = Arc::clone(&listener.microvms);
                 let wrapping_key_file = Arc::clone(&wrapping_key_file);
                 connections.spawn(async move {
@@ -934,7 +937,7 @@ pub(crate) async fn listen(
                     let services = Services {
                         store: &store, ca: &ca, issuance: &issuance, lifetime,
                         signal: signal.as_ref(), limits: &limits, replicated, renewal,
-                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
+                        wrapping_key_file: &wrapping_key_file, output: &output, clients: &clients, metrics: &metrics, systems: &systems, microvms: &microvms, renewal_lane: &renewal_lane, local_placement_probe: local_placement_probe.as_ref(),
                     };
                     let _ = tokio::time::timeout(DEADLINE - HANDSHAKE_TIMEOUT, connection(stream, peer, &captured, basis, services)).await;
                 });
@@ -1043,6 +1046,7 @@ struct Admission {
     output: std::sync::Mutex<MemberWindow>,
     clients: std::sync::Mutex<MemberWindow>,
     metrics: std::sync::Mutex<MemberWindow>,
+    systems: std::sync::Mutex<MemberWindow>,
     microvms: std::sync::Mutex<MemberWindow>,
     /// Connections to agents, apart from the polls that announce them.
     microvm_agents: std::sync::Mutex<MemberWindow>,
@@ -1070,6 +1074,8 @@ const LOCAL_MESH_PLAN: &str = "local_mesh_plan";
 /// longer matches. The fetch reads the snapshot again up to
 /// `MESH_POSITION_RETRIES` times before answering `Unavailable`.
 const MESH_POSITION_MOVED: &str = "mesh_plan_position_moved";
+/// This voter does not lead, so it refused what only the leader answers.
+const NOT_LEADING: &str = "control_does_not_lead";
 
 /// The precise local reason behind a failure answered `Unavailable`.
 fn local_cause(failure: &Failure) -> Option<&'static str> {
@@ -1152,14 +1158,22 @@ async fn note_store_answer(
             code: ErrorCode::Unavailable
         }
     ) {
-        Some(match named {
-            Some(cause) => cause,
-            None => store_unavailable_cause(services.store, services.replicated).await,
-        })
+        match named {
+            // The host asks each voter in turn, and another one leads.
+            Some(NOT_LEADING) if another_leads(services.store).await => None,
+            Some(cause) if cause != NOT_LEADING => Some(cause),
+            _ => Some(store_unavailable_cause(services.store, services.replicated).await),
+        }
     } else {
         None
     };
     services.limits.store_unavailable.answered(request, cause);
+}
+
+/// Whether a majority of the voters just followed another one than this.
+async fn another_leads(store: &SqliteStore) -> bool {
+    let barrier = store.leader_barrier().await;
+    barrier.is_ok_and(|barrier| barrier.leader.node_id != store.identity().node_id)
 }
 
 impl Default for Admission {
@@ -1181,7 +1195,9 @@ impl Default for Admission {
             // web page that opens many at once still gets through.
             clients: MemberWindow::new(128).into(),
             metrics: MemberWindow::new(8).into(),
-            // One poll each second, and up to four while a lease changes.
+            systems: MemberWindow::new(8).into(),
+            // One poll each second, and up to four while a lease changes. A Mac
+            // that lends simulators polls at most as often.
             microvms: MemberWindow::new(32).into(),
             microvm_agents: MemberWindow::new(64).into(),
             models: MemberWindow::new(32).into(),
@@ -1412,6 +1428,7 @@ struct Services<'a> {
     output: &'a canaverald::container_output::Relay,
     clients: &'a canaverald::client_stream::Relay,
     metrics: &'a canaverald::metrics::Hub,
+    systems: &'a canaverald::node_system::Hub,
     microvms: &'a super::microvm_agents::MicroVms,
     wrapping_key_file: &'a Path,
 }
@@ -1639,6 +1656,17 @@ async fn connection(
         )
         .await;
     }
+    if let Request::SystemV1 { system } = request {
+        let chain = peer.as_deref().ok_or_else(crypto_error)?;
+        let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
+        let (subject, _) = captured.authenticate(leaf)?;
+        captured
+            .client_verifier()?
+            .verify_client_cert(leaf, intermediates, UnixTime::now())
+            .map_err(|_| crypto_error())?;
+        Admission::node_request(&limits.systems, subject.node_id)?;
+        return super::system::serve(&mut stream, services.systems, subject.actor(), *system).await;
+    }
     if let Request::ModelsV1 { request } = request {
         let chain = peer.as_deref().ok_or_else(crypto_error)?;
         let (leaf, intermediates) = chain.split_first().ok_or_else(crypto_error)?;
@@ -1693,10 +1721,13 @@ async fn connection(
         )
         .await;
     }
-    if let Request::MicroVmV1 { poll } = request {
+    if matches!(
+        request,
+        Request::MicroVmV1 { .. } | Request::SimulatorsV1 { .. }
+    ) {
         let reply = match peer {
-            Some(chain) => match microvm_reply(services, captured, &chain, poll).await {
-                Ok(leases) => Reply::MicroVmV1 { leases },
+            Some(chain) => match lease_reply(services, captured, &chain, request).await {
+                Ok(reply) => reply,
                 Err(Failure::Api(code)) => Reply::Rejected { code },
                 Err(_) => Reply::Rejected {
                     code: ErrorCode::Unavailable,
@@ -1711,7 +1742,7 @@ async fn connection(
     if let Request::MicroVmAgentV1 { ticket } = request {
         let chain = peer.ok_or_else(crypto_error)?;
         let budget = &services.limits.microvm_agents;
-        let node = microvm_node(services, captured, &chain, budget).await?;
+        let node = lending_node(services, captured, &chain, budget).await?;
         let Some(waiting) = services.microvms.waiting(node, ticket) else {
             let code = ErrorCode::NotFound;
             return write_frame(&mut stream, &Reply::Rejected { code }, REPLY_LIMIT).await;
@@ -1917,26 +1948,33 @@ async fn require_cluster_vm_dispatch(services: &Services<'_>) -> Result<(), Fail
     Ok(())
 }
 
-async fn microvm_reply(
+/// Authenticate a node against current trust and answer its poll for leases.
+async fn lease_reply(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
-    poll: super::microvm::Poll,
-) -> Result<super::microvm::Leases, Failure> {
-    let node = microvm_node(services, captured, chain, &services.limits.microvms).await?;
-    super::microvm::answer(
-        services.store,
-        services.signal,
-        services.microvms,
-        services.ca.node,
-        node,
-        poll,
-    )
-    .await
+    request: Request,
+) -> Result<Reply, Failure> {
+    let node = lending_node(services, captured, chain, &services.limits.microvms).await?;
+    let (store, signal, microvms) = (services.store, services.signal, services.microvms);
+    let controller = services.ca.node;
+    Ok(match request {
+        Request::MicroVmV1 { poll } => Reply::MicroVmV1 {
+            leases: super::microvm::answer(store, signal, microvms, controller, node, poll).await?,
+        },
+        Request::SimulatorsV1 { poll } => {
+            let offers = &microvms.offers;
+            Reply::SimulatorsV1 {
+                leases: super::simulators::answer(store, signal, offers, controller, node, poll)
+                    .await?,
+            }
+        }
+        _ => return Err(Failure::Api(ErrorCode::InvalidRequest)),
+    })
 }
 
-/// Authenticate a node that runs microVMs against current trust.
-async fn microvm_node(
+/// Authenticate a node that runs microVMs or simulators against current trust.
+async fn lending_node(
     services: Services<'_>,
     captured: &Cluster,
     chain: &[CertificateDer<'_>],
@@ -2012,7 +2050,7 @@ async fn placement_reply(
         _ => true,
     };
     if !leads {
-        return Err(Failure::Api(ErrorCode::Unavailable));
+        return Err(Failure::Local(NOT_LEADING));
     }
     let result = match request {
         placement::Request::Poll { nonce, after } => {
@@ -2520,6 +2558,9 @@ async fn placement_reply(
                     || {
                         if let Some(signal) = services.signal {
                             signal.notify();
+                            // A released or attached volume lets its
+                            // service go on.
+                            signal.notify_placement();
                         }
                     },
                 )
@@ -2541,6 +2582,25 @@ async fn placement_reply(
                 controller,
                 recipient: subject,
                 result: Box::new(result),
+            }
+        }
+        placement::Request::Tenancy { nonce } => {
+            if nonce.is_nil() {
+                return Err(Failure::Api(ErrorCode::InvalidRequest));
+            }
+            let node = current
+                .nodes
+                .iter()
+                .find(|node| node.id == subject.node_id)
+                .ok_or(Failure::Api(ErrorCode::InvalidCredentials))?;
+            placement::Reply::Tenancy {
+                nonce,
+                controller,
+                recipient: subject,
+                organisation_id: match node.cluster.tenancy {
+                    NodeTenancy::Dedicated { organisation_id } => Some(organisation_id),
+                    NodeTenancy::Shared => None,
+                },
             }
         }
         placement::Request::FenceFloor { nonce, executions } => {
@@ -4184,6 +4244,26 @@ pub(super) mod tests {
             (HostRole::Container, None),
         )
         .await;
+        let state =
+            MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate.clone());
+        // A new node serves everyone, so the host has no organisation yet.
+        let queue = tempfile::tempdir().unwrap();
+        // Like the executor, ask again until the listener knows the new host.
+        let organisation = || async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                loop {
+                    match executor::organisation::ask(queue.path(), &state, &signing).await {
+                        Ok(organisation) => return organisation,
+                        Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
+                    }
+                }
+            })
+            .await
+            .expect("control did not answer the host")
+        };
+        let known = || executor::organisation::known(queue.path(), None).unwrap();
+        assert_eq!(organisation().await, None);
+        assert_eq!(known(), None);
         let subject = certificate.subject;
         let current = cluster(&store).await.unwrap();
         let version = current
@@ -4241,7 +4321,8 @@ pub(super) mod tests {
                 let _ = response.send(Some(mesh::placement_test_grant(15_000)));
             }
         });
-        let state = MemberState::placement_fixture(endpoint, trusted[0].clone(), certificate);
+        assert_eq!(organisation().await, Some(project.organisation_id));
+        assert_eq!(known(), Some(project.organisation_id));
         let poll = || async {
             match contact_placement(
                 &state,
@@ -5853,6 +5934,41 @@ pub(super) mod tests {
         );
         let operator = bootstrap_operator(&store, directory).await;
         (store, operator)
+    }
+
+    /// Control as in `fixture`, and a worker with this one role that counts
+    /// as a Mac, whatever these tests run on.
+    pub(in crate::node_enrolment) async fn fixture_with_mac(
+        directory: &Path,
+        db: &Path,
+        role: HostRole,
+    ) -> (Arc<SqliteStore>, Actor, [NodeActor; 2]) {
+        let (store, operator) = fixture(directory, db).await;
+        let ca = control_identity(&store, directory, true, None).await;
+        let ca = ca.unwrap().unwrap();
+        let (endpoint, stop, transport) =
+            test_listener(&store, directory, TestPeers::default()).await;
+        let mut inventory = canaverald::inventory(directory, true).await.unwrap();
+        inventory.platform = canaveral_domain::HostPlatform::Macos;
+        inventory.memory_bytes = 64 << 30;
+        inventory.disk = Some(canaveral_domain::DiskInventory {
+            total_bytes: 64 << 30,
+            available_bytes: 64 << 30,
+        });
+        let trusted = [ca.certificate];
+        let (_, mac) = enrol_host(
+            &store,
+            operator,
+            &inventory,
+            endpoint,
+            &trusted,
+            [21; 32],
+            (role, None),
+        )
+        .await;
+        stop.send(()).unwrap();
+        transport.await.unwrap();
+        (store, operator, [ca.node, mac.subject.actor()])
     }
 
     /// A write that a fixture needs before its scenario starts. A busy machine

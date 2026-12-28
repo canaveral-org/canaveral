@@ -10,6 +10,7 @@ use super::{
         map::{
             ClusterMap, Condition, Gauge, Kind, Machine, Reason, Share, Tile, Unmeasured, Waiting,
         },
+        usage::{MachineHour, Measure},
     },
     permanent,
 };
@@ -31,8 +32,6 @@ pub const NO_ROOM_SET: &str = "No room set aside for new apps";
 pub const NOT_REPORTED: &str = "Not reported";
 pub const NOTHING_HERE: &str = "Nothing runs here";
 pub const HEALTHY: &str = "Healthy";
-/// In the panel of a machine that is away.
-pub const LAST_KNOWN: &str = "This is what it said last. It may have changed since.";
 /// At Remove, for a machine that is away with work on it.
 pub const REMOVE_AWAY: &str =
     "Nobody can see whether its apps still run there. If it may come back, wait for it.";
@@ -50,6 +49,9 @@ pub const WORK_LOADING: &str = "Looking for what runs…";
 pub const WORK_FAILED: &str = "What runs on the machines could not be read.";
 pub const METRICS_FAILED: &str = "What the machines use could not be read.";
 pub const USAGE_FAILED: &str = "What is reserved on the machines could not be read.";
+pub const HOUR_FAILED: &str = "What it used in the last hour could not be read.";
+/// Below the charts of a machine.
+pub const HOUR: &str = "Last hour";
 pub const USES_FAILED: &str = "What each app uses could not be read.";
 pub const APPS: &str = "Apps";
 /// What fills a machine besides the apps that are listed.
@@ -190,6 +192,29 @@ pub fn condition(condition: Condition) -> Option<String> {
         Condition::Overcommitted => "More reserved than it may hold",
     };
     Some(text.into())
+}
+
+/// In the panel of a machine that is away.
+pub fn last_known(machine: &Machine) -> String {
+    let at = format::moment(machine.reported_at);
+    format!("Last heard from on {at}. This may have changed since.")
+}
+
+/// A chart in words, such as "Memory in the last hour: at most 97%, nothing for
+/// the last 12 minutes".
+pub fn hour(name: &str, hour: &MachineHour, measure: Measure) -> String {
+    let peak = hour
+        .peak(measure)
+        .map(|share| format!("at most {}%", share.percent()));
+    let peak = peak.unwrap_or_else(|| "not known".into());
+    let silent = hour.silent().map(|seconds| {
+        let minutes = count((seconds / 60) as usize, "minute", "minutes");
+        format!(", nothing for the last {minutes}")
+    });
+    format!(
+        "{name} in the last hour: {peak}{}",
+        silent.unwrap_or_default()
+    )
 }
 
 pub const CONTROL: &str = "Runs the cluster";
