@@ -2,7 +2,10 @@
 //! simulator is an ephemeral environment; this finds the image and the request
 //! that fit what the borrower named.
 
-use super::{Api, Failure};
+use super::{
+    render::{Cell, Listing},
+    Api, Failure,
+};
 use canaveral_sdk::Body;
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -42,7 +45,20 @@ pub(super) enum Simulator {
     Return { id: Uuid },
 }
 
+static SIMULATORS: Listing = Listing {
+    columns: &[
+        ("DEVICE", |one| Cell::of(&one["device"])),
+        ("IOS", |one| Cell::of(&one["ios"])),
+    ],
+    empty: "No Mac lends a simulator to this project now. The owner of a Mac allows it there with \
+            canaverald simulators enable",
+};
+
 impl Simulator {
+    pub(super) fn listing(&self) -> Option<&'static Listing> {
+        matches!(self, Self::List).then_some(&SIMULATORS)
+    }
+
     pub(super) async fn run(self, api: &Api, org: Uuid, project: Uuid) -> Result<Value, Failure> {
         let client = &api.client;
         let choices = || api.send(client.list_ephemeral_choices(org, project).untyped());
@@ -228,6 +244,7 @@ impl Offered {
 
 #[cfg(test)]
 mod tests {
+    use super::super::render::{Format, Style, View};
     use super::*;
 
     fn mac(images: &[&str]) -> Vec<Offered> {
@@ -331,5 +348,10 @@ mod tests {
             list(&lent)[0],
             json!({"device": "iPhone 16", "ios": "27.10", "image": "iPhone-16@iOS-27-10"})
         );
+        let shown = View::Listing(&SIMULATORS).render(
+            &json!({"items": list(&mac(&["iPhone-16@iOS-27-10"]))}),
+            Format::Person(Style::default()),
+        );
+        assert_eq!(shown, "DEVICE     IOS\niPhone 16  27.10\n");
     }
 }
