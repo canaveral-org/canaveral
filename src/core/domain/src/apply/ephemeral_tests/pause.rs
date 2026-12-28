@@ -370,14 +370,17 @@ fn an_environment_that_its_node_paused_before_a_restore_is_paused_again() {
     state(world.resume(world.owner, 1), EphemeralState::Resuming);
     state(world.admit(1), EphemeralState::Admitted);
     world.answer(1);
-    // The part of the disk for paused ones is full.
-    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
+    // The part of the disk for paused ones is full, but its disk is there.
     world.ready(2, size(100, 150));
     world.ready(3, size(100, 150));
     world.paused(2);
     world.paused(3);
-    assert_eq!(world.stopped(1), refused);
-    // Its end is not undone.
+    state(world.stopped(1), EphemeralState::Paused);
+    // A new pause waits for room, and an end is not undone.
+    world.ready(4, size(100, 10));
+    let full = Applied::Rejected(ErrorCode::EphemeralPausedDiskFull);
+    assert_eq!(world.pause(world.owner, 4), full);
+    let refused = Applied::Rejected(ErrorCode::EphemeralTransition);
     state(world.release(1), EphemeralState::Released);
     assert_eq!(world.stopped(1), refused);
 }
